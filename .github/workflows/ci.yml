@@ -32,12 +32,26 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Setup SDK release runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
       # Tests and size checks read real artifacts, including full/lite and adapters.
       # element runtime 单文件约 10.7 MB，Rollup 打它时默认堆（4 GB）会 OOM，和 deploy-docs 对齐到 8 GB。
       - name: Build all Rollup artifacts
         env:
           NODE_OPTIONS: --max_old_space_size=8192
         run: npm run build:all
+
+      # Use the release runtime for the artifact checks, including gzip budgets.
+      - name: Artifact contracts (lite size / legacy syntax / vditor HTML / size limit)
+        run: npm run check:lite && npm run check:legacy && npm run check:vditor && npm run size
+
+      - name: Restore test runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Unit tests (vitest)
         run: npm run check:unit
@@ -46,12 +60,6 @@ jobs:
       # legacy 语法、vditor 契约、核心与工作区行为红了半个月没人发现。
       - name: Core and workspace behaviour
         run: npm run check:lark-doc
-
-      # check:artifacts 的首步 ensure-artifacts 是给 prepack 用的幂等重建，CI 刚
-      # build:all 过，没必要再花三分钟重建，这里只跑它后面的四项只读断言。
-      # 最后一项 check-rollup-artifacts --size 等价于原来的 Size limit 步骤。
-      - name: Artifact contracts (lite size / legacy syntax / vditor HTML / size limit)
-        run: npm run check:lite && npm run check:legacy && npm run check:vditor && npm run size
 
       # check:offline 会起 headless Chromium 真渲染断网 mermaid，因此本 job 需要浏览器。
       - name: Install Playwright Chromium
