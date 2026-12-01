@@ -699,7 +699,7 @@ describe('源模板插入与更多模板闭环', () => {
     other.dispatchEvent(move)
     expect(host.handleIsTable).toBe(false)
   }))
-  it.each([['align', 360], ['color', 360], ['align', 1024], ['color', 1024]])('v56 %s子菜单在%s宽度不遮挡自己的触发器且留在视口', (kind, width) => withTemplateDocument(async ({ doc, editor, host, element }) => {
+  it.each(['align', 'color'].flatMap(kind => [[kind, 360, 104], [kind, 1024, 104], [kind, 1024, 774]]))('v56 %s子菜单在%s宽度和%s横坐标精确贴边且留在视口', (kind, width, parentLeft) => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<p>目标正文</p>')
     host.handleRange = { from: 0, to: editor.state.doc.firstChild.nodeSize }
     host.openBlockMenu(); await vi.dynamicImportSettled()
@@ -709,7 +709,9 @@ describe('源模板插入与更多模板闭环', () => {
     vi.stubGlobal('innerWidth', width); vi.stubGlobal('innerHeight', 480)
     const trigger = [...element.querySelectorAll('.lark-doc-block-submenu-trigger')].find(e => e.getAttribute('aria-label') === (kind === 'align' ? '缩进和对齐' : '颜色'))
     const menu = element.querySelector(kind === 'align' ? '.lark-doc-block-submenu:not(.lark-doc-block-color-submenu)' : '.lark-doc-block-color-submenu')
-    const rect = { left: 112, right: 326, top: 300, bottom: 332, width: 214, height: 32 }, height = kind === 'align' ? 237 : 365
+    const parent = { left: parentLeft, right: parentLeft + 230, top: 268, bottom: 460, width: 230, height: 192 }
+    const rect = { left: parent.left + 8, right: parent.right - 8, top: 270, bottom: 302, width: 214, height: 32 }, height = kind === 'align' ? 237 : 365
+    vi.spyOn(trigger.parentElement, 'getBoundingClientRect').mockReturnValue(parent)
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rect)
     vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ width: 230, height })
     try {
@@ -722,6 +724,11 @@ describe('源模板插入与更多模板闭环', () => {
       expect(top).toBeGreaterThanOrEqual(8)
       expect(top + visibleHeight).toBeLessThanOrEqual(472)
       expect(left >= rect.right || left + 230 <= rect.left || top >= rect.bottom || top + visibleHeight <= rect.top).toBe(true)
+      if (width === 360) expect(top + visibleHeight).toBe(rect.top)
+      else {
+        expect(left).toBe(parentLeft === 104 ? parent.right - 1 : parent.left + 1 - 230)
+        expect(top + height / 2).toBe((rect.top + rect.bottom) / 2)
+      }
     } finally { vi.unstubAllGlobals() }
   }))
 
@@ -736,6 +743,7 @@ describe('源模板插入与更多模板闭环', () => {
     const menu = element.querySelector(kind === 'align' ? '.lark-doc-block-submenu:not(.lark-doc-block-color-submenu)' : '.lark-doc-block-color-submenu')
     const height = kind === 'align' ? 237 : 365
     let rect = { left: 112, right: 326, top: 100, bottom: 132 }
+    vi.spyOn(trigger.parentElement, 'getBoundingClientRect').mockReturnValue({ left: 104, right: 334, top: 66, bottom: 158 })
     vi.spyOn(trigger, 'getBoundingClientRect').mockImplementation(() => rect)
     vi.spyOn(menu, 'getBoundingClientRect').mockImplementation(() => ({ width: 230, height: Math.min(height, parseFloat(menu.style.maxHeight) || height) }))
     const position = () => kind === 'align' ? host.positionBlockAlignMenu() : host.positionBlockColorMenu()
@@ -752,6 +760,41 @@ describe('源模板插入与更多模板闭环', () => {
     } finally { vi.unstubAllGlobals() }
   }))
 
+  it('六点菜单打开期间隐藏划词气泡，关闭后按原选区恢复', () => withTemplateDocument(async ({ editor, host, element }) => {
+    host.handleRange = host.rangeAt(2)
+    editor.view.focus()
+    editor.commands.setTextSelection({ from: 1, to: 2 })
+    host.runSelectionLayout()
+    await vi.dynamicImportSettled()
+    expect(element.querySelector('.lark-doc-bubble')).toBeTruthy()
+    const selection = editor.state.selection
+    host.openBlockMenu()
+    await vi.dynamicImportSettled()
+    expect(element.querySelector('.lark-doc-bubble')).toBeNull()
+    host.closeBlockMenu()
+    await vi.dynamicImportSettled()
+    expect(element.querySelector('.lark-doc-bubble')).toBeTruthy()
+    expect(editor.state.selection.eq(selection)).toBe(true)
+  }))
+
+  it('文字色板可替换和清除旧高亮，窄屏菜单只提供一个颜色入口', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<p><mark>前文</mark><strong><mark>目标</mark></strong></p>')
+    doc.setContent(doc.getJSON())
+    expect(host.visibleMarks.map(item => item.id)).not.toContain('highlight')
+    const textStyle = host.toolbarSections.find(section => section.id === 'textStyle')
+    expect(textStyle.items.filter(item => /色/.test(item.label)).map(item => item.label)).toEqual(['颜色…'])
+    editor.commands.setTextSelection({ from: 3, to: 5 })
+    host.applyColorPalette('#fcd3a4', 'textBackground')
+    const target = () => editor.state.doc.firstChild.lastChild.marks
+    expect(target().map(mark => mark.type.name)).not.toContain('highlight')
+    expect(target().find(mark => mark.type.name === 'textStyle')?.attrs.backgroundColor).toBe('#fcd3a4')
+    host.resetTextColors()
+    expect(target().map(mark => mark.type.name)).toEqual(['bold'])
+    expect(editor.state.doc.firstChild.firstChild.marks.map(mark => mark.type.name)).toContain('highlight')
+    doc.patchProps({ config: { toolbar: { textStyle: false } } })
+    expect(host.visibleMarks.map(item => item.id)).toContain('highlight')
+  }))
+
   it.each(['align', 'color'].flatMap(kind => ['mouseover', 'focus'].flatMap(input => ['type', 'ai', 'copy'].map(target => [kind, input, target]))))('v58 %s 子菜单通过%s回到%s普通项立即关闭且不改正文', (kind, input, target) => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<p>前文</p><p>目标正文</p>')
     host.handleRange = host.rangeAt(editor.state.doc.firstChild.nodeSize + 1)
@@ -759,6 +802,9 @@ describe('源模板插入与更多模板闭环', () => {
     const before = editor.state.doc, menu = element.querySelector('.lark-doc-block-menu')
     const trigger = menu.querySelector('[aria-label="' + (kind === 'align' ? '缩进和对齐' : '颜色') + '"]')
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
+    await Promise.resolve()
+    expect(host[kind === 'align' ? 'blockAlignMenuOpen' : 'blockColorMenuOpen']).toBe(true)
+    menu.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     await Promise.resolve()
     expect(host[kind === 'align' ? 'blockAlignMenuOpen' : 'blockColorMenuOpen']).toBe(true)
     const button = menu.querySelector(target === 'type' ? '[aria-label="高亮块"]' : target === 'ai' ? '.lark-doc-block-menu-ai' : '[data-block-action="copy"]')
@@ -1080,6 +1126,147 @@ describe('源模板插入与更多模板闭环', () => {
     host.refreshDocumentState()
     expect(host.visibleBlockTypeActions.some(item => item.id === 'heading7')).toBe(true)
     expect(host.visibleBlockTypeActions.some(item => item.id === 'heading8')).toBe(false)
+  }))
+
+  it.each(['六点菜单', '划词工具栏'])('%s把有序列表项转为标题时保留当前编号和后续编号', (entry) => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<h1 data-numbering="true">原章</h1><ol start="4"><li><p>前项</p></li><li><p>中项</p><p>续段</p></li><li><p>后项</p></li></ol><h2 data-numbering="true">原小节</h2>')
+    const before = editor.state.doc
+    let pos
+    before.descendants((node, at) => { if (node.isText && node.text === '中项') pos = at })
+    editor.commands.setTextSelection({ from: pos, to: pos + 2 })
+    if (entry === '划词工具栏') host.bubbleHeadingAction(2)
+    else { host.handleRange = host.rangeAt(pos); expect(host.blockTypeAction('heading2')).toBe(true) }
+    const labels = () => [...editor.view.dom.querySelectorAll('h2 .lark-doc-heading-number')].map(marker => marker.textContent)
+    expect(labels()).toEqual(['5.', '1.1'])
+    expect(editor.state.doc.content.content.filter(node => node.type.name === 'orderedList').map(node => node.attrs.start)).toEqual([4, 6])
+    const html = doc.getHTML()
+    editor.commands.undo()
+    expect(editor.state.doc.eq(before)).toBe(true)
+    doc.setContent(html)
+    expect(labels()).toEqual(['5.', '1.1'])
+  }))
+
+  it.each([
+    ['orderedList', '<ol start="4"><li><p>前项</p></li><li><p><strong>目标</strong></p></li><li><p>后项</p></li></ol>'],
+    ['bulletList', '<ul><li><p>前项</p></li><li><p><strong>目标</strong></p></li><li><p>后项</p></li></ul>'],
+    ['taskList', '<ul data-type="taskList"><li data-type="taskItem"><p>前项</p></li><li data-type="taskItem" data-checked="true"><p><strong>目标</strong></p></li><li data-type="taskItem"><p>后项</p></li></ul>'],
+  ])('六点点击同级标题恢复 %s 的格式和相邻列表项', (type, html) => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent(html)
+    const getRange = () => {
+      let position
+      editor.state.doc.descendants((node, at) => { if (node.isText && node.text === '目标') position = at })
+      editor.commands.setTextSelection(position)
+      return host.rangeAt(position)
+    }
+    const originalId = editor.state.doc.firstChild.child(1).firstChild.attrs.blockId
+    host.handleRange = getRange()
+    expect(host.blockTypeAction('heading1')).toBe(true)
+    host.handleRange = getRange()
+    expect(host.blockTypeActive('heading1')).toBe(true)
+    expect(host.blockTypeActive(type)).toBe(true)
+    doc.setContent(doc.getHTML())
+    host.handleRange = getRange()
+    expect(host.blockTypeAction('heading1')).toBe(true)
+    const list = editor.state.doc.firstChild
+    expect(list.type.name).toBe(type)
+    expect(list.content.content.map(item => item.textContent)).toEqual(['前项', '目标', '后项'])
+    const paragraph = list.child(1).firstChild
+    expect(paragraph.attrs.blockId).toBe(originalId)
+    expect(paragraph.firstChild.marks.some(mark => mark.type.name === 'bold')).toBe(true)
+    if (type === 'orderedList') expect(list.attrs.start).toBe(4)
+    if (type === 'taskList') expect(list.child(1).attrs.checked).toBe(true)
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.view.dom.querySelector('h1')?.textContent).toContain('目标')
+  }))
+
+  it('取消列表标题带回原续段，同时保留后半列表后来修改的编号', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<ol start="4"><li><p>前项</p></li><li><p>目标</p><p>同项续段</p></li><li><p>后项</p></li></ol>')
+    const rangeAtText = text => {
+      let position
+      editor.state.doc.descendants((node, at) => { if (node.isText && node.text === text) position = at })
+      editor.commands.setTextSelection(position)
+      return host.rangeAt(position)
+    }
+    host.handleRange = rangeAtText('目标')
+    expect(host.blockTypeAction('heading1')).toBe(true)
+    const right = editor.state.doc.content.content.findIndex(node => node.type.name === 'orderedList' && node.textContent === '后项')
+    const rightPos = editor.state.doc.content.content.slice(0, right).reduce((pos, node) => pos + node.nodeSize, 0)
+    const rightNode = editor.state.doc.child(right)
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(rightPos, undefined, { ...rightNode.attrs, start: 20, type: 'a' }))
+    host.handleRange = rangeAtText('目标')
+    expect(host.blockTypeAction('heading1')).toBe(true)
+    const list = editor.state.doc.firstChild
+    expect(list.attrs.start).toBe(4)
+    expect(list.child(1).content.content.map(node => node.textContent)).toEqual(['目标', '同项续段'])
+    const remaining = editor.state.doc.child(1)
+    expect(remaining.attrs).toMatchObject({ start: 20, type: 'a' })
+    expect(remaining.textContent).toBe('后项')
+  }))
+
+  it('划词工具栏把单层任务转成标题，保留原正文身份并可撤销', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p data-block-id="task_text">任务内容</p></li></ul>')
+    const before = editor.state.doc
+    editor.commands.setTextSelection({ from: 3, to: 7 })
+    host.bubbleHeadingAction(2)
+    const heading = editor.state.doc.firstChild
+    expect(heading.type.name).toBe('heading')
+    expect(heading.attrs.blockId).toBe('task_text')
+    editor.commands.undo()
+    expect(editor.state.doc.eq(before)).toBe(true)
+  }))
+
+  it('分栏空段落的加号位于列外，删除列内列表只移除目标项', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    doc.setContent('<div data-type="columns"><div data-type="column"><p>左栏</p><p></p><ol><li><p>列内列表</p></li></ol></div><div data-type="column"><p>右栏</p><p></p></div></div><p>尾文</p>')
+    const empties = []
+    let item
+    editor.state.doc.descendants((node, at) => {
+      if (node.type.name === 'paragraph' && !node.content.size) empties.push(at + 1)
+      if (node.isText && node.text === '列内列表') item = at
+    })
+    const paper = element.querySelector('.lark-doc-paper')
+    vi.spyOn(paper, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 50 })
+    for (const [index, pos] of empties.entries()) {
+      host.handleRange = host.rangeAt(pos)
+      expect(host.handleIsEmptyParagraph).toBe(true)
+      const line = editor.view.nodeDOM(host.handleRange.from)
+      const column = line.closest('[data-type="column"]')
+      const left = index ? 280 : 120
+      vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ left, right: left + 140 })
+      vi.spyOn(line, 'getBoundingClientRect').mockReturnValue({ left: left + 2, top: 80, bottom: 106 })
+      const geometry = host.blockHandleGeometry(host.handleRange)
+      expect(geometry).toEqual({ left: left - 100 - 28 - 4, top: 30, columnInsert: true })
+    }
+    host.handleRange = host.rangeAt(item)
+    expect(host.blockAction('toggleColumnsLayout')).toBe(true)
+    expect(editor.state.doc.firstChild.attrs.stacked).toBe(true)
+    doc.setContent(doc.getHTML())
+    expect(editor.state.doc.firstChild.attrs.stacked).toBe(true)
+    editor.state.doc.descendants((node, at) => { if (node.isText && node.text === '列内列表') item = at })
+    host.handleRange = host.rangeAt(item)
+    host.blockAction('delete')
+    expect(editor.state.doc.firstChild.childCount).toBe(2)
+    expect(editor.state.doc.firstChild.textContent).toBe('左栏右栏')
+    expect(editor.state.doc.lastChild.textContent).toBe('尾文')
+  }))
+
+  it('六点颜色与恢复默认只写目标段落', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    doc.setContent('<p>段落颜色</p><p>相邻正文</p>')
+    const neighbor = editor.state.doc.child(1)
+    const open = async () => {
+      host.handleRange = host.rangeAt(1)
+      host.openBlockMenu()
+      await vi.dynamicImportSettled()
+      element.querySelector('.lark-doc-block-menu [aria-label="颜色"]').dispatchEvent(new MouseEvent('mouseenter'))
+      await Promise.resolve()
+      return element.querySelector('.lark-doc-block-color-submenu')
+    }
+    const colors = await open()
+    colors.querySelector('[aria-label="背景颜色 浅黄"]').click()
+    expect(editor.state.doc.firstChild.attrs.backgroundColor).toBe('#fdeab4')
+    expect(editor.state.doc.child(1).eq(neighbor)).toBe(true)
+    const reset = await open()
+    reset.querySelector('[aria-label="恢复默认颜色"]').click()
+    expect(editor.state.doc.firstChild.attrs.backgroundColor).toBeNull()
   }))
 
   it('v54 嵌套有序列表转H4保留编号、缩进、后代正文和撤销，并进入目录', () => withTemplateDocument(async ({ doc, editor, host }) => {
@@ -5516,6 +5703,44 @@ describe('最终补全：文本与表格AI真实编辑器闭环', () => {
     expect(workspace.state.aiOpen).toBe(false)
     expect(workspace.state.aiPreview).toBe('')
     expect(editor.getText()).not.toContain('过期回复')
+  })
+  it('翻译请求传原文语言和选区，撤销复制权限会清除已完成译文', async () => {
+    const { workspace, handle, editor, requests } = chatFixture()
+    const controller = handle.workspaceController
+    editor.commands.setTextSelection({ from: 1, to: 3 })
+    const before = editor.state.doc
+    controller.startAI('translate')
+    expect(requests[0]).toMatchObject({ action: 'translate', sourceLanguage: 'zh', language: 'en', text: editor.state.doc.textBetween(1, 3) })
+    requests[0].onChunk('Example translation')
+    requests[0].onDone()
+    expect(workspace.state.aiPreview).toBe('Example translation')
+    workspace.acceptAI()
+    expect(editor.state.doc.eq(before)).toBe(true)
+    const session = controller.getSession(), can = session.can.bind(session)
+    vi.spyOn(session, 'can').mockImplementation(capability => capability !== 'canCopy' && can(capability))
+    await workspace.copyAIPreview()
+    expect(workspace.state.aiPreview).toBe('')
+    expect(workspace.state.aiOpen).toBe(false)
+  })
+  it('热关闭文档翻译会结束原请求并从 AI 动作列表移除翻译', async () => {
+    const { renderer, handle, workspace, editor, root, requests, cancel } = chatFixture()
+    editor.commands.setTextSelection({ from: 1, to: 3 })
+    workspace.startAI('translate')
+    expect(requests[0].action).toBe('translate')
+    renderer.update(handle, { config: { features: { translation: false } } })
+    await vi.waitFor(() => expect(workspace.state.aiOpen).toBe(false))
+    expect(cancel).toHaveBeenCalled()
+    workspace.startAI('translate')
+    workspace.switchAIAction('translate')
+    expect(requests).toHaveLength(1)
+    workspace.startAI('rewrite')
+    expect(requests[1].action).toBe('rewrite')
+    const actions = '.lark-doc-ai-action-select'
+    await vi.waitFor(() => expect(root.querySelector(`${actions} .lark-doc-select-trigger`)).not.toBeNull())
+    root.querySelector(`${actions} .lark-doc-select-trigger`).click()
+    const labels = [...root.querySelectorAll(`${actions} .lark-doc-select-item-label`)].map(label => label.textContent)
+    expect(labels).toContain('改写')
+    expect(labels).not.toContain('翻译')
   })
   it('关闭重开问答后旧输入与IME事件不能写入新会话，流式更新保留当前输入节点', async () => {
     const { workspace, root } = chatFixture()

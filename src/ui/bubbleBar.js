@@ -68,6 +68,12 @@ export function createBubbleBar(host, options = {}) {
   aiButton.appendChild(aiLabel)
   aiButton.addEventListener('click', () => call('onAi'))
 
+  const translateButton = document.createElement('button')
+  translateButton.type = 'button'
+  translateButton.setAttribute('aria-label', '翻译选中文字')
+  translateButton.appendChild(iconNode('translate', 16))
+  translateButton.addEventListener('click', () => call('onTranslate'))
+
   const aiDivider = createDivider()
 
   // ——————————————————— ② 标题级别 ———————————————————
@@ -193,15 +199,7 @@ export function createBubbleBar(host, options = {}) {
   let markSignature = ''
   let markRows = []
 
-  // ——————————————————— ⑤ 高亮 + 取色 ———————————————————
-  const highlightButton = document.createElement('button')
-  highlightButton.type = 'button'
-  highlightButton.className = 'lark-doc-bubble-mark-highlight'
-  highlightButton.setAttribute('aria-label', '高亮')
-  highlightButton.setAttribute('aria-pressed', 'false')
-  highlightButton.addEventListener('click', () => call('onToggleMark', 'highlight'))
-  highlightButton.appendChild(iconNode('mark-highlight', 16))
-
+  // ——————————————————— ⑤ 取色 ———————————————————
   const paletteButton = document.createElement('button')
   paletteButton.type = 'button'
   paletteButton.className = 'lark-doc-bubble-caret-button lark-doc-color'
@@ -240,13 +238,14 @@ export function createBubbleBar(host, options = {}) {
 
   /**
    * 按特性快照拼装整条气泡条。
-   * 只在创建时与**签名变化时**调用：拼出来的 `children` 就是断言里那 14 项。
+   * 只在创建时与**签名变化时**调用。
    */
   function build(config) {
-    const { ai, blockStyle, marks = [], highlightAllowed } = config || {}
+    const { ai, translation, blockStyle, marks = [], highlightAllowed } = config || {}
     el.textContent = ''
     if (ai) {
       el.appendChild(aiButton)
+      if (translation !== false) el.appendChild(translateButton)
       el.appendChild(aiDivider)
     }
     if (blockStyle) el.appendChild(headingWrap)
@@ -264,18 +263,15 @@ export function createBubbleBar(host, options = {}) {
       return { id: item.id, button }
     })
 
-    if (highlightAllowed) {
-      el.appendChild(highlightButton)
-      el.appendChild(paletteButton)
-    }
+    if (highlightAllowed) el.appendChild(paletteButton)
     el.appendChild(tailDivider)
     el.appendChild(copyButton)
     if (config.comment) el.appendChild(commentButton)
   }
 
   const configSignature = (config) => {
-    const { ai, blockStyle, marks = [], highlightAllowed } = config || {}
-    return `${ai ? 1 : 0}|${blockStyle ? 1 : 0}|${highlightAllowed ? 1 : 0}|${config?.comment ? 1 : 0}|${marks.map((item) => item.id).join(',')}`
+    const { ai, translation, blockStyle, marks = [], highlightAllowed } = config || {}
+    return `${ai ? 1 : 0}|${translation !== false ? 1 : 0}|${blockStyle ? 1 : 0}|${highlightAllowed ? 1 : 0}|${config?.comment ? 1 : 0}|${marks.map((item) => item.id).join(',')}`
   }
 
   // ——————————————————— 菜单开合 ———————————————————
@@ -322,7 +318,6 @@ export function createBubbleBar(host, options = {}) {
    * @param {boolean} state.canDecrease
    * @param {string} state.decreaseTooltip
    * @param {Array<{id:string,active:boolean}>} state.marks
-   * @param {boolean} state.highlightActive
    */
   function update(state) {
     const headingText = state.headingValue || HEADING_FALLBACK
@@ -377,9 +372,6 @@ export function createBubbleBar(host, options = {}) {
       const item = markStates.find((entry) => entry.id === row.id)
       row.button.setAttribute('aria-pressed', item && item.active ? 'true' : 'false')
     })
-
-    // ⑤ 高亮
-    if (highlightButton.parentNode) highlightButton.setAttribute('aria-pressed', state.highlightActive ? 'true' : 'false')
   }
 
   function applyIndentRow(row, disabled, tooltip) {
@@ -402,7 +394,7 @@ export function createBubbleBar(host, options = {}) {
   /**
    * 图标提示。绑在 `el` 上而不是逐个按钮上：`build()` 会清空 children 重建，
    * `update()` 又按签名重建行内格式按钮，委托一次就不用管重建。
-   * 纯图标（行内格式 / 高亮 / 复制 / 评论）出提示；带中文名的「问问AI」、
+   * 纯图标（行内格式 / 复制 / 评论）出提示；带中文名的「问问AI」、
    * 带 caret 的标题级别与取色、带 `aria-haspopup` 的缩进对齐，按判据自动不出。
    */
   const tips = bindHoverTips(el)

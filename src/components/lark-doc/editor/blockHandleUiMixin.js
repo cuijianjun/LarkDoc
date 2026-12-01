@@ -111,7 +111,7 @@ export default {
         closeBlockSubmenus: () => { this.blockAlignMenuOpen = this.blockColorMenuOpen = false },
         openBlockAlignMenuOnHover: (event) => this.openBlockAlignMenuOnHover(event),
         openBlockColorMenuOnHover: (event) => this.openBlockColorMenuOnHover(event),
-        blockColorAction: (value) => this.blockColorAction(value),
+        blockColorAction: (value, kind) => this.blockColorAction(value, kind),
         tableHandleAction: (id) => this.tableHandleAction(id),
         blockAlignAction: (id) => this.blockAlignAction(id),
       }
@@ -128,6 +128,7 @@ export default {
         // Keep the table six-dot handle beside the active-cell plus control.
         visible: !!(this.editor && !this.effectiveReadonly && this.featureEnabled('blockHandle') && this.handleRange),
         style: this.blockHandleStyle,
+        columnInsert: this.blockHandlePosition?.columnInsert,
         menuOpen: this.blockMenuOpen,
         insertOpen: !!this._blockInsertContext && this.menuOpen,
         alignOpen: !!this.blockAlignMenuOpen && blockStyle,

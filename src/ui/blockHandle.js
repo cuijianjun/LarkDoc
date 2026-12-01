@@ -157,7 +157,9 @@ export function createBlockHandle(options = {}) {
   // bindHoverTips 的 hasNextLevelPopup() 会跳过它；同时不设原生 title，
   // 避免被跳过后浏览器仍弹出原生 tooltip（用户：➕ 号不需要 tips）。
   emptyButton.setAttribute('aria-haspopup', 'menu')
-  emptyButton.appendChild(iconNode('plus', 18, 'lark-doc-empty-block-icon'))
+  const emptyIcon = iconNode('plus', 18, 'lark-doc-empty-block-icon')
+  emptyIcon.removeAttribute('style')
+  emptyButton.appendChild(emptyIcon)
   const emptyText = document.createElement('span')
   emptyText.className = 'sr-only'
   emptyText.textContent = '＋'
@@ -334,36 +336,39 @@ export function createBlockHandle(options = {}) {
   colorResetButton.appendChild(resetSwatch)
   colorResetButton.appendChild(resetText)
 
-  let colorButtons = []
-  // 初值是哨兵而非 `''`：`syncColors([])` 的签名也算出 `''`，用 `''` 当初始值会让
-  // 首次调用直接命中「没变」分支 → 常驻的「恢复默认」按钮永远进不了 DOM。
-  let colorSignature = '\u0000'
-
-  function syncColors(colors) {
-    const signature = colors.map((color) => `${color.value}\u0002${color.label}`).join('\u0001')
+  let colorSignature
+  function syncColors(colors, backgrounds) {
+    const signature = JSON.stringify([colors, backgrounds])
     if (signature === colorSignature) return
     colorSignature = signature
-    colorButtons.forEach((button) => { if (button.parentNode) button.parentNode.removeChild(button) })
-    colorButtons = colors.map((color) => {
-      const button = preventMouseDown(document.createElement('button'))
-      button.type = 'button'
-      button.setAttribute('role', 'menuitem')
-      button.setAttribute('aria-label', color.label)
-      button.addEventListener('click', () => call('blockColorAction', color.value))
-      const swatch = document.createElement('span')
-      swatch.className = 'lark-doc-block-color-swatch'
-      swatch.setAttribute('aria-hidden', 'true')
-      if (color.value) swatch.style.backgroundColor = color.value
-      const text = document.createElement('span')
-      text.textContent = color.label
-      button.appendChild(swatch)
-      button.appendChild(text)
-      return button
-    })
-    // 首项固定是「恢复默认」，其余按签名追加
-    colorMenu.textContent = ''
+    colorMenu.replaceChildren()
+    for (const [kind, label, options] of [['text', '字体颜色', colors], ['background', '背景颜色', backgrounds]]) {
+      const group = document.createElement('div')
+      group.className = 'lark-doc-block-color-swatches'
+      group.setAttribute('role', 'group')
+      group.setAttribute('aria-label', label)
+      const title = document.createElement('span')
+      title.textContent = label
+      group.append(title)
+      for (const color of options) {
+        const button = preventMouseDown(document.createElement('button'))
+        button.type = 'button'
+        button.setAttribute('role', 'menuitem')
+        button.setAttribute('aria-label', label + ' ' + color.label)
+        button.addEventListener('click', () => call('blockColorAction', color.value, kind))
+        const swatch = document.createElement('span')
+        swatch.className = 'lark-doc-block-color-swatch'
+        swatch.setAttribute('aria-hidden', 'true')
+        if (kind === 'text') {
+          swatch.textContent = 'A'
+          swatch.style.color = color.value
+        } else swatch.style.backgroundColor = color.value
+        button.appendChild(swatch)
+        group.appendChild(button)
+      }
+      colorMenu.appendChild(group)
+    }
     colorMenu.appendChild(colorResetButton)
-    colorButtons.forEach((button) => colorMenu.appendChild(button))
   }
 
   // ————————————————— ④ 表格组 —————————————————
@@ -451,12 +456,15 @@ export function createBlockHandle(options = {}) {
     addBelowButton.appendChild(iconNode('block-submenu-arrow', 16, 'lark-doc-block-menu-arrow'))
   }
 
-  // Returning to any ordinary parent item dismisses its sibling overlays.
-  // The color panel is nested in menuEl; its own controls keep it open.
   function enterMenuItem(event) {
-    if (colorMenu.contains(event.target)) return
     const button = event.target.closest('button')
-    if (button !== alignTrigger && button !== colorTrigger && (state.alignOpen || state.colorOpen)) call('closeBlockSubmenus')
+    // The padding to either side of the trigger is part of the hover path.
+    if (!button || colorMenu.contains(event.target)) return
+    if (button === alignTrigger || button === colorTrigger) {
+      call('closeBlockInsertMenu')
+      return
+    }
+    if (state.alignOpen || state.colorOpen) call('closeBlockSubmenus')
     if (button !== addBelowButton) call('closeBlockInsertMenu')
   }
   menuEl.addEventListener('mouseover', enterMenuItem)
@@ -467,6 +475,8 @@ export function createBlockHandle(options = {}) {
   const alignMenu = document.createElement('div')
   alignMenu.className = 'lark-doc-block-submenu'
   alignMenu.setAttribute('role', 'menu')
+  alignMenu.addEventListener('mouseenter', () => call('onBlockMenuEnter'))
+  alignMenu.addEventListener('mouseleave', (event) => call('onBlockMenuLeave', event))
   alignMenu.setAttribute('aria-label', '缩进和对齐')
 
   const alignButtons = ALIGN_ORDER.map((align) => {
@@ -556,6 +566,10 @@ export function createBlockHandle(options = {}) {
     }
     el.classList.toggle('is-menu-open', !!state.menuOpen)
     applyStyle(el, state.style)
+    if (state.buttonKind === 'empty') {
+      emptyButton.classList.toggle('is-column-insert', !!state.columnInsert)
+      setAttr(emptyIcon.firstElementChild, 'viewBox', state.columnInsert ? '1 1 14 14' : '0 0 16 16')
+    }
     syncChildren(el, [
       { node: emptyButton, on: state.buttonKind === 'empty' },
       { node: mainButton, on: state.buttonKind === 'main' },
@@ -576,7 +590,7 @@ export function createBlockHandle(options = {}) {
     setAttr(addBelowButton, 'aria-expanded', state.insertOpen ? 'true' : 'false')
 
     syncTypeActions(state.typeActions)
-    syncColors(state.colors)
+    syncColors(state.colors, state.backgroundColors || [])
     syncListActions(state.listActions.filter(item => !['duplicate', 'moveUp', 'moveDown'].includes(item.id)))
 
     // Remove a closed conditional slot first, leaving focused following rows in place.
@@ -696,6 +710,7 @@ export function createBlockHandle(options = {}) {
 /** Menu presentation state loads with the menu, not the editor startup. */
 function blockMenuState() {
       const blockStyle = this.featureEnabled('blockStyle')
+      const columns = this.featureEnabled('columns') && this.isBlockActionEnabled('toggleColumnsLayout') && this.columnsLayoutTarget(this.handleRange)
       return {
         menuOpen: this.blockMenuOpen,
         insertOpen: !!this._blockInsertContext && this.menuOpen,
@@ -717,6 +732,7 @@ function blockMenuState() {
           // 没接评论服务时整项不出现 —— 渲染成 disabled 等于把「这个文档不支持评论」
           // 一直摆在用户面前，比没有入口更糟（用户要求：没接入就先隐藏 UI）。
           ...(this.isBlockActionEnabled('comment') && this.commentEntryVisible ? [{ id: 'comment', label: '评论', icon: 'mode-comment', disabled: !this.commentEntryAvailable, hint: this.commentEntryAvailable ? '' : '当前文档暂不支持评论' }] : []),
+          ...(columns ? [{ id: 'toggleColumnsLayout', label: columns.node.attrs.stacked ? '分栏改为横向' : '分栏改为纵向', icon: 'block-columns' }] : []),
           ...this.visibleBlockListActions.map((item) => ({ id: item.id, label: item.label, icon: item.icon })),
           ...(this.selectionShareAllowed?.() && this.isBlockActionEnabled('share') ? [{ id: 'share', label: '分享', icon: 'share-link' }] : []),
           ...(this.featureEnabled('templates') && this.isBlockActionEnabled('saveTemplate') ? [{ id: 'saveTemplate', label: '保存为模板', icon: 'block-template', disabled: !this.templateSaveAllowed(), hint: this.templateSaveAllowed() ? '' : typeof this.onSaveTemplate === 'function' ? '当前权限无法保存模板' : '当前应用未配置模板保存' }] : []),
@@ -728,7 +744,8 @@ function blockMenuState() {
         menuStyle: this.blockMenuStyle,
         alignMenuStyle: this.blockAlignMenuStyle,
         colorMenuStyle: this.blockColorMenuStyle,
-        colors: this.colorPaletteOptions.map((color) => ({ value: color.value, label: color.label })),
+        colors: this.colorPaletteOptions.map(({ value, label }) => ({ value, label })),
+        backgroundColors: this.textBackgroundRows.flat().filter(({ value }) => value),
         align: {
           value: this.blockAlignValue(),
           indent: this.blockAlignIndent(),
@@ -775,14 +792,13 @@ function positionBlockMenu(selector) {
         const menuViewportLeft = preferredViewportLeft >= viewportGap && preferredViewportLeft <= maxViewportLeft
           ? preferredViewportLeft
           : Math.min(Math.max(viewportGap, Math.max(handleRect.right, otherRect?.right || handleRect.right) + viewportGap), maxViewportLeft)
-        const top = handleRect.top
-        const below = Math.max(0, window.innerHeight - top - 40)
-        const above = Math.max(0, top - 8)
+        const below = Math.max(0, window.innerHeight - handleRect.bottom - 2 * viewportGap)
+        const above = Math.max(0, handleRect.top - 2 * viewportGap)
         const useAbove = below < menu.scrollHeight && above > below
-        const available = Math.max(32, useAbove ? above : below)
+        const available = useAbove ? above : below
         this.blockMenuStyle = {
           left: `${Math.round(menuViewportLeft - handleRect.left)}px`,
-          top: useAbove ? `${-Math.min(menu.scrollHeight, available) - 8}px` : '32px',
+          top: `${useAbove ? -Math.min(menu.scrollHeight, available) - viewportGap : handleRect.height + viewportGap}px`,
           maxHeight: `${available}px`,
         }
       })

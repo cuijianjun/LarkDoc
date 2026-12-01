@@ -254,7 +254,7 @@ function buildMenu(name, state, onPick) {
       return { ...item, pressed: alignmentPressed(item.id, state) }
     }))
   } else if (name === 'more') {
-    add(MORE_ITEMS)
+    add(state.translationVisible === false ? MORE_ITEMS.filter(item => item.id !== 'translate') : MORE_ITEMS)
   } else if (name === 'highlight') {
     makeColorRow(menu, '字体颜色', TEXT_COLOR_OPTIONS, 'color', onPick)
     makeColorRow(menu, '文字背景', TEXT_BACKGROUND_ROWS.flat(), 'bg', onPick)
@@ -448,6 +448,7 @@ export function createTableTools({ host, handlers = {} }) {
       mountNode(host, el, false)
       return
     }
+    if (openMenuName === 'more' && lastState.translationVisible !== state.translationVisible) closeMenus()
     lastState = state
     // Transactions can change the selection while a menu stays open (keyboard
     // undo, collaboration). Update checkmarks without replacing focused nodes.

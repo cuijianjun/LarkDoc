@@ -208,8 +208,7 @@ export default {
         value ? this.run('setColor', value) : this.run('unsetColor')
         this.appliedTextStyle.textColor = value || DEFAULT_TEXT_COLOR
       } else if (target === 'textBackground') {
-        value ? this.run('setBackgroundColor', value) : this.run('unsetBackgroundColor')
-        this.appliedTextStyle.backgroundColor = value || 'transparent'
+        this.applyTextBackground(value)
       } else if (target === 'calloutColor') this.run('updateAttributes', 'callout', { color: value || null })
       else if (target === 'calloutBackground') this.run('updateAttributes', 'callout', { backgroundColor: value || null })
       else if (target === 'calloutBorder') this.run('updateAttributes', 'callout', { borderColor: value || null })
@@ -221,8 +220,8 @@ export default {
     // 恢复默认色：同时清掉文字颜色与背景高亮（需求 13.4.4）。
     resetTextColors() {
       if (!this.writable()) return
-      this.run('unsetColor')
-      this.run('unsetBackgroundColor')
+      this.restoreSelection()
+      this.editor.chain().focus().unsetColor().unsetBackgroundColor().unsetHighlight().run()
       this.appliedTextStyle.textColor = DEFAULT_TEXT_COLOR
       this.appliedTextStyle.backgroundColor = 'transparent'
       this.colorPaletteOpen = ''

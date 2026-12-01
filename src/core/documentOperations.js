@@ -60,6 +60,8 @@ function validateAttrs(type, attrs, definition) {
     if (!definition.attrs || !Object.prototype.hasOwnProperty.call(definition.attrs, key)) throw new Error(`不支持的属性：${type}.${key}`)
     // 公开 TextStyle HTML parser 用空字符串表示未设置的样式，这是合法的原生 JSON。
     if (type === 'textStyle' && value === '' && definition.attrs[key].default === null && ['color', 'backgroundColor', 'fontFamily', 'fontSize', 'lineHeight'].includes(key)) return
+    // Tiptap parses a legacy <mark> with no explicit color as an empty string.
+    if (type === 'highlight' && key === 'color' && value === '') return
     if (value === null) {
       if (definition.attrs[key].default !== null) throw new Error(`必填属性不能为 null：${type}.${key}`)
       return
@@ -119,6 +121,9 @@ function validateAttrs(type, attrs, definition) {
     else if (key === 'blockId') valid = BLOCK_ID_PATTERN.test(String(value))
     // 标题编号：开关是布尔，起点是 1..999 的整数或不设（null = 继续）。
     else if (key === 'numbering') valid = typeof value === 'boolean'
+    else if (type === 'columns' && key === 'stacked') valid = typeof value === 'boolean'
+    else if (key === 'numberingStandalone') valid = typeof value === 'boolean'
+    else if (type === 'heading' && key === 'listOrigin') valid = !!parseHeadingListOrigin(value)
     else if (key === 'numberingStart') valid = value === null || (Number.isInteger(value) && value >= 1 && value <= HEADING_VALUE_MAX)
     else if (key === 'numberingLevel') valid = value === null || (Number.isInteger(value) && value >= 1 && value <= 9)
     // 列表项起点（等价 <li value>）：null = 继续前序，数字 = 从该值起算。
@@ -255,7 +260,7 @@ export function sanitizeHTML(html) {
   container.innerHTML = html
   const tags = new Set(['P', 'DIV', 'SPAN', 'MARK', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'CODE', 'PRE', 'SUB', 'SUP', 'BLOCKQUOTE', 'HR', 'UL', 'OL', 'LI', 'A', 'IMG', 'FIGURE', 'FIGCAPTION', 'TABLE', 'TBODY', 'THEAD', 'TR', 'TH', 'TD', 'COLGROUP', 'COL', 'DETAILS', 'SUMMARY', 'LABEL', 'INPUT'])
   const dangerous = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META', 'BASE', 'FRAME', 'FRAMESET'])
-  const attributes = new Set(['href', 'src', 'alt', 'title', 'width', 'colspan', 'rowspan', 'colwidth', 'start', 'value', 'open', 'type', 'checked', 'disabled', 'data-type', 'data-level', 'data-width', 'data-align', 'data-original-src', 'data-attch-id', 'data-original-attch-id', 'data-caption', 'data-code-wrap', 'data-latex', 'data-name', 'data-emoji', 'data-checked', 'data-colwidth', 'data-color', 'data-language', 'data-indent', 'data-block-id', 'data-numbering', 'data-numbering-start', 'data-numbering-level', 'data-continue-from', 'data-token', 'data-mention-kind', 'data-mention-id', 'data-department', 'data-notify', 'data-remind-at', 'data-repeat', 'data-has-time', 'data-notify-offset', 'class'])
+  const attributes = new Set(['href', 'src', 'alt', 'title', 'width', 'colspan', 'rowspan', 'colwidth', 'start', 'value', 'open', 'type', 'checked', 'disabled', 'data-type', 'data-level', 'data-width', 'data-align', 'data-original-src', 'data-attch-id', 'data-original-attch-id', 'data-caption', 'data-code-wrap', 'data-latex', 'data-name', 'data-emoji', 'data-checked', 'data-colwidth', 'data-color', 'data-language', 'data-indent', 'data-block-id', 'data-numbering', 'data-numbering-start', 'data-numbering-level', 'data-numbering-standalone', 'data-heading-list-origin', 'data-columns-stacked', 'data-continue-from', 'data-token', 'data-mention-kind', 'data-mention-id', 'data-department', 'data-notify', 'data-remind-at', 'data-repeat', 'data-has-time', 'data-notify-offset', 'class'])
   for (const name of ['data-revision-id', 'data-revision-kind', 'data-revision-author', 'data-deletion-revision-id', 'data-deletion-author']) attributes.add(name)
   for (const name of ['data-natural-width', 'data-natural-height']) attributes.add(name)
   for (const name of ['data-item-id', 'data-duration-minutes']) attributes.add(name)
@@ -302,6 +307,10 @@ export function sanitizeHTML(html) {
           : name === 'data-view' ? ['link', 'card', 'preview'].includes(attribute.value)
             : (bookmark ? Array.from(attribute.value).length <= 300 : attribute.value.length <= 100000) && !attribute.value.includes('\u0000')
         if (!(linkBlock || (bookmark && name === 'data-title' && Array.from(attribute.value).length <= 300)) || !valid) element.removeAttribute(name)
+      } else if (name === 'data-heading-list-origin' && !parseHeadingListOrigin(attribute.value)
+        || name === 'data-numbering-standalone' && attribute.value !== 'true'
+        || name === 'data-columns-stacked' && (attribute.value !== 'true' || element.getAttribute('data-type') !== 'columns')) {
+        element.removeAttribute(name)
       } else if (['data-width', 'data-height'].includes(name) && element.getAttribute('data-type') === 'link-embed') {
         const value = Number(attribute.value)
         if (!Number.isFinite(value) || value < 88 || value > (name === 'data-width' ? 1060 : 4000)) element.removeAttribute(name)
@@ -540,7 +549,11 @@ export function* iterateHeadingNumbers(headings) {
   const scopes = new Map(), numbers = new Map(), items = []
   for (let index = 0; index < headings.length; index++) {
     const entry = headings[index], attrs = entry.attrs
-    if (attrs.numbering) {
+    if (attrs.numbering && attrs.numberingStandalone && attrs.numberingStart) {
+      const item = { entry }
+      items.push(item)
+      numbers.set(item, [attrs.numberingStart])
+    } else if (attrs.numbering) {
       let context = scopes.get(entry.scope)
       if (!context) { context = { queues: [], active: 0, previous: new Map() }; scopes.set(entry.scope, context) }
       const { queues, previous } = context
@@ -773,6 +786,119 @@ function eachList(doc, typeName, visit) {
     }
   }
   walk(doc, 0, 0)
+}
+
+export function orderedListNumbersAt(doc, itemPos) {
+  const item = doc.resolve(itemPos)
+  if (item.parent.type.name !== 'orderedList' || item.nodeAfter?.type.name !== 'listItem') return null
+  const numbers = computeOrderedListNumbers(doc)
+  const index = numbers.get(itemPos)?.index
+  if (index == null) return null
+  const nextPos = itemPos + item.nodeAfter.nodeSize
+  const following = item.index() + 1 < item.parent.childCount ? numbers.get(nextPos)?.index : null
+  return { index, next: following == null ? null : { pos: nextPos + 1, index: following } }
+}
+
+export function parseHeadingListOrigin(value) {
+  if (typeof value !== 'string' || value.length > 1600) return null
+  let origin
+  try { origin = JSON.parse(value) } catch (_) { return null }
+  if (!origin || !LIST_SECTION_TYPES.has(origin.type) || !Number.isInteger(origin.indent)
+    || origin.indent < 0 || origin.indent > MAX_BLOCK_INDENT) return null
+  if (![origin.previous, origin.next].every(id => id === null || typeof id === 'string' && BLOCK_ID_PATTERN.test(id))) return null
+  if (origin.tail !== undefined && (!Array.isArray(origin.tail) || origin.tail.length > 16
+    || origin.tail.some(id => typeof id !== 'string' || !BLOCK_ID_PATTERN.test(id)))) return null
+  if (origin.type === 'taskList' && typeof origin.checked !== 'boolean') return null
+  if (origin.type === 'orderedList' && (
+    ![origin.index, origin.start].every(number => Number.isInteger(number) && number >= 1 && number <= 10000)
+    || origin.nextIndex != null && (!Number.isInteger(origin.nextIndex) || origin.nextIndex < 1 || origin.nextIndex > 10000)
+    || origin.itemStart !== null && (!Number.isInteger(origin.itemStart) || origin.itemStart < 1 || origin.itemStart > HEADING_NUMBER_MAX)
+    || ![null, '1', 'a', 'i', 'A', 'I'].includes(origin.numberType)
+    || typeof origin.continueFrom !== 'boolean')) return null
+  return origin
+}
+
+export function rememberHeadingListOrigin(itemPosition, numbers) {
+  const list = itemPosition.parent, item = itemPosition.nodeAfter, index = itemPosition.index()
+  if (!item || !LIST_SECTION_TYPES.has(list.type.name)) return null
+  const origin = {
+    type: list.type.name,
+    indent: clampBlockIndent(item.firstChild.attrs.indent),
+    previous: index > 0 ? list.child(index - 1).attrs.blockId || null : null,
+    next: index + 1 < list.childCount ? list.child(index + 1).attrs.blockId || null : null,
+  }
+  const tail = []
+  for (let at = 1; at < Math.min(item.childCount, 17); at++) {
+    const id = item.child(at).attrs.blockId
+    if (!id) break
+    tail.push(id)
+  }
+  if (tail.length) origin.tail = tail
+  if (origin.type === 'taskList') origin.checked = item.attrs.checked === true
+  if (origin.type === 'orderedList') {
+    origin.index = Math.min(10000, numbers?.index || list.attrs.start || 1)
+    origin.start = Math.min(10000, list.attrs.start || 1)
+    origin.nextIndex = numbers?.next ? Math.min(10000, numbers.next.index) : null
+    origin.itemStart = item.attrs.numberStart || null
+    origin.numberType = list.attrs.type || null
+    origin.continueFrom = list.attrs.continueFrom === true
+  }
+  return JSON.stringify(origin)
+}
+
+export function restoreHeadingList(tr, pos, origin) {
+  const schema = tr.doc.type.schema, here = tr.doc.resolve(pos)
+  const heading = here.nodeAfter, type = schema.nodes[origin.type]
+  const itemType = schema.nodes[origin.type === 'taskList' ? 'taskItem' : 'listItem']
+  if (heading?.type.name !== 'heading' || !type || !itemType) return null
+  const ordered = origin.type === 'orderedList', before = here.nodeBefore
+  const paragraph = schema.nodes.paragraph.create({ ...heading.attrs, indent: origin.indent }, heading.content)
+  const blocks = [paragraph]
+  let last = here.index() + 1, to = pos + heading.nodeSize
+  for (const id of origin.tail || []) {
+    const child = here.parent.maybeChild(last)
+    if (!child || child.attrs.blockId !== id) break
+    blocks.push(child)
+    last += 1
+    to += child.nodeSize
+  }
+  const after = here.parent.maybeChild(last)
+  const leftMatches = origin.previous && before?.type === type && before.lastChild?.attrs.blockId === origin.previous
+  const rightMatches = origin.next && after?.type === type && after.firstChild?.attrs.blockId === origin.next
+  const left = leftMatches && (!ordered || before.attrs.type === origin.numberType &&
+    before.attrs.start === origin.start && before.attrs.continueFrom === origin.continueFrom) ? before : null
+  const right = rightMatches && (!ordered || after.attrs.type === origin.numberType &&
+    after.attrs.start === origin.nextIndex && !after.attrs.continueFrom) ? after : null
+  const itemAttrs = ordered ? { numberStart: origin.itemStart } : origin.type === 'taskList' ? { checked: origin.checked } : null
+  const itemContent = Fragment.fromArray(blocks)
+  if (!itemType.validContent(itemContent)) return null
+  const item = itemType.create(itemAttrs, itemContent)
+  const attrs = left?.attrs || (ordered ? {
+    type: origin.numberType,
+    start: origin.previous ? origin.index : origin.start,
+    continueFrom: !origin.previous && origin.continueFrom,
+  } : null)
+  const content = (left?.content || Fragment.empty).append(Fragment.from(item)).append(right?.content || Fragment.empty)
+  const first = here.index() - (left ? 1 : 0)
+  if (!here.parent.canReplaceWith(first, last + (right ? 1 : 0), type) || !type.validContent(content)) return null
+  const from = pos - (left?.nodeSize || 0)
+  tr.replaceWith(from, to + (right?.nodeSize || 0), type.create(attrs, content))
+  return from + (left?.content.size || 0) + 3
+}
+
+export function preserveConvertedListNumbers(tr, blockPos, numbers) {
+  if (!numbers) return
+  const block = tr.doc.nodeAt(blockPos)
+  if (block?.type.name === 'heading') {
+    tr.setNodeMarkup(blockPos, undefined, { ...block.attrs, numbering: true,
+      numberingStart: Math.min(9999, numbers.index), numberingStandalone: true })
+  }
+  if (!numbers.next) return
+  // Follow the next original item across the lift, even if the selected item has extra blocks.
+  const next = tr.doc.resolve(tr.mapping.map(numbers.next.pos))
+  if (next.depth < 2 || next.parent.type.name !== 'listItem' || next.node(-1).type.name !== 'orderedList' || next.index(-1) !== 0) return
+  const list = next.node(-1)
+  tr.setNodeMarkup(next.before(next.depth - 1), undefined, { ...list.attrs, start: Math.min(10000, numbers.next.index), continueFrom: false })
 }
 
 export function computeOrderedListNumbers(doc) {

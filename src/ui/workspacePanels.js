@@ -140,6 +140,12 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     className: 'lark-doc-ai-action-select',
     onChange: value => call(handlers, 'setAIAction', value),
   })
+  const aiSourceLanguageLabel = document.createElement('label')
+  aiSourceLanguageLabel.textContent = '原文语言'
+  const aiSourceLanguageSelect = createSelect({
+    ariaLabel: '原文语言',
+    onChange: value => call(handlers, 'setAISourceLanguage', value),
+  })
   const aiLanguageLabel = document.createElement('label')
   aiLanguageLabel.textContent = '目标语言'
   const aiLanguageSelect = createSelect({
@@ -159,6 +165,7 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     return wrap
   }
   const aiActionField = field(aiActionSelect.el, aiActionLabel)
+  const aiSourceLanguageField = field(aiSourceLanguageSelect.el, aiSourceLanguageLabel)
   const aiLanguageField = field(aiLanguageSelect.el, aiLanguageLabel)
   /**
    * 配置栏：上下文范围 / 操作 /（翻译时的）目标语言。
@@ -449,15 +456,18 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     syncChildren(aiActionBar, [
       { node: aiContext, on: true },
       { node: aiActionField, on: true },
+      { node: aiSourceLanguageField, on: state.aiAction === 'translate' },
       { node: aiLanguageField, on: state.aiAction === 'translate' },
     ])
     aiContextSelect.update({ options: state.aiContextOptions, value: state.aiContextScope, disabled: state.aiRunning || state.readonly })
     // 生成中允许切动作（会取消当前流、按新动作重跑），只读才整组禁用。
     aiActionSelect.update({ options: state.aiActions, value: state.aiAction, disabled: state.readonly })
+    aiSourceLanguageSelect.update({ options: state.aiLanguageOptions, value: state.aiSourceLanguage, disabled: state.aiRunning || state.readonly })
     aiLanguageSelect.update({ options: state.aiLanguageOptions, value: state.aiLanguage, disabled: state.aiRunning || state.readonly })
     // 三态标签与对话式面板同源：选区问答 / 图片问答 / 普通 AI 助手。
     const selectionChat = !!state.aiSelectionChat
-    const aiLabel = selectionChat ? 'AI 问答' : (state.aiImageChat || state.aiImage ? '图片问答' : 'AI 助手')
+    const translating = state.aiAction === 'translate' && !selectionChat && !state.aiImageChat
+    const aiLabel = translating ? '文档翻译' : selectionChat ? 'AI 问答' : (state.aiImageChat || state.aiImage ? '图片问答' : 'AI 助手')
     setAttr(aiPanel, 'aria-label', aiLabel)
     setAttr(aiHeadingClose, 'aria-label', `关闭${aiLabel}`)
     setText(aiReferenceText, state.aiImage ? '[图片]' : state.aiReference?.label || '')
@@ -480,14 +490,16 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     setInputValue(aiPrompt, state.aiPrompt)
     setDisabled(aiPrompt, state.aiRunning || state.readonly)
     updateMessages(state.aiMessages)
-    setText(generateButton, state.aiRunning ? '重新生成' : '生成预览')
+    setText(generateButton, translating ? '翻译' : state.aiRunning ? '重新生成' : '生成预览')
+    setText(regenerateButton, translating ? '重新翻译' : '重新生成')
+    setText(rejectButton, translating ? '关闭' : '拒绝')
     setDisabled(generateButton, state.readonly || state.aiRunning)
     setDisabled(stopButton, false)
     setDisabled(sendButton, state.readonly || state.aiRunning || !String(state.aiPrompt || '').trim())
     syncChildren(aiButtons, [
       { node: generateButton, on: true },
       { node: stopButton, on: !!state.aiRunning },
-      { node: sendButton, on: true },
+      { node: sendButton, on: !translating },
     ])
     setText(aiStatus, state.aiStatus)
     aiStatus.style.display = state.aiStatus ? '' : 'none'
@@ -522,8 +534,8 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       // 引用条常驻 DOM，显隐只走 `hidden`：移除引用后要能读回「已经隐藏」的状态，
       // 也免得 syncChildren 反复摘除/插回导致已渲染的引用文字闪一下。
       { node: aiReference, on: true },
-      { node: aiPromptLabel, on: true },
-      { node: aiPrompt, on: true },
+      { node: aiPromptLabel, on: !translating },
+      { node: aiPrompt, on: !translating },
       { node: aiMessages, on: !!(state.aiMessages && state.aiMessages.length) },
       { node: aiButtons, on: true },
       { node: aiStatus, on: !!state.aiStatus },
@@ -535,6 +547,7 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       { node: aiDecisionButtons, on: true },
     ])
     setText(aiError, state.aiError)
+    insertButton.style.display = replaceButton.style.display = acceptButton.style.display = state.aiTranslationPreview ? 'none' : ''
     setDisabled(copyButton, !state.aiPreview || state.aiRunning)
     setDisabled(insertButton, !state.aiPreview || state.aiRunning || state.readonly)
     setDisabled(replaceButton, !state.aiPreview || state.aiRunning || state.readonly || state.aiReplaceDisabled)
@@ -542,9 +555,10 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     setDisabled(regenerateButton, state.readonly || state.aiRunning)
     setDisabled(acceptButton, !state.aiPreview || state.aiRunning || state.readonly || state.aiReplaceDisabled)
     setText(aiMock, state.aiServiceAvailable ? '已接入' : '未配置')
-    setText(aiDescription, state.aiServiceAvailable
-      ? '当前使用宿主配置的 AI 服务；只有明确接受、插入或替换才修改正文。'
-      : '尚未配置 AI 服务；请先提供 endpoint、request 或 stream。')
+    setText(aiDescription, translating ? '选择翻译范围和语言，译文会显示在下方。'
+      : state.aiServiceAvailable
+        ? '当前使用宿主配置的 AI 服务；只有明确接受、插入或替换才修改正文。'
+        : '尚未配置 AI 服务；请先提供 endpoint、request 或 stream。')
   }
   return {
     el,
@@ -556,6 +570,7 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       disposeAIDrag()
       aiContextSelect.destroy()
       aiActionSelect.destroy()
+      aiSourceLanguageSelect.destroy()
       aiLanguageSelect.destroy()
       el.remove()
     },

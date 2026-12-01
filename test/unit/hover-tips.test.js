@@ -227,7 +227,7 @@ describe('接入 · 气泡条', () => {
       left: 40, top: 40, headingValue: '正文', alignValue: 'left',
       alignItems: ['左', '居中', '右', '两端'].map(name => ({ name, glyph: '·', tooltip: '', active: false })),
       canIncrease: false, canDecrease: false, increaseTooltip: '', decreaseTooltip: '',
-      marks: marks.map(item => ({ id: item.id, active: false })), highlightActive: false,
+      marks: marks.map(item => ({ id: item.id, active: false })),
     })
     return { ui, el: host.querySelector('.lark-doc-bubble') }
   }
@@ -235,7 +235,8 @@ describe('接入 · 气泡条', () => {
   it('纯图标按钮出提示，带中文名或带下拉的不出', () => {
     const { ui, el } = buildBar()
     try {
-      for (const label of ['加粗', '斜体', '高亮', '复制选中文字', '添加评论']) {
+      expect(el.querySelector('[aria-label="高亮"]')).toBeNull()
+      for (const label of ['加粗', '斜体', '复制选中文字', '添加评论']) {
         const node = el.querySelector(`[aria-label="${label}"]`)
         expect(node, label).not.toBeNull()
         expect(resolveTarget(node), label).toBe(node)

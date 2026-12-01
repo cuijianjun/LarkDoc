@@ -56,10 +56,7 @@ export default {
           label: `字号 ${option.label}`, disabled: ro, radio: true, checked: this.appliedTextStyle.fontSize === option.value,
           run: () => this.applyTextStyle('fontSize', option.value),
         }))
-        items.push(
-          { label: '字色…', disabled: ro, run: (event) => this.toggleColorPalette('textColor', event) },
-          { label: '背景色…', disabled: ro, run: (event) => this.toggleColorPalette('textBackground', event) },
-        )
+        items.push({ label: '颜色…', disabled: ro, run: (event) => this.toggleColorPalette('textColor', event) })
         sections.push({ id: 'textStyle', title: '文本样式', items })
       }
       if (this.toolbarEnabled('blockStyle')) {

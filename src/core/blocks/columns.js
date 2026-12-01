@@ -28,6 +28,14 @@ const Columns = Node.create({
     const refreshers = new Set()
     return { refreshers, refresh: () => refreshers.forEach(refresh => refresh()) }
   },
+  addAttributes() {
+    return { stacked: {
+      default: false,
+      validate: validateAttribute('columns.stacked', value => typeof value === 'boolean'),
+      parseHTML: el => el.getAttribute('data-columns-stacked') === 'true',
+      renderHTML: ({ stacked }) => stacked ? { 'data-columns-stacked': 'true' } : {},
+    } }
+  },
   parseHTML() { return [{ tag: 'div[data-type="columns"]' }] },
   renderHTML({ HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'columns' }), 0] },
   addNodeView() { return getNodeView('columns') || createColumnsNodeView },

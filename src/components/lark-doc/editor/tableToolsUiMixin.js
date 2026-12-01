@@ -173,6 +173,7 @@ export default {
         active,
         tableContext: true,
         aiVisible: this.featureEnabled('ai'),
+        translationVisible: this.featureEnabled('translation'),
         commentVisible: !!this.commentEntryVisible,
         shareVisible: !!this.selectionShareEntryAvailable,
         canComment: !!this.commentEntryAvailable,
@@ -281,13 +282,13 @@ export default {
         case 'highlight': {
           const [kind, ...rest] = String(value || '').split(':')
           const color = rest.join(':')
-          if (value === 'highlight:clear') { this.run('unsetColor'); this.run('unsetHighlight') }
+          if (value === 'highlight:clear') this.resetTextColors()
           else if (kind === 'color') this.applyTextColor?.(color)
           else if (kind === 'bg') this.applyTextBackground?.(color)
           return true
         }
         case 'more': {
-          if (value === 'translate') { emit('translate'); this.$emit?.('ai-request', 'translate') }
+          if (value === 'translate' && this.featureEnabled('translation')) { emit('translate'); this.$emit?.('ai-request', 'translate') }
           else if (value === 'larkSearch') {
             emit('larkSearch')
             // 走包内真实搜索面板（与 ⌘F / 顶部「查找」同一个入口），不再用 window.find 造效果。

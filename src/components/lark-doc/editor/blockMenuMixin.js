@@ -5,7 +5,7 @@
  * 采用 mixin 而非子组件：菜单 DOM 挂在主模板的句柄内，依赖 Vue 2 选项合并语义，拆子组件会破坏定位逻辑。
  */
 import { closeHistory } from '@tiptap/pm/history'
-import { BLOCK_ID_PATTERN, clampBlockIndent, maxIndentAt, moveBlockRange, nodeAtSafe, safeUrl, stepBlockIndent } from '../documentOperations'
+import { BLOCK_ID_PATTERN, clampBlockIndent, maxIndentAt, moveBlockRange, nodeAtSafe, orderedListNumbersAt, parseHeadingListOrigin, preserveConvertedListNumbers, rememberHeadingListOrigin, restoreHeadingList, safeColor, safeUrl, stepBlockIndent } from '../documentOperations'
 import { isBlockActionEnabled } from '../larkDocConfig'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { liftListItem } from '@tiptap/pm/schema-list'
@@ -14,20 +14,19 @@ import { blockActions, blockTypeActions } from './constants'
 import { placeMenu } from '../../../ui/menuLayout'
 
 function placeBlockSubmenu(menu, trigger) {
-  const margin = 8, gap = 5
+  const margin = 8, overlap = 1
   // Clear a previous narrow clip on the still-open menu.
   menu.style.maxHeight = menu.style.maxWidth = menu.style.minWidth = ''
   const rect = trigger.getBoundingClientRect(), box = menu.getBoundingClientRect()
+  const parent = trigger.parentElement.getBoundingClientRect()
   const win = menu.ownerDocument.defaultView
-  const right = rect.right + gap, left = rect.left - box.width - gap
-  if (right + box.width + margin > win.innerWidth && left < margin) {
-    // 窄屏锚定父菜单
-    const p = trigger.parentElement
-    return placeMenu(menu, p.offsetWidth ? p : rect, margin, { gap })
-  }
+  const right = parent.right - overlap, left = parent.left + overlap - box.width
+  const fitsRight = right + box.width + margin <= win.innerWidth
+  if (!fitsRight && left < margin) return placeMenu(menu, rect, margin, { gap: 0 })
+  const centeredTop = (rect.top + rect.bottom - box.height) / 2
   return {
-    left: `${Math.round(right + box.width + margin <= win.innerWidth ? right : left)}px`,
-    top: `${Math.round(Math.max(margin, Math.min(win.innerHeight - box.height - margin, rect.top)))}px`,
+    left: `${fitsRight ? right : left}px`,
+    top: `${Math.max(margin, Math.min(win.innerHeight - box.height - margin, centeredTop))}px`,
   }
 }
 
@@ -272,18 +271,22 @@ export default {
       if (!target) return
       this.applyBlockAttribute(target, 'textAlign', id)
     },
-    blockColorAction(value) {
-      if (!this.writable() || !this.featureEnabled('blockStyle')) return
-      const range = this.handleActionRange()
-      const target = this.blockTextblockTarget(range)
-      if (!target) return
-      const from = target.pos + 1
-      const to = Math.max(from, target.pos + target.node.nodeSize - 1)
+    blockColorAction(value, kind = 'text') {
+      if (!this.writable() || !this.featureEnabled('blockStyle') || value && !safeColor(value)) return false
+      const target = this.blockTextblockTarget(this.handleActionRange())
+      if (!target) return false
       this.closeBlockMenu()
-      this.editor.commands.setTextSelection({ from, to })
-      if (value) this.editor.chain().focus().setColor(value).run()
-      else this.editor.chain().focus().unsetColor().run()
+      if (value && kind === 'background') return this.applyBlockAttribute(target, 'backgroundColor', value)
+      const from = target.pos + 1, to = target.pos + target.node.nodeSize - 1
+      const chain = this.editor.chain().setTextSelection({ from, to })
+      if (value) chain.setColor(value)
+      else {
+        if (target.node.attrs.backgroundColor) chain.command(({ tr }) => { tr.setNodeAttribute(target.pos, 'backgroundColor', null); return true })
+        chain.unsetColor().unsetBackgroundColor()
+      }
+      const changed = chain.run()
       this.editor.view.focus()
+      return changed
     },
     blockTypeTextRange(range) {
       const doc = this.editor?.state.doc, node = nodeAtSafe(doc, range?.from)
@@ -303,26 +306,46 @@ export default {
       if (!text) return false
       const numberToggle = id === 'orderedList' && node.type.name === 'heading'
       const unsetHeading = node.type.name === 'heading' && id === `heading${node.attrs.level}`
+      const sourceList = node.type.name === 'heading' ? parseHeadingListOrigin(node.attrs.listOrigin) : null
+      const listOrigin = unsetHeading || !numberToggle && sourceList?.type === id ? sourceList : null
       if (unsetHeading) {
-        id = node.attrs.numbering ? 'orderedList' : 'paragraph'
+        id = listOrigin?.type || (node.attrs.numbering ? 'orderedList' : 'paragraph')
         if (!isBlockActionEnabled(this.larkDocConfig, id)) return false
       }
       const heading = /^heading[1-9]$/.test(id)
       const listItem = ['listItem', 'taskItem'].includes(node.type.name)
-      let headingAttrs = null
+      let headingAttrs = null, numbers = null
       if (heading && listItem && node.firstChild?.type.name === 'paragraph') {
         // Change the selected item's text, preserving its descendants as blocks.
         text = { from: range.from + 2, to: range.from + node.firstChild.nodeSize }
         const $pos = this.editor.state.doc.resolve(range.from)
         let depth = 0
         for (let n = 0; n <= $pos.depth; n++) if (['orderedList', 'bulletList', 'taskList'].includes($pos.node(n).type.name)) depth++
-        const ordered = $pos.parent.type.name === 'orderedList'
+        const originalNumbers = orderedListNumbersAt(this.editor.state.doc, range.from)
+        if (depth === 1) numbers = originalNumbers
+        const nestedOrdered = depth > 1 && $pos.parent.type.name === 'orderedList'
         const start = node.attrs.numberStart || ($pos.index() === 0 && $pos.parent.attrs.start > 1 ? $pos.parent.attrs.start : null)
-        headingAttrs = { numbering: ordered, numberingStart: ordered ? start : null, indent: clampBlockIndent((node.firstChild.attrs.indent || 0) + Math.max(0, depth - 1)) }
+        headingAttrs = {
+          listOrigin: rememberHeadingListOrigin($pos, originalNumbers),
+          numbering: nestedOrdered,
+          numberingStart: nestedOrdered ? start : null,
+          indent: clampBlockIndent((node.firstChild.attrs.indent || 0) + Math.max(0, depth - 1)),
+        }
       }
       this.closeBlockMenu()
       this.savedSelection = null
       if (numberToggle) return this.editor.commands.toggleLarkDocHeadingNumber(range.from)
+      if (listOrigin) {
+        const tr = closeHistory(this.editor.state.tr)
+        const selection = restoreHeadingList(tr, range.from, listOrigin)
+        if (selection == null) return false
+        tr.setSelection(TextSelection.create(tr.doc, selection))
+        this.editor.view.dispatch(tr.scrollIntoView())
+        this.editor.view.dispatch(closeHistory(this.editor.state.tr))
+        this.handleRange = this.rangeAt(selection)
+        this.editor.view.focus()
+        return true
+      }
       if (!unsetHeading && this.blockTypeActive(id)) return true
       // Each chain step gets the updated selection/doc. Keep lifting and type
       // conversion in one transaction, and abort it entirely if either fails.
@@ -363,13 +386,14 @@ export default {
         else if (heading) ok = commands.setHeading({ level: Number(id.slice(-1)), ...headingAttrs })
         else if (id === 'bulletList') ok = commands.toggleBulletList()
         else if (id === 'orderedList') ok = unsetHeading
-          ? commands.wrapInList('orderedList', { start: 1, type: ['1', 'a', 'i'][(node.attrs.indent || 0) % 3] })
+          ? commands.wrapInList('orderedList', { start: node.attrs.numberingStandalone ? Math.min(10000, node.attrs.numberingStart || 1) : 1, type: ['1', 'a', 'i'][(node.attrs.indent || 0) % 3] })
           : commands.toggleOrderedList()
         else if (id === 'taskList') ok = commands.toggleTaskList()
         else if (id === 'codeBlock') ok = commands.setCodeBlock()
         else if (!wrapContainerAllowed({ doc: tr.doc }, tr.selection.from, tr.selection.to, 1)) { this.error = '容器嵌套最多 5 层'; ok = false }
         else ok = commands.wrapIn(id)
         if (!ok) { tr.setMeta('preventDispatch', true); return false }
+        if (numbers) preserveConvertedListNumbers(tr, tr.selection.$from.before(), numbers)
         return true
       })
       // Keep the original text block identity through lifting and conversion;
@@ -388,6 +412,7 @@ export default {
       const type = ['taskItem', 'listItem'].includes(node.type.name) ? this.editor.state.doc.resolve(this.handleRange.from).parent.type.name : node.type.name
       if (id === 'paragraph') return node.type.name === 'paragraph'
       if (/^heading[1-9]$/.test(id)) return node.type.name === 'heading' && Number(node.attrs?.level) === Number(id.slice(-1))
+      if (node.type.name === 'heading' && parseHeadingListOrigin(node.attrs.listOrigin)?.type === id) return true
       // heading 上的「有序列表」代表标题编号是否开启
       if (id === 'orderedList') return type === 'orderedList' || (node.type.name === 'heading' && node.attrs?.numbering === true)
       return type === id
@@ -446,13 +471,22 @@ export default {
       this.closeBlockMenu()
       this.tableAction(id)
     },
+    columnsLayoutTarget(range) {
+      const columns = this.columnsRangeFor(range)
+      const node = nodeAtSafe(this.editor?.state.doc, columns?.from)
+      return node?.type.name === 'columns' ? { node, pos: columns.from } : null
+    },
     blockAction(id, overrideRange = null) {
       if (!this.writable() || !isBlockActionEnabled(this.larkDocConfig, id)) return
       this.closeBlockMenu()
       const selectedRange = overrideRange || this.handleActionRange()
+      if (id === 'toggleColumnsLayout') {
+        const columns = this.columnsLayoutTarget(selectedRange)
+        return this.featureEnabled('columns') && columns && this.applyBlockAttribute(columns, 'stacked', !columns.node.attrs.stacked)
+      }
       const sectionRange = ['copy', 'cut', 'duplicate', 'moveUp', 'moveDown', 'saveTemplate'].includes(id) ? this.headingActionRange(selectedRange) : null
       const range = id === 'delete'
-        ? (this.columnsRangeFor(selectedRange) || this.detailsRangeFor(selectedRange) || selectedRange)
+        ? (this.detailsRangeFor(selectedRange) || selectedRange)
         : sectionRange || selectedRange
       if (!range) return
       if (id === 'comment') return this.commentEntryAvailable && this.beginCommentComposer(range.from)

@@ -179,7 +179,10 @@ export function createDomRenderer() {
           // （续写/扩写/精简/翻译…），直接按动作进结果面板，别再让用户先对着
           // 「今天有什么工作要处理？」重打一遍需求。
           else if (payload?.action === 'chat') workspaceController?.openSelectionAI()
-          else workspaceController?.startAI(typeof payload === 'string' ? payload : payload?.action || 'rewrite')
+          else if (payload === 'translate' && workspaceController) {
+            workspaceController.state.aiContextScope = 'selection'
+            workspaceController.startAI('translate')
+          } else workspaceController?.startAI(typeof payload === 'string' ? payload : payload?.action || 'rewrite')
         }
         const result = typeof on[name] === 'function' ? on[name](payload) : undefined
         requestRender()
@@ -359,7 +362,8 @@ export function createDomRenderer() {
         removeAIReference: () => workspaceController.removeAIReference(),
         setAIContext: value => { state.aiContextScope = value; workspaceController.resetAIPreview() },
         setAIAction: value => workspaceController.switchAIAction(value),
-        setAILanguage: value => { state.aiLanguage = value },
+        setAISourceLanguage: value => { state.aiSourceLanguage = value; workspaceController.resetAIPreview() },
+        setAILanguage: value => { state.aiLanguage = value; workspaceController.resetAIPreview() },
         setAIPrompt: value => { state.aiPrompt = value },
         isAIChatCurrent: epoch => !destroyed && state.aiOpen && state.aiChatEpoch === epoch
           && workspaceController.aiChatScopeValid(state.aiSelectionChat ? workspaceController._aiChatScope : workspaceController._aiImageScope),
@@ -427,13 +431,15 @@ export function createDomRenderer() {
           aiImage: state.aiImage,
           aiImageAvailable: !!workspaceController.getAIAdapter()?.supportsImages,
           aiServiceAvailable: !!workspaceController.getAIChatAdapter(),
-          aiActions: state.aiActions,
+          aiActions: state.editorConfig.features.translation === false
+            ? state.aiActions.filter(item => item.value !== 'translate') : state.aiActions,
           aiContextOptions: state.aiContextOptions,
           aiContextScope: state.aiContextScope,
           aiContextSummary: state.aiContextSummary,
           aiRunning: state.aiRunning,
           aiAction: state.aiAction,
           aiLanguageOptions: state.aiLanguageOptions,
+          aiSourceLanguage: state.aiSourceLanguage,
           aiLanguage: state.aiLanguage,
           aiPrompt: state.aiPrompt,
           aiMessages: state.aiMessages,
@@ -443,6 +449,7 @@ export function createDomRenderer() {
           aiReviewIssues: state.aiReviewIssues,
           aiProposal: state.aiProposal,
           aiError: state.aiError,
+          aiTranslationPreview: state.aiGeneratedAction === 'translate',
           aiReplaceDisabled: !!(state.aiBudgetExceeded && state.aiGeneratedAction !== 'title'),
         })
         const readonly = documentHost.effectiveReadonly
@@ -602,6 +609,7 @@ export function createDomRenderer() {
             state.pendingChangeIdle = null
             resolveImageFile.cancelAll('document-change')
             documentHost.cancelFileUploads('document-change')
+            documentHost.closeInlineEmojiDialog()
             workspaceController.closeAI(false)
             documentHost.closeBlockMenu()
             documentHost.endBlockDrag()
@@ -685,6 +693,7 @@ export function createDomRenderer() {
     },
     update(handle, props = {}) {
       if (!handle?.instance || handle.destroyed) return
+      if (['session', 'documentId'].some(key => Object.prototype.hasOwnProperty.call(props, key) && props[key] !== handle.props[key])) handle.nativeHost.host.closeInlineEmojiDialog()
       if (['session', 'documentId', 'uploader', 'uploadFile'].some(key => Object.prototype.hasOwnProperty.call(props, key) && props[key] !== handle.props[key])) handle.nativeHost.host.cancelFileUploads('document-change')
       if (['session', 'documentId', 'uploader', 'uploadImage'].some(key => Object.prototype.hasOwnProperty.call(props, key) && props[key] !== handle.props[key])) handle.resolveImageFile.cancelAll('document-change')
       Object.assign(handle.props, props)

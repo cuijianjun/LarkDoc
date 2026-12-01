@@ -13,7 +13,7 @@
  * / `closeBubbleHeadingMenu()` / `positionBubbleAlignMenu()`）一个都不能少 ——
  * `selectionPacingMixin`、`overlayDismissMixin`、`readingModeMixin` 与单测都在用。
  */
-import { computeOrderedListNumbers, maxIndentAt } from '../documentOperations'
+import { maxIndentAt, orderedListNumbersAt, preserveConvertedListNumbers, rememberHeadingListOrigin } from '../documentOperations'
 import { createLazyUi } from '../../../ui/lazy'
 import { editorChromeSafeTop } from '../../../ui/menuLayout'
 
@@ -47,7 +47,7 @@ function createLazyBubbleBar(host, options, onError) {
   }
 }
 
-// 飞书气泡条的行内格式顺序：加粗 → 删除线 → 斜体 → 下划线 → 行内代码 → 高亮（带取色）。
+// 气泡条的行内格式顺序：加粗 → 删除线 → 斜体 → 下划线 → 行内代码。
 const BUBBLE_MARK_ORDER = [
   { id: 'bold', icon: 'mark-bold', label: '加粗' },
   { id: 'strike', icon: 'mark-strike', label: '删除线' },
@@ -87,6 +87,7 @@ export default {
   // Vue 的 watcher 在渲染帧前批量触发，节奏与过去模板重渲染一致。
   watch: {
     bubbleVisible() { this.refreshBubbleBar() },
+    blockMenuOpen() { this.refreshBubbleBar() },
     bubblePosition() { this.refreshBubbleBar() },
     bubbleAlignOpen() { this.refreshBubbleBar() },
     bubbleHeadingOpen() { this.refreshBubbleBar() },
@@ -109,6 +110,7 @@ export default {
         handlers: {
           safeTop: () => this.bubbleSafeTop(),
           onAi: () => this.$emit('ai-request', 'rewrite'),
+          onTranslate: () => this.$emit('ai-request', 'translate'),
           onCancelHoverClose: () => this.cancelBubbleHoverClose(),
           onHeadingOpen: () => this.openBubbleHeadingMenu(),
           onHeadingLeave: () => this.scheduleBubbleHeadingClose(),
@@ -138,6 +140,7 @@ export default {
         // 之前这里硬编码 true，会把按钮摆出来、点下去报「尚未配置评论服务」。
         comment: this.commentEntryVisible,
         ai: this.featureEnabled('ai'),
+        translation: this.featureEnabled('translation'),
         blockStyle: this.featureEnabled('blockStyle'),
         marks: this.bubbleMarkItems,
         highlightAllowed: this.bubbleHighlightAllowed,
@@ -152,7 +155,7 @@ export default {
       if (!bar) return
       // v7 第二道闸：即便 bubbleVisible 已由选区置真，只要唯一表格浮窗开着
       // （mode=text / table），气泡条必须真从 DOM 摘掉，杜绝两个浮窗并存。
-      if (!this.bubbleVisible || this.effectiveReadonly
+      if (!this.bubbleVisible || this.effectiveReadonly || this.blockMenuOpen
         || this.buildTableToolsState?.().open === true) { bar.hide(); return }
       bar.setConfig(this.bubbleBarConfig())
       const alignValue = this.bubbleAlignValue()
@@ -169,7 +172,6 @@ export default {
         canDecrease: this.bubbleAlignIndent() > 0,
         decreaseTooltip: this.bubbleAlignTooltip('decreaseIndent'),
         marks: this.bubbleMarkItems.map((item) => ({ id: item.id, active: this.isActive(item.id) })),
-        highlightActive: this.isActive('highlight'),
         paletteOpen: this.colorPaletteOpen === 'textBackground',
         textStyle: this.appliedTextStyle,
       })
@@ -329,7 +331,7 @@ export default {
         const $pos = state.doc.resolve(pos)
         const parent = $pos.parent
         if (parent?.type?.name === 'listItem' || parent?.type?.name === 'taskItem') {
-          listItems.push({ blockId: node.attrs?.blockId, ordered: parent.type.name === 'listItem' })
+          listItems.push({ blockId: node.attrs?.blockId, type: parent.type.name })
           return false
         }
         if (['blockquote', 'callout'].includes(parent?.type?.name)) return false
@@ -347,44 +349,24 @@ export default {
       if (!this.editor) return false
       const start = this.blockPosById(item.blockId)
       if (start < 0) return false
-      const doc = this.editor.state.doc
+      const { doc, schema } = this.editor.state
       const $start = doc.resolve(start)
-      // resolve 在块边界处 depth 会「少一层」，不能靠 $start.depth - 1 定位 listItem；
-      // 向上逐层找 listItem，拿到它的 pos 再查编号（computeOrderedListNumbers 的 key 是 listItem pos）。
-      let itemPos = -1
-      for (let depth = $start.depth; depth > 0; depth -= 1) {
-        if ($start.node(depth).type.name === 'listItem') { itemPos = $start.before(depth); break }
-      }
-      const index = item.ordered ? (computeOrderedListNumbers(doc).get(itemPos)?.index ?? null) : null
-      // 提出去之后紧跟的兄弟列表（若还接着数，要把起点写死，否则它会重新从 1 开始）。
-      const lifted = this.editor.chain().setTextSelection(start + 1).liftListItem('listItem').run()
-      if (!lifted) return false
-      const pos = this.blockPosById(item.blockId)
-      if (pos < 0) return false
-      const node = this.editor.state.doc.nodeAt(pos)
-      if (!node) return false
-      const type = level == null ? this.editor.state.schema.nodes.paragraph : this.editor.state.schema.nodes.heading
-      if (!type) return false
-      const attrs = { ...node.attrs }
-      if (level != null) {
-        attrs.level = level
-        attrs.numbering = index != null
-        attrs.numberingStart = index == null ? null : index
-        attrs.numberingLevel = index == null ? null : 1
-      } else {
-        attrs.numbering = false
-        attrs.numberingStart = null
-        attrs.numberingLevel = null
-      }
-      const tr = this.editor.state.tr.setNodeMarkup(pos, type, attrs)
-      // 后面紧邻的列表接着数：写 <ol start>（被标题隔开后无法用 continueFrom 连号）。
-      const next = tr.doc.nodeAt(pos + node.nodeSize)
-      if (next && next.type.name === 'orderedList' && index != null) {
-        const hasOwnStart = Number(next.attrs?.start) > 1 || next.attrs?.continueFrom === true
-        if (!hasOwnStart) tr.setNodeMarkup(pos + node.nodeSize, next.type, { ...next.attrs, start: index + 1 })
-      }
-      this.editor.view.dispatch(tr)
-      return true
+      if ($start.parent.type.name !== item.type) return false
+      const numbers = orderedListNumbersAt(doc, $start.before())
+      const listOrigin = level == null ? null : rememberHeadingListOrigin(doc.resolve($start.before()), numbers)
+      const type = level == null ? schema.nodes.paragraph : schema.nodes.heading
+      return this.editor.chain().setTextSelection(start + 1).command(({ commands, tr }) => {
+        if (!commands.liftListItem(item.type) || tr.selection.$from.parent.attrs.blockId !== item.blockId ||
+            tr.selection.$from.depth > 1 && tr.selection.$from.node(-1).type.name === item.type) {
+          tr.setMeta('preventDispatch', true)
+          return false
+        }
+        const { $from } = tr.selection
+        const pos = $from.before()
+        tr.setNodeMarkup(pos, type, { ...$from.parent.attrs, level, listOrigin })
+        preserveConvertedListNumbers(tr, pos, numbers)
+        return true
+      }).run()
     },
     /** 复制选中的纯文本（飞书气泡条最右侧的复制入口）。 */
     bubbleCopy() {

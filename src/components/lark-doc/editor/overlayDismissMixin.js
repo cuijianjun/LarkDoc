@@ -82,6 +82,14 @@ export default {
     /** 全局 Esc、⌘+F / ⌘+Shift+H / ⌘+/ 与模式键位；演示方向键由浏览器滚动全文。 */
     onWindowKeydown(event) {
       if (this.versionPanelOpen) return
+      if (this._inlineEmojiDialog) {
+        if (!this._inlineEmojiDialog.destroy && event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+          this.closeInlineEmojiDialog()
+          this.focus()
+          event.preventDefault()
+        }
+        return
+      }
       // P4-06：模式键位（⌘/Ctrl+⌥+E·X·V 与裸 E，07 §12.1）先过一遍。放在最前面是因为
       // 它们**带 alt**，下面的 ⌘+F 分支明确排斥 alt，两组不会互相抢键；
       // 裸 E 的「焦点不在输入区」闸门由 applyModeShortcut 内部判（否则正文打 e 会切模式）。

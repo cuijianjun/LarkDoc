@@ -38,7 +38,9 @@ export default {
     visibleMarks() {
       if (!this.larkDocConfig.features.marks) return []
       const allow = this.larkDocConfig.toolbar.marksAllow
-      return Array.isArray(allow) ? this.marks.filter((item) => allow.includes(item.id)) : this.marks
+      const hasPalette = this.toolbarEnabled('textStyle')
+      return this.marks.filter(item => (!hasPalette || item.id !== 'highlight')
+        && (!Array.isArray(allow) || allow.includes(item.id)))
     },
     currentBlockLabel() { if (!this.editor) return '正文'; const level = this.editor.getAttributes('heading').level; return this.editor.isActive('heading') ? `H${level}` : '正文' },
     // 标题级别下拉的选中项：null = 正文，1~9 = H1~H9（与气泡条共用 LarkDocHeadingMenu）。

@@ -11,6 +11,7 @@ import { moveDepthAllowed } from '../../../core/blocks/container-depth'
 // 整框高亮的块：容器与原子对象对完整外框高亮，不给内部每行重复叠加背景。
 // tableWrapper 是 ProseMirror 表格节点的实际 DOM（nodeDOM 返回包装层），必须一起识别。
 const FRAME_BLOCK_SELECTOR = '.lark-doc-code, [data-type="codeBlock"], [data-type="callout"], blockquote, [data-type="columns"], [data-type="column"], table, .tableWrapper, figure[data-type="image"], figure[data-type="file"], hr'
+const COLUMN_INSERT = { width: 28, height: 26, gap: 4 }
 
 export default {
   data() { return {
@@ -18,7 +19,11 @@ export default {
     dragging: null, handlePressed: false, handleHovering: false, dropPosition: null, dropLineTop: 0,
   } },
   computed: {
-    blockHandleStyle() { return { top: `${this.blockHandlePosition.top}px`, left: `${this.blockHandlePosition.left}px` } },
+    blockHandleStyle() {
+      const { top, left, columnInsert } = this.blockHandlePosition
+      // Bridge the gap and the column's 2px content padding.
+      return { top: `${top}px`, left: `${left}px`, paddingRight: columnInsert ? `${COLUMN_INSERT.gap + 3}px` : '' }
+    },
     handleIsEmptyParagraph() {
       if (!this.editor || !this.handleRange) return false
       const node = nodeAtSafe(this.editor?.state?.doc, this.handleRange.from)
@@ -99,6 +104,12 @@ export default {
       // 上下层包含规则统一收敛在 documentOperations.resolveBlockTargetRange：
       // 表格整表、列表当前 item、容器整块、其余为顶层块，父子不会同时命中。
       const doc = this.editor.state.doc, range = resolveBlockTargetRange(doc, from, to)
+      if (range?.container === 'columns' && from === to) {
+        const cursor = doc.resolve(from)
+        if (cursor.parent.isTextblock && cursor.depth > 1 && cursor.node(-1).type.name === 'column') {
+          return { from: cursor.before(), to: cursor.after(), parentDepth: cursor.depth - 1, container: null }
+        }
+      }
       if (range?.container !== 'table') return range
       const $pos = doc.resolve(Math.max(0, Math.min(from, doc.content.size)))
       for (let depth = $pos.depth; depth > 0; depth--) {
@@ -166,7 +177,8 @@ export default {
       if (this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen) this.setHandleHighlight(true)
       const position = this.blockHandleGeometry(range)
       if (!position) return
-      if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left) this.blockHandlePosition = position
+      if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left
+        || this.blockHandlePosition?.columnInsert !== position.columnInsert) this.blockHandlePosition = position
       else this.refreshBlockHandle()
     },
     tableRangeFor(range) {
@@ -189,9 +201,11 @@ export default {
     blockHandleGeometry(range) {
       const dom = this.editor.view.nodeDOM(range.from), paper = this.$refs.root?.querySelector('.lark-doc-paper')
       if (!(dom instanceof Element) || !paper || this.blockHandleAnchorHidden(dom)) return null
-      const isTable = nodeAtSafe(this.editor.state.doc, range.from)?.type.name === 'table'
+      const node = nodeAtSafe(this.editor.state.doc, range.from)
+      const isTable = node?.type.name === 'table'
       const tableAnchor = isTable && (dom.matches('table') ? dom : dom.querySelector('table'))
-      const shell = this.blockShellElement(dom)
+      const columnLine = dom.parentElement?.classList.contains('lark-doc-column-content')
+      const shell = columnLine ? null : this.blockShellElement(dom)
       const anchor = tableAnchor || shell || dom
       const domRect = anchor.getBoundingClientRect(), paperRect = paper.getBoundingClientRect()
       // 整表与正文按钮尺寸不同，换目标时不能用上一个主句柄的尺寸。
@@ -204,6 +218,14 @@ export default {
         top: Math.max(0, Math.round((top - paperRect.top - (paper.clientTop || 0)) * 2) / 2),
         left: Math.round(left - paperRect.left - (paper.clientLeft || 0)),
       })
+      if (columnLine && node?.type.name === 'paragraph' && !node.content.size) {
+        const edge = dom.parentElement.parentElement.getBoundingClientRect().left
+        const { width, height, gap } = COLUMN_INSERT
+        return {
+          ...position((domRect.top + domRect.bottom - height) / 2, edge - width - gap),
+          columnInsert: true,
+        }
+      }
       if (isTable) return position(domRect.top - handleHeight - 4, domRect.left - handleWidth - 4)
       const cell = dom.closest('td,th'), cellRect = cell?.getBoundingClientRect()
       const tableRect = cell?.closest('table')?.getBoundingClientRect()
@@ -264,6 +286,7 @@ export default {
       const direct = nodeAtSafe(doc, range.from)
       if (!direct || direct.type.name !== 'paragraph' || range.parentDepth <= 0) return direct
       const parent = doc.resolve(range.from).node(range.parentDepth)
+      if (parent.type.name === 'column' && range.container == null) return direct
       return ['callout', 'details', 'columns', 'column'].includes(parent.type.name) ? parent : direct
     },
     handleHighlightRange() {
@@ -516,7 +539,10 @@ export default {
     onEditorPointerMove(event) {
       if (event.buttons || this.dragging || this.handlePressed || this.columnResize) return
       this.updateTableBoundaryHover(event)
-      const pos = this.editor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+      const view = this.editor.view
+      const line = event.target?.closest?.('.lark-doc-column-content > *')
+      const textLine = line?.matches('p, h1, h2, h3, h4, h5, h6, [data-type="heading"]') && view.dom.contains(line)
+      const pos = textLine ? view.posAtDOM(line, 0) : view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
       if (Number.isInteger(pos)) this.positionBlockHandle(this.rangeAt(pos))
       else this.scheduleHandleHide()
     },

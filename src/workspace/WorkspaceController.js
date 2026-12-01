@@ -62,6 +62,7 @@ export function createWorkspaceState({ initialContent, initialTitle, templates, 
     aiContextOptions: AI_CONTEXTS,
     aiAction: 'rewrite',
     aiContextScope: 'selection',
+    aiSourceLanguage: 'zh',
     aiLanguage: 'en',
     aiPrompt: '',
     aiMessages: [],
@@ -669,7 +670,15 @@ class WorkspaceController {
     return true
   }
 
+  translationScopeValid(scope) {
+    return this.featureEnabled('translation') && this.aiChatScopeValid(scope) && scope.session?.can?.('canCopy') !== false
+      && scope.identity === scope.session?._privateIdentityGeneration
+      && scope.authorization === scope.session?._authorizationGeneration
+  }
+
   syncImageAI() {
+    if (this._aiTranslationScope && !this.translationScopeValid(this._aiTranslationScope)) this.closeAI(false)
+    if (this.state.aiAction === 'translate' && !this.featureEnabled('translation')) this.state.aiAction = 'rewrite'
     if (this.state.aiSelectionChat) {
       if (!this.aiChatScopeValid(this._aiChatScope)) this.closeAI(false)
       else if (!this.selectionAIReferenceValid()) this.removeAIReference('引用的内容已改变，请重新选择后提问。')
@@ -708,9 +717,9 @@ class WorkspaceController {
     return { url, blockId: image.blockId, alt: image.alt }
   }
 
-  currentAIContext() {
+  currentAIContext(maxChars = 4000) {
     const editor = this.getEditor()
-    return editor ? createContextSnapshot(editor, this.state.aiContextScope, 4000) : { scope: this.state.aiContextScope, from: 0, to: 0, source: '', text: '', summary: '无上下文', truncated: false, budgetExceeded: false, blockCount: 0 }
+    return editor ? createContextSnapshot(editor, this.state.aiContextScope, maxChars) : { scope: this.state.aiContextScope, from: 0, to: 0, source: '', text: '', summary: '无上下文', truncated: false, budgetExceeded: false, blockCount: 0 }
   }
 
   resetAIPreview() {
@@ -731,6 +740,7 @@ class WorkspaceController {
    * 省掉「选动作 → 再点生成预览」这一步。
    */
   switchAIAction(action) {
+    if (action === 'translate' && !this.featureEnabled('translation')) return
     if (!AI_ACTIONS.some(item => item.value === action) || this.state.aiAction === action) return
     this.state.aiAction = action
     this.resetAIPreview()
@@ -739,13 +749,20 @@ class WorkspaceController {
 
   startAI(action = 'rewrite', options = {}) {
     if (!this.featureEnabled('ai') || !this.writable()) return
+    const translationScope = action === 'translate' ? this.createAIChatScope() : null
+    if (translationScope) {
+      translationScope.identity = translationScope.session?._privateIdentityGeneration
+      translationScope.authorization = translationScope.session?._authorizationGeneration
+      if (!this.translationScopeValid(translationScope)) return
+    }
     if ((this.state.aiImageChat || this.state.aiSelectionChat) && !options.context) this.closeAI(false)
     this.stopAI()
     const allowed = AI_ACTIONS.some(item => item.value === action)
     const previewAction = action === 'chat' ? 'chat' : (allowed ? action : 'rewrite')
     if (previewAction !== 'chat') this.state.aiAction = previewAction
     this._aiPreviewAction = previewAction
-    const context = options.context || this.currentAIContext()
+    this._aiTranslationScope = translationScope
+    const context = options.context || this.currentAIContext(previewAction === 'translate' ? Infinity : 4000)
     this._aiContext = context
     this.state.aiBudgetExceeded = Boolean(context.budgetExceeded)
     this.state.aiGeneratedAction = previewAction
@@ -764,18 +781,23 @@ class WorkspaceController {
     const reference = this._aiSelectionReference
     const current = () => {
       if (settled || this._disposed || generation !== this._aiGeneration) return false
+      if (translationScope && !this.translationScopeValid(translationScope)) {
+        this.closeAI(false)
+        return false
+      }
       if (chatScope && !this.aiChatScopeValid(chatScope)) { this.closeAI(false); return false }
       if (chatScope && reference && !this.selectionAIReferenceValid(reference)) { this.removeAIReference('引用的内容已改变，请重新选择后提问。'); return false }
       return true
     }
     const callbacks = {
       onStart: () => { if (current()) this.state.aiStatus = '生成中…' },
+      onProgress: message => { if (current() && typeof message === 'string') this.state.aiStatus = message },
       onChunk: chunk => { if (current()) { this.state.aiPreview += chunk; this.state.aiStatus = '生成中…' } },
       onDone: () => {
         if (!current()) return
         settled = true
         this.state.aiRunning = false
-        this.state.aiStatus = '已完成，等待确认'
+        this.state.aiStatus = previewAction === 'translate' ? '翻译完成' : '已完成，等待确认'
         if (this._aiPreviewAction === 'proofread') this.state.aiReviewIssues = createReviewResult(context.text).issues
         if (this._aiPreviewAction === 'outline') this.state.aiProposal = createToolProposal(context, this._aiAnchor)
         if (this._aiPreviewAction === 'chat' && options.appendMessage) this.state.aiMessages.push({ id: `ai-${Date.now()}`, role: 'assistant', text: this.state.aiPreview })
@@ -783,7 +805,7 @@ class WorkspaceController {
       onCancelled: () => { if (current()) { settled = true; this.state.aiRunning = false; this.state.aiStatus = '已停止' } },
       onError: error => { if (current()) { settled = true; this.state.aiRunning = false; this.state.aiError = error?.message || 'AI 生成失败'; this.state.aiStatus = '失败' } },
     }
-    const adapter = this.getAIAdapter()
+    const adapter = translationScope ? this.getAIChatAdapter() : this.getAIAdapter()
     this.state.aiContentFormat = adapter ? adapter.contentFormat : 'text'
     if (adapter) {
       try {
@@ -792,6 +814,7 @@ class WorkspaceController {
           text: context.text,
           prompt: options.prompt || this.state.aiPrompt,
           language: this.state.aiLanguage,
+          ...(previewAction === 'translate' ? { sourceLanguage: this.state.aiSourceLanguage } : {}),
           range: { from: context.from, to: context.to, source: context.source },
           context,
           ...(options.images?.length ? { images: options.images } : {}),
@@ -803,8 +826,8 @@ class WorkspaceController {
         if (this._disposed || generation !== this._aiGeneration || !this.state.aiOpen) stream.cancel?.()
         else this._aiStream = stream
       } catch (error) { callbacks.onError(error) }
-    } else if (options.requireProvider) {
-      callbacks.onError(new Error('请先配置 AI 服务。'))
+    } else if (options.requireProvider || previewAction === 'translate') {
+      callbacks.onError(new Error(previewAction === 'translate' ? '当前应用未配置翻译服务。' : '请先配置 AI 服务。'))
     } else {
       this._aiStream = streamMock(this._aiPreviewAction, context.text, {
         prompt: options.prompt || this.state.aiPrompt,
@@ -897,7 +920,7 @@ class WorkspaceController {
   closeAI(focus = true) {
     this.stopAI()
     this.state.aiChatEpoch = Number(this.state.aiChatEpoch || 0) + 1
-    if (this.state.aiImageChat || this.state.aiSelectionChat) {
+    if (this.state.aiImageChat || this.state.aiSelectionChat || this._aiTranslationScope) {
       this.state.aiMessages = []
       this.state.aiPrompt = ''
       this.state.aiPreview = ''
@@ -912,6 +935,7 @@ class WorkspaceController {
     this._aiChatScope = null
     this._aiLastChat = null
     this._aiImageScope = null
+    this._aiTranslationScope = null
     this._aiAnchor = null
     this._aiPreviewAction = null
     this._aiContext = null
@@ -926,8 +950,10 @@ class WorkspaceController {
   async copyAIPreview() {
     if (!this.state.aiPreview) return
     const generation = this._aiGeneration, scope = this._aiChatScope || this._aiImageScope
-    const current = () => !this._disposed && generation === this._aiGeneration && (!scope || this.aiChatScopeValid(scope))
-    if (!current()) { if (scope) this.closeAI(false); return }
+    const translation = this._aiTranslationScope
+    const current = () => !this._disposed && generation === this._aiGeneration
+      && (!scope || this.aiChatScopeValid(scope)) && (!translation || this.translationScopeValid(translation))
+    if (!current()) { if (scope || translation) this.closeAI(false); return }
     try {
       const clipboard = this.getNavigator().clipboard
       if (clipboard?.writeText) await clipboard.writeText(this.state.aiPreview)
@@ -937,7 +963,7 @@ class WorkspaceController {
   }
 
   acceptAI(mode = 'replace') {
-    if (this.state.aiImageChat) return
+    if (this.state.aiImageChat || this._aiPreviewAction === 'translate') return
     if (this.state.aiSelectionChat) {
       this.syncImageAI()
       if (!this.state.aiOpen || !this.aiChatScopeValid(this._aiChatScope) || this.state.aiRunning || !this.state.aiPreview || !this.selectionAIReferenceValid()) return false

@@ -237,6 +237,9 @@
       "attrs": {
         "blockId": {
           "default": null
+        },
+        "stacked": {
+          "default": false
         }
       }
     },
@@ -344,6 +347,9 @@
       "group": "block",
       "defining": true,
       "attrs": {
+        "backgroundColor": {
+          "default": null
+        },
         "blockId": {
           "default": null
         },
@@ -356,11 +362,17 @@
         "lineHeight": {
           "default": null
         },
+        "listOrigin": {
+          "default": null
+        },
         "numbering": {
           "default": false
         },
         "numberingLevel": {
           "default": null
+        },
+        "numberingStandalone": {
+          "default": false
         },
         "numberingStart": {
           "default": null
@@ -564,6 +576,9 @@
       "content": "inline*",
       "group": "block",
       "attrs": {
+        "backgroundColor": {
+          "default": null
+        },
         "blockId": {
           "default": null
         },

@@ -27,6 +27,7 @@ const Formatting = Extension.create({
         // padding 只把文字推右，块盒子仍是整列宽，悬停高亮与句柄位置会跟飞书对不上。
         indent: { default: 0, parseHTML: (el) => clampBlockIndent(el.getAttribute('data-indent')), renderHTML: ({ indent }) => (clampBlockIndent(indent) ? { 'data-indent': clampBlockIndent(indent), style: `margin-left: ${clampBlockIndent(indent) * INDENT_STEP_PX}px` } : {}) },
         lineHeight: { default: null, parseHTML: (el) => /^(normal|[1-4](\.\d{1,2})?)$/.test(el.style.lineHeight) ? el.style.lineHeight : null, renderHTML: ({ lineHeight }) => lineHeight && /^(normal|[1-4](\.\d{1,2})?)$/.test(String(lineHeight)) ? { style: `line-height: ${lineHeight}` } : {} },
+        backgroundColor: { default: null, parseHTML: (el) => safeColor(el.style.backgroundColor) ? el.style.backgroundColor : null, renderHTML: ({ backgroundColor }) => backgroundColor && safeColor(backgroundColor) ? { style: `background-color: ${backgroundColor}` } : {} },
       } },
       { types: ['tableCell', 'tableHeader'], attributes: {
         backgroundColor: { default: null, parseHTML: (el) => safeColor(el.style.backgroundColor) ? el.style.backgroundColor : null, renderHTML: ({ backgroundColor }) => backgroundColor && safeColor(backgroundColor) ? { style: `background-color: ${backgroundColor}` } : {} },

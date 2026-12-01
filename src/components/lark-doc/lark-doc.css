@@ -384,9 +384,9 @@
 .lark-doc.lark-doc-titlebar-fixed.lark-doc-toolbar-fixed .lark-doc-toolbar { top: var(--ld-titlebar-height, 0px); }
 .lark-doc .lark-doc-brand { display: flex; align-items: center; gap: 7px; flex: 0 0 auto; color: var(--lark-doc-green); font-size: 22px; font-weight: 800; letter-spacing: -.04em; }
 .lark-doc .lark-doc-brand span { color: var(--ld-text-brand-sub); font-size: 14px; letter-spacing: 0; }
-.lark-doc .lark-doc-title-wrap { display: flex; flex-direction: column; min-width: 140px; width: min(370px, 30vw); }
-.lark-doc .lark-doc-title-wrap input { border: 0; padding: 2px 4px; font-size: 16px; font-weight: 700; text-overflow: ellipsis; }
-.lark-doc .lark-doc-title-sub { padding-left: 5px; color: var(--lark-doc-muted); font-size: 11px; }
+.lark-doc .lark-doc-title-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; width: min(370px, 30vw); }
+.lark-doc .lark-doc-title-wrap input { flex: 1; min-width: 0; border: 0; padding: 2px 4px; font-size: 16px; font-weight: 700; text-overflow: ellipsis; }
+.lark-doc .lark-doc-title-sub { max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--lark-doc-muted); font-size: 11px; }
 /* `header-actions` 插槽宿主的停泊位（阶段 5 批次 2）：顶栏隐藏且「⋯」菜单没开时宿主停在这里。
    隐藏的是**容器**而不是宿主本身 —— 宿主的显隐靠整节点搬迁（搬走后本容器里什么也不剩），
    若给宿主自己加 display:none，搬进浮层后会带着一起隐藏。 */
@@ -631,6 +631,7 @@
 .lark-doc .ProseMirror ul[data-type="taskList"] > li > label { display: flex; flex: 0 0 20px; align-items: center; justify-content: center; height: 1.625em; height: 1lh; min-height: 0; margin: 0; }
 .lark-doc .ProseMirror ul[data-type="taskList"] > li > label input { margin: 0; }
 .lark-doc .ProseMirror ul[data-type="taskList"] > li > div { min-width: 0; flex: 1; }
+.lark-doc .ProseMirror ul[data-type="taskList"] > li[data-checked="true"] > div > p { color: var(--ld-text-tertiary); text-decoration-line: line-through; }
 /* 列表标记（序号 / 圆点）走装饰层，所以关掉原生 ::marker。
    飞书里顶层列表序号顶格对齐正文行首（不缩进），只有嵌套列表才每层缩进 24px。
    序号是蓝色的（#1456f0），和正文同一行，右侧留 8px 间隙。 */
@@ -647,6 +648,9 @@
 .lark-doc .ProseMirror .lark-doc-list-bullet { min-width: .85em; color: var(--ld-text-bullet); }
 .lark-doc .ProseMirror div[data-type="columns"] { display: flex; gap: 24px; width: 100%; max-width: 100%; min-width: 0; margin: 8px 0; }
 .lark-doc .ProseMirror div[data-type="column"] { position: relative; box-sizing: border-box; min-width: 0; flex: 1 1 0px; padding: 0; margin: 0 -2px; border: 0; border-radius: 0; }
+.lark-doc .ProseMirror [data-type="columns"][data-columns-stacked="true"] { flex-direction: column; gap: 12px; }
+.lark-doc .ProseMirror [data-columns-stacked="true"] > [data-type="column"] { flex-basis: auto; }
+.lark-doc .ProseMirror [data-columns-stacked="true"] > [data-type="column"] > .lark-doc-column-tools > .lark-doc-column-divider { display: none; }
 .lark-doc .ProseMirror .lark-doc-column-content { padding: 0 2px; }
 .lark-doc .ProseMirror[contenteditable="true"] div[data-type="columns"]:hover > div[data-type="column"], .lark-doc .ProseMirror div[data-type="columns"].is-resizing > div[data-type="column"] { background: var(--ld-bg-soft); }
 .lark-doc .ProseMirror .lark-doc-column-content > :last-child { margin-bottom: 0; }
@@ -669,8 +673,14 @@
 .lark-doc .tiptap-mathematics-render[data-math-editable="false"] { cursor: default; }
 .lark-doc .lark-doc-math-empty, .lark-doc .lark-doc-math-invalid, .lark-doc .lark-doc-math-load-error { padding: 0 4px; border-radius: 4px; background: var(--ld-bg-soft); color: var(--ld-text-tertiary); font-size: 14px; line-height: 22px; }
 .lark-doc .lark-doc-math-warning { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; margin-right: 4px; border-radius: 50%; background: var(--ld-warning); color: var(--ld-text-inverse); font-size: 13px; font-weight: 700; line-height: 16px; }
-.lark-doc .lark-doc-math-editor { position: fixed; z-index: 1001; box-sizing: border-box; padding: 16px 16px 8px; border: 1px solid var(--ld-border-control); border-radius: 8px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-content); box-shadow: var(--ld-shadow-menu-sm); }
+.lark-doc .lark-doc-math-editor { position: fixed; z-index: 1001; box-sizing: border-box; display: flex; flex-direction: column; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; padding: 16px 16px 8px; border: 1px solid var(--ld-border-control); border-radius: 8px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-content); box-shadow: var(--ld-shadow-menu-sm); }
 .lark-doc .lark-doc-math-editor textarea { display: block; box-sizing: border-box; width: 100%; min-height: 40px; max-height: 500px; padding: 8px 12px; border: 1px solid var(--ld-border-control); border-radius: 4px; outline: 0; resize: none; background: transparent; color: inherit; font-family: Menlo, Consolas, monospace; font-size: 14px; line-height: 22px; }
+.lark-doc .lark-doc-inline-emoji-dialog { width: min(386px, calc(100vw - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow: auto; margin: auto; }
+.lark-doc .lark-doc-inline-emoji-dialog::backdrop { background: var(--ld-mask); }
+.lark-doc .lark-doc-inline-emoji-dialog > input { box-sizing: border-box; width: 100%; }
+.lark-doc .lark-doc-inline-emoji-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); gap: 4px; max-height: min(45vh, 260px); overflow: auto; }
+.lark-doc .lark-doc-inline-emoji-grid button { min-width: 0; min-height: 36px; font-size: 19px; line-height: 1.1; }
+.lark-doc .lark-doc-inline-emoji-grid p { grid-column: 1 / -1; margin: 8px 0; }
 .lark-doc .lark-doc-math-editor textarea:focus { border-color: var(--ld-brand-chrome); }
 .lark-doc .lark-doc-math-editor-footer { display: flex; height: 24px; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; }
 .lark-doc .lark-doc-math-editor-footer a { display: inline-block; padding: 2px 4px; color: var(--ld-text-secondary); font-size: 12px; line-height: 20px; text-decoration: none; }
@@ -808,7 +818,9 @@
 .lark-doc .lark-doc-menu-switch.on { background: var(--ld-brand-content); }
 .lark-doc .lark-doc-menu-switch.on .lark-doc-menu-switch-dot { left: 14px; }
 .lark-doc .lark-doc-empty-block-insert { width: 28px; height: 28px; padding: 0; border: 1px solid var(--ld-border-control); border-radius: 8px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-menu); font-size: 22px; line-height: 1; }
-.lark-doc .lark-doc-empty-block-icon { width: 18px; height: 18px; }
+.lark-doc .lark-doc-empty-block-icon { width: 18px; max-width: 100%; height: 18px; }
+.lark-doc .lark-doc-block-handle > .lark-doc-empty-block-insert.is-column-insert { display: grid; place-items: center; box-sizing: border-box; width: 28px; min-width: 28px; height: 26px; min-height: 26px; padding: 0; border-radius: 6px; color: var(--ld-text-menu); }
+.lark-doc .is-column-insert .lark-doc-empty-block-icon { width: 14px; height: 14px; }
 .lark-doc .lark-doc-callout-tools { position: absolute; z-index: 24; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }.lark-doc .lark-doc-callout-tools label { display: grid; place-items: center; width: 30px; height: 30px; color: var(--ld-text-menu-icon); cursor: pointer; }.lark-doc .lark-doc-callout-tools label span { grid-area: 1 / 1; pointer-events: none; }.lark-doc .lark-doc-callout-tools input[type="color"] { grid-area: 1 / 1; width: 30px; height: 30px; padding: 0; border: 0; opacity: 0; cursor: pointer; }.lark-doc .lark-doc-callout-tools > button { min-width: 30px; height: 30px; padding: 3px; }
 .lark-doc .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* —— 划词浮动工具条（对齐飞书：AI 入口 → 标题级别 ▾ → 对齐缩进 ▾ → 行内格式 → 高亮取色 → 复制）—— */
@@ -933,6 +945,10 @@
 .lark-doc .lark-doc-block-submenu-divider { height: 1px; margin: 5px -7px; background: var(--ld-border-chrome); }
 .lark-doc .lark-doc-block-color-submenu button { align-items: center; }
 .lark-doc .lark-doc-block-color-swatch { display: inline-block; width: 20px; height: 20px; flex: 0 0 20px; border: 1px solid var(--ld-border-swatch); border-radius: 4px; }
+.lark-doc .lark-doc-block-color-swatches { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; padding-block: 4px; }
+.lark-doc .lark-doc-block-color-swatches > span { grid-column: 1 / -1; color: var(--ld-text-secondary); font-size: 12px; }
+.lark-doc .lark-doc-block-color-swatches > button { justify-content: center; min-width: 0; min-height: 24px; padding: 2px; }
+.lark-doc .lark-doc-block-color-swatches > button .lark-doc-block-color-swatch { display: grid; place-items: center; }
 .lark-doc .lark-doc-block-color-swatch.is-transparent { background: linear-gradient(135deg, transparent 46%, var(--ld-stroke-swatch-empty) 47%, var(--ld-stroke-swatch-empty) 53%, transparent 54%); }
 /* 高亮块表情面板（P4-03，02 §16 ④ 实测 456×392）：顶部搜索 + 随机钮、9 组分类 tab、
    7 列图标网格。网格按列宽均分而不是按 24px 平铺 —— 24×24 是格子**内部**图标位的尺寸

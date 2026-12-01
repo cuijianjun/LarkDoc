@@ -32,7 +32,7 @@ export const DERIVED_SNAPSHOT_MAX_OUTLINE = 2000
 
 /** 参与指纹的 attrs 白名单：只有它们会改变大纲位置/折叠边界，其余（对齐、颜色、
  *  行距…）改了也不该让快照作废。 */
-const FINGERPRINT_ATTRS = ['blockId', 'indent', 'level', 'numbering', 'numberingStart', 'numberingLevel', 'name', 'latex']
+const FINGERPRINT_ATTRS = ['blockId', 'indent', 'level', 'numbering', 'numberingStart', 'numberingStandalone', 'numberingLevel', 'name', 'latex']
 
 /** 大纲条目与顶层字段都按「精确键集」校验：格式受版本号管辖，不做宽容匹配。 */
 const OUTLINE_KEYS = ['blockId', 'level', 'pos', 'text']
@@ -87,7 +87,7 @@ export function documentMetrics(node) {
     if (current.attrs) {
       for (const key of FINGERPRINT_ATTRS) {
         const value = current.attrs[key]
-        if (value === undefined || value === null) continue
+        if (value === undefined || value === null || key === 'numberingStandalone' && value !== true) continue
         mix(key)
         mix('\u0000')
         mix(String(value))

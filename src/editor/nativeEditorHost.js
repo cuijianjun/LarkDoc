@@ -200,7 +200,16 @@ const options = {
     setTextStyle(key, value) { if (value) this.run(`set${key[0].toUpperCase()}${key.slice(1)}`, value) },
     applyTextStyle(key, value) { this.setTextStyle(key, value); this.appliedTextStyle[key] = value },
     applyTextColor(value) { this.setTextStyle('color', value); this.appliedTextStyle.textColor = value },
-    applyTextBackground(value) { this.setTextStyle('backgroundColor', value); this.appliedTextStyle.backgroundColor = value },
+    applyTextBackground(value) {
+      if (!this.writable()) return
+      this.restoreSelection()
+      // Older content can have a separate highlight mark beneath the background color.
+      const chain = this.editor.chain().focus().unsetHighlight()
+      if (value) chain.setBackgroundColor(value)
+      else chain.unsetBackgroundColor()
+      chain.run()
+      this.appliedTextStyle.backgroundColor = value || 'transparent'
+    },
     applyLineHeight(value) { this.setBlockAttribute('lineHeight', value); this.appliedTextStyle.lineHeight = value },
     applyCellAlign(key, value) { this.cellAttribute(key, value); this.cellAlignState[key] = value },
     setBlockAttribute(name, value, type) {

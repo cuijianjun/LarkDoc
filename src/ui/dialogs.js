@@ -132,6 +132,49 @@ export function createImportConfirmation({ host, message, fileName }) {
   return { result, destroy: () => close(false) }
 }
 
+export function createInlineEmojiDialog({ host, search, onChoose, onClose }) {
+  const owner = host.ownerDocument
+  const dialog = owner.createElement('dialog')
+  dialog.className = 'lark-doc-dialog lark-doc-inline-emoji-dialog'
+  dialog.setAttribute('aria-label', '插入表情')
+  const { header } = createDialogHeader({ title: '插入表情', closeLabel: '关闭表情面板', onClose: () => dialog.close() })
+  const input = owner.createElement('input')
+  input.type = 'search'
+  input.placeholder = '搜索表情'
+  input.setAttribute('aria-label', '搜索表情')
+  const grid = owner.createElement('div')
+  grid.className = 'lark-doc-inline-emoji-grid'
+  const render = () => {
+    grid.replaceChildren()
+    const matches = search(input.value.trim()).slice(0, 72)
+    if (!matches.length) {
+      const empty = owner.createElement('p')
+      empty.textContent = '没有匹配的表情'
+      grid.appendChild(empty)
+      return
+    }
+    for (const { value, label, glyph } of matches) {
+      const button = owner.createElement('button')
+      button.type = 'button'
+      button.setAttribute('aria-label', label)
+      button.textContent = glyph
+      button.addEventListener('click', () => { onChoose(value); dialog.close() })
+      grid.appendChild(button)
+    }
+  }
+  input.addEventListener('input', render)
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && (event.isComposing || event.keyCode === 229)) { event.preventDefault(); event.stopPropagation() }
+  })
+  dialog.addEventListener('close', () => { dialog.remove(); onClose() }, { once: true })
+  dialog.append(header, input, grid)
+  host.appendChild(dialog)
+  render()
+  dialog.showModal()
+  input.focus({ preventScroll: true })
+  return () => dialog.remove()
+}
+
 /** 模板保存只在宿主确认落盘后关闭；取消会由桥接层中止未完成的请求。 */
 export function createTemplateSaveDialog({ host, name = '', handlers = {} }) {
   const owner = host.ownerDocument

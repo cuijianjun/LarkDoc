@@ -69,7 +69,44 @@ export default {
       }
       this.refreshDialogs()
     },
+    openInlineEmojiDialog() {
+      const editor = this.editor, host = this.$refs.dialogHost
+      if (!editor || !host || !this.writable() || !this.featureEnabled('emoji')) return
+      this.closeInlineEmojiDialog()
+      const { doc, selection } = editor.state
+      const request = {}
+      this._inlineEmojiDialog = request
+      const current = () => this._inlineEmojiDialog === request && this.editor === editor && !editor.isDestroyed
+        && editor.state.doc === doc && this.writable() && this.featureEnabled('emoji')
+      Promise.all([import('../../../ui/dialogs'), import('../../../core/emoji/catalog')]).then(([ui, catalog]) => {
+        if (!current()) {
+          if (this._inlineEmojiDialog === request) this.closeInlineEmojiDialog()
+          return
+        }
+        request.destroy = ui.createInlineEmojiDialog({
+          host, search: catalog.searchEmoji,
+          onChoose: name => {
+            if (current()) editor.chain().setTextSelection({ from: selection.from, to: selection.to }).setEmoji(name).run()
+          },
+          onClose: () => {
+            if (this._inlineEmojiDialog !== request) return
+            this._inlineEmojiDialog = null
+            if (this.editor === editor && !editor.isDestroyed) editor.view.focus()
+          },
+        })
+      }).catch(() => {
+        if (this._inlineEmojiDialog !== request) return
+        if (current()) { this.error = '表情面板无法打开，请重试'; editor.view.focus() }
+        this.closeInlineEmojiDialog()
+      })
+    },
+    closeInlineEmojiDialog() {
+      const dialog = this._inlineEmojiDialog
+      this._inlineEmojiDialog = null
+      dialog?.destroy?.()
+    },
     destroyDialogs() {
+      this.closeInlineEmojiDialog()
       const ui = this._dialogsUi
       if (!ui) return
       Object.keys(ui).forEach((key) => ui[key].destroy())

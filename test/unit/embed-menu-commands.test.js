@@ -60,23 +60,27 @@ describe('P3-07 内嵌网页命令接线', () => {
     expect(basics.slice(0, 5)).toEqual(['heading1', 'heading2', 'heading3', 'heading4', 'heading5'])
     expect(basics.filter(id => /^heading\d+$/.test(id))).toHaveLength(5)
   })
+  it('加号菜单及其搜索隐藏表情，斜杠菜单保留表情', () => {
+    expect(filterCommands('', 'plus').some(item => item.id === 'emoji')).toBe(false)
+    expect(filterCommands('表情', 'plus', { commands: { allow: ['emoji'] } })).toEqual([])
+    expect(filterCommands('表情', 'slash').map(item => item.id)).toEqual(['emoji'])
+  })
   it('restores the working attachment picker in slash and common menus, respecting files configuration', () => {
     expect(filterCommands('视频或文件', 'slash').map(item => item.id)).toEqual(['file'])
     expect(filterCommands('', 'plus').filter(item => item.category === '常用').map(item => item.id)).toContain('file')
     expect(filterCommands('', 'plus', { features: { files: false } }).some(item => item.id === 'file')).toBe(false)
   })
-  it('COMMANDS 共 70 条，末 15 条就是 EMBED_MENU_ITEMS 的派生（顺序一致）', () => {
+  it('COMMANDS 共 71 条，末 15 条就是 EMBED_MENU_ITEMS 的派生（顺序一致）', () => {
     // 63 = 原 32（22 条显式 + 9 个生成标题 + file）+ 15 条内嵌网页 + 3 条 mention（P4-01）
     //      + 1 条 reminder（P4-02a）+ 1 条 calendar_event（P4-02b）
     //      + 3 条按钮 + 1 条 catalogue（P4-04）+ 1 条 sheet（P5-02）+ 1 条 poll（P5-03）
     //      + 5 条多维表格（P5-04）+ 3 条绘图（P5-05）+ 8 条 skip 项（P5-06：
     //      文档管理 2 + 项目管理 4 + 会议议程 + 订阅号文章；`okr` 无菜单入口，只在渲染层）
-    //      − 1 条 emoji
     //      − 10 条 master 未实现的入口（sheet / 多维表格 5 / 绘图 3 / poll）。
-    // emoji 不是飞书斜杠的入口（02 §16 定判：唯一入口是高亮块图标位），0.12 起从命令表摘掉。
+    // 当前行内表情保留在命令目录及斜杠菜单，由 plus:false 排除在加号菜单外。
     // 其余 10 条只有块定义、没有插入链路（点了只留空段落），不占菜单位。
     // 这个字面量是「有人动了命令表」的显式提醒：加命令时请同时确认 order / 架构断言。
-    expect(COMMANDS).toHaveLength(70)
+    expect(COMMANDS).toHaveLength(71)
     expect(COMMANDS.slice(-15).map((item) => item.id)).toEqual(EMBED_IDS)
   })
 

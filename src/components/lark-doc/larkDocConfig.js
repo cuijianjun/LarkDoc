@@ -58,7 +58,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     headings: true, marks: true, textStyle: true, blockStyle: true,
     tables: true, images: true, codeBlocks: true, math: true, emoji: true,
     templates: true, callouts: true, columns: true, search: true, outline: true,
-    folding: true, blockHandle: true, blockDrag: true, ai: true, viewModes: true,
+    folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
     shortcuts: true, insert: true,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
@@ -399,6 +399,7 @@ export function isCommandEnabled(config, id, feature) {
 }
 
 export function isBlockActionEnabled(config, id) {
+  if (id === 'translate' && !isConfigEnabled(config, 'translation')) return false
   const blockMenu = config?.blockMenu || {}
   if (Array.isArray(blockMenu.disabled) && blockMenu.disabled.includes(id)) return false
   return listAllows(blockMenu.allow, id)

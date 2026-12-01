@@ -69,7 +69,6 @@ const bubbleSegments = () => {
     if (el.classList.contains('lark-doc-bubble-ai')) return 'ai'
     if (el.classList.contains('lark-doc-bubble-heading')) return 'heading'
     if (el.classList.contains('lark-doc-bubble-align')) return 'align'
-    if (el.classList.contains('lark-doc-bubble-mark-highlight')) return 'highlight'
     if (el.classList.contains('lark-doc-bubble-caret-button')) return 'highlight-caret'
     const label = el.getAttribute('aria-label') || ''
     if (label === '复制选中文字') return 'copy'
@@ -188,7 +187,8 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
   const segments = await page.evaluate(bubbleSegments)
   // demo 没有接评论 provider：按「评论没接入就先隐藏 UI」，末尾不该再出现 `divider` + 评论按钮，
   // 否则就是留了一个永远点不动的空位（需求 2）。
-  const expected = ['ai', 'divider', 'heading', 'align', 'divider', 'mark:加粗', 'mark:删除线', 'mark:斜体', 'mark:下划线', 'mark:行内代码', 'highlight', 'highlight-caret', 'divider', 'copy']
+  const translation = await page.evaluate(() => window.__larkDoc.getConfig().features.translation !== false)
+  const expected = ['ai', ...(translation ? ['mark:翻译选中文字'] : []), 'divider', 'heading', 'align', 'divider', 'mark:加粗', 'mark:删除线', 'mark:斜体', 'mark:下划线', 'mark:行内代码', 'highlight-caret', 'divider', 'copy']
   record('[结构] 六段顺序与 demo 全量特性下的按钮序列一致', JSON.stringify(segments) === JSON.stringify(expected), segments ? segments.join(' | ') : '未取到')
   record('[结构] 未接评论 provider 时末尾不渲染评论按钮与多余分隔符',
     Array.isArray(segments) && !segments.includes('mark:添加评论') && segments[segments.length - 1] === 'copy',
@@ -473,7 +473,7 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
   const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
   record('[复制] 点「复制选中文字」把选区纯文本写进剪贴板', !!expectedText && clip === expectedText, `期望「${expectedText}」实得「${clip}」`)
 
-  // 高亮 + 取色入口（复制不收起气泡条，选区还在）
+  // 唯一的文字颜色入口（复制不收起气泡条，选区还在）
   const copyLeftBubble = await bubbleVisible(page)
   await dragSelect(page, '.ProseMirror p')
   const highlightEntry = await page.evaluate(() => ({
@@ -482,7 +482,7 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
     button: !!document.querySelector('.lark-doc-bubble button[aria-label="高亮"]'),
     caret: !!document.querySelector('.lark-doc-bubble button[aria-label="选择高亮颜色"]'),
   }))
-  record('[高亮] 高亮按钮与取色 caret 都在', highlightEntry.button && highlightEntry.caret,
+  record('[颜色] 划词工具栏只保留色板入口', !highlightEntry.button && highlightEntry.caret,
     `复制后气泡=${copyLeftBubble} 重新划词后=${highlightEntry.bubble} caret=${highlightEntry.caret} 按钮=${highlightEntry.labels.join('|')}`)
 
   // ——————————————————— ⑦ 只读 ———————————————————

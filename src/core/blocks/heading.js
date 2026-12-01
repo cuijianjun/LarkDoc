@@ -1,7 +1,7 @@
 /** 标题块：一~九级标题 + 飞书式标题编号（numbering / numberingStart）。 */
 import { mergeAttributes } from '@tiptap/core'
 import Heading from '@tiptap/extension-heading'
-import { clampHeadingNumberStart, HEADING_VALUE_MAX } from '../documentOperations'
+import { clampHeadingNumberStart, HEADING_VALUE_MAX, parseHeadingListOrigin } from '../documentOperations'
 import { levels, validateAttribute } from './shared'
 
 const LarkDocHeading = Heading.extend({
@@ -22,6 +22,21 @@ const LarkDocHeading = Heading.extend({
           const start = clampHeadingNumberStart(numberingStart, HEADING_VALUE_MAX)
           return start ? { 'data-numbering-start': start } : {}
         },
+      },
+      numberingStandalone: {
+        default: false,
+        validate: validateAttribute('heading.numberingStandalone', value => typeof value === 'boolean'),
+        parseHTML: el => el.getAttribute('data-numbering-standalone') === 'true',
+        renderHTML: ({ numberingStandalone }) => numberingStandalone ? { 'data-numbering-standalone': 'true' } : {},
+      },
+      listOrigin: {
+        default: null,
+        validate: validateAttribute('heading.listOrigin', value => value === null || !!parseHeadingListOrigin(value)),
+        parseHTML: el => {
+          const value = el.getAttribute('data-heading-list-origin')
+          return parseHeadingListOrigin(value) ? value : null
+        },
+        renderHTML: ({ listOrigin }) => parseHeadingListOrigin(listOrigin) ? { 'data-heading-list-origin': listOrigin } : {},
       },
       numberingLevel: {
         default: null,

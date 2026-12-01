@@ -114,6 +114,9 @@ doc.getEditor().commands.setBookmark({
 | `templates` | 模板 | `importExport` | 导入导出 |
 | `callouts` | 高亮块 | `diagram` | 图表（mermaid） |
 | `columns` | 分栏 | `versionHistory` | 版本历史入口（默认关） |
+| `translation` | 文档翻译（六点菜单、划词、表格选区、AI 面板） | | |
+
+`features: { translation: false }` 隐藏文档翻译入口，其他 AI 操作仍可用。
 
 ::::
 

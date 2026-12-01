@@ -11,6 +11,8 @@ export function createColumnsNodeView({ node, editor }) {
   dom.setAttribute('data-type', 'columns')
   const paint = current => {
     dom.dataset.columnsEditable = String(columnLayoutWritable(editor))
+    if (current.attrs.stacked) dom.dataset.columnsStacked = 'true'
+    else delete dom.dataset.columnsStacked
     if (current.attrs.blockId) dom.setAttribute('data-block-id', current.attrs.blockId)
     else dom.removeAttribute('data-block-id')
   }
@@ -118,7 +120,7 @@ export function createColumnNodeView({ node, editor, getPos }) {
     if (pos === null || !next?.matches('[data-type="column"]')) return
     const nextPos = pos + node.nodeSize, second = editor.state.doc.nodeAt(nextPos)
     const pixels = dom.parentElement.getBoundingClientRect().width
-    if (!second || second.type.name !== 'column' || pixels <= 0) return
+    if (!second || second.type.name !== 'column' || pixels <= 0 || dom.parentElement.dataset.columnsStacked === 'true') return
     event.preventDefault()
     cancelResize()
     editor.view.focus()

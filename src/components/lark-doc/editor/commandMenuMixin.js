@@ -415,7 +415,7 @@ export default {
       // 它不弹面板，选完就地插块，焦点该还给编辑器。
       // 🔴 P5-03 的 poll 进名单：它也不弹面板，但焦点要落在**块内**标题 textarea
       // （02 §23 ⑤），交给 `focusPollTitle()` 自己处理；这里若 focus() 一次就前功尽弃。
-      const focusAfter = !appPreviewOf(item.id) && commandFeatureOf(item.id) !== 'embed' && !['table', 'image', 'file', 'inlineMath', 'blockMath', 'link', 'template', 'ai', 'reminder', 'calendar_event', 'open_link', 'duplicate_page', 'follow_page', 'poll'].includes(item.id)
+      const focusAfter = !appPreviewOf(item.id) && commandFeatureOf(item.id) !== 'embed' && !['table', 'image', 'file', 'inlineMath', 'blockMath', 'emoji', 'link', 'template', 'ai', 'reminder', 'calendar_event', 'open_link', 'duplicate_page', 'follow_page', 'poll'].includes(item.id)
       if (append) {
         this._blockInsertContext = null
         this.blockAction('addBelow', append.range)
@@ -516,6 +516,7 @@ export default {
       else if (id === 'poll') { this.run('setPoll'); this.focusPollTitle() }
       else if (id === 'agenda') this.run('insertAgenda')
       else if (id === 'inlineMath' || id === 'blockMath') this.insertMathAtSelection()
+      else if (id === 'emoji') this.openInlineEmojiDialog()
       else if (id === 'link') this.openLinkDialog(true)
       // P3-07：15 条内嵌网页命令共用这一个分支（03 §⑫：它们不是二级面板，点了就开 540×164 浮层）。
       // 菜单项只决定浮层里的**文案**；落 iframe 块还是书签卡由粘贴链接的 host 决定（04 §4.3 ⑤.1）。
