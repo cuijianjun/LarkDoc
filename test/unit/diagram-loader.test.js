@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DIAGRAM_SOURCES } from '../../src/ui/diagramMenu'
+import { normalizeVditorHtml } from '../../src/legacy/vditorHtml'
 
 let renderDiagram
 let registerFeature
@@ -44,6 +46,28 @@ describe('图表渲染器加载隔离', () => {
     const otherSource = singleLine + ' F --> G'
     for (const source of [singleLine, formatted, otherSource]) await renderDiagram(source)
     expect(renderer.render.mock.calls.map(([, source]) => source)).toEqual([formatted, formatted, otherSource])
+  })
+
+  it('还原六种被压平的内置图表，保留自定义单行源码', async () => {
+    const renderer = runtime('bundled')
+    disposers.push(registerFeature('mermaid', () => renderer))
+    for (const source of Object.values(DIAGRAM_SOURCES)) {
+      for (const compact of [source.replace(/\n/g, ''), source.replace(/\s+/g, ' ')]) {
+        await renderDiagram(compact)
+        expect(renderer.render.mock.lastCall[1]).toBe(source)
+      }
+    }
+    const custom = 'pie title 自定义占比; "类别  A" : 25; "类别 B" : 75'
+    await renderDiagram(custom)
+    expect(renderer.render.mock.lastCall[1]).toBe(custom)
+  })
+
+  it('Vditor 图表中的 br 保留源码换行、空行和转义内容', () => {
+    const input = '<div class="language-mermaid">classDiagram<br>  class A {<br><br>    +List&lt;B&gt; items<br>  }</div>'
+    const result = normalizeVditorHtml(input)
+    const container = document.createElement('div')
+    container.innerHTML = result.html
+    expect(container.querySelector('pre > code.language-mermaid')?.textContent).toBe('classDiagram\n  class A {\n\n    +List<B> items\n  }')
   })
 
   it('不完整的宿主全局对象不能阻止已注册的渲染器加载', async () => {

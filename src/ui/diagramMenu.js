@@ -56,15 +56,7 @@ export function createDiagramMenu({ host, handlers = {} }) {
   }
 }
 
-/** Example source is needed only after a user chooses a diagram. */
-export const DIAGRAM_SOURCES = {
-  "flowchart": "graph TD;\n  A[开始] --> B{条件判断};\n  B -->|是| C[流程一];\n  B -->|否| D[流程二];\n  C --> E[结束];\n  D --> E;",
-  "sequence": "sequenceDiagram\n  participant U as 用户\n  participant S as 服务端\n  U->>S: 发起请求\n  S-->>U: 返回响应",
-  "gantt": "gantt\n  title 项目计划\n  section 阶段一\n  需求评审 :a1, 2026-01-01, 3d\n  开发实现 :a2, after a1, 5d\n  section 阶段二\n  测试验收 :a3, after a2, 4d",
-  "pie": "pie title 数据占比\n  \"类别 A\" : 40\n  \"类别 B\" : 35\n  \"类别 C\" : 25",
-  "state": "stateDiagram-v2\n  [*] --> 空闲\n  空闲 --> 运行中: 启动\n  运行中 --> 已暂停: 暂停\n  已暂停 --> 运行中: 恢复\n  运行中 --> [*]: 停止",
-  "class": "classDiagram\n  class 动物 {\n    +String 名称\n    +吃()\n  }\n  class 狗\n  动物 <|-- 狗"
-}
+export { DIAGRAM_SOURCES } from '../core/diagram-sources'
 
 /** Commit an insertion only after the source and target have been validated. */
 export function insertDiagramContent(source, append, saved) {

@@ -207,6 +207,7 @@ function convertDiagrams(container, report) {
       .map((name) => (name.indexOf('language-') === 0 ? name.slice(9) : ''))
       .find((name) => name && DIAGRAM_LANGUAGES.indexOf(name) !== -1)
     if (!language) return
+    node.querySelectorAll('br').forEach(lineBreak => lineBreak.replaceWith('\n'))
     const source = String(node.textContent || '').replace(/^\n+/, '').replace(/\s+$/, '')
     const pre = document.createElement('pre')
     const code = document.createElement('code')
