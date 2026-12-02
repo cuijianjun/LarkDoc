@@ -1,4 +1,4 @@
-/* 示例文档：由真实编辑器导出（而非手写 JSON），保证 attrs 与会话内一致。 */
+/* 示例文档由编辑器导出，默认正文省略固定的外部站点链接。 */
 window.__LARK_DOC_SAMPLE__ = {
   "type": "doc",
   "content": [
@@ -198,26 +198,6 @@ window.__LARK_DOC_SAMPLE__ = {
             }
           ],
           "text": "彩色文字"
-        },
-        {
-          "type": "text",
-          "text": "、"
-        },
-        {
-          "type": "text",
-          "marks": [
-            {
-              "type": "link",
-              "attrs": {
-                "href": "https://tiptap.dev",
-                "target": "_blank",
-                "rel": "noopener noreferrer",
-                "class": null,
-                "title": null
-              }
-            }
-          ],
-          "text": "链接"
         },
         {
           "type": "text",

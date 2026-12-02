@@ -682,9 +682,7 @@
 .lark-doc .lark-doc-inline-emoji-grid button { min-width: 0; min-height: 36px; font-size: 19px; line-height: 1.1; }
 .lark-doc .lark-doc-inline-emoji-grid p { grid-column: 1 / -1; margin: 8px 0; }
 .lark-doc .lark-doc-math-editor textarea:focus { border-color: var(--ld-brand-chrome); }
-.lark-doc .lark-doc-math-editor-footer { display: flex; height: 24px; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; }
-.lark-doc .lark-doc-math-editor-footer a { display: inline-block; padding: 2px 4px; color: var(--ld-text-secondary); font-size: 12px; line-height: 20px; text-decoration: none; }
-.lark-doc .lark-doc-math-editor-footer a:hover { background: var(--ld-bg-hover); }
+.lark-doc .lark-doc-math-editor-footer { display: flex; height: 24px; align-items: center; margin-top: 8px; color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; }
 .lark-doc .lark-doc-version-document { width: 100%; min-height: 56vh; }
 .lark-doc .lark-doc-version-left-content:has(.has-document) { padding: 48px 32px; }
 .lark-doc .lark-doc-version-preview.has-document { max-width: 820px; margin: 0 auto; padding: 0; border: 0; border-radius: 0; }
@@ -1194,11 +1192,7 @@
 .lark-doc .lark-doc-template-save-dialog input { box-sizing: border-box; height: 36px; padding: 6px 10px; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: var(--ld-bg-surface-chrome); color: var(--ld-text); }
 .lark-doc .lark-doc-template-save-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 .lark-doc .lark-doc-embed-dialog-input:focus { border-color: var(--ld-focus-ring); outline: 0; }
-.lark-doc .lark-doc-embed-dialog footer { display: flex; height: 32px; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
-.lark-doc .lark-doc-embed-dialog-actions { display: flex; align-items: center; gap: 10px; }
-.lark-doc .lark-doc-embed-dialog-help { padding: 0; border: 0; background: transparent; color: var(--ld-bg-brand-solid); font-size: 14px; line-height: 26px; cursor: pointer; }
-.lark-doc .lark-doc-embed-dialog-sample { box-sizing: border-box; min-width: 64px; height: 26px; padding: 0 6px; border: 1px solid var(--ld-border); border-radius: 4px; background: var(--ld-bg-surface); color: var(--ld-text); font-size: 14px; line-height: 24px; cursor: pointer; }
-.lark-doc .lark-doc-embed-dialog-sample:hover { border-color: var(--ld-border-control); background: var(--ld-bg-hover); }
+.lark-doc .lark-doc-embed-dialog footer { display: flex; height: 32px; align-items: center; justify-content: flex-end; margin-top: auto; }
 .lark-doc .lark-doc-embed-dialog-confirm { box-sizing: border-box; min-width: 64px; height: 32px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--ld-bg-brand-solid); color: var(--ld-text-on-brand); font-size: 14px; line-height: 32px; cursor: pointer; }
 .lark-doc .lark-doc-embed-dialog-confirm:hover { background: var(--ld-bg-brand-pressed); }
 .lark-doc .lark-doc-embed-dialog-confirm.is-rejected,

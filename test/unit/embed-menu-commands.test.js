@@ -20,7 +20,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, commandFeatureOf, filterCommands } from '../../src/core/commands'
-import { EMBED_HELP_URL, EMBED_MENU_ITEMS } from '../../src/core/embed/presets'
+import { EMBED_MENU_ITEMS } from '../../src/core/embed/presets'
 import { readHost, resolveEmbed } from '../../src/core/embed/resolve'
 
 const EMBED_IDS = EMBED_MENU_ITEMS.map((item) => item.id)
@@ -201,13 +201,5 @@ describe('P3-07 浮层行为口径（纯函数侧）', () => {
     // 「用户点了哪一项」的参数可传。这条用例守的就是「别给 resolveEmbed 加菜单项入参」。
     expect(resolveEmbed.length).toBe(1)
     expect(resolveEmbed('https://www.bilibili.com/video/BV1GJ411x7h7').attrs.providerId).toBe('bilibili')
-  })
-})
-
-describe('P3-07 帮助文档地址', () => {
-  it('「如何获取链接 / 查看示例」两处共用同一个常量', () => {
-    // 仓库里只有 requirements/04-浮层与弹窗.md:2552 的缩短片段
-    // `feishu.cn/hc/…635939752168`，完整路径前缀是补全的 —— 要改只改这一处。
-    expect(EMBED_HELP_URL).toBe('https://www.feishu.cn/hc/zh-CN/articles/635939752168')
   })
 })

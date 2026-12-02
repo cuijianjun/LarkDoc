@@ -23,8 +23,8 @@
  * - 公式错误段是条件节点：`v-if="ed.mathError"` 为假时必须真的不在 DOM 里；
  *   v12e 链接表单则按飞书实页统一两字段、470×126非模态浮层，
  *   改成 `hidden` / `display:none` 就会让读屏念出空段落。
- * - 内嵌网页浮层的四条反直觉行为（04 §4.3 ③⑤）：Esc ×1/×2 都关不掉、
- *   非法值不报错只有按钮换色、`<output>` 式的静默拒绝、点「查看示例」要关浮层。
+ * - 内嵌网页浮层的关闭与提交行为：Esc 不关闭、非法值只改变按钮状态、
+ *   固定外链入口隐藏，仍然可以确认输入或关闭浮层。
  *   这些是**产品契约**，不是实现细节，落回 SFC 之外就必须重新锁一遍。
  *
  * 本脚本只经由 DOM 与公开门面（`window.__larkDoc.getEditor()` / `.setContent()`）断言，
@@ -580,12 +580,11 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
 
   record('[内嵌] 输入框 class/aria-label/placeholder 齐备且打开即聚焦',
     !!embed && embed.inputLabel === '内嵌网页链接' && embed.inputType === 'text'
-    && embed.placeholder === 'https://www.figma.com/...' && embed.focused === true,
+    && embed.placeholder === '粘贴网页链接' && embed.focused === true,
     embed ? `${embed.inputLabel} type=${embed.inputType} ph=${embed.placeholder} focused=${embed.focused}` : '')
 
-  record('[内嵌] footer 段序：如何获取链接 → 查看示例 → 确认',
-    !!embed && embed.footerOrder.length === 3
-    && /embed-dialog-help/.test(embed.footerOrder[0]) && /embed-dialog-sample/.test(embed.footerOrder[1]) && /embed-dialog-confirm/.test(embed.footerOrder[2]),
+  record('[内嵌] 底部只显示确认按钮',
+    !!embed && embed.footerOrder.length === 1 && /embed-dialog-confirm/.test(embed.footerOrder[0]),
     embed ? embed.footerOrder.join(' → ') : '')
 
   record('[内嵌] 初始「确认」不带 is-rejected',
@@ -621,10 +620,9 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
   record('[内嵌] Esc ×1、×2 都关不掉（只认「点外部」和「点 ×」）',
     !!(await open(page, '.lark-doc-embed-dialog')))
 
-  // 「查看示例」→ 关浮层（同文档，差别只在关不关浮层）
-  await page.evaluate(() => document.querySelector('.lark-doc-embed-dialog-sample').click())
+  await page.getByRole('button', { name: '关闭内嵌网页链接', exact: true }).click()
   await page.waitForTimeout(360)
-  record('[内嵌] 点「查看示例」关闭浮层（「如何获取链接」才保持打开）',
+  record('[内嵌] 点击关闭按钮收起浮层',
     !(await open(page, '.lark-doc-embed-dialog')))
 
   // 合法链接 → 落 webEmbed 块并关闭

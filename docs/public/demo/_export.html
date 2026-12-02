@@ -9,12 +9,13 @@
 <body>
 <div id="host"></div>
 <script>
+// 预览样例导出时也省略固定的外部站点链接。
 var SAMPLE_HTML = [
   '<h1>lark-doc 在线预览</h1>',
   '<p>这是一份用来试手的示例文档：正文可以<strong>直接编辑</strong>，块可以拖动，选中文字会出现浮动工具条。改下面的初始化配置，预览会重建，但正文会保留。</p>',
   '<div data-type="callout" data-emoji="💡"><p>下面覆盖了常用块类型：标题、列表、待办、引用、分栏、表格、代码、公式、折叠、图片。</p></div>',
   '<h2>一、文字与行内格式</h2>',
-  '<p><strong>加粗</strong>、<em>斜体</em>、<u>下划线</u>、<s>删除线</s>、<code>行内代码</code>、<mark data-color="#fff3c4">高亮</mark>、<span style="color:#f54a45">彩色文字</span>、<a href="https://tiptap.dev">链接</a>，还有行内公式 <span data-type="inline-math" data-latex="E = mc^2"></span>。</p>',
+  '<p><strong>加粗</strong>、<em>斜体</em>、<u>下划线</u>、<s>删除线</s>、<code>行内代码</code>、<mark data-color="#fff3c4">高亮</mark>、<span style="color:#f54a45">彩色文字</span>，还有行内公式 <span data-type="inline-math" data-latex="E = mc^2"></span>。</p>',
   '<h2>二、块类型</h2>',
   '<h3>列表</h3>',
   '<ul><li><p>无序列表第一项</p></li><li><p>无序列表第二项</p><ul><li><p>嵌套一项</p></li></ul></li></ul>',

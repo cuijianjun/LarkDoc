@@ -85,16 +85,7 @@ async function main() {
     await click(page.locator('.lark-doc-paper'))
     check('Outside click finishes without dropping multiline source', await panel().count() === 0 && (await mathNodes())[0].latex === 'x+1\n+2')
     await click(atom())
-    const newTab = page.waitForEvent('popup')
-    await click(panel().getByRole('link', { name: /查看帮助文档/ }))
-    const help = await newTab
-    try {
-      await help.waitForURL(url => url.href.includes('/articles/894598450617'), { waitUntil: 'commit' })
-      check('Help opens the actual source documentation in a new tab', help.url().startsWith('https://www.feishu.cn/hc/'))
-    } finally { await help.close() }
-    await page.keyboard.press('Escape')
-    check('Escape outside the raw input keeps the help-return editor open, matching source', await panel().count() === 1)
-    await click(input())
+    check('Formula editor has no help link and retains the Escape hint', await panel().getByRole('link').count() === 0 && await panel().getByText('按 ESC 完成输入', { exact: true }).count() === 1)
     await page.keyboard.press('Escape')
     const saved = await json()
     await page.reload({ waitUntil: 'domcontentloaded' })

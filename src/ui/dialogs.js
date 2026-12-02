@@ -553,29 +553,13 @@ export function createEmbedDialog(options = {}) {
   })
 
   const footer = document.createElement('footer')
-  const helpButton = document.createElement('button')
-  helpButton.type = 'button'
-  helpButton.className = 'lark-doc-embed-dialog-help'
-  helpButton.textContent = '如何获取链接'
-  helpButton.addEventListener('click', () => call('onHelp', 'howto'))
-
-  const actions = document.createElement('div')
-  actions.className = 'lark-doc-embed-dialog-actions'
-  const sampleButton = document.createElement('button')
-  sampleButton.type = 'button'
-  sampleButton.className = 'lark-doc-embed-dialog-sample'
-  sampleButton.textContent = '查看示例'
-  sampleButton.addEventListener('click', () => call('onHelp', 'example'))
+  // 内网界面不提供指向外部网站的帮助和示例按钮。
   const confirmButton = document.createElement('button')
   confirmButton.type = 'button'
   confirmButton.className = 'lark-doc-embed-dialog-confirm'
   confirmButton.textContent = '确认'
   confirmButton.addEventListener('click', () => call('onApply'))
-  actions.appendChild(sampleButton)
-  actions.appendChild(confirmButton)
-
-  footer.appendChild(helpButton)
-  footer.appendChild(actions)
+  footer.appendChild(confirmButton)
 
   el.appendChild(closeBtn)
   el.appendChild(header)
@@ -595,7 +579,6 @@ export function createEmbedDialog(options = {}) {
     closeBtn.setAttribute('aria-label', state.application ? '关闭应用预览链接' : '关闭内嵌网页链接')
     error.textContent = state.application && state.rejected ? '请输入有效的 http(s) 应用链接' : ''
     error.hidden = !error.textContent
-    helpButton.hidden = sampleButton.hidden = !!state.application
     if (title.textContent !== state.title) title.textContent = state.title || ''
     setAttr(input, 'placeholder', state.placeholder)
     setInputValue(input, state.value)

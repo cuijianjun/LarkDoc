@@ -140,7 +140,6 @@ export default {
         embed: {
           onInput: (value) => this.setEmbedValue(value),
           onApply: () => this.applyEmbedDialog(),
-          onHelp: (viewer) => this.openEmbedHelp(viewer),
           onClose: () => this.closeEmbedDialog(),
         },
       }

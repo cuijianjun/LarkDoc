@@ -45,6 +45,7 @@ describe('Feishu math editor', () => {
     expect(document.activeElement).toBe(input())
     expect(input().value).toBe('x^2+1')
     expect(popup().textContent).toContain('按 ESC 完成输入')
+    expect(popup().querySelector('a[href]')).toBeNull()
     edit('x^2+1+3')
     expect(latex(editor)).toBe('x^2+1+3')
     finish()

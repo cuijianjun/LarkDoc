@@ -8,7 +8,7 @@ import { normalizeLinkUrl } from '../../../core/documentOperations'
 import { closeHistory } from '@tiptap/pm/history'
 import { placeMenu } from '../../../ui/menuLayout'
 import { openMathAt } from '../../../core/nodeviews/math'
-import { EMBED_MENU_ITEMS, EMBED_HELP_URL } from '../../../core/embed/presets'
+import { EMBED_MENU_ITEMS } from '../../../core/embed/presets'
 import { appPreviewOf } from '../../../core/embed/app-preview'
 import { isCommandEnabled } from '../larkDocConfig'
 import { readHost, resolveEmbed } from '../../../core/embed/resolve'
@@ -25,7 +25,7 @@ export default {
     headerMenuOpen: false, headerMenuStyle: {},
     linkDialog: false, linkValue: '', linkText: '', linkInsertMode: false, linkEditing: false, linkDialogAnchor: null,
     // P3-07：内嵌网页「粘贴链接」浮层。embedDialog 存的是**菜单项 id**（null = 关闭），
-    // 文案与 placeholder 由 EMBED_MENU_ITEMS 现查，不另存一份字符串（否则 15 份文案会漂移）。
+    // 浮层标题由 EMBED_MENU_ITEMS 按当前菜单项查找。
     embedDialog: null, embedValue: '', embedDialogRejected: false, embedDialogPos: { left: '0px', top: '0px' },
     marks,
     // 下拉选项清单与最近一次应用的值，供原生 UI renderer 展示。
@@ -56,7 +56,11 @@ export default {
       return app ? { ...app, dialogTitle: `插入${app.label}预览`, placeholder: '粘贴应用的 http(s) 链接' } : EMBED_MENU_ITEMS.find((item) => item.id === this.embedDialog) || null
     },
     embedDialogTitle() { return this.embedDialogItem ? this.embedDialogItem.dialogTitle : '' },
-    embedDialogPlaceholder() { return this.embedDialogItem ? this.embedDialogItem.placeholder : '' },
+    embedDialogPlaceholder() {
+      if (!this.embedDialogItem) return ''
+      // 第三方预设地址保留在预设中，输入框只提示用户粘贴自己的链接。
+      return appPreviewOf(this.embedDialog) ? this.embedDialogItem.placeholder : '粘贴网页链接'
+    },
   },
   methods: {
     /** hover 弹窗公共：取消延迟关闭 / 离开后延迟关闭（进入弹层会取消）。 */
@@ -274,18 +278,6 @@ export default {
       const command = kind === 'iframe' ? 'setWebEmbed' : 'setBookmark'
       if (!this.editor.can()[command](attrs) || !this.run(command, attrs)) { this.embedDialogRejected = true; return }
       this.closeEmbedDialog()
-    },
-    /**
-     * 「如何获取链接」/「查看示例」。两个按钮打开**同一篇**帮助文档，差别只在关不关浮层：
-     * 「查看示例」= 关浮层 + 新开标签；「如何获取链接」= 浮层不变 + 新开标签（04 §4.3 ⑤）。
-     * `Esc` 两个按钮都不管 —— 原文实测「Esc ×1、×2 都关不掉」，浮层只认「点外部」和「点 ×」。
-     */
-    openEmbedHelp(viewer) {
-      if (viewer === 'example') this.closeEmbedDialog()
-      // 与 core/nodeviews/bookmark.js 同一套写法：window.open 可能被拦截，拦了就静默当无事发生。
-      if (typeof window !== 'undefined' && typeof window.open === 'function') {
-        try { window.open(EMBED_HELP_URL, '_blank', 'noopener') } catch (_) { /* 被拦截就忽略 */ }
-      }
     },
   },
   beforeDestroy() { this.cancelPopupHoverClose() },

@@ -2,8 +2,6 @@
 import { TextSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 
-export const MATH_HELP_URL = 'https://www.feishu.cn/hc/zh-CN/articles/894598450617-在文档中使用公式'
-
 export function openMathAt(editor, pos) {
   for (const name of ['inlineMath', 'blockMath']) {
     for (const view of editor.storage[name]?.views || []) if (view.position() === pos) return view.open()
@@ -142,14 +140,8 @@ export function createMathNodeView({ node, editor, getPos, extension }, { loadKa
     })
     const footer = document.createElement('div')
     footer.className = 'lark-doc-math-editor-footer'
-    const tip = document.createElement('span')
-    tip.textContent = '按 ESC 完成输入'
-    const help = document.createElement('a')
-    help.href = MATH_HELP_URL
-    help.target = '_blank'
-    help.rel = 'noopener noreferrer'
-    help.textContent = 'ⓘ 查看帮助文档'
-    footer.append(tip, help)
+    // 帮助说明留在文档中，公式弹窗只保留编辑提示。
+    footer.textContent = '按 ESC 完成输入'
     panel.append(input, footer)
     ;(editor.view.dom.closest('.lark-doc') || editor.view.dom.parentElement || document.body).appendChild(panel)
     sizeInput()

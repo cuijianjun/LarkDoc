@@ -30,6 +30,7 @@ describe('shared link popover viewport bounds', () => {
     ui.el.getBoundingClientRect = () => ({ left: 9, top: 210, right: 549, bottom: 410, width: 540, height: 200 })
     try {
       ui.update({ open: true, application, title: '链接预览', position: { left: '9px', top: '210px' } })
+      expect([...ui.el.querySelectorAll('footer button')].map(button => button.textContent)).toEqual(['确认'])
       expect(parseFloat(ui.el.style.maxWidth)).toBeLessThanOrEqual(406)
       expect(parseFloat(ui.el.style.top) + 200).toBeLessThanOrEqual(233)
       Object.defineProperty(window, 'innerWidth', { value: 320, configurable: true })
