@@ -7,7 +7,7 @@
     "npm": ">=8.19.4"
   },
   "scripts": {
-    "predev": "npm run build",
+    "predev": "webpack --config webpack.config.cjs --mode development",
     "dev": "http-server . -p 4174 -c-1",
     "build": "webpack --config webpack.config.cjs"
   },

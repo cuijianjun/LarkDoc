@@ -575,6 +575,7 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
     destroy() {
       host.cancelFileUploads('destroy'); host._fileUploadTasks?.dispose()
       host._blockHandleAnchor = null
+      host.cancelBlockHandleMove()
       resolveImageFile.cancelAll?.('destroy')
       host._imageUploadErrorOff?.()
       editorContainerObserver?.disconnect()

@@ -12,6 +12,7 @@ import { moveDepthAllowed } from '../../../core/blocks/container-depth'
 // tableWrapper 是 ProseMirror 表格节点的实际 DOM（nodeDOM 返回包装层），必须一起识别。
 const FRAME_BLOCK_SELECTOR = '.lark-doc-code, [data-type="codeBlock"], [data-type="callout"], blockquote, [data-type="columns"], [data-type="column"], table, .tableWrapper, figure[data-type="image"], figure[data-type="file"], hr'
 const COLUMN_INSERT = { width: 28, height: 26, gap: 4 }
+const BLOCK_HANDLE_GUTTER = 60
 
 export default {
   data() { return {
@@ -529,26 +530,65 @@ export default {
       this.setHandleHighlight(this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen)
     },
     scheduleHandleHide() {
+      this.cancelBlockHandleMove()
       clearTimeout(this.handleHideTimer)
       this.handleHideTimer = setTimeout(() => {
-        if (this.dragging || this.handlePressed || this.blockMenuOpen || this.blockTypeMenuOpen) return
+        if (this.dragging || this.handlePressed || this.handleHovering || this.blockMenuOpen || this.blockTypeMenuOpen) return
         this.clearHandleHighlight()
         this.handleRange = null
       }, 220)
     },
-    onEditorPointerMove(event) {
-      if (event.buttons || this.dragging || this.handlePressed || this.columnResize) return
-      this.updateTableBoundaryHover(event)
-      const view = this.editor.view
-      const line = event.target?.closest?.('.lark-doc-column-content > *')
+    cancelBlockHandleMove() {
+      if (this._blockHandleMoveFrame != null) cancelAnimationFrame(this._blockHandleMoveFrame)
+      this._blockHandleMoveFrame = null
+      this._blockHandlePointer = null
+    },
+    queueBlockHandleMove(event, gutter = false) {
+      this._blockHandlePointer = { target: event.target, left: event.clientX, top: event.clientY, gutter }
+      if (this._blockHandleMoveFrame != null) return
+      this._blockHandleMoveFrame = requestAnimationFrame(() => {
+        this._blockHandleMoveFrame = null
+        const pointer = this._blockHandlePointer
+        this._blockHandlePointer = null
+        if (this.dragging || this.handlePressed || this.columnResize || this.editor?.isDestroyed) return
+        this.updateBlockHandlePointer(pointer)
+      })
+    },
+    updateBlockHandlePointer(pointer) {
+      const view = this.editor?.view
+      if (!view || !pointer) return
+      const { target, top, gutter } = pointer
+      let left = pointer.left
+      if (gutter) {
+        if (this.handleHovering) return
+        // The paper padding owns pointer events just outside ProseMirror.
+        // Look up the row at the left edge without extending to the whole page.
+        const bounds = view.dom.getBoundingClientRect()
+        if (top < bounds.top || top >= bounds.bottom || left < bounds.left - BLOCK_HANDLE_GUTTER || left >= bounds.left) return
+        left = bounds.left + 1
+      } else if (!view.dom.contains(target)) return
+      const line = target?.closest?.('.lark-doc-column-content > *')
       const textLine = line?.matches('p, h1, h2, h3, h4, h5, h6, [data-type="heading"]') && view.dom.contains(line)
-      const pos = textLine ? view.posAtDOM(line, 0) : view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-      if (Number.isInteger(pos)) this.positionBlockHandle(this.rangeAt(pos))
-      else this.scheduleHandleHide()
+      const pos = textLine ? view.posAtDOM(line, 0) : view.posAtCoords({ left, top })?.pos
+      if (!Number.isInteger(pos)) { this.scheduleHandleHide(); return }
+      const range = this.rangeAt(pos)
+      // Leaving for the same row's gutter should let the menu-close timer run.
+      if (gutter && this.blockMenuOpen && range?.from === this.handleRange?.from && range?.to === this.handleRange?.to) return
+      this.positionBlockHandle(range)
+    },
+    onEditorPointerMove(event) {
+      if (event.buttons || this.dragging || this.handlePressed || this.columnResize) {
+        this.cancelBlockHandleMove()
+        return
+      }
+      this.updateTableBoundaryHover(event)
+      this.queueBlockHandleMove(event)
     },
     onPaperPointerMove(event) {
       if (event.target?.closest?.('.ProseMirror, .lark-doc-table-boundary-tools')) return
       this.clearTableBoundaryHover()
+      if (event.target === this.$refs.paper && !event.buttons) this.queueBlockHandleMove(event, true)
+      else this.cancelBlockHandleMove()
     },
     onHandlePointerUp() { this.handlePressed = false; this.refreshHandleHighlight() },
     // P0-03：句柄按下/拖拽结束的模板级赋值收敛为方法——子组件模板经 ed. 调用，避免 vue/no-mutating-props。

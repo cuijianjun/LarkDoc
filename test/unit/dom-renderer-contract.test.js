@@ -580,6 +580,24 @@ describe('源模板插入与更多模板闭环', () => {
     host.onEditorPointerMove({ buttons: 1, clientX: 100, clientY: 100 })
     expect(position).not.toHaveBeenCalled()
   }))
+  it('正文左侧留白可显示句柄，且每帧只定位最后一个悬停目标', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    doc.setContent('<p>第一行</p><p>第二行</p>')
+    const paper = element.querySelector('.lark-doc-paper')
+    const second = editor.state.doc.firstChild.nodeSize
+    host.handleRange = host.rangeAt(1)
+    host.blockMenuOpen = true
+    vi.spyOn(editor.view.dom, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 20, bottom: 100 })
+    const hit = vi.spyOn(editor.view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: top < 60 ? 1 : second + 1 }))
+    paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 40 }))
+    paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 80 }))
+    expect(hit).not.toHaveBeenCalled()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    expect(hit).toHaveBeenCalledExactlyOnceWith({ left: 101, top: 80 })
+    expect(host.handleRange.from).toBe(second)
+    expect(host.blockMenuOpen).toBe(false)
+    await vi.dynamicImportSettled()
+    expect(element.querySelector('.lark-doc-block-handle-main')).not.toBeNull()
+  }))
   it('表格内块拥有独立范围和双句柄，删除段落不删除整表', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<p>前文</p><table><tbody><tr><td><p>A1</p><p>A-next</p></td><td><p>B1</p></td></tr><tr><td><p>A2</p></td><td><p>B2</p></td></tr></tbody></table><p>后文</p>')
     let pos
