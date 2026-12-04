@@ -43,6 +43,8 @@
 import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { iconNode } from './icon'
 
+const COMMENT_HISTORY_ILLUSTRATION = '<svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M103.587 73.962V64c5.142 1.573 10.804 3.656 12.077 6.592.176.4.262.796.262 1.184h.002v5.856c0-.388-.088-.785-.262-1.185-.108-.246-.249.29-.423.949-.241.912-.544 2.062-.908 1.707-.618-.606-1.43-1.23-2.408-1.857-1.983-1.27-5.114-2.34-8.34-3.284ZM22.423 35.486v8.518c-8.445-2.616-17.634-6.317-17.634-10.67V22.628c0 7.267 9.214 10.845 17.634 12.86Z" fill="var(--ld-text)"/><path d="M4.788 33.63c0-.075.001-.15.005-.226.288-6.747 14.759-13.693 19.854-14.66V9.836c-4.376.83-19.86 7.503-19.86 13.906v9.889Z" fill="var(--ld-text-check)"/><path d="M103.587 26.174a4 4 0 0 0-4-4H26.423a4 4 0 0 0-4 4V72.48a4 4 0 0 0 4 4h66.261l10.903 10.507V26.174Z" fill="var(--ld-text-disabled)" fill-opacity=".45"/><path d="M33.508 37.654a.5.5 0 0 1 .5-.5h46.814a.5.5 0 0 1 0 1H34.008a.5.5 0 0 1-.5-.5Zm0 10.52a.5.5 0 0 0 .5.5h27.1a.5.5 0 1 0 0-1h-27.1a.5.5 0 0 0-.5.5Z" fill="var(--ld-text-icon)"/><path d="M100.759 35.023c6.373 0 11.54-5.167 11.54-11.541 0-6.374-5.167-11.54-11.54-11.54-6.374 0-11.541 5.166-11.541 11.54 0 6.374 5.167 11.54 11.541 11.54Z" fill="var(--ld-brand-chrome)"/><path d="M11.45 67.418v28.593a.5.5 0 0 0 .845.361l5.043-4.82h31.231a2.5 2.5 0 0 0 2.5-2.5V67.418a2.5 2.5 0 0 0-2.5-2.5H13.95a2.5 2.5 0 0 0-2.5 2.5Zm2.5-1.5h34.62a1.5 1.5 0 0 1 1.5 1.5v21.633a1.5 1.5 0 0 1-1.5 1.5H17.136a.5.5 0 0 0-.345.139l-4.342 4.151V67.418a1.5 1.5 0 0 1 1.5-1.5Z" fill="var(--ld-text)"/><path d="M115.928 71.686c-.061 8.424-34.561 13.433-54.424 14.171v9.09c20.95-.576 54.424-5.725 54.424-13.466v-9.795Z" fill="var(--ld-text-check)"/><path d="M57.415 111.165v-9.088c14.542-.532 36.808-3.283 48.133-7.933v9.453c-11.09 4.389-32.867 7.156-48.133 7.568Z" fill="var(--ld-brand-chrome)"/><path d="M52.122 12.786V3.938C41.949 4.545 38.111 5.96 32.247 7.8v9.092c5.823-1.572 10.217-2.94 19.875-4.106Z" fill="var(--ld-text-check)"/></svg>'
+
 /** 统一取 handler：缺项静默（与 `dialogs.js` 同口径，漏接线不该炸在渲染里）。 */
 function handlerCaller(handlers) {
   return (name, ...args) => {
@@ -891,7 +893,7 @@ export function createCommentPanel(options = {}) {
   const historyIllustration = document.createElement('div')
   historyIllustration.className = 'lark-doc-comment-history-illustration'
   historyIllustration.setAttribute('aria-hidden', 'true')
-  historyIllustration.appendChild(iconNode('comment-history-empty', 120))
+  historyIllustration.appendChild(iconNode(COMMENT_HISTORY_ILLUSTRATION, 120))
   const historyEmptyLabel = document.createElement('div')
   historyEmptyLabel.className = 'lark-doc-comment-history-empty-text'
   historyEmptyLabel.textContent = '在这可查看所有已解决的评论'

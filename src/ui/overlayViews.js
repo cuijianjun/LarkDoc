@@ -11,6 +11,19 @@ import { imageCropGeometry, imageCropStyles } from '../core/media/image-crop'
 import { safeUrl } from '../core/documentOperations'
 import { createNetworkPolicy, BLOCKED_IMAGE_PLACEHOLDER } from '../core/policy/network'
 
+// Vector redrawn from the source's unsupported-preview raster, not an embedded screenshot.
+const SHARE_UNSUPPORTED_ILLUSTRATION = '<svg viewBox="0 0 150 140" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    '<path d="M9 55C3.1 58 0 63 0 70.5v12C0 74.7 3.2 70 9 67V55Zm124 34c10.8 5.5 16 12 16 19.5V120c0-7.1-5.6-13.2-16-18.9V89Z" fill="rgb(12,41,110)"/>' +
+    '<path d="M70 47V31C70 13.2 83.4 0 100.5 0 119.2 0 133 15.7 133 34.2V48L70 47Z" fill="rgb(12,41,110)"/>' +
+    '<path d="M76.1 14.5c-2.1 5.9-3.8 12-4.9 18.3l-6.5 9h4.4v5.6h22.7c.9-4.8 4.4-5.6 9.4-6.2 5.3-.6 8.4-4.5 6.4-8.1-1.8-3.3-5.4-3.4-8.7-.7-8.4-4.2-16.2-10.8-22.8-17.9Z" fill="rgb(255,255,255)" stroke="rgb(12,41,110)" stroke-width="1.25" stroke-linejoin="round"/>' +
+    '<path d="M77.2 30.6c-.1 5.1 3.4 7.3 7.7 3.6" stroke="rgb(12,41,110)" stroke-width="1.25" stroke-linecap="round"/>' +
+    '<path d="M14 30h29.8l15.8 16H127a6 6 0 0 1 6 6v87H14a5 5 0 0 1-5-5V35a5 5 0 0 1 5-5Z" fill="rgb(224,226,228)"/>' +
+    '<circle cx="23" cy="42" r="3.3" stroke="rgb(143,149,158)" stroke-width="1.4"/><circle cx="36.5" cy="42" r="3.3" stroke="rgb(143,149,158)" stroke-width="1.4"/>' +
+    '<path d="M47 78c6.4 11.2 15.5 17.4 27.5 17.4 12.1 0 21.2-6.2 27.5-17.4M45.6 93l7.2-7.1m43.6 0 7.2 7.1m-29.1 2.4v9.9" stroke="rgb(12,41,110)" stroke-width="1.25" stroke-linecap="round"/>' +
+    '<path d="M0 70.5c0 9 12.2 15.9 32 20.5v12C11.2 98.5 0 91.2 0 82.5v-12Z" fill="var(--ld-brand-chrome)"/>' +
+    '<path d="M3.5 104.5c12.9 9.6 29.5 15.5 48.7 18.6v10.2C32 130 15.1 123.8 3.5 116v-11.5Z" fill="rgb(255,255,255)" stroke="rgb(12,41,110)" stroke-width="1.25"/>' +
+    '<path d="M90 128h38.3c10.1 0 17.1-4.1 20.7-10v10c-2 7.4-9.2 11-21.1 11H90v-11Z" fill="var(--ld-brand-chrome)"/></svg>'
+
 function callHandler(handlers, name, ...args) {
   const fn = handlers && handlers[name]
   return typeof fn === 'function' ? fn(...args) : undefined
@@ -617,7 +630,7 @@ function createImageShareView(handlers) {
       compass.setAttribute('aria-hidden', 'true')
       title.append(compass, document.createTextNode('内嵌网页'))
       const body = text('div')
-      const illustration = iconNode('share-unsupported-illustration', 75, 'lark-doc-selection-share-illustration')
+      const illustration = iconNode(SHARE_UNSUPPORTED_ILLUSTRATION, 75, 'lark-doc-selection-share-illustration')
       illustration.style.height = '70px'
       illustration.setAttribute('aria-hidden', 'true')
       body.append(illustration, text('p', '', '该内容暂不支持预览'))
