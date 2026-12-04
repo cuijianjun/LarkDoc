@@ -5,14 +5,14 @@
  * 入口并阻止新操作，历史 JSON 仍可读取。
  */
 import { MAX_BLOCK_INDENT } from './documentOperations'
-import { normalizeModesConfig } from './editor/docModes'
+import { DEFAULT_MODES_CONFIG, normalizeModesConfig } from './editor/docModes'
 import { HELP_MENU_ITEMS } from '../../ui/helpMenuItems'
 
 export const LARK_DOC_FEATURES = Object.freeze([
   'history', 'versionHistory', 'headings', 'marks', 'textStyle', 'blockStyle', 'tables', 'images',
   'codeBlocks', 'math', 'emoji', 'templates', 'callouts', 'columns', 'search',
   'outline', 'folding', 'blockHandle', 'blockDrag', 'ai', 'viewModes', 'shortcuts', 'insert',
-  'persistence', 'importExport', 'diagram',
+  'persistence', 'importExport', 'diagram', 'mention',
   // 文件 / 视频块（P2-04）：视频与附件共用同一个 `file` 块，所以只有一个开关。
   'files',
   // 内嵌网页 15 项（P3-07）：15 条命令共用这一个开关，关掉后斜杠菜单不再出现「内嵌网页」组。
@@ -59,7 +59,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     tables: true, images: true, codeBlocks: true, math: true, emoji: true,
     templates: true, callouts: true, columns: true, search: true, outline: true,
     folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
-    shortcuts: true, insert: true,
+    shortcuts: true, insert: true, mention: true,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
     diagram: true,
@@ -101,7 +101,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
    * 文档三态（编辑 / 修订 / 阅读）—— 顶栏「编辑」下拉、工具栏「阅读模式」按钮、
    * 四个模式快捷键共用这一份，是**唯一**的配置入口：
    *
-   * - `visible`：是否显示整个顶栏模式入口，默认 true；仅控制 UI，不改模式、权限或工具栏。
+   * - `visible`：是否显示整个顶栏模式入口，默认 false。该项仅控制顶栏按钮。
    * - `default`：初始模式。不在 `allow` 里时自动回落 `allow[0]`。
    * - `allow`：下拉里出现的项（白名单）；顺序恒按「编辑 → 修订 → 阅读」。
    *   只剩一项时顶栏按钮变成静态文字（不再弹菜单），`read` 不在里面时工具栏
@@ -114,14 +114,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
    * 🔴 协同权限仍压过这一切：`session.can('canEdit')` 为假时 `suggest` 会被降级成
    * `read`（见 `core/blocks/interaction-mode.js`），配置无法把修订态强开出来。
    */
-  modes: {
-    visible: true,
-    default: 'edit',
-    allow: ['edit', 'suggest', 'read'],
-    persist: true,
-    labels: {},
-    shortcuts: true,
-  },
+  modes: DEFAULT_MODES_CONFIG,
   help: {
     enabled: true,
     items: HELP_MENU_ITEMS.map(item => item.id),
@@ -393,6 +386,7 @@ function listAllows(list, id) {
 
 export function isCommandEnabled(config, id, feature) {
   if (!isConfigEnabled(config, feature)) return false
+  if (feature === 'mention' && !isConfigEnabled(config, 'insert')) return false
   const commands = config?.commands || {}
   if (Array.isArray(commands.disabled) && commands.disabled.includes(id)) return false
   return listAllows(commands.allow, id)

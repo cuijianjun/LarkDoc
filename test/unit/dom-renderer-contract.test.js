@@ -586,17 +586,22 @@ describe('源模板插入与更多模板闭环', () => {
     const second = editor.state.doc.firstChild.nodeSize
     host.handleRange = host.rangeAt(1)
     host.blockMenuOpen = true
-    vi.spyOn(editor.view.dom, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 20, bottom: 100 })
+    vi.spyOn(editor.view.dom, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 900, top: 20, bottom: 100 })
     const hit = vi.spyOn(editor.view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: top < 60 ? 1 : second + 1 }))
-    paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 40 }))
-    paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 80 }))
-    expect(hit).not.toHaveBeenCalled()
-    await new Promise(resolve => requestAnimationFrame(resolve))
-    expect(hit).toHaveBeenCalledExactlyOnceWith({ left: 101, top: 80 })
-    expect(host.handleRange.from).toBe(second)
-    expect(host.blockMenuOpen).toBe(false)
-    await vi.dynamicImportSettled()
-    expect(element.querySelector('.lark-doc-block-handle-main')).not.toBeNull()
+    const root = editor.view.root, previousHitTest = root.elementFromPoint
+    // ProseMirror samples the viewport when the lazy-loaded handle highlights the row.
+    root.elementFromPoint = () => null
+    try {
+      paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 40 }))
+      paper.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 88, clientY: 80 }))
+      expect(hit).not.toHaveBeenCalled()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(hit).toHaveBeenCalledExactlyOnceWith({ left: 101, top: 80 })
+      expect(host.handleRange.from).toBe(second)
+      expect(host.blockMenuOpen).toBe(false)
+      await vi.dynamicImportSettled()
+      expect(element.querySelector('.lark-doc-block-handle-main')).not.toBeNull()
+    } finally { root.elementFromPoint = previousHitTest }
   }))
   it('表格内块拥有独立范围和双句柄，删除段落不删除整表', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<p>前文</p><table><tbody><tr><td><p>A1</p><p>A-next</p></td><td><p>B1</p></td></tr><tr><td><p>A2</p></td><td><p>B2</p></td></tr></tbody></table><p>后文</p>')
@@ -1252,7 +1257,9 @@ describe('源模板插入与更多模板闭环', () => {
       vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ left, right: left + 140 })
       vi.spyOn(line, 'getBoundingClientRect').mockReturnValue({ left: left + 2, top: 80, bottom: 106 })
       const geometry = host.blockHandleGeometry(host.handleRange)
-      expect(geometry).toEqual({ left: left - 100 - 28 - 4, top: 30, columnInsert: true })
+      expect(geometry).toEqual({ left: left - 100 - 24 - 4 - 28 - 4, top: 30, columnLine: true, columnInsert: true })
+      host.blockHandlePosition = geometry
+      expect(host.buildBlockHandleState().buttonKind).toBe('both')
     }
     host.handleRange = host.rangeAt(item)
     expect(host.blockAction('toggleColumnsLayout')).toBe(true)
@@ -5131,7 +5138,7 @@ describe('迁移期 DOM renderer 契约', () => {
     const renderer = createDomRenderer()
     const handle = mountRenderer(renderer, {
       element: host,
-      props: { initialContent: '<p>正文</p>', config: { modes: { persist: false } } },
+      props: { initialContent: '<p>正文</p>', config: { modes: { visible: true, persist: false } } },
     })
     const root = renderer.getRoot(handle)
     const toast = root.querySelector('.lark-doc-mode-toast')

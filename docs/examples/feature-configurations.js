@@ -165,7 +165,7 @@ export const featureConfigurations = {
   }],
   'view-modes': [{
     example: 'read', label: '直接进入预览',
-    config: { modes: { default: 'read', allow: ['edit', 'read'], persist: false, labels: { read: '预览' } } },
+    config: { modes: { visible: true, default: 'read', allow: ['edit', 'read'], persist: false, labels: { read: '预览' } } },
     steps: ['页面初始为预览。', '打开模式菜单检查可选的「编辑」与「预览」。'],
   }, {
     example: 'theme', label: '深色界面与浅色正文',

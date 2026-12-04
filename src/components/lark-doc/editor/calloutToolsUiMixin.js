@@ -8,12 +8,16 @@ export default {
   watch: {
     calloutEmojiOpen() { this.refreshCalloutTools() },
     calloutEmojiQuery() { this.refreshCalloutTools() },
-    calloutEmojiCategory() { this.refreshCalloutTools() },
     calloutEmojiRecent() { this.refreshCalloutTools() },
-    calloutEmojiPlacement() { this.refreshCalloutTools() },
     calloutToolsPosition: { deep: true, handler() { this.refreshCalloutTools() } },
-    effectiveReadonly() { this.refreshCalloutTools() },
-    larkDocConfig() { this.refreshCalloutTools() },
+    effectiveReadonly() {
+      if (this.effectiveReadonly) this.closeCalloutEmoji()
+      this.refreshCalloutTools()
+    },
+    larkDocConfig() {
+      if (!this.featureEnabled('callouts')) this.closeCalloutEmoji()
+      this.refreshCalloutTools()
+    },
     contentTheme() { this.refreshCalloutTools() },
   },
   methods: {
@@ -26,31 +30,37 @@ export default {
         handlers: {
           onPalette: (target, event) => this.toggleColorPalette(target, event),
           onColor: (name, value) => this.setCalloutColor(name, value),
-          onToggleEmoji: () => this.toggleCalloutEmoji(),
+          onToggleEmoji: (anchor) => {
+            const icon = this.activeCalloutElement()?.querySelector(':scope > .lark-doc-callout-emoji-trigger')
+            if (icon) this.toggleCalloutEmoji(anchor, icon.__ldCalloutPosition)
+          },
+          onClose: () => this.closeCalloutEmoji(true),
           onReset: () => this.resetCalloutStyle(),
           onDelete: () => this.deleteActiveCallout(),
           onQuery: (value) => this.setCalloutEmojiQuery(value),
-          onCategory: (value) => this.setCalloutEmojiCategory(value),
           onRandom: () => this.setCalloutEmoji(this.pickRandomCalloutEmoji()),
           onEmoji: (value) => this.setCalloutEmoji(value),
         },
-      }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' }, isOpen: state => !!state.visible, onReady: () => this.updateCalloutTools() })
+      }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' }, isOpen: state => !!(state.visible || state.emojiOpen), onReady: () => this.updateCalloutTools() })
       this.refreshCalloutTools()
     },
     buildCalloutToolsState() {
-      const visible = !!this.activeCalloutVisible && this.featureEnabled('callouts') && !this.effectiveReadonly
-      if (!visible) return { visible: false, emojiOpen: false }
+      const enabled = this.featureEnabled('callouts') && !this.effectiveReadonly
+      const visible = !!this.activeCalloutVisible && enabled
+      const anchor = this.calloutEmojiTarget?.anchor
+      const emojiOpen = !!(this.calloutEmojiOpen && anchor?.isConnected && enabled)
+      if (!visible && !emojiOpen) return { visible: false, emojiOpen: false }
       return {
-        visible: true,
+        visible,
         style: this.calloutToolsStyle,
         color: this.calloutColor('color'),
         backgroundColor: this.calloutColor('backgroundColor'),
         borderColor: this.calloutColor('borderColor'),
-        emojiOpen: this.calloutEmojiOpen,
-        placement: this.calloutEmojiPlacement,
+        emojiOpen,
+        anchor,
         query: this.calloutEmojiQuery,
-        category: this.calloutEmojiCategory,
         categories: this.calloutEmojiCategories,
+        recentItems: this.recentCalloutEmojiItems,
         items: this.filteredCalloutEmojiItems,
       }
     },

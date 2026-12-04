@@ -91,7 +91,10 @@ function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, 
   actionsHost.textContent = '宿主动作'
   let bar
   let visible = true
-  const ed = createEd({ config, onChange: () => { if (bar) paint() } })
+  const ed = createEd({
+    config: { ...config, modes: { visible: true, ...config?.modes } },
+    onChange: () => { if (bar) paint() },
+  })
   function paint() {
     bar.update({
       headerVisible: visible, title: '测试文档', readonly: ed.reading, mode: ed.mode,
@@ -118,13 +121,13 @@ function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, 
 }
 
 describe('P4-06 三态数据（07 §1.1 三项文案原样）', () => {
-  it('模式入口默认可见且向后兼容；只有显式 false 隐藏', () => {
-    expect(DEFAULT_MODES_CONFIG.visible).toBe(true)
-    expect(DEFAULT_LARK_DOC_CONFIG.modes.visible).toBe(true)
+  it('模式入口默认隐藏，显式 true 可显示', () => {
+    expect(DEFAULT_MODES_CONFIG.visible).toBe(false)
+    expect(DEFAULT_LARK_DOC_CONFIG.modes.visible).toBe(false)
     expect(createLarkDocConfig().modes).toEqual(DEFAULT_MODES_CONFIG)
     for (const visible of [undefined, null, true, 0, 'false']) {
-      expect(normalizeModesConfig({ visible }).visible).toBe(true)
-      expect(createLarkDocConfig({ modes: { visible } }).modes.visible).toBe(true)
+      expect(normalizeModesConfig({ visible }).visible).toBe(visible === true)
+      expect(createLarkDocConfig({ modes: { visible } }).modes.visible).toBe(visible === true)
     }
     const input = { visible: false, allow: ['read', 'edit', 'edit', 'invalid'], default: 'suggest', labels: { read: ' 预览 ', invalid: '忽略' }, persist: false, shortcuts: false }
     const expected = { visible: false, allow: ['edit', 'read'], default: 'edit', labels: { read: '预览' }, persist: false, shortcuts: false }

@@ -114,9 +114,11 @@ doc.getEditor().commands.setBookmark({
 | `templates` | 模板 | `importExport` | 导入导出 |
 | `callouts` | 高亮块 | `diagram` | 图表（mermaid） |
 | `columns` | 分栏 | `versionHistory` | 版本历史入口（默认关） |
-| `translation` | 文档翻译（六点菜单、划词、表格选区、AI 面板） | | |
+| `translation` | 文档翻译（六点菜单、划词、表格选区、AI 面板） | `mention` | @ 提及和斜杠菜单的人员、群名片、云文档入口 |
 
 `features: { translation: false }` 隐藏文档翻译入口，其他 AI 操作仍可用。
+
+`features: { mention: false }` 关闭新建提及入口。正文仍可输入普通的 `@`，已有提及可正常显示。
 
 ::::
 
@@ -246,7 +248,7 @@ const html = doc.getHTML({ media: { mode: 'link' } })
 
 :::: details 编辑、修订与阅读模式
 
-`config.modes` 控制顶栏右上角模式按钮及其下拉，也支持构造参数顶层别名 `modes`。全部字段可选，`visible` 默认 `true`，不传保持原有按钮与三项下拉，向后兼容：
+`config.modes` 配置编辑、修订、阅读，也支持构造参数顶层别名 `modes`。当前默认隐藏顶栏模式入口，设置 `visible: true` 可显示按钮和下拉。
 
 ```js
 modes: {
@@ -261,7 +263,7 @@ modes: {
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `visible` | `true` | 仅显式 `false` 隐藏整个顶栏按钮和下拉，不留占位；不改变当前模式、编辑权限、持久化或快捷键，也不改变 `toolbar.viewModes` 及其阅读按钮。 |
+| `visible` | `false` | 设为 `true` 显示顶栏按钮和下拉。模式配置、快捷键和工具栏阅读入口继续生效。 |
 | `default` | `'edit'` | 初始模式。不在 `allow` 里就自动回落到 `allow[0]`。 |
 | `allow` | 三项全留 | 下拉裁剪。只剩一项时按钮变成静态文字（无箭头、点不动）。传空数组或非法值会回落成三项全留 —— 想关切换请写 `allow: ['edit']`。 |
 | `persist` | `true` | `false` = 不读写 `localStorage`，每次打开都从 `default` 开始。 |
@@ -270,7 +272,7 @@ modes: {
 
 ```js
 // 下拉仅保留「编辑 / 预览」，顺序固定为编辑 → 修订 → 阅读中的允许项
-new LarkDoc({ element: '#editor', config: { modes: { allow: ['edit', 'read'], labels: { read: '预览' } } } })
+new LarkDoc({ element: '#editor', config: { modes: { visible: true, allow: ['edit', 'read'], labels: { read: '预览' } } } })
 
 // 只隐藏顶栏模式入口，不锁定模式或编辑权限
 new LarkDoc({ element: '#editor', config: { modes: { visible: false } } })

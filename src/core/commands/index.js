@@ -86,9 +86,7 @@ const COMMAND_FEATURES = {
   table: 'tables', columns: 'columns', columns2: 'columns', columns3: 'columns', columns4: 'columns', columns5: 'columns',
   image: 'images', file: 'files', code: 'codeBlocks', diagram: 'diagram', inlineMath: 'math', blockMath: 'math', emoji: 'emoji', template: 'templates',
   callout: 'callouts', ai: 'ai',
-  // P4-01：三条 mention 与「`@` 快捷输入」共用一个开关（document.js 的 reportMention
-  // 读的也是 `insert`）。不这么写就落进兜底的 blockStyle，出现「关掉插入还能 @」。
-  mentionUser: 'insert', mentionChat: 'insert', mentionPage: 'insert',
+  mentionUser: 'mention', mentionChat: 'mention', mentionPage: 'mention',
   // P4-02a：日期提醒同理 —— 它就落在正文里（行内 mark），没有自己的插入开关。
   reminder: 'insert',
   // P4-02b：日程卡片也落在正文里（块级 atom，但插入动作在正文）。不写这条就会落进
@@ -142,6 +140,7 @@ export function filterCommands(query, kind = 'slash', config = null, context = '
     if (kind === 'plus' && context === 'cell' && ['table', 'template'].includes(item.id)) return false
     const feature = COMMAND_FEATURES[item.id]
     if (feature && config?.features?.[feature] === false) return false
+    if (feature === 'mention' && config?.features?.insert === false) return false
     if (Array.isArray(config?.commands?.disabled) && config.commands.disabled.includes(item.id)) return false
     if (Array.isArray(config?.commands?.allow) && config.commands.allow.length && !config.commands.allow.includes(item.id)) return false
     return kind !== 'plus' || item.plus !== false

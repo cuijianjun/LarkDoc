@@ -1,5 +1,5 @@
 /** 高亮块（callout）：emoji 图标 + 背景/边框/文字色，全部经安全校验进 schema。 */
-import { Node, mergeAttributes } from '@tiptap/core'
+import { getRenderedAttributes, Node, mergeAttributes } from '@tiptap/core'
 import { safeColor } from '../documentOperations'
 import { isEmojiGlyph } from '../emoji/lookup'
 
@@ -20,6 +20,52 @@ const Callout = Node.create({
   },
   parseHTML() { return [{ tag: 'div[data-type="callout"]' }] },
   renderHTML({ HTMLAttributes }) { return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout' }), 0] },
+  addNodeView() {
+    const onEmojiClick = this.options.onEmojiClick
+    if (!onEmojiClick) return null
+    return ({ editor, view, node, getPos }) => {
+      const owner = view.dom.ownerDocument
+      const dom = owner.createElement('div')
+      dom.dataset.type = 'callout'
+      const icon = owner.createElement('button')
+      icon.type = 'button'
+      icon.className = 'lark-doc-callout-emoji-trigger'
+      icon.contentEditable = 'false'
+      icon.setAttribute('data-lark-doc-ui', '')
+      icon.setAttribute('aria-label', '更换块内表情')
+      icon.setAttribute('aria-haspopup', 'menu')
+      icon.setAttribute('aria-expanded', 'false')
+      icon.__ldCalloutPosition = getPos
+      icon.addEventListener('mousedown', event => event.preventDefault())
+      icon.addEventListener('click', () => onEmojiClick(icon, getPos))
+      const contentDOM = owner.createElement('div')
+      contentDOM.className = 'lark-doc-callout-content'
+      dom.append(icon, contentDOM)
+      let rendered = {}
+      const sync = (next) => {
+        const attrs = getRenderedAttributes(next, editor.extensionManager.attributes)
+        for (const key of Object.keys(rendered)) {
+          if (!(key in attrs)) dom.removeAttribute(key)
+        }
+        for (const [key, value] of Object.entries(attrs)) {
+          if (rendered[key] !== value) dom.setAttribute(key, value)
+        }
+        rendered = attrs
+        icon.textContent = safeCalloutEmoji(next.attrs.emoji)
+      }
+      sync(node)
+      return {
+        dom, contentDOM,
+        stopEvent: event => icon.contains(event.target),
+        update(next) {
+          if (next.type !== node.type) return false
+          sync(next)
+          return true
+        },
+        ignoreMutation: mutation => mutation.type !== 'selection' && !contentDOM.contains(mutation.target),
+      }
+    }
+  },
 })
 
 export { CALLOUT_EMOJI_DEFAULT, safeCalloutEmoji, Callout }

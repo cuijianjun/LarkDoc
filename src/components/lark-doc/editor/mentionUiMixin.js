@@ -9,7 +9,10 @@ export default {
     mentionNotify() { this.refreshMentionPanel() },
     mentionLoading() { this.refreshMentionPanel() },
     mentionStyle: { deep: true, handler() { this.refreshMentionPanel() } },
-    larkDocConfig: { deep: true, handler() { this.refreshMentionPanel() } },
+    larkDocConfig: { deep: true, handler() {
+      if (this.mentionOpen && this.larkDocConfig.features.mention === false) this.closeMentionPanel()
+      this.refreshMentionPanel()
+    } },
   },
   methods: {
     mountMentionPanel() {

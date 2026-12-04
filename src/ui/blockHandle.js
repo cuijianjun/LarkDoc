@@ -148,7 +148,7 @@ export function createBlockHandle(options = {}) {
    */
   const tips = bindHoverTips(el)
 
-  // 空段落：句柄换成「＋」，点开的是插入内容命令菜单（不是块菜单）。
+  // 空段落的「＋」打开插入内容命令菜单，分栏空段另有独立的块句柄。
   const emptyButton = preventMouseDown(document.createElement('button'))
   emptyButton.type = 'button'
   emptyButton.className = 'lark-doc-empty-block-insert'
@@ -547,7 +547,7 @@ export function createBlockHandle(options = {}) {
 
   // ————————————————— 渲染 —————————————————
 
-  /** 根节点子节点序：空段按钮 → 主句柄 → 块菜单 → 对齐子菜单（模板顺序）。 */
+  /** 分栏空段并排显示主句柄和插入按钮。 */
   function renderRoot() {
     if (!el.parentNode && state.visible && host) host.insertBefore(el, anchor || null)
     if (el.parentNode && !state.visible) el.parentNode.removeChild(el)
@@ -566,13 +566,14 @@ export function createBlockHandle(options = {}) {
     }
     el.classList.toggle('is-menu-open', !!state.menuOpen)
     applyStyle(el, state.style)
-    if (state.buttonKind === 'empty') {
+    el.classList.toggle('has-column-insert', !!state.columnInsert)
+    if (state.buttonKind === 'empty' || state.buttonKind === 'both') {
       emptyButton.classList.toggle('is-column-insert', !!state.columnInsert)
       setAttr(emptyIcon.firstElementChild, 'viewBox', state.columnInsert ? '1 1 14 14' : '0 0 16 16')
     }
     syncChildren(el, [
-      { node: emptyButton, on: state.buttonKind === 'empty' },
-      { node: mainButton, on: state.buttonKind === 'main' },
+      { node: mainButton, on: state.buttonKind === 'main' || state.buttonKind === 'both' },
+      { node: emptyButton, on: state.buttonKind === 'empty' || state.buttonKind === 'both' },
       { node: menuEl, on: !!state.menuOpen },
       // `v-if="blockAlignMenuOpen && featureEnabled('blockStyle')"` —— 门控在 state 里折好
       { node: alignMenu, on: !!state.alignOpen },

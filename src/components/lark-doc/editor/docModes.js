@@ -59,12 +59,10 @@ export const MODE_STORAGE_KEY = 'lark-doc:mode'
 export const MODE_TOAST_MS = 3300
 
 /**
- * `modes` 配置段的缺省值。与 `larkDocConfig.DEFAULT_LARK_DOC_CONFIG.modes` 同值 ——
- * 一份给「宿主直接传 config 给 Vue 组件」的旁路用（那条路不过 createLarkDocConfig），
- * 另一份给 `LarkDoc` 命令式入口。两边都归一化，幂等。
+ * Vue 适配器与 LarkDoc 命令式入口共用的模式配置。
  */
 export const DEFAULT_MODES_CONFIG = Object.freeze({
-  visible: true,
+  visible: false,
   default: 'edit',
   allow: Object.freeze(['edit', 'suggest', 'read']),
   persist: true,
@@ -103,7 +101,7 @@ export function normalizeModesConfig(input) {
   const fallback = finalAllow.indexOf(wanted) >= 0 ? wanted : finalAllow[0]
 
   return {
-    visible: source.visible !== false,
+    visible: typeof source.visible === 'boolean' ? source.visible : DEFAULT_MODES_CONFIG.visible,
     default: fallback,
     allow: finalAllow,
     persist: source.persist !== false,

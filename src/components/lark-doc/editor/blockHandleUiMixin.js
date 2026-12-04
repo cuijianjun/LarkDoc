@@ -133,7 +133,7 @@ export default {
         insertOpen: !!this._blockInsertContext && this.menuOpen,
         alignOpen: !!this.blockAlignMenuOpen && blockStyle,
         blockStyle,
-        buttonKind: emptyCellBlock ? 'none' : this.handleIsEmptyParagraph ? 'empty' : 'main',
+        buttonKind: emptyCellBlock ? 'none' : this.blockHandlePosition?.columnInsert ? 'both' : this.handleIsEmptyParagraph ? 'empty' : 'main',
         scope: this.handleIsTable ? 'table' : context ? 'cell' : null,
         secondary: context?.position && !(otherNode?.type.name === 'paragraph' && !otherNode.content.size) ? {
           doc: context.doc, range: context.other,

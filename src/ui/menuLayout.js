@@ -56,6 +56,13 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const width = Math.min(box.width || parseFloat(computed.width) || Math.max(minWidth, 230), maxWidth)
   let height = Math.min(box.height || menu.offsetHeight, maxHeight)
   const gap = options.gap ?? MENU_GAP
+  const sideLeft = triggerRect.right + gap
+  if (options.side === 'right' && sideLeft + width <= right) {
+    const top = Math.max(safeTop, Math.min(bottom - height, triggerRect.top))
+    const style = { left: `${sideLeft}px`, top: `${top}px`, right: 'auto', maxWidth: `${maxWidth}px`, maxHeight: `${maxHeight}px`, marginTop: '0px' }
+    Object.assign(menu.style, style)
+    return style
+  }
   const below = Math.max(0, bottom - triggerRect.bottom - gap), above = Math.max(0, triggerRect.top - safeTop - gap)
   const upward = below < height && above > below
   // Keep the trigger available while a long menu scrolls within its chosen side.

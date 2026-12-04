@@ -31,6 +31,7 @@ import { isCommandEnabled } from '../../components/lark-doc/larkDocConfig'
  */
 export function documentExtension(options, injected) {
   const enabled = (name) => options.config?.features?.[name] !== false
+  const mentionEnabled = () => options.isMentionEnabled?.() ?? (enabled('insert') && enabled('mention'))
   // 粘贴/拖入的 HTML 先做安全清洗，再按离线策略拦截远端图片地址。
   const network = injected || createNetworkPolicy(options.config?.network)
   /**
@@ -148,7 +149,7 @@ export function documentExtension(options, injected) {
       // P4-01：`@` 提及面板的驱动源，形状与 reportSlash 逐行对齐（JSON 去重 + 同一批
       // 闸门），差别只有「关掉面板时回调收到的是 null」，正文一个字符都不动。
       const reportMention = (view) => {
-        const match = enabled('insert') && editor.isEditable && !view.composing && !dismissed ? getMentionMatch(view.state) : null
+        const match = mentionEnabled() && editor.isEditable && !view.composing && !dismissed ? getMentionMatch(view.state) : null
         mentionActive = !!match
         const serialized = JSON.stringify(match)
         if (lastMention !== serialized) { lastMention = serialized; if (options.onMention) options.onMention(match) }
@@ -285,7 +286,7 @@ export function documentExtension(options, injected) {
             // （preventDefault），事件照旧冒泡到组件层由 onMentionKeydown 真正消费。
             // 放在 Backspace 之后：否则退格删不掉刚敲的 `@`；放在跨块保列之前：否则
             // ArrowUp/ArrowDown 会先被 verticalBoundarySelection 吃掉。
-            if (mentionActive && !view.composing && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            if (mentionActive && mentionEnabled() && !view.composing && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) {
               if (event.key === 'Escape') {
                 dismissed = true
                 reportFloats(view)

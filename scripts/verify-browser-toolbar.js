@@ -490,6 +490,7 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
       content: '<h1>顶栏探针</h1><p>正文</p>',
       storage: 'none',
       themeStorage: 'none',
+      modes: { visible: true },
       layout: { headerVisible: true, toolbarFixed: true, titleBarFixed: true },
     })
     window.__topBarProbe = instance

@@ -323,31 +323,41 @@ check('Empty block plus opens the insert menu while six-dot handles open block a
     handleHovering: false,
     openBlockMenu() { opened += 1 },
   }
-  // e6aecb4 起 `handleIsTaskList` 已移除：任务列表句柄与普通句柄共用同一条块菜单入口，
-  // 唯一排除条件只剩空段。这里守住空段那条底线，任务列表放开后不再断言拦截。
   component.methods.openBlockMenuOnHover.call(taskHandle)
-  assert.strictEqual(opened, 1, 'task list handles open the block menu; only empty paragraphs are excluded')
+  assert.strictEqual(opened, 1, 'task list handles open the block menu')
   component.methods.openBlockMenuOnHover.call({ writable: () => true, handleIsEmptyParagraph: true, openBlockMenu() { opened += 1 } })
-  assert.strictEqual(opened, 1, 'empty paragraphs stay excluded from the block menu')
+  assert.strictEqual(opened, 1, 'empty paragraphs outside columns still only have an insertion button')
+  component.methods.openBlockMenuOnHover.call({ writable: () => true, handleIsEmptyParagraph: true, blockHandlePosition: { columnInsert: true }, openBlockMenu() { opened += 1 } })
+  assert.strictEqual(opened, 2, 'empty paragraphs inside columns also have a block menu')
 })
 
 check('Pointer movement over the editor can switch away from an open block menu', () => {
   const component = loadNativeHostOptions()
   const calls = []
+  const target = {}
   const context = {
+    queueBlockHandleMove: component.methods.queueBlockHandleMove,
+    updateBlockHandlePointer: component.methods.updateBlockHandlePointer,
     dragging: null,
     handlePressed: false,
     columnResize: null,
     blockMenuOpen: true,
     blockTypeMenuOpen: false,
-    editor: { view: { posAtCoords: () => ({ pos: 7 }) } },
+    editor: { view: { dom: { contains: node => node === target }, posAtCoords: () => ({ pos: 7 }) } },
     updateTableBoundaryHover() {},
     rangeAt(pos) { return { from: pos, to: pos + 2 } },
     positionBlockHandle(range) { calls.push(range) },
     scheduleHandleHide() { throw new Error('pointer over the editor should not schedule handle hiding') },
   }
-  component.methods.onEditorPointerMove.call(context, { clientX: 10, clientY: 20 })
-  assert.deepStrictEqual(calls, [{ from: 7, to: 9 }], 'an open menu must yield to a newly hovered editor block')
+  const originalFrame = global.requestAnimationFrame
+  let frame
+  global.requestAnimationFrame = callback => { frame = callback; return 1 }
+  try {
+    component.methods.onEditorPointerMove.call(context, { target, clientX: 10, clientY: 20 })
+    assert.deepStrictEqual(calls, [], 'hover targeting waits for the next frame')
+    frame()
+    assert.deepStrictEqual(calls, [{ from: 7, to: 9 }], 'an open menu must yield to a newly hovered editor block')
+  } finally { global.requestAnimationFrame = originalFrame }
 })
 
 check('ECS character limit uses the official filter, counts Unicode, and keeps over-limit initial text intact', () => {

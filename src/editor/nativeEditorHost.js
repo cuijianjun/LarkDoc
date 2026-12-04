@@ -342,6 +342,10 @@ const options = {
     },
     onDocumentScroll(event) {
       if (!this.editor) return
+      if (event?.type === 'scroll') {
+        if (event.target?.closest?.('.lark-doc-callout-emoji-picker')) return
+        if (this.calloutEmojiOpen || this._calloutEmojiOpening) this.closeCalloutEmoji()
+      }
       const largeDocument = this.editor.state.doc.content.size > 500000
       if (largeDocument) this._backgroundGate?.touch()
       if (event?.type === 'resize') this._handleResizePending = true
@@ -379,7 +383,8 @@ const options = {
         if (this.headerMenuOpen) this.positionHeaderMenu()
         if (this.moreMenuOpen) this.positionMoreMenu()
         if (this.menuOpen) this.positionCommandMenu()
-        if (this.calloutEmojiOpen || this._calloutToolsUi?.el?.isConnected) this.updateCalloutTools()
+        if (this._calloutToolsUi?.el?.isConnected) this.updateCalloutTools()
+        if (this.calloutEmojiOpen) this.refreshCalloutTools()
       })
     },
     scheduleActiveHeading() {
@@ -557,6 +562,7 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
     },
     transaction() {
       runtime.invalidateEditor()
+      if (host.calloutEmojiOpen && host.calloutEmojiPosition() === null) host.closeCalloutEmoji()
       host.syncBlockHandleVisibility()
       host.refreshLinkTools()
       host.syncFoldState()

@@ -1,15 +1,30 @@
 /**
  * CalloutTools 原生 DOM 积木（阶段 5-G）。
  *
- * 结构契约复刻 editor/CalloutTools.vue：工具条与 emoji picker 共用一个根节点，
- * visible / emojiOpen 都是真挂载语义；业务状态与 ProseMirror 操作由 mixin 负责。
+ * 颜色工具条定位在正文纸张内，表情面板挂在编辑器根节点避免被正文裁切。
  */
 import { applyStyle, mountNode, setAttr, syncChildren } from './dom'
+import { iconNode } from './icon'
+import { wrap } from './icons'
+import { editorChromeSafeTop, placeMenu } from './menuLayout'
 import { CALLOUT_COLOR_OPTIONS } from './palette'
 
 const SEP = '\u0001'
 const DEFAULT_CALLOUT_COLOR = CALLOUT_COLOR_OPTIONS[0].value
 const DEFAULT_CALLOUT_BACKGROUND = CALLOUT_COLOR_OPTIONS[1].value
+const CALLOUT_EMOJI_ICONS = {
+  recent: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/>'),
+  smileys: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M5.4 9.5a3 3 0 0 0 5.2 0M6 6.4h.3m3.4 0h.3"/>'),
+  people: 'rev-avatar',
+  nature: wrap('<path d="M13.5 2.5C9 2.4 4 3.9 4 8.5a3.5 3.5 0 0 0 3.5 3.5c4.6 0 6.1-5 6-9.5ZM2.5 13.5 9 7"/>'),
+  food: wrap('<path d="M3 5.7h8v3.7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM11 6h1a1.8 1.8 0 0 1 0 3.6h-1M2.5 14h10"/>'),
+  travel: 'share-embed-compass',
+  activity: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M2.5 8h11M8 2.5v11M4 4c2.8 2 2.8 6 0 8m8-8c-2.8 2-2.8 6 0 8"/>'),
+  objects: 'block-callout',
+  symbols: 'inlineCode',
+  flags: wrap('<path d="M4 14V2.5h8l-1.6 3.1L12 8.7H4"/>'),
+}
+const RANDOM_ICON = wrap('<path d="m9.5 2.8 3.9 2.3-3.9 2.3V2.8ZM2.4 5.1h1.7c4 0 3.8 5.8 7.3 5.8h2m-11 0h1.7c1.1 0 2-.4 2.6-1.2m4.7-4.6h2m-2.5 3.9 2.5 1.9-2.5 1.9"/>')
 
 function button(label, title, onClick) {
   const node = document.createElement('button')
@@ -48,35 +63,57 @@ function createPicker(handlers) {
   picker.className = 'lark-doc-callout-emoji-picker'
   picker.setAttribute('role', 'menu')
   picker.setAttribute('aria-label', '高亮块图标')
-  picker.addEventListener('mousedown', (event) => event.preventDefault())
+  picker.tabIndex = -1
 
   const head = document.createElement('div')
   head.className = 'lark-doc-callout-emoji-head'
   const searchLabel = document.createElement('label')
   searchLabel.className = 'lark-doc-callout-emoji-search'
-  const sr = document.createElement('span')
-  sr.className = 'sr-only'
-  sr.textContent = '搜索表情'
+  const searchIcon = iconNode('search', 16)
+  searchIcon.setAttribute('aria-hidden', 'true')
   const search = document.createElement('input')
   search.type = 'search'
   search.setAttribute('aria-label', '搜索高亮块图标')
   search.placeholder = '搜索表情名称'
   search.addEventListener('input', () => handlers.onQuery(search.value))
-  searchLabel.append(sr, search)
+  picker.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    if (event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    if (search.value) {
+      handlers.onQuery('')
+      search.focus({ preventScroll: true })
+    } else handlers.onClose()
+  })
+  searchLabel.append(searchIcon, search)
   const random = button('随机高亮块图标', '随机高亮块图标', () => handlers.onRandom())
   random.className = 'lark-doc-callout-emoji-random'
+  const randomIcon = iconNode(RANDOM_ICON, 18)
+  randomIcon.setAttribute('aria-hidden', 'true')
+  random.replaceChildren(randomIcon)
   head.append(searchLabel, random)
 
   const tabs = document.createElement('div')
   tabs.className = 'lark-doc-callout-emoji-tabs'
   tabs.setAttribute('role', 'tablist')
   tabs.setAttribute('aria-label', '高亮块图标分类')
+  tabs.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const buttons = Array.from(tabs.children)
+    const index = buttons.indexOf(event.target)
+    if (index < 0) return
+    event.preventDefault()
+    const next = buttons[(index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]
+    next.click()
+    next.focus()
+  })
   const grid = document.createElement('div')
   grid.className = 'lark-doc-callout-emoji-grid'
   grid.setAttribute('role', 'group')
   grid.setAttribute('aria-label', '表情列表')
   picker.append(head, tabs, grid)
-  picker.__ld = { search, tabs, grid, tabNodes: [], itemNodes: [], tabSig: '', itemSig: '' }
+  picker.__ld = { search, tabs, grid, tabNodes: [], tabSig: '' }
   return picker
 }
 
@@ -92,8 +129,9 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     colorLabel('高亮块背景颜色', '◉', 'calloutBackground', handlers.onPalette, (value) => handlers.onColor && handlers.onColor('backgroundColor', value)),
     colorLabel('高亮块边框颜色', '▔', 'calloutBorder', handlers.onPalette, (value) => handlers.onColor && handlers.onColor('borderColor', value)),
   ]
-  const emojiButton = button('更换高亮块图标', '', () => handlers.onToggleEmoji && handlers.onToggleEmoji())
+  const emojiButton = button('更换高亮块图标', '', () => handlers.onToggleEmoji?.(emojiButton))
   emojiButton.textContent = '☺'
+  emojiButton.setAttribute('aria-haspopup', 'menu')
   const reset = button('恢复高亮块默认样式', '', () => handlers.onReset && handlers.onReset())
   reset.textContent = '↺'
   const remove = button('删除高亮块', '', () => handlers.onDelete && handlers.onDelete())
@@ -101,85 +139,189 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
   root.append(...labels, emojiButton, reset, remove)
 
   const picker = createPicker(handlers)
-  const state = { visible: false, emojiOpen: false, placement: 'below', query: '', category: 'all', categories: [], items: [] }
+  const panelHost = host.closest('.lark-doc') || host
+  const { grid, tabs, search } = picker.__ld
+  const state = { visible: false, emojiOpen: false, query: '', categories: [], items: [] }
+  let selected = 'recent'
+  let requestedCategory = null
+  let motion
+
+  function selectCategory(key) {
+    selected = key
+    picker.__ld.tabNodes.forEach(tab => {
+      const current = tab.dataset.category === key
+      setAttr(tab, 'aria-selected', String(current))
+      tab.tabIndex = current ? 0 : -1
+      if (current) {
+        const offset = tab.offsetLeft - tabs.scrollLeft
+        if (offset < 0) tabs.scrollLeft += offset
+        else if (offset + tab.offsetWidth > tabs.clientWidth) tabs.scrollLeft += offset + tab.offsetWidth - tabs.clientWidth
+      }
+    })
+  }
+
+  function jumpToCategory(key) {
+    const section = Array.from(grid.children).find(node => node.dataset.category === key)
+    if (section) grid.scrollTop = section.offsetTop
+    selectCategory(key)
+  }
+
+  grid.addEventListener('scroll', () => {
+    if (!state.emojiOpen || state.query.trim()) return
+    let active = grid.firstElementChild
+    for (const section of grid.children) {
+      if (section.offsetTop > grid.scrollTop + 1) break
+      active = section
+    }
+    if (grid.scrollTop > 0 && grid.scrollHeight - grid.clientHeight - grid.scrollTop < 1) active = grid.lastElementChild
+    if (active && active.dataset.category !== selected) selectCategory(active.dataset.category)
+  })
 
   function updateTabs(next) {
-    const categories = ['recent', 'all', ...(next.categories || [])]
-    const signature = categories.join(SEP)
+    const categories = [{ key: 'recent', label: '最近使用' }, ...(next.categories || [])]
+    const signature = categories.map(({ key, label }) => key + ':' + label).join(SEP)
     const data = picker.__ld
     if (signature !== data.tabSig) {
       data.tabSig = signature
-      data.tabNodes = categories.map((category) => {
+      data.tabNodes = categories.map(({ key, label }) => {
         const tab = document.createElement('button')
         tab.type = 'button'
         tab.role = 'tab'
-        tab.setAttribute('aria-label', category === 'recent' ? '最近使用' : category === 'all' ? '全部' : category)
-        tab.textContent = category === 'recent' ? '最近' : category === 'all' ? '全部' : category
-        tab.addEventListener('mousedown', (event) => event.preventDefault())
-        tab.addEventListener('click', () => handlers.onCategory && handlers.onCategory(category))
+        tab.dataset.category = key
+        tab.setAttribute('aria-label', label)
+        const icon = iconNode(CALLOUT_EMOJI_ICONS[key], 18)
+        icon.setAttribute('aria-hidden', 'true')
+        tab.appendChild(icon)
+        tab.title = label
+        tab.addEventListener('click', () => {
+          if (state.query.trim()) {
+            requestedCategory = key
+            handlers.onQuery('')
+          } else jumpToCategory(key)
+        })
         return tab
       })
+      syncChildren(data.tabs, data.tabNodes.map((node) => ({ node, on: true })))
+      selectCategory(selected)
     }
-    data.tabNodes.forEach((tab, index) => setAttr(tab, 'aria-selected', categories[index] === next.category ? 'true' : 'false'))
-    syncChildren(data.tabs, data.tabNodes.map((node) => ({ node, on: true })))
   }
 
-  function updateItems(next) {
-    const items = next.items || []
-    const signature = items.map((item) => `${item.value}:${item.glyph}:${item.label}`).join(SEP)
-    const data = picker.__ld
-    if (signature !== data.itemSig) {
-      data.itemSig = signature
-      data.itemNodes = items.map((item) => {
-        const node = document.createElement('button')
-        node.type = 'button'
-        node.setAttribute('role', 'menuitem')
-        node.addEventListener('mousedown', (event) => event.preventDefault())
-        node.addEventListener('click', () => handlers.onEmoji && handlers.onEmoji(item.glyph))
-        const span = document.createElement('span')
-        span.className = 'lark-doc-callout-emoji-item'
-        span.setAttribute('aria-hidden', 'true')
-        span.textContent = item.glyph
-        node.appendChild(span)
-        node.__ldItem = item
-        return node
-      })
+  function section(key, label, items, emptyText) {
+    const wrapper = document.createElement('section')
+    if (key) wrapper.dataset.category = key
+    if (label) {
+      const title = document.createElement('div')
+      title.className = 'lark-doc-callout-emoji-group-label'
+      title.textContent = label
+      wrapper.appendChild(title)
     }
-    data.itemNodes.forEach((node) => {
-      const item = node.__ldItem
-      // 表情选择器是 role=menu 弹窗：只留 aria-label，原生 title 会弹黑底提示。
-      setAttr(node, 'aria-label', item.label)
-    })
-    if (!items.length) {
+    const tiles = document.createElement('div')
+    tiles.className = 'lark-doc-callout-emoji-tiles'
+    for (const item of items) {
+      const node = button(item.label, '', () => handlers.onEmoji(item.glyph))
+      node.setAttribute('role', 'menuitem')
+      node.textContent = ''
+      node.__ldItem = item
+      const span = document.createElement('span')
+      span.className = 'lark-doc-callout-emoji-item'
+      span.setAttribute('aria-hidden', 'true')
+      span.textContent = item.glyph
+      node.appendChild(span)
+      tiles.appendChild(node)
+    }
+    if (!items.length && emptyText) {
       const empty = document.createElement('p')
       empty.className = 'lark-doc-callout-emoji-empty'
-      empty.textContent = next.query ? '没有匹配的表情' : '暂无最近使用'
-      data.grid.replaceChildren(empty)
+      empty.textContent = emptyText
+      tiles.appendChild(empty)
+    }
+    wrapper.appendChild(tiles)
+    return wrapper
+  }
+
+  function updateItems(next, queryChanged) {
+    const data = picker.__ld
+    const catalogChanged = data.items !== next.items || queryChanged
+    const recentChanged = data.recentItems !== next.recentItems
+    if (!catalogChanged && !recentChanged) return
+    data.items = next.items
+    data.recentItems = next.recentItems
+    const activeItem = picker.ownerDocument.activeElement?.__ldItem
+    if (next.query.trim()) {
+      if (catalogChanged) grid.replaceChildren(section(null, '', next.items, '没有匹配的表情'))
     } else {
-      syncChildren(data.grid, data.itemNodes.map((node) => ({ node, on: true })))
+      const recent = section('recent', '最近使用', next.recentItems, '暂无最近使用')
+      if (catalogChanged || grid.firstElementChild?.dataset.category !== 'recent') {
+        grid.replaceChildren(recent, ...next.categories.map(({ key, label }) => section(key, label, next.items.filter(item => item.category === label))))
+      } else {
+        const previous = grid.firstElementChild, before = previous.offsetHeight
+        const scrolledPastRecent = grid.scrollTop >= before
+        previous.replaceWith(recent)
+        if (scrolledPastRecent) grid.scrollTop += recent.offsetHeight - before
+      }
+    }
+    if (activeItem && !grid.contains(picker.ownerDocument.activeElement)) {
+      Array.from(grid.querySelectorAll('button')).find(node => node.__ldItem?.value === activeItem.value)?.focus({ preventScroll: true })
     }
   }
 
-  function paint(next) {
+  function paintToolbar(next) {
     applyStyle(root, next.style)
     labels[0].__ldInput.value = next.color || DEFAULT_CALLOUT_COLOR
     labels[1].__ldInput.value = next.backgroundColor || DEFAULT_CALLOUT_BACKGROUND
     labels[2].__ldInput.value = next.borderColor || DEFAULT_CALLOUT_COLOR
-    setAttr(picker, 'class', `lark-doc-callout-emoji-picker${next.placement === 'above' ? ' is-above' : ''}`)
-    if (picker.__ld.search.value !== (next.query || '')) picker.__ld.search.value = next.query || ''
-    updateTabs(next)
-    updateItems(next)
+  }
+
+  function animatePicker(open) {
+    motion?.cancel()
+    setAttr(picker, 'inert', open ? null : '')
+    const finish = () => { if (!open && !state.emojiOpen) picker.remove() }
+    if (!picker.animate || picker.ownerDocument.defaultView.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      finish()
+      return
+    }
+    const frames = [{ opacity: 0, transform: 'translateY(3px)' }, { opacity: 1, transform: 'translateY(0)' }]
+    motion = picker.animate(open ? frames : frames.reverse(), { duration: open ? 140 : 100, easing: 'ease-out' })
+    motion.onfinish = finish
   }
 
   return {
     el: root,
     update(next = {}) {
+      const wasOpen = state.emojiOpen, previousAnchor = state.anchor
+      const queryChanged = next.query !== state.query
       Object.assign(state, next)
-      paint(state)
       mountNode(host, root, !!state.visible)
-      mountNode(root, picker, !!state.emojiOpen)
+      if (state.visible) paintToolbar(state)
+      if (previousAnchor && (previousAnchor !== state.anchor || !state.emojiOpen)) setAttr(previousAnchor, 'aria-expanded', 'false')
+      if (!state.emojiOpen) {
+        if (wasOpen) animatePicker(false)
+        return
+      }
+      const opened = !wasOpen || previousAnchor !== state.anchor
+      if (opened) {
+        selected = 'recent'
+        requestedCategory = null
+      }
+      setAttr(state.anchor, 'aria-expanded', 'true')
+      mountNode(panelHost, picker, true)
+      if (search.value !== state.query) search.value = state.query
+      updateTabs(state)
+      updateItems(state, queryChanged)
+      placeMenu(picker, state.anchor, editorChromeSafeTop(panelHost), { side: 'right', gap: 9 })
+      if (opened || queryChanged) {
+        if (state.query.trim()) grid.scrollTop = 0
+        else jumpToCategory(requestedCategory || selected)
+        requestedCategory = null
+      }
+      if (opened) {
+        animatePicker(true)
+        picker.focus({ preventScroll: true })
+      }
     },
     destroy() {
+      motion?.cancel()
+      picker.remove()
       if (root.parentNode) root.parentNode.removeChild(root)
     },
   }

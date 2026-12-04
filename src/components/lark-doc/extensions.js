@@ -232,7 +232,7 @@ export function createLarkDocExtensions(options = {}) {
       onChange: options.onBitableChange || null,
     }),
     LarkDocDetails.configure({ persist: true }), DetailsSummary, DetailsContent,
-    Callout, Columns.configure({ isEnabled: options.isColumnsEnabled || (() => enabled('columns')) }), Column, Formatting, LarkDocBlockId, LarkDocListItemNumber, Highlight.configure({ multicolor: true }),
+    Callout.configure({ onEmojiClick: options.onCalloutEmoji }), Columns.configure({ isEnabled: options.isColumnsEnabled || (() => enabled('columns')) }), Column, Formatting, LarkDocBlockId, LarkDocListItemNumber, Highlight.configure({ multicolor: true }),
     TaskList, TaskItem.configure({ nested: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }),
     // P4-02a：日期提醒紧跟提及之后 —— 同为「行内小物件」，但它是 **mark**（挂在文本上，
     // 文案即 chip 文字），不是 atom。位置放这里只为可读性：mark 注册在 schema.marks 里，

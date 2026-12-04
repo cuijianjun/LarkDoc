@@ -302,7 +302,8 @@ export default {
       const below = Math.max(0, viewBottom - anchorBottom)
       const above = Math.max(0, anchorTop - viewTop)
       const width = Math.min(rect.width || 232, viewRight - viewLeft)
-      const sideLeft = anchorLeft - width - 4
+      const handleRow = plus && this.menuTrigger?.closest?.('.has-column-insert')
+      const sideLeft = (handleRow ? handleRow.getBoundingClientRect().left : anchorLeft) - width - 4
       if (plus && sideLeft >= viewLeft && Math.max(above, below) < desiredHeight + 6) {
         const centeredTop = (anchorTop + anchorBottom - desiredHeight) / 2
         const top = Math.max(viewTop, Math.min(viewBottom - desiredHeight, centeredTop))

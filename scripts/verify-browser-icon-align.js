@@ -97,7 +97,8 @@ const CONTENT = `
       if (!p) return
       const before = getComputedStyle(callout, '::before')
       const cr = callout.getBoundingClientRect()
-      const emojiCy = cr.top + (parseFloat(before.top) || 0) + (parseFloat(before.lineHeight) || 0) / 2
+      const icon = callout.querySelector(':scope > .lark-doc-callout-emoji-trigger')
+      const emojiCy = icon?.getBoundingClientRect().height ? rect(icon).cy : cr.top + (parseFloat(before.top) || 0) + (parseFloat(before.lineHeight) || 0) / 2
       out.callouts.push({ delta: +(emojiCy - rect(firstLineFor(p)).cy).toFixed(2), lineHeight: before.lineHeight })
     })
 

@@ -26,10 +26,6 @@ import { CALLOUT_EMOJI_DEFAULT } from '../../../core/blocks/callout'
 const RECENT_COLORS_STORAGE_KEY = 'lark-doc:recent-colors'
 const RECENT_TEXT_COLORS_STORAGE_KEY = 'lark-doc:recent-text-colors'
 
-// 表情面板尺寸（02 §16 ④ 实测 456×392）。只用来判「工具条下方还放不放得下」，
-// 真实宽高写在 CSS 里 —— 这里再取一次 DOM 尺寸只会多一次强制重排。
-const CALLOUT_EMOJI_PANEL_HEIGHT = 392
-const CALLOUT_EMOJI_PANEL_OFFSET = 8
 // 工具条自身宽度（3 个取色 label + 3 个动作按钮各 30px + 5×2 gap + 左右 padding 4）
 // 用来把工具条夹在纸张内：夹晚了工具条会被纸张右边缘切掉一截。
 const CALLOUT_TOOLS_WIDTH = 190
@@ -51,7 +47,7 @@ const writeRecentColors = (colors) => writeColorList(RECENT_COLORS_STORAGE_KEY, 
 export default {
   data() { return {
     calloutEmojiCatalog: null,
-    calloutEmojiOpen: false, calloutEmojiQuery: '', calloutEmojiCategory: 'all', calloutEmojiRecent: [], calloutEmojiPlacement: 'below', calloutToolsPosition: { top: 0, left: 0 },
+    calloutEmojiOpen: false, calloutEmojiTarget: null, calloutEmojiQuery: '', calloutEmojiRecent: [], calloutToolsPosition: { top: 0, left: 0 },
     // 色板是两套色整组替换，所以只存档位、具体色值由 computed 现算（T3-03）。
     contentTheme: readContentTheme(),
     colorPaletteOpen: '', colorPalettePosition: { top: 0, left: 0 }, colorPaletteRecent: readRecentColors(), textColorRecent: readColorList(RECENT_TEXT_COLORS_STORAGE_KEY),
@@ -60,22 +56,15 @@ export default {
     // 色板随正文轨档位整组替换（06 §1.5.1：深纸上是独立一套去饱和暗色）。
     colorPaletteOptions() { return calloutColorOptions(this.contentTheme) },
     calloutDefaultColors() { return calloutDefaults(this.contentTheme) },
-    // 分类 tab：9 个 emojibase 分组，「最近 / 全部」两个固定项在模板里写死（02 §16 ④）。
-    calloutEmojiCategories() { return this.calloutEmojiCatalog?.emojiCategories || [] },
-    // 「最近」只在会话内按名字记，跨会话不落盘；搜索对「最近」同样生效，否则切到最近像失灵。
+    calloutEmojiCategories() { return this.calloutEmojiCatalog?.EMOJI_GROUP_META || [] },
+    recentCalloutEmojiItems() {
+      return this.calloutEmojiRecent.map((name) => this.calloutEmojiCatalog?.findEmojiByName(name)).filter(Boolean)
+    },
     filteredCalloutEmojiItems() {
       const catalog = this.calloutEmojiCatalog
       if (!catalog) return []
-      const keyword = String(this.calloutEmojiQuery || '').trim().toLowerCase()
-      const hit = (item) => !keyword
-        || item.label.toLowerCase().indexOf(keyword) !== -1
-        || item.value.indexOf(keyword) !== -1
-        || item.glyph.indexOf(keyword) !== -1
-      if (this.calloutEmojiCategory === 'recent') {
-        return this.calloutEmojiRecent.map((name) => catalog.findEmojiByName(name)).filter(Boolean).filter(hit)
-      }
-      // 空分类 = 「全部」，由 catalog 内部跳过分类裁剪，省一次全量拷贝。
-      return catalog.searchEmoji(keyword, this.calloutEmojiCategory === 'all' ? '' : this.calloutEmojiCategory)
+      const keyword = this.calloutEmojiQuery.trim()
+      return keyword ? catalog.searchEmoji(keyword) : catalog.emojiItems
     },
     colorPaletteTitle() {
       return { textColor: '文字颜色', textBackground: '背景颜色', calloutColor: '高亮块文字颜色', calloutBackground: '高亮块背景颜色', calloutBorder: '高亮块边框颜色' }[this.colorPaletteOpen] || '颜色'
@@ -101,20 +90,23 @@ export default {
     if (this._unsubscribeTheme) { this._unsubscribeTheme(); this._unsubscribeTheme = null }
   },
   methods: {
-    activeCalloutElement() {
+    activeCalloutPosition() {
       if (!this.editor) return null
       const { $from } = this.editor.state.selection
       for (let depth = $from.depth; depth > 0; depth -= 1) {
-        if ($from.node(depth).type.name !== 'callout') continue
-        const element = this.editor.view.nodeDOM($from.before(depth))
-        return element instanceof Element ? element : null
+        if ($from.node(depth).type.name === 'callout') return $from.before(depth)
       }
       return null
+    },
+    activeCalloutElement() {
+      const pos = this.activeCalloutPosition()
+      const element = pos === null ? null : this.editor.view.nodeDOM(pos)
+      return element instanceof Element ? element : null
     },
     updateCalloutTools() {
       const callout = this.activeCalloutElement()
       const paper = this.$refs.root?.querySelector('.lark-doc-paper')
-      if (!callout || !paper || !this.writable()) { this.closeCalloutEmoji(); return }
+      if (!callout || !paper || !this.writable()) return
       const rect = callout.getBoundingClientRect()
       const paperRect = paper.getBoundingClientRect()
       this.calloutToolsPosition = { top: Math.max(4, rect.top - paperRect.top - 44), left: Math.max(8, Math.min(paper.clientWidth - CALLOUT_TOOLS_WIDTH, rect.right - paperRect.left - CALLOUT_TOOLS_WIDTH)) }
@@ -125,17 +117,15 @@ export default {
     pickRandomCalloutEmoji() { return emojiGlyphs[Math.floor(Math.random() * emojiGlyphs.length)] || CALLOUT_EMOJI_DEFAULT },
     // P0-03：表情搜索/分类的模板级赋值收敛为方法——子组件模板经 ed. 调用，避免 vue/no-mutating-props。
     setCalloutEmojiQuery(value) { this.calloutEmojiQuery = value },
-    setCalloutEmojiCategory(category) { this.calloutEmojiCategory = category },
-    /**
-     * 开合表情面板（02 §16 ③ / ④）。
-     *  - 面板 456×392 挂在工具条下方；下方放不下就翻到上方（`is-above`），
-     *    否则靠近页底的块一点面板就顶出可视区；
-     *  - 每次打开都回到「全部」并清空搜索，避免上次的过滤条件把人困在空列表里。
-     */
-    async toggleCalloutEmoji() {
-      if (!this.writable()) return
-      if (this.calloutEmojiOpen || this._calloutEmojiOpening) { this.closeCalloutEmoji(); return }
-      const opening = { doc: this.editor.state.doc, element: this.activeCalloutElement() }
+    async toggleCalloutEmoji(anchor, position) {
+      if (!anchor?.isConnected || !this.writable() || !this.featureEnabled('callouts')) return
+      const previous = this.calloutEmojiTarget || this._calloutEmojiOpening
+      this.closeCalloutEmoji()
+      if (previous?.anchor === anchor) return
+      const doc = this.editor.state.doc, pos = position?.()
+      const node = Number.isInteger(pos) && pos >= 0 && pos < doc.content.size ? doc.nodeAt(pos) : null
+      if (node?.type.name !== 'callout') return
+      const opening = { anchor, position, blockId: node.attrs.blockId, node: node.attrs.blockId ? null : node }
       this._calloutEmojiOpening = opening
       if (!this.calloutEmojiCatalog) {
         try {
@@ -152,31 +142,43 @@ export default {
       }
       if (this._calloutEmojiOpening !== opening) return
       this._calloutEmojiOpening = null
-      if (!this.writable() || this.editor.state.doc !== opening.doc || this.activeCalloutElement() !== opening.element) return
+      if (!this.writable() || this.editor.state.doc !== doc || this.calloutEmojiPosition(opening) === null) return
       this.calloutEmojiQuery = ''
-      this.calloutEmojiCategory = 'all'
-      const tools = this.$refs.root && this.$refs.root.querySelector('.lark-doc-callout-tools')
-      const box = tools && tools.getBoundingClientRect ? tools.getBoundingClientRect() : null
-      const room = box ? window.innerHeight - box.bottom : 0
-      const fits = !!box && room >= CALLOUT_EMOJI_PANEL_HEIGHT + CALLOUT_EMOJI_PANEL_OFFSET
-      this.calloutEmojiPlacement = fits ? 'below' : 'above'
+      this.calloutEmojiTarget = opening
       this.calloutEmojiOpen = true
     },
-    closeCalloutEmoji() {
+    calloutEmojiPosition(target = this.calloutEmojiTarget) {
+      if (!target?.anchor.isConnected || !this.editor || this.editor.isDestroyed) return null
+      const pos = target?.position?.()
+      const doc = this.editor.state.doc
+      if (!Number.isInteger(pos) || pos < 0 || pos >= doc.content.size) return null
+      const node = doc.nodeAt(pos)
+      return node?.type.name === 'callout' && (target.blockId ? node.attrs.blockId === target.blockId : node === target.node) ? pos : null
+    },
+    closeCalloutEmoji(restoreFocus = false) {
+      const anchor = this.calloutEmojiTarget?.anchor
       this._calloutEmojiOpening = null
       this.calloutEmojiOpen = false
+      this.calloutEmojiTarget = null
       this.calloutEmojiQuery = ''
-      this.calloutEmojiCategory = 'all'
+      if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true })
     },
     /**
      * 点图标 → 写进 callout 的 emoji 属性。**面板不关**（02 §16 ③ 实测：可以连续换几个再关），
      * Esc / 点外部由 overlayDismissMixin 收尾；图标写的是字形，最近列表记的是名字（落库形态）。
      */
     setCalloutEmoji(emoji) {
-      if (!this.writable()) return
+      const pos = this.calloutEmojiPosition()
+      if (!this.writable() || pos === null) return
+      const { state, dispatch } = this.editor.view
+      const node = state.doc.nodeAt(pos)
+      if (node.attrs.emoji !== emoji) {
+        const tr = state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, emoji })
+        if (!this.calloutEmojiTarget.blockId) this.calloutEmojiTarget.node = tr.doc.nodeAt(pos)
+        dispatch(tr)
+      }
       const item = findEmojiByGlyph(emoji)
       if (item) this.calloutEmojiRecent = [item.value, ...this.calloutEmojiRecent.filter(value => value !== item.value)].slice(0, 8)
-      this.run('updateAttributes', 'callout', { emoji })
     },
     toggleColorPalette(target, event) {
       if (!this.writable()) return

@@ -458,6 +458,7 @@ export function createDomRenderer() {
         shell.root.classList.toggle('lark-doc-slides', state.slides)
         shell.root.classList.toggle('lark-doc-fullscreen', !!state.fullscreen)
         shell.root.classList.toggle('lark-doc-reading', readonly)
+        shell.root.classList.toggle('lark-doc-callouts-disabled', !documentHost.featureEnabled('callouts'))
         shell.root.classList.toggle('lark-doc-has-image-ai', !!(state.aiOpen && (state.aiImageChat || state.aiSelectionChat)))
         shell.root.classList.toggle('lark-doc-mode-suggest', state.mode === 'suggest')
         shell.root.classList.toggle('lark-doc-titlebar-fixed', !!state.editorConfig.layout.titleBarFixed)
@@ -567,7 +568,9 @@ export function createDomRenderer() {
             maxLength: documentHost.effectiveMaxLength,
             resolveImageFile,
             onSlash: documentHost.onSlash,
+            isMentionEnabled: () => documentHost.featureEnabled('insert') && documentHost.featureEnabled('mention'),
             onMention: documentHost.onMention,
+            onCalloutEmoji: documentHost.toggleCalloutEmoji,
             onHeadingNumberMenu: documentHost.openHeadingNumberMenu,
             onListNumberMenu: documentHost.openListNumberMenu,
             onImageFiles: documentHost.insertImageFiles,
@@ -612,6 +615,7 @@ export function createDomRenderer() {
             documentHost.closeInlineEmojiDialog()
             workspaceController.closeAI(false)
             documentHost.closeBlockMenu()
+            documentHost.closeCalloutEmoji()
             documentHost.endBlockDrag()
             // A content replacement invalidates the previous block position.
             // Clear the native handle itself, otherwise its stale button can
@@ -663,6 +667,15 @@ export function createDomRenderer() {
       })
       editorUiRegistry.register({ destroy: () => runtime.destroy() })
       render()
+      // Pin the outline at its unscrolled position below the editor chrome.
+      const topBars = [documentHost._topBarUi?.el, documentHost._toolbarUi?.el].filter(Boolean)
+      const pinOutline = () => {
+        const height = topBars.reduce((sum, bar) => sum + bar.getBoundingClientRect().height, 0)
+        shell.root.style.setProperty('--ld-outline-top', `${height}px`)
+      }
+      pinOutline()
+      const chromeObserver = viewWindow.ResizeObserver ? new viewWindow.ResizeObserver(pinOutline) : null
+      topBars.forEach(bar => chromeObserver?.observe(bar, { box: 'border-box' }))
       Promise.resolve(workspaceController.onReady()).catch(error => {
         if (destroyed) return
         state.error = error.message || '工作台初始化失败'
@@ -674,6 +687,7 @@ export function createDomRenderer() {
         helpFabUi: documentHost._helpFabUi, outlineUi: documentHost._panelsUi?.outline,
         editorUiRegistry, viewWindow, props, requestRender, nativeHost: runtime,
         cleanup: () => {
+          chromeObserver?.disconnect()
           shell.root.removeEventListener('lark-doc:file-action', onFileAction)
           importConfirmation?.destroy()
           editor?.off('beforeTransaction', prepareProjectionSelection)

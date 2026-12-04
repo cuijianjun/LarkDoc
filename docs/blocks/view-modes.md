@@ -56,7 +56,7 @@ new LarkDoc({ element: '#preview', readonly: true, features: { ai: false, search
 new LarkDoc({
   element: '#editor',
   modes: {
-    visible: true,                      // 显示整个顶栏入口（默认向后兼容）
+    visible: true,                      // 显示整个顶栏入口
     default: 'edit',                    // 首屏模式
     allow: ['edit', 'suggest', 'read'], // 下拉里保留哪几项
     persist: true,                       // 记住上次的选择
@@ -68,7 +68,7 @@ new LarkDoc({
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `visible` | `true` | 仅显式 `false` 隐藏整个顶栏模式按钮和下拉，不留占位；不传保持原有显示。只控制 UI，不改变当前模式、编辑权限、快捷键或工具栏「阅读模式」入口。 |
+| `visible` | `false` | 设为 `true` 显示顶栏模式按钮和下拉。模式配置、快捷键和工具栏阅读入口继续生效。 |
 | `default` | `'edit'` | 不在 `allow` 里会自动回落到 `allow[0]`。 |
 | `allow` | 三项全留 | 只剩一项时按钮退化成静态文字：没有箭头、点不动。 |
 | `persist` | `true` | `false` = 不读写 `localStorage`。 |
@@ -86,7 +86,7 @@ new LarkDoc({
 
 ```js
 // 裁剪下拉并改文案：仅保留「编辑 / 预览」，顺序仍为编辑 → 阅读
-new LarkDoc({ element: '#editor', config: { modes: { allow: ['edit', 'read'], labels: { read: '预览' } } } })
+new LarkDoc({ element: '#editor', config: { modes: { visible: true, allow: ['edit', 'read'], labels: { read: '预览' } } } })
 
 // 仅隐藏顶栏模式入口，仍保留原有模式恢复规则、工具栏阅读按钮和模式快捷键
 new LarkDoc({ element: '#editor', config: { modes: { visible: false } } })

@@ -966,7 +966,7 @@ function buildContent() {
   await changeCalloutIcon.click({ position: { x: iconBox.width / 2, y: Math.min(3, iconBox.height / 4) } })
   const calloutPicker = page.locator('.lark-doc-callout-emoji-picker')
   await calloutPicker.waitFor({ state: 'visible' })
-  await calloutPicker.getByRole('tab', { name: '全部', exact: true }).click()
+  await calloutPicker.getByRole('tab', { name: '笑脸', exact: true }).click()
   await calloutPicker.locator('[role="menuitem"]').first().click()
   record('[分页浮层] 视口上缘高亮工具与表情面板可真实点击', true)
   await page.keyboard.press('Escape')

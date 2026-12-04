@@ -202,13 +202,14 @@ export default {
     positionBlockMenu(selector) { return this._blockMenuPosition?.call(this, selector) },
 
     openBlockMenuOnHover() {
-      if (!this.writable() || this.handleIsEmptyParagraph) return
+      if (!this.writable() || (this.handleIsEmptyParagraph && !this.blockHandlePosition?.columnInsert)) return
       this.handleHovering = true
       this.openBlockMenu()
     },
     toggleBlockTypeMenu() { this.openBlockMenu() },
     openBlockMenu() {
-      if (!this.writable() || this.handleIsEmptyParagraph) return
+      if (!this.writable() || (this.handleIsEmptyParagraph && !this.blockHandlePosition?.columnInsert)) return
+      if (this.blockHandlePosition?.columnInsert && this.menuKind === 'plus' && !this._blockInsertContext) this.closeCommandMenu()
       this.clearBlockMenuCloseTimer()
       this.blockMenuOpen = true
       this.setHandleHighlight(true)

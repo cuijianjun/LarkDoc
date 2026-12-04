@@ -53,7 +53,10 @@ export default {
       if (this.blockColorMenuOpen && !target.closest?.('.lark-doc-block-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.closeBlockMenu()
       if (this.bubbleAlignOpen && !target.closest?.('.lark-doc-bubble-align') && !target.closest?.('.lark-doc-bubble-align-menu')) this.closeBubbleAlignMenu()
       if (this.bubbleHeadingOpen && !target.closest?.('.lark-doc-bubble-heading')) this.closeBubbleHeadingMenu()
-      if ((this.calloutEmojiOpen || this._calloutEmojiOpening) && !target.closest?.('.lark-doc-callout-tools')) this.closeCalloutEmoji()
+      if (this.calloutEmojiOpen || this._calloutEmojiOpening) {
+        const owner = target.closest?.('.lark-doc-callout-tools,.lark-doc-callout-emoji-picker,.lark-doc-callout-emoji-trigger')
+        if (!owner || !this.$refs.root.contains(owner)) this.closeCalloutEmoji()
+      }
       if (this.colorPaletteOpen && !target.closest?.('.lark-doc-color-palette') && !target.closest?.('.lark-doc-color')) this.colorPaletteOpen = ''
       const selectOwner = target.closest?.('.lark-doc-select-menu')?._larkDocSelectOwner
       if (this.headerMenuOpen && !target.closest?.('.lark-doc-header-menu') && !selectOwner?.closest('.lark-doc-header-menu') && !target.closest?.('button[aria-label="文档操作"]')) this.closeHeaderMenu()

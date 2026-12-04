@@ -11,7 +11,7 @@ import { moveDepthAllowed } from '../../../core/blocks/container-depth'
 // 整框高亮的块：容器与原子对象对完整外框高亮，不给内部每行重复叠加背景。
 // tableWrapper 是 ProseMirror 表格节点的实际 DOM（nodeDOM 返回包装层），必须一起识别。
 const FRAME_BLOCK_SELECTOR = '.lark-doc-code, [data-type="codeBlock"], [data-type="callout"], blockquote, [data-type="columns"], [data-type="column"], table, .tableWrapper, figure[data-type="image"], figure[data-type="file"], hr'
-const COLUMN_INSERT = { width: 28, height: 26, gap: 4 }
+const COLUMN_INSERT = { width: 28, height: 26, handleWidth: 24, gap: 4 }
 const BLOCK_HANDLE_GUTTER = 60
 
 export default {
@@ -21,9 +21,9 @@ export default {
   } },
   computed: {
     blockHandleStyle() {
-      const { top, left, columnInsert } = this.blockHandlePosition
+      const { top, left, columnLine } = this.blockHandlePosition
       // Bridge the gap and the column's 2px content padding.
-      return { top: `${top}px`, left: `${left}px`, paddingRight: columnInsert ? `${COLUMN_INSERT.gap + 3}px` : '' }
+      return { top: `${top}px`, left: `${left}px`, paddingRight: columnLine ? `${COLUMN_INSERT.gap + 3}px` : '' }
     },
     handleIsEmptyParagraph() {
       if (!this.editor || !this.handleRange) return false
@@ -179,6 +179,7 @@ export default {
       const position = this.blockHandleGeometry(range)
       if (!position) return
       if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left
+        || this.blockHandlePosition?.columnLine !== position.columnLine
         || this.blockHandlePosition?.columnInsert !== position.columnInsert) this.blockHandlePosition = position
       else this.refreshBlockHandle()
     },
@@ -209,22 +210,27 @@ export default {
       const shell = columnLine ? null : this.blockShellElement(dom)
       const anchor = tableAnchor || shell || dom
       const domRect = anchor.getBoundingClientRect(), paperRect = paper.getBoundingClientRect()
-      // 整表与正文按钮尺寸不同，换目标时不能用上一个主句柄的尺寸。
+      // 当前按钮可能是整表或空栏的紧凑句柄，换目标时按目标尺寸定位。
       const handle = this.$refs.root?.querySelector(isTable
         ? '.lark-doc-block-handle-main[data-block-scope="table"]'
-        : '.lark-doc-block-handle-main:not([data-block-scope="table"])')
+        : '.lark-doc-block-handle:not(.has-column-insert) > .lark-doc-block-handle-main:not([data-block-scope="table"])')
       const handleRect = handle?.getBoundingClientRect()
       const handleWidth = handleRect?.width || (isTable ? 40 : 42), handleHeight = handleRect?.height || (isTable ? 24 : 26)
       const position = (top, left) => ({
         top: Math.max(0, Math.round((top - paperRect.top - (paper.clientTop || 0)) * 2) / 2),
         left: Math.round(left - paperRect.left - (paper.clientLeft || 0)),
       })
-      if (columnLine && node?.type.name === 'paragraph' && !node.content.size) {
+      if (columnLine && node?.type.name === 'paragraph') {
         const edge = dom.parentElement.parentElement.getBoundingClientRect().left
-        const { width, height, gap } = COLUMN_INSERT
+        const { width, height, handleWidth: compactWidth, gap } = COLUMN_INSERT
+        const columnInsert = !node.content.size
+        const line = columnInsert ? domRect : this.firstLineInkBounds(dom) || this.firstTextLineBounds(dom) || domRect
+        const rowWidth = columnInsert ? compactWidth + gap + width : handleWidth
+        const rowHeight = columnInsert ? height : handleHeight
         return {
-          ...position((domRect.top + domRect.bottom - height) / 2, edge - width - gap),
-          columnInsert: true,
+          ...position((line.top + line.bottom - rowHeight) / 2, edge - rowWidth - gap),
+          columnLine: true,
+          columnInsert,
         }
       }
       if (isTable) return position(domRect.top - handleHeight - 4, domRect.left - handleWidth - 4)

@@ -368,6 +368,7 @@
 /* 旧五件套（--lark-doc-*）转为废弃别名，指向新 token，下个大版本移除（12 §9）。
    --lark-doc-soft 已别名化到 --ld-bg-soft（B5）；AI 面板其余局部色留 B4 收编。 */
 .lark-doc { --lark-doc-green: var(--ld-brand-chrome); --lark-doc-ink: var(--ld-text); --lark-doc-muted: var(--ld-text-tertiary); --lark-doc-line: var(--ld-border); --lark-doc-soft: var(--ld-bg-soft); min-height: 100vh; width: 100%; max-width: 100%; overflow-x: clip; background: var(--ld-bg-shell); color: var(--lark-doc-ink); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+.lark-doc:fullscreen { overflow-x: hidden; overflow-y: auto; }
 .lark-doc *, .lark-doc *::before, .lark-doc *::after { box-sizing: border-box; }
 .lark-doc button, .lark-doc input, .lark-doc select { font: inherit; }
 .lark-doc button { min-height: 30px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: inherit; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
@@ -535,7 +536,7 @@
 .lark-doc .lark-doc-table-tools label { display: flex; align-items: center; gap: 4px; }
 .lark-doc .lark-doc-table-tools input[type="color"] { width: 31px; height: 27px; padding: 1px; }
 .lark-doc .lark-doc-body { position: relative; display: flex; align-items: flex-start; min-height: calc(100vh - 105px); width: 100%; max-width: 100%; }
-.lark-doc .lark-doc-outline { position: sticky; top: 0; flex: 0 0 210px; width: 210px; max-height: calc(100vh - 80px); overflow-x: hidden; overflow-y: auto; padding: 26px 12px 30px 18px; color: var(--ld-text-outline); scrollbar-width: thin; }
+.lark-doc .lark-doc-outline { position: sticky; z-index: 22; top: var(--ld-outline-top, 0px); flex: 0 0 210px; width: 210px; max-height: calc(100vh - var(--ld-outline-top, 0px) - 24px); overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; padding: 26px 12px 30px 18px; color: var(--ld-text-outline); scrollbar-width: thin; }
 .lark-doc .lark-doc-outline-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 5px 9px; color: var(--ld-text-outline-heading); }
 .lark-doc .lark-doc-outline p { margin: 10px 5px; color: var(--ld-text-tertiary); font-size: 12px; }
 .lark-doc .lark-doc-outline-item { display: flex; min-width: 0; min-height: 34px; align-items: center; border-radius: 8px; }
@@ -546,7 +547,7 @@
 .lark-doc .lark-doc-outline-toggle-placeholder { display: inline-block; width: 28px; min-width: 28px; height: 30px; }
 .lark-doc .lark-doc-outline-item button:last-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; border-color: transparent; border-radius: 8px; color: var(--ld-text-outline); text-align: left; transition: background-color .15s ease, color .15s ease; }
 .lark-doc .lark-doc-outline-item:hover > button:last-child, .lark-doc .lark-doc-outline-item:focus-within > button:last-child, .lark-doc .lark-doc-outline-item button:last-child:hover, .lark-doc .lark-doc-outline-item button:last-child:focus-visible, .lark-doc .lark-doc-outline-item button:last-child.active { background: transparent; border-color: transparent; color: var(--ld-text-outline-active); }
-.lark-doc .lark-doc-outline-reopen { position: absolute; z-index: 44; top: 30px; left: 6px; display: grid; width: 34px; min-width: 34px; height: 34px; min-height: 34px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ld-text-outline-active); font-size: 22px; line-height: 1; }
+.lark-doc .lark-doc-outline-reopen { position: sticky; z-index: 44; top: calc(var(--ld-outline-top, 0px) + 30px); left: 6px; flex: none; margin: 30px -34px 0 0; display: grid; width: 34px; min-width: 34px; height: 34px; min-height: 34px; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ld-text-outline-active); font-size: 22px; line-height: 1; }
 .lark-doc .lark-doc-outline-reopen:hover, .lark-doc .lark-doc-outline-reopen:focus-visible { background: var(--ld-bg-outline-hover); color: var(--ld-text-outline-active); outline: 0; }
 /* 展开按钮贴左侧，气泡在右边避开视口边缘和顶部工具栏。 */
 .lark-doc .lark-doc-outline-reopen[data-tooltip]:hover::after,
@@ -621,7 +622,13 @@
 /* emoji 与首行文字居中对齐：行盒高对齐正文首行（1.8 × 16px = 28.8px），
    否则 1.2 的行高会让 emoji 比文字高 3px。 */
 .lark-doc .ProseMirror div[data-type="callout"]::before { content: attr(data-emoji); position: absolute; top: 12px; left: 15px; font-size: 20px; line-height: 1.44; }
-.lark-doc .ProseMirror div[data-type="callout"] > :first-child { margin-top: 0; }.lark-doc .ProseMirror div[data-type="callout"] > :last-child { margin-bottom: 0; }
+.lark-doc .ProseMirror .lark-doc-callout-emoji-trigger { display: none; position: absolute; top: 10px; left: 11px; width: 30px; height: 32px; padding: 0; border: 0; font-size: 20px; line-height: 1; }
+@media screen {
+  .lark-doc:not(.lark-doc-callouts-disabled) .ProseMirror[contenteditable="true"] div[data-type="callout"]:has(> .lark-doc-callout-emoji-trigger)::before { content: none; }
+  .lark-doc:not(.lark-doc-callouts-disabled) .ProseMirror[contenteditable="true"] .lark-doc-callout-emoji-trigger { display: grid; place-items: center; }
+}
+.lark-doc .ProseMirror div[data-type="callout"] > :first-child, .lark-doc .ProseMirror .lark-doc-callout-content > :first-child { margin-top: 0; }
+.lark-doc .ProseMirror div[data-type="callout"] > :last-child, .lark-doc .ProseMirror .lark-doc-callout-content > :last-child { margin-bottom: 0; }
 .lark-doc .ProseMirror ul[data-type="taskList"] { margin: 12px 0; padding: 0; list-style: none; }
 .lark-doc .ProseMirror ul[data-type="taskList"] > li { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 /* 复选框要和「首行文字」垂直居中对齐 —— 不能靠 margin-top 硬凑：
@@ -818,6 +825,9 @@
 .lark-doc .lark-doc-empty-block-insert { width: 28px; height: 28px; padding: 0; border: 1px solid var(--ld-border-control); border-radius: 8px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-menu); font-size: 22px; line-height: 1; }
 .lark-doc .lark-doc-empty-block-icon { width: 18px; max-width: 100%; height: 18px; }
 .lark-doc .lark-doc-block-handle > .lark-doc-empty-block-insert.is-column-insert { display: grid; place-items: center; box-sizing: border-box; width: 28px; min-width: 28px; height: 26px; min-height: 26px; padding: 0; border-radius: 6px; color: var(--ld-text-menu); }
+.lark-doc .lark-doc-block-handle.has-column-insert { gap: 4px; }
+.lark-doc .has-column-insert > .lark-doc-block-handle-main { width: 24px; min-width: 24px !important; }
+.lark-doc .has-column-insert .lark-doc-block-handle-type { display: none; }
 .lark-doc .is-column-insert .lark-doc-empty-block-icon { width: 14px; height: 14px; }
 .lark-doc .lark-doc-callout-tools { position: absolute; z-index: 24; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }.lark-doc .lark-doc-callout-tools label { display: grid; place-items: center; width: 30px; height: 30px; color: var(--ld-text-menu-icon); cursor: pointer; }.lark-doc .lark-doc-callout-tools label span { grid-area: 1 / 1; pointer-events: none; }.lark-doc .lark-doc-callout-tools input[type="color"] { grid-area: 1 / 1; width: 30px; height: 30px; padding: 0; border: 0; opacity: 0; cursor: pointer; }.lark-doc .lark-doc-callout-tools > button { min-width: 30px; height: 30px; padding: 3px; }
 .lark-doc .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -922,7 +932,7 @@
 .lark-doc .lark-doc-presentation-document [data-presentation-image], .lark-doc .lark-doc-presentation-document [data-presentation-href] { cursor: pointer; }
 .lark-doc .lark-doc-presentation-document .lark-doc-code-caption { display: block; overflow: hidden; white-space: nowrap; }
 .lark-doc .lark-doc-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }.lark-doc .lark-doc-toast { position: fixed; z-index: 95; right: 20px; bottom: 20px; max-width: min(400px, 90vw); padding: 10px 13px; background: var(--ld-bg-toast); color: var(--ld-text-toast); border: 1px solid var(--ld-border-toast); border-radius: 7px; box-shadow: var(--ld-shadow-toast); }.lark-doc .lark-doc-error { color: var(--ld-text-error) !important; }.lark-doc .lark-doc-local-badge { padding: 4px 6px; border-radius: 4px; background: var(--ld-bg-badge); color: var(--ld-text-badge); font-size: 11px; font-weight: 700; }.lark-doc .lark-doc-save-status { font-size: 11px; color: var(--lark-doc-muted); white-space: nowrap; }.lark-doc .lark-doc-save-status.is-error { color: var(--ld-text-error); }
-@media (max-width: 1050px) { .lark-doc .lark-doc-outline-reopen { position: sticky; left: auto; flex: none; margin-left: 8px; } .lark-doc .lark-doc-outline { flex-basis: 165px; width: 165px; }.lark-doc .lark-doc-external-panel { flex-basis: 220px; width: 220px; }.lark-doc .lark-doc-paper { padding-left: 45px; padding-right: 35px; } }
+@media (max-width: 1050px) { .lark-doc .lark-doc-outline-reopen { left: auto; margin: 30px 0 0 8px; } .lark-doc .lark-doc-outline { flex-basis: 165px; width: 165px; }.lark-doc .lark-doc-external-panel { flex-basis: 220px; width: 220px; }.lark-doc .lark-doc-paper { padding-left: 45px; padding-right: 35px; } }
 @media (max-width: 760px) { .lark-doc .lark-doc-outline-reopen ~ .lark-doc-main { box-sizing: border-box; flex-basis: calc(100% - 42px); } .lark-doc .lark-doc-topbar { flex-wrap: wrap; }.lark-doc .lark-doc-title-wrap { flex: 1; width: auto; }.lark-doc .lark-doc-header-actions { flex-basis: 100%; justify-content: flex-start; }.lark-doc .lark-doc-outline { position: fixed; z-index: 45; top: 112px; left: 0; width: min(260px, 85vw); max-height: calc(100vh - 112px); padding: 12px; border-right: 1px solid var(--ld-border-chrome); background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-drawer); }.lark-doc .lark-doc-body { flex-wrap: wrap; }.lark-doc .lark-doc-main { flex-basis: 100%; padding: 12px; }.lark-doc .lark-doc-paper { min-height: 70vh; padding: 30px 30px 50px 70px; }.lark-doc .lark-doc-external-panel { position: fixed; top: auto; bottom: 12px; right: 12px; width: min(330px, calc(100vw - 24px)); max-height: min(60vh, 460px); }.lark-doc .lark-doc-toolbar { padding: 4px 7px; }.lark-doc .lark-doc-block-handle { left: 0; } }
 @media (max-width: 380px) { .lark-doc .lark-doc-topbar { gap: 5px; }.lark-doc .lark-doc-brand span { display: none; }.lark-doc .lark-doc-paper { padding-left: 58px; padding-right: 12px; }.lark-doc .lark-doc-main { padding: 7px; } }
 @media (prefers-reduced-motion: reduce) { .lark-doc, .lark-doc *, .lark-doc *::before, .lark-doc *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } }
@@ -948,25 +958,24 @@
 .lark-doc .lark-doc-block-color-swatches > button { justify-content: center; min-width: 0; min-height: 24px; padding: 2px; }
 .lark-doc .lark-doc-block-color-swatches > button .lark-doc-block-color-swatch { display: grid; place-items: center; }
 .lark-doc .lark-doc-block-color-swatch.is-transparent { background: linear-gradient(135deg, transparent 46%, var(--ld-stroke-swatch-empty) 47%, var(--ld-stroke-swatch-empty) 53%, transparent 54%); }
-/* 高亮块表情面板（P4-03，02 §16 ④ 实测 456×392）：顶部搜索 + 随机钮、9 组分类 tab、
-   7 列图标网格。网格按列宽均分而不是按 24px 平铺 —— 24×24 是格子**内部**图标位的尺寸
-   （§16 ④ 原值），格子本身留白才是飞书的疏密；456 宽减去 32 内边距后每格约 60px。 */
-.lark-doc .lark-doc-callout-emoji-picker { position: absolute; top: calc(100% + 4px); right: 4px; z-index: 1030; display: flex; flex-direction: column; box-sizing: border-box; width: 456px; max-width: calc(100vw - 32px); height: 392px; padding: 8px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }
-/* 工具条下方放不下时翻到上方（mixin 的 toggleCalloutEmoji 判位），避免顶出可视区。 */
-.lark-doc .lark-doc-callout-emoji-picker.is-above { top: auto; bottom: calc(100% + 4px); }
-.lark-doc .lark-doc-callout-emoji-head { display: flex; flex: none; align-items: center; gap: 8px; padding-bottom: 8px; }
-/* 搜索框复用工具条 <label> 的格子样式会变成 30×30，这里按三元素选择器盖回来（不用 !important）。 */
-.lark-doc .lark-doc-callout-tools label.lark-doc-callout-emoji-search { display: block; flex: 1; width: auto; height: auto; min-width: 0; cursor: text; }
-.lark-doc .lark-doc-callout-emoji-search input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: transparent; color: var(--ld-text); font-size: 13px; }
-.lark-doc .lark-doc-callout-emoji-random { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: transparent; color: var(--ld-text-menu-icon); font-size: 18px; line-height: 1; cursor: pointer; }
+.lark-doc .lark-doc-callout-emoji-picker { position: fixed; z-index: 1030; display: flex; flex-direction: column; width: 440px; height: 372px; overflow: hidden; border: 1px solid var(--ld-border-chrome); border-radius: 12px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }
+.lark-doc .lark-doc-callout-emoji-head { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+.lark-doc .lark-doc-callout-emoji-search { position: relative; display: block; flex: 1; min-width: 0; cursor: text; }
+.lark-doc .lark-doc-callout-emoji-search > .lark-doc-icon { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--ld-text-icon-tertiary); }
+.lark-doc .lark-doc-callout-emoji-search input { width: 100%; height: 36px; padding: 0 10px 0 34px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-soft); color: var(--ld-text); font-size: 14px; }
+.lark-doc .lark-doc-callout-emoji-random { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: transparent; color: var(--ld-text-menu-icon); }
 .lark-doc .lark-doc-callout-emoji-random:hover { background: var(--ld-bg-hover); }
-.lark-doc .lark-doc-callout-emoji-tabs { display: flex; flex: none; gap: 2px; margin: 0 0 8px; border-bottom: 1px solid var(--ld-border-chrome); }
-.lark-doc .lark-doc-callout-emoji-tabs button { min-width: 0; flex: 1; padding: 4px 0; border: 0; border-radius: 4px 4px 0 0; background: transparent; color: var(--ld-text-tertiary); font-size: 11px; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.lark-doc .lark-doc-callout-emoji-tabs { position: relative; display: flex; flex: none; order: 1; gap: 2px; padding: 6px 8px; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin; border-top: 1px solid var(--ld-border-chrome); background: var(--ld-bg-soft); }
+.lark-doc .lark-doc-callout-emoji-tabs button { display: grid; flex: 1 0 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: 7px; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-callout-emoji-tabs button:focus-visible, .lark-doc .lark-doc-callout-emoji-grid > button:focus-visible { outline-offset: -2px; }
 .lark-doc .lark-doc-callout-emoji-tabs button[aria-selected="true"] { color: var(--ld-text-accent); background: var(--ld-bg-accent); }
-.lark-doc .lark-doc-callout-emoji-grid { display: grid; flex: 1; min-height: 0; overflow-y: auto; grid-template-columns: repeat(7, minmax(0, 1fr)); align-content: start; overscroll-behavior: contain; }
-.lark-doc .lark-doc-callout-emoji-grid > button { display: grid; height: 36px; padding: 0; border: 0; background: transparent; place-items: center; cursor: pointer; }
-.lark-doc .lark-doc-callout-emoji-item { display: grid; width: 24px; height: 24px; border-radius: 4px; font-size: 20px; line-height: 1; place-items: center; }
-.lark-doc .lark-doc-callout-emoji-grid > button:hover .lark-doc-callout-emoji-item, .lark-doc .lark-doc-callout-emoji-grid > button:focus-visible .lark-doc-callout-emoji-item { background: var(--ld-emoji-item-bg); }
+.lark-doc .lark-doc-callout-emoji-grid { position: relative; flex: 1; min-height: 0; padding: 0 12px 8px; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-width: thin; }
+.lark-doc .lark-doc-callout-emoji-group-label { position: sticky; z-index: 1; top: 0; padding: 6px 4px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-secondary); font-size: 12px; }
+.lark-doc .lark-doc-callout-emoji-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+.lark-doc .lark-doc-callout-emoji-tiles > button { display: grid; height: 38px; padding: 0; border: 0; border-radius: 8px; background: transparent; place-items: center; }
+.lark-doc .lark-doc-callout-emoji-item { font-size: 23px; line-height: 1; }
+.lark-doc .lark-doc-callout-emoji-tiles > button:hover, .lark-doc .lark-doc-callout-emoji-tiles > button:focus-visible { background: var(--ld-emoji-item-bg); }
+.lark-doc .lark-doc-callout-emoji-picker[inert] { pointer-events: none; }
 .lark-doc .lark-doc-callout-emoji-empty { grid-column: 1 / -1; margin: 12px 0; color: var(--ld-text-tertiary); font-size: 12px; text-align: center; }
 /* 行内 emoji（02 §16 ⑤：与文字同基线、不抬行高）。彩色 emoji 字体的 ascent/descent
    比正文大，不加这道锁行高，16px 正文的 26px 行盒会被顶到 30px 以上。 */

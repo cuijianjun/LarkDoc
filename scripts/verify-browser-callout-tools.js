@@ -61,25 +61,42 @@ async function main() {
       return event.defaultPrevented && returned === false
     }))
 
-    await root.locator('button[aria-label="更换高亮块图标"]').click()
+    const inlineIcon = page.getByRole('button', { name: '更换块内表情', exact: true })
+    await inlineIcon.click()
     const picker = page.locator('.lark-doc-callout-emoji-picker')
     await picker.waitFor()
     record('点击图标按钮打开表情面板', await picker.count() === 1 && await picker.getAttribute('role') === 'menu' && await picker.getAttribute('aria-label') === '高亮块图标')
     record('表情面板包含搜索、随机、tablist、表情分组', await picker.locator('input[type="search"]').count() === 1 && await picker.locator('button[aria-label="随机高亮块图标"]').count() === 1 && await picker.locator('[role="tablist"]').count() === 1 && await picker.locator('[role="group"]').count() === 1)
     const tabs = picker.locator('[role="tab"]')
-    record('表情分类包含最近、全部且只有一个选中项', await tabs.count() >= 11 && await tabs.filter({ hasText: '最近' }).count() === 1 && await tabs.filter({ hasText: '全部' }).count() === 1 && await tabs.locator('[aria-selected="true"]').count() === 0 && await page.locator('[role="tab"][aria-selected="true"]').count() === 1)
+    record('选择器开在块内图标旁且焦点落在面板', await picker.evaluate(el => el.ownerDocument.activeElement === el) && await inlineIcon.getAttribute('aria-expanded') === 'true')
+    record('表情分类包含最近和正文分组且只有一个选中项', await tabs.count() === 10 && await picker.getByRole('tab', { name: '最近使用' }).count() === 1 && await picker.getByRole('tab', { name: '笑脸', exact: true }).count() === 1 && await picker.locator('[role="tab"][aria-selected="true"]').count() === 1)
+    const scrollLayout = await picker.evaluate(el => {
+      const grid = el.querySelector('.lark-doc-callout-emoji-grid')
+      const tabs = el.querySelector('[role="tablist"]')
+      const tabTop = tabs.getBoundingClientRect().top
+      grid.scrollTop = 100
+      return grid.scrollTop > 0 && tabs.getBoundingClientRect().top === tabTop && tabTop >= grid.getBoundingClientRect().bottom
+    })
+    record('表情独立滚动，底部分类保持固定', scrollLayout)
+    const animals = picker.getByRole('tab', { name: '野生动物' })
+    await animals.click()
+    record('分类跳转到连续列表内对应分组', await animals.getAttribute('aria-selected') === 'true' && await picker.locator('.lark-doc-callout-emoji-grid').evaluate(el => Math.abs(el.scrollTop - el.querySelector('[data-category="nature"]').offsetTop) <= 1))
     await picker.locator('input[type="search"]').fill('不存在的表情')
     await page.waitForTimeout(80)
     record('搜索无结果显示空态文案', (await picker.locator('.lark-doc-callout-emoji-empty').textContent()).trim() === '没有匹配的表情')
-    await picker.locator('input[type="search"]').fill('')
-    await picker.locator('[role="tab"]').filter({ hasText: '全部' }).click()
-    await picker.locator('[role="menuitem"]').first().click()
+    await picker.locator('input[type="search"]').fill('camping')
+    const firstItem = picker.locator('[role="menuitem"]').first()
+    await firstItem.focus()
+    await firstItem.press('Enter')
     await page.waitForTimeout(120)
-    record('选择表情后写入 callout 且面板保持打开', await page.evaluate(() => !!document.querySelector('[data-type="callout"]') && !!document.querySelector('.lark-doc-callout-emoji-picker')))
+    record('跨分类搜索并选择表情后写入 callout，面板保持打开', await page.evaluate(() => !!document.querySelector('[data-type="callout"][data-emoji="🏕️"]') && !!document.querySelector('.lark-doc-callout-emoji-picker')))
+    record('键盘选择表情后焦点留在表情项', await firstItem.evaluate(el => el.ownerDocument.activeElement === el))
 
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(80)
-    record('Escape 关闭表情面板', await picker.count() === 0)
+    record('搜索后第一次 Escape 清空搜索并保留表情窗', await picker.locator('input').evaluate(input => input.value === ''))
+    await page.keyboard.press('Escape')
+    await picker.waitFor({state:'detached'})
+    record('第二次 Escape 关闭并回焦块内图标', await inlineIcon.evaluate(el => el.ownerDocument.activeElement === el && el.getAttribute('aria-expanded') === 'false'))
     await root.locator('button[aria-label="恢复高亮块默认样式"]').click()
     await page.waitForTimeout(100)
     const defaults = await page.evaluate(() => {
@@ -87,6 +104,19 @@ async function main() {
       return { emoji: node?.getAttribute('data-emoji'), color: node?.getAttribute('data-color'), bg: node?.getAttribute('data-background-color'), border: node?.getAttribute('data-border-color') }
     })
     record('恢复默认样式保留 callout 且 emoji 回到默认值', defaults.emoji === '💡' && await page.locator('[data-type="callout"]').count() === 1, JSON.stringify(defaults))
+
+    await inlineIcon.click()
+    await picker.waitFor()
+    await page.evaluate(() => {
+      const { state, view } = window.__larkDoc.getEditor()
+      state.doc.forEach((node, pos) => {
+        if (node.type.name !== 'callout') return
+        const replacement = node.type.create({ ...node.attrs, blockId: 'callout-replacement', emoji: '😃' }, node.content)
+        view.dispatch(state.tr.replaceWith(pos, pos + node.nodeSize, replacement))
+      })
+    })
+    await picker.waitFor({ state: 'detached' })
+    record('同位置的高亮块被替换后旧弹窗关闭', await inlineIcon.getAttribute('aria-expanded') === 'false' && await inlineIcon.textContent() === '😃')
 
     await page.evaluate(() => { window.__larkDoc.setReadonly(true) })
     await page.waitForTimeout(100)
