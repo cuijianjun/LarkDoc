@@ -164,7 +164,7 @@ function assertNodeVersion() {
 export function targetsFor(name) {
   if (name.includes(',')) return [...new Set(name.split(',').map(target => target.trim()).filter(Boolean).flatMap(targetsFor))]
   let names
-  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'collab', 'collabCjs', 'plugin', 'pluginCjs', ...['math', 'mermaid', 'highlight', 'markdown', 'office'].flatMap((feature) => [`feature:${feature}`, `feature:${feature}:umd`])]
+  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'plugin', 'pluginCjs', ...['math', 'mermaid', 'highlight', 'markdown', 'office'].flatMap((feature) => [`feature:${feature}`, `feature:${feature}:umd`])]
   else if (name === 'full') names = ['full', 'fullCjs']
   else if (name === 'core') names = ['esm', 'cjs']
   else if (name === 'features') names = ['math', 'mermaid', 'highlight', 'markdown', 'office'].flatMap((feature) => [`feature:${feature}`, `feature:${feature}:umd`])

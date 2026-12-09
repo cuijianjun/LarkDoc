@@ -221,7 +221,6 @@
     "dist",
     "src",
     "style.css",
-    "collab.js",
     "README.md",
     "DEVELOPMENT.md",
     "rollup.config.mjs"
@@ -286,12 +285,6 @@
       "import": "./dist/lark-doc-migrations.mjs",
       "default": "./dist/lark-doc-migrations.mjs"
     },
-    "./collab": {
-      "node": "./dist/lark-doc-collab.common.js",
-      "import": "./dist/lark-doc-collab.esm.js",
-      "require": "./dist/lark-doc-collab.common.js",
-      "default": "./dist/lark-doc-collab.common.js"
-    },
     "./lite": {
       "import": "./dist/lark-doc-lite.esm.js",
       "default": "./dist/lark-doc-lite.esm.js"
@@ -340,12 +333,6 @@
       "limit": "1080 KB",
       "gzip": true,
       "name": "CJS 主文件（DOM renderer，按需区块已拆出，gzip）"
-    },
-    {
-      "name": "协同子入口 (gzip)",
-      "path": "dist/lark-doc-collab.esm.js",
-      "limit": "4 KB",
-      "gzip": true
     },
     {
       "name": "lite 主包 (gzip)（编辑器代码，运行时与总初始图另列）",

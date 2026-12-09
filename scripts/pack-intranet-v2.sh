@@ -65,7 +65,6 @@ if [ "$SKIP_BUILD" = 0 ]; then
   npm run build:element 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:features 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:lite 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:collab 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:full 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:plugin 2>&1 | tail -1 | sed 's/^/    /'
   unset NODE_OPTIONS
@@ -119,6 +118,8 @@ cp -R dist "$PKG/dist"
 # collab（协作）是可选中级功能，依赖 yjs / @hocuspocus / @tiptap/core 等重闭包，
 # 需要宿主自备服务端，内网包不随带其产物，避免闭包臃肿。
 rm -f "$PKG/dist/lark-doc-collab.common.js" "$PKG/dist/lark-doc-collab.esm.js"
+# 清理 macOS 构建时混入的 Finder 元数据
+find "$PKG/dist" -name '.DS_Store' -delete 2>/dev/null || true
 for f in style.css README.md DEVELOPMENT.md LICENSE; do
   [ -f "$f" ] && cp "$f" "$PKG/"
 done
@@ -163,6 +164,10 @@ delete p.overrides
 delete p.packageManager
 delete p.sizeLimit
 delete p['size-limit']
+// 剔除 browser 字段：内网自包含场景下 pm 分片已内联为 dist/pm/*.js，
+// 若保留 browser 映射（./dist/pm/*.js -> prosemirror-*），webpack4 会把自包含分片
+// 重定向到项目根 node_modules 里不存在的裸包，导致解析失败。
+delete p.browser
 // 剔除 collab 出口（协作产物已从 dist 移除，需要服务端，内网不随带）
 if (p.exports) {
   delete p.exports['./collab']
@@ -389,6 +394,13 @@ README_TPL="$PKG_DIR/scripts/intranet/README-新手版.md"
 if [ -f "$README_TPL" ]; then
   sed "s/{{VERSION}}/$VER/g; s/{{TGZ_NAME}}/$TGZ_NAME/g; s/{{ZIP_NAME}}/$ZIP_NAME/g; s/{{THIN_NAME}}/$THIN_NAME/g; s/{{NCLOSURE}}/$NCLOSURE/g" "$README_TPL" > "$OUT_DIR/README.md"
   echo "    ✓ README.md（新手版，版本已替换）"
+fi
+
+# 一键验收脚本：Windows 用，覆盖安装-引入-配置-预览-打包全流程
+VERIFY_TPL="$PKG_DIR/scripts/intranet/verify-intranet.bat"
+if [ -f "$VERIFY_TPL" ]; then
+  sed "s/0\\.14\\.14/$VER/g" "$VERIFY_TPL" > "$OUT_DIR/verify-intranet.bat"
+  echo "    ✓ verify-intranet.bat（Windows 一键验收，版本已替换）"
 fi
 
 echo ""
