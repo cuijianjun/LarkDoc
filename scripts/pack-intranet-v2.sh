@@ -120,6 +120,13 @@ cp -R dist "$PKG/dist"
 rm -f "$PKG/dist/lark-doc-collab.common.js" "$PKG/dist/lark-doc-collab.esm.js"
 # 清理 macOS 构建时混入的 Finder 元数据
 find "$PKG/dist" -name '.DS_Store' -delete 2>/dev/null || true
+# style.css 的 @import 引用 ./src/styles/*.css 与 ./src/components/lark-doc/*.css，
+# 这些 css 构建时落在 dist/src 下；提升到包根 src 让 style.css（webpack4 走 style 字段，
+# 不支持 exports 子路径）能正确解析，与官方 npm 包 files 声明 src 的行为一致。
+if [ -d "dist/src" ]; then
+  cp -R dist/src "$PKG/src"
+  find "$PKG/src" -name '.DS_Store' -delete 2>/dev/null || true
+fi
 for f in style.css README.md DEVELOPMENT.md LICENSE; do
   [ -f "$f" ] && cp "$f" "$PKG/"
 done
