@@ -156,6 +156,15 @@ export default {
       const dom = this.editor.view.nodeDOM(range.from)
       if (!(dom instanceof Element)) return
       if (this.blockHandleAnchorHidden(dom)) { this.hideBlockHandle(); return }
+      const columnInsertOnly = !!dom.closest('[data-type="column"] ~ [data-type="column"]')
+      if (columnInsertOnly) {
+        const node = nodeAtSafe(this.editor.state.doc, range.from)
+        if (node?.type.name !== 'paragraph' || node.content.size
+          || !dom.parentElement?.classList.contains('lark-doc-column-content')) {
+          this.hideBlockHandle()
+          return
+        }
+      }
       this._blockHandleAnchor = dom
       if (this.blockMenuOpen && this.handleRange && (this.handleRange.from !== range.from || this.handleRange.to !== range.to)) this.closeBlockMenu()
       clearTimeout(this.handleHideTimer)
@@ -176,11 +185,12 @@ export default {
       if (!previous || Object.keys(previous).length !== Object.keys(range).length
         || Object.keys(range).some(key => previous[key] !== range[key])) this.handleRange = range
       if (this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen) this.setHandleHighlight(true)
-      const position = this.blockHandleGeometry(range)
+      const position = this.blockHandleGeometry(range, columnInsertOnly)
       if (!position) return
       if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left
         || this.blockHandlePosition?.columnLine !== position.columnLine
-        || this.blockHandlePosition?.columnInsert !== position.columnInsert) this.blockHandlePosition = position
+        || this.blockHandlePosition?.columnInsert !== position.columnInsert
+        || this.blockHandlePosition?.columnInsertOnly !== position.columnInsertOnly) this.blockHandlePosition = position
       else this.refreshBlockHandle()
     },
     tableRangeFor(range) {
@@ -200,7 +210,7 @@ export default {
       this.openBlockMenu(event)
       return true
     },
-    blockHandleGeometry(range) {
+    blockHandleGeometry(range, columnInsertOnly = false) {
       const dom = this.editor.view.nodeDOM(range.from), paper = this.$refs.root?.querySelector('.lark-doc-paper')
       if (!(dom instanceof Element) || !paper || this.blockHandleAnchorHidden(dom)) return null
       const node = nodeAtSafe(this.editor.state.doc, range.from)
@@ -225,12 +235,13 @@ export default {
         const { width, height, handleWidth: compactWidth, gap } = COLUMN_INSERT
         const columnInsert = !node.content.size
         const line = columnInsert ? domRect : this.firstLineInkBounds(dom) || this.firstTextLineBounds(dom) || domRect
-        const rowWidth = columnInsert ? compactWidth + gap + width : handleWidth
+        const rowWidth = columnInsert ? width + (columnInsertOnly ? 0 : compactWidth + gap) : handleWidth
         const rowHeight = columnInsert ? height : handleHeight
         return {
           ...position((line.top + line.bottom - rowHeight) / 2, edge - rowWidth - gap),
           columnLine: true,
           columnInsert,
+          columnInsertOnly,
         }
       }
       if (isTable) return position(domRect.top - handleHeight - 4, domRect.left - handleWidth - 4)

@@ -133,6 +133,22 @@ async function main() {
     check('Legacy default 50/50/50 weights render as three equal columns without overflow', Math.abs(legacy.columns[0].width - (legacy.width - 36) / 3) < 1 && Math.abs(legacy.columns[2].right - legacy.right - 2) < 1 && Math.abs(legacy.columns[0].left - legacy.left + 2) < 1, legacy)
     await page.evaluate(() => window.__columnsDoc.setContent(window.__columnsDoc.getHTML()))
     check('Legacy HTML also retains three columns without overflow', await columns().count() === 3 && (await columns().last().boundingBox()).x + (await columns().last().boundingBox()).width <= (await grid().boundingBox()).x + (await grid().boundingBox()).width + 3)
+    const handle = page.locator('.lark-doc-block-handle-main')
+    const emptyInsert = page.locator('.lark-doc-empty-block-insert.is-column-insert')
+    await columns().first().locator('p').hover()
+    await handle.waitFor()
+    await columns().nth(1).locator('p').hover()
+    await handle.waitFor({ state: 'detached' })
+    await page.evaluate(() => {
+      const current = window.__columnsDoc.getJSON()
+      current.content[0].content[2].content[0].content = []
+      window.__columnsDoc.setContent(current)
+    })
+    await columns().nth(2).locator('p').hover()
+    await emptyInsert.waitFor()
+    check('Only the first column shows the six-dot handle; later empty columns keep the insert button', await handle.count() === 0)
+    await click(emptyInsert)
+    await page.locator('.lark-doc-command-menu').waitFor()
     check('No uncaught page errors', errors.length === 0, errors)
   } catch (error) {
     console.error('DOCUMENT', JSON.stringify(await json().catch(() => null)))

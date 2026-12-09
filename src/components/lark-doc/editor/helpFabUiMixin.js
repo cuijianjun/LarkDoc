@@ -8,6 +8,10 @@ import { HELP_MENU_ITEMS } from '../../../ui/helpMenuItems'
 export default {
   watch: {
     'larkDocConfig.help': { deep: true, handler() { this.refreshHelpFab() } },
+    'larkDocConfig.features.shortcutHelp'(enabled) {
+      if (!enabled) this.helpOpen = false
+      this.refreshHelpFab()
+    },
   },
   methods: {
     /** 挂载（由主组件 `mounted` 调用，不依赖编辑器实例）。 */
@@ -16,10 +20,13 @@ export default {
     },
     refreshHelpFab() {
       const config = this.larkDocConfig.help
-      if (!config.enabled || !config.items.length) { this.destroyHelpFab(); return }
+      if (!config.enabled) { this.destroyHelpFab(); return }
+      const items = config.items
+        .filter(id => id !== 'shortcuts' || this.featureEnabled('shortcutHelp'))
+        .map(id => HELP_MENU_ITEMS.find(item => item.id === id))
+      if (!items.length) { this.destroyHelpFab(); return }
       const host = this.$refs.helpFabHost
       if (!host) return
-      const items = config.items.map(id => HELP_MENU_ITEMS.find(item => item.id === id))
       if (this._helpFabUi) { this._helpFabUi.update({ items }); return }
       this._helpFabUi = createHelpFab({
         host,

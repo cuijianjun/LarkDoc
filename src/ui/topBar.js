@@ -5,7 +5,7 @@
  * 逐字段复刻三段结构：
  *
  *   ① `div.lark-doc-brand[aria-label="文档"]` —— 文本 `'✦ '` + `<span>文档</span>`
- *   ② `div.lark-doc-title-wrap` —— `input[aria-label="文档标题"]` + `span.lark-doc-title-sub`
+ *   ② `div.lark-doc-title-wrap` —— 文档标题，阅读时附带状态
  *   ③ `div.lark-doc-header-actions` —— 共享下拉 `span.lark-doc-select.lark-doc-mode-select` + 插槽宿主
  *
  * 三条规矩同 `toolbar.js`。这里额外两条：
@@ -30,8 +30,6 @@ import { createSelect } from './select'
 import { setAttr } from './dom'
 import { MODE_MENU_MIN_WIDTH } from '../components/lark-doc/editor/docModes'
 
-/** 缺省副标题（`effectiveReadonly` 为假时的文案）。 */
-const SUB_EDITABLE = '单人编辑'
 const SUB_READONLY = '阅读中'
 
 const DEFAULT_TITLE_PLACEHOLDER = '未命名文档'
@@ -82,9 +80,8 @@ export function createTopBar(options = {}) {
   titleInput.addEventListener('input', (event) => call('updateTitle', event.target.value))
   const titleSub = document.createElement('span')
   titleSub.className = 'lark-doc-title-sub'
-  titleSub.textContent = SUB_EDITABLE
+  titleSub.textContent = SUB_READONLY
   titleWrap.appendChild(titleInput)
-  titleWrap.appendChild(titleSub)
 
   // ——————————————————— ③ 右侧动作区 ———————————————————
   const headerActions = document.createElement('div')
@@ -157,8 +154,8 @@ export function createTopBar(options = {}) {
     setAttr(titleInput, 'maxlength', state.titleLength == null ? null : state.titleLength)
     const readonly = Boolean(state.readonly)
     setAttr(titleInput, 'readonly', readonly ? '' : null)
-    const sub = readonly ? SUB_READONLY : SUB_EDITABLE
-    if (titleSub.textContent !== sub) titleSub.textContent = sub
+    if (readonly && !titleSub.parentNode) titleWrap.appendChild(titleSub)
+    else if (!readonly && titleSub.parentNode) titleSub.remove()
 
     // 隐藏时摘掉整个控件，不留按钮或间距占位；重新显示仍排在宿主动作之前。
     if (state.modeVisible !== false) {

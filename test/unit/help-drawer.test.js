@@ -169,6 +169,7 @@ function createEd() {
   const ed = {
     helpOpen: false,
     focusCalls: 0,
+    featureEnabled: key => key === 'shortcutHelp',
     headingNumberMenu: { open: false },
     toggleCalls: 0,
     focus() { ed.focusCalls += 1 },

@@ -105,7 +105,11 @@ export default {
         if (key === 'h' && event.shiftKey) { event.preventDefault(); this.openSearch('replace'); return }
         // P4-06：⌘+/ 开快捷键抽屉（04 §3.5 入口 2、07 §7 键位表）。同样要 preventDefault，
         // 否则 Firefox 会弹「快速查找」、部分输入法会把 / 打进正文。
-        if (key === '/') { event.preventDefault(); this.toggleHelpOpen(); return }
+        if (key === '/' && this.featureEnabled('shortcutHelp') && !event.isComposing && event.keyCode !== 229) {
+          event.preventDefault()
+          this.toggleHelpOpen()
+          return
+        }
       }
       if (event.key === 'Escape' && this.headingNumberMenu.open) this.closeHeadingNumberMenu({ restoreFocus: true })
       // P4-04：按钮配置面板 Esc 可关（02 §22 ⑤-1），关了就不建块 —— 与「日程面板 Esc 无效」相反。

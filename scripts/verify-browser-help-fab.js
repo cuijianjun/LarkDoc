@@ -173,6 +173,8 @@ const clickMenuItem = async (page, label) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
+  await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { shortcutHelp: true }, help: { enabled: true } } }))
   await page.waitForTimeout(1000)
 
   // 关掉可能已经开着的抽屉（Esc 逐层收浮层里 helpOpen 排在中段，按两次更稳）
@@ -348,7 +350,7 @@ const clickMenuItem = async (page, label) => {
     afterNoop.menu === null && afterNoop.drawerInDom === false,
     `menu=${afterNoop.menu} drawer=${afterNoop.drawerInDom}`)
 
-  await page.evaluate(() => window.__larkDoc.patchProps({ config: { help: { onAction: action => { window.__helpAction = action } } } }))
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { help: { enabled: true, onAction: action => { window.__helpAction = action } } } }))
   await hoverFab(page)
   await clickMenuItem(page, '帮助中心')
   const helpAction = await page.evaluate(() => window.__helpAction)

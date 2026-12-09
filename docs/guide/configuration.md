@@ -108,7 +108,8 @@ doc.getEditor().commands.setBookmark({
 | `blockStyle` | 段落样式 | `blockDrag` | 块拖拽 |
 | `tables` | 表格 | `ai` | AI 组件 |
 | `images` | 图片 | `viewModes` | 视图模式 |
-| `codeBlocks` | 代码块 | `shortcuts` | 快捷键面板 |
+| `codeBlocks` | 代码块 | `shortcuts` | 正文编辑快捷键 |
+| `shortcutHelp` | 快捷键帮助（默认关） | | |
 | `math` | 数学公式 | `insert` | 插入菜单 |
 | `emoji` | 表情 | `persistence` | 草稿持久化 |
 | `templates` | 模板 | `importExport` | 导入导出 |
@@ -313,6 +314,7 @@ new LarkDoc({ element: '#viewer', modes: { allow: ['edit', 'read'], default: 're
 ```js
 new LarkDoc({
   element: '#editor',
+  features: { shortcutHelp: true },
   help: {
     enabled: true,
     items: ['help-center', 'shortcuts'],
@@ -325,21 +327,22 @@ new LarkDoc({
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `enabled` | `true` | 控制整个右下角问号菜单。`false` 会收起并移除它。 |
+| `enabled` | `false` | 控制整个右下角问号菜单。`false` 会收起并移除它。 |
 | `items` | 下述五项 | 按数组顺序显示已知项，去重并忽略未知 ID；`[]` 隐藏菜单。 |
 | `onAction` | `null` | 每次点击通知应用 `{ id, label }`；异常进入实例 `onError` 通道。 |
 
-可选 ID：`upload-log`（上传日志）、`support`（联系客服）、`whats-new`（功能更新）、`help-center`（帮助中心）、`shortcuts`（快捷键）。默认保留原有五项；其中快捷键会打开内置抽屉，其余入口的业务由应用通过 `onAction` 提供。
+可选 ID：`upload-log`（上传日志）、`support`（联系客服）、`whats-new`（功能更新）、`help-center`（帮助中心）、`shortcuts`（快捷键）。开启帮助菜单后，默认使用这五项。开启 `features.shortcutHelp` 才会显示「快捷键」，其余入口由应用通过 `onAction` 提供。
 
 ```js
 // 整体关闭
 help: { enabled: false }
 
 // 只保留内置快捷键
-help: { items: ['shortcuts'] }
+features: { shortcutHelp: true },
+help: { enabled: true, items: ['shortcuts'] }
 ```
 
-`help` 只控制右下角菜单。工具栏的快捷键入口仍由 `features.shortcuts` / 工具栏配置控制。
+`features.shortcutHelp: true` 开启快捷键帮助，包括工具栏入口、问号菜单中的快捷键项，以及 Ctrl/Cmd + /。`toolbar.shortcuts: false` 可单独隐藏工具栏入口。正文编辑快捷键由各自功能控制。
 也可把这组设置放入 `config.help`；同时提供时，顶层 `help` 的设置优先。
 
 ::::

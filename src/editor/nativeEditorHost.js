@@ -155,7 +155,7 @@ const options = {
       element?.scrollIntoView({ block: 'center' })
     },
     featureEnabled(name) { return isConfigEnabled(this.larkDocConfig, name) },
-    toolbarEnabled(name) { return this.larkDocConfig.toolbar[name] !== false && this.featureEnabled(name) },
+    toolbarEnabled(name) { return this.larkDocConfig.toolbar[name] !== false && this.featureEnabled(name === 'shortcuts' ? 'shortcutHelp' : name) },
     isBlockActionEnabled(id) { return isBlockActionEnabled(this.larkDocConfig, id) },
     syncOutlineReopen() {
       const button = this._outlineReopen || this.$refs.root.querySelector('.lark-doc-outline-reopen')

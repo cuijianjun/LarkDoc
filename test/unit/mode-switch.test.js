@@ -533,7 +533,8 @@ describe('P4-06 模式入口派发（overlayDismissMixin）', () => {
     overlayDismissMixin.methods.onWindowKeydown.call(replace, keyEvent('h', { metaKey: true, shiftKey: true }))
     expect(replace.opened).toBe('replace')
 
-    const help = createEd()
+    const help = createEd({ config: { features: { shortcutHelp: true } } })
+    help.featureEnabled = name => help.larkDocConfig.features[name] === true
     help.toggleHelpOpen = () => { help.helpCalls = (help.helpCalls || 0) + 1 }
     overlayDismissMixin.methods.onWindowKeydown.call(help, keyEvent('/', { metaKey: true }))
     expect(help.helpCalls).toBe(1)

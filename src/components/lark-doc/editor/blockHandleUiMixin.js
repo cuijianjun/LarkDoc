@@ -123,17 +123,18 @@ export default {
       const context = this._tableHandleContext?.doc === this.editor?.state?.doc ? this._tableHandleContext : null
       const otherNode = context && this.handleNodeFor(context.other)
       const emptyCellBlock = context && this.handleIsEmptyParagraph
+      const { columnInsert, columnInsertOnly } = this.blockHandlePosition
       return {
         // 模板条件：`ed.editor && !ed.effectiveReadonly && featureEnabled('blockHandle') && handleRange`
         // Keep the table six-dot handle beside the active-cell plus control.
         visible: !!(this.editor && !this.effectiveReadonly && this.featureEnabled('blockHandle') && this.handleRange),
         style: this.blockHandleStyle,
-        columnInsert: this.blockHandlePosition?.columnInsert,
+        columnInsert,
         menuOpen: this.blockMenuOpen,
         insertOpen: !!this._blockInsertContext && this.menuOpen,
         alignOpen: !!this.blockAlignMenuOpen && blockStyle,
         blockStyle,
-        buttonKind: emptyCellBlock ? 'none' : this.blockHandlePosition?.columnInsert ? 'both' : this.handleIsEmptyParagraph ? 'empty' : 'main',
+        buttonKind: emptyCellBlock ? 'none' : columnInsert ? (columnInsertOnly ? 'empty' : 'both') : this.handleIsEmptyParagraph ? 'empty' : 'main',
         scope: this.handleIsTable ? 'table' : context ? 'cell' : null,
         secondary: context?.position && !(otherNode?.type.name === 'paragraph' && !otherNode.content.size) ? {
           doc: context.doc, range: context.other,

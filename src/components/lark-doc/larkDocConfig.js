@@ -11,7 +11,7 @@ import { HELP_MENU_ITEMS } from '../../ui/helpMenuItems'
 export const LARK_DOC_FEATURES = Object.freeze([
   'history', 'versionHistory', 'headings', 'marks', 'textStyle', 'blockStyle', 'tables', 'images',
   'codeBlocks', 'math', 'emoji', 'templates', 'callouts', 'columns', 'search',
-  'outline', 'folding', 'blockHandle', 'blockDrag', 'ai', 'viewModes', 'shortcuts', 'insert',
+  'outline', 'folding', 'blockHandle', 'blockDrag', 'ai', 'viewModes', 'shortcuts', 'shortcutHelp', 'insert',
   'persistence', 'importExport', 'diagram', 'mention',
   // 文件 / 视频块（P2-04）：视频与附件共用同一个 `file` 块，所以只有一个开关。
   'files',
@@ -59,7 +59,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     tables: true, images: true, codeBlocks: true, math: true, emoji: true,
     templates: true, callouts: true, columns: true, search: true, outline: true,
     folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
-    shortcuts: true, insert: true, mention: true,
+    shortcuts: true, shortcutHelp: false, insert: true, mention: true,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
     diagram: true,
@@ -116,7 +116,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
    */
   modes: DEFAULT_MODES_CONFIG,
   help: {
-    enabled: true,
+    enabled: false,
     items: HELP_MENU_ITEMS.map(item => item.id),
     onAction: null,
   },

@@ -1249,17 +1249,16 @@ describe('源模板插入与更多模板闭环', () => {
     const paper = element.querySelector('.lark-doc-paper')
     vi.spyOn(paper, 'getBoundingClientRect').mockReturnValue({ left: 100, top: 50 })
     for (const [index, pos] of empties.entries()) {
-      host.handleRange = host.rangeAt(pos)
-      expect(host.handleIsEmptyParagraph).toBe(true)
-      const line = editor.view.nodeDOM(host.handleRange.from)
+      const range = host.rangeAt(pos)
+      const line = editor.view.nodeDOM(range.from)
       const column = line.closest('[data-type="column"]')
       const left = index ? 280 : 120
       vi.spyOn(column, 'getBoundingClientRect').mockReturnValue({ left, right: left + 140 })
       vi.spyOn(line, 'getBoundingClientRect').mockReturnValue({ left: left + 2, top: 80, bottom: 106 })
-      const geometry = host.blockHandleGeometry(host.handleRange)
-      expect(geometry).toEqual({ left: left - 100 - 24 - 4 - 28 - 4, top: 30, columnLine: true, columnInsert: true })
-      host.blockHandlePosition = geometry
-      expect(host.buildBlockHandleState().buttonKind).toBe('both')
+      host.positionBlockHandle(range)
+      expect(host.handleIsEmptyParagraph).toBe(true)
+      expect(host.blockHandlePosition).toEqual({ left: left - 100 - 28 - 4 - (index ? 0 : 28), top: 30, columnLine: true, columnInsert: true, columnInsertOnly: index > 0 })
+      expect(host.buildBlockHandleState().buttonKind).toBe(index ? 'empty' : 'both')
     }
     host.handleRange = host.rangeAt(item)
     expect(host.blockAction('toggleColumnsLayout')).toBe(true)

@@ -288,7 +288,7 @@ export default {
     setSearchTab(tab) { this.searchTab = tab === 'replace' ? 'replace' : 'find' },
     setSearchPanelPos(pos) { this.searchPanelPos = pos },
     toggleOutlineOpen() { this.outlineOpen = !this.outlineOpen },
-    toggleHelpOpen() { this.helpOpen = !this.helpOpen },
+    toggleHelpOpen() { this.helpOpen = !this.helpOpen && this.featureEnabled('shortcutHelp') },
     setWidthMode(v) { this.widthMode = v },
     setSearchQuery(v) { this.searchQuery = v },
     setReplacement(v) { this.replacement = v },

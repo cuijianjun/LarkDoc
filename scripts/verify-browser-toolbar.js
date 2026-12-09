@@ -178,7 +178,7 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
-  await page.evaluate(() => window.__larkDoc.patchProps({ config: { layout: { headerVisible: false, toolbarFixed: true } } }))
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { shortcutHelp: true }, layout: { headerVisible: false, toolbarFixed: true } } }))
   await page.waitForTimeout(1000)
 
   // 固定文档，避免 demo 从 localStorage 读草稿导致首块类型漂移

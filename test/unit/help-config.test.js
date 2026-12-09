@@ -26,11 +26,18 @@ afterEach(() => {
 })
 
 describe('帮助菜单配置', () => {
-  it('默认保持现有五项菜单，配置数组不共享可变引用', () => {
+  it('默认隐藏帮助入口，显式开启后保留原有菜单，配置数组不共享引用', () => {
     const config = createLarkDocConfig()
-    expect(config.help).toMatchObject({ enabled: true, items: HELP_MENU_ITEMS.map(item => item.id), onAction: null })
+    expect(config.help).toMatchObject({ enabled: false, items: HELP_MENU_ITEMS.map(item => item.id), onAction: null })
     config.help.items.pop()
-    const { element } = mount()
+    const { element: defaults } = mount()
+    expect(defaults.querySelector('.lark-doc-help-fab, button[aria-label="快捷键帮助"]')).toBeNull()
+    const event = new KeyboardEvent('keydown', { key: '/', ctrlKey: true, cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+    expect(defaults.querySelector('.lark-doc-help-drawer')).toBeNull()
+    const { element } = mount({ features: { shortcuts: false, shortcutHelp: true }, help: { enabled: true } })
+    expect(element.querySelector('button[aria-label="快捷键帮助"]')).not.toBeNull()
     expect(openMenu(element).map(item => item.textContent)).toEqual(HELP_MENU_ITEMS.map(item => item.label))
   })
 
@@ -48,7 +55,7 @@ describe('帮助菜单配置', () => {
   })
 
   it.each([{ enabled: false }, { items: [] }])('%j 隐藏圆钮，键盘快捷键帮助仍可用', async help => {
-    const { element } = mount({ help })
+    const { element } = mount({ help, features: { shortcutHelp: true } })
     expect(element.querySelector('.lark-doc-help-fab')).toBeNull()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }))
     await vi.waitFor(() => expect(element.querySelector('.lark-doc-help-drawer')).not.toBeNull())
@@ -57,7 +64,7 @@ describe('帮助菜单配置', () => {
   it('支持 config.help 及顶层 help 覆盖，只通知实际点击项', () => {
     const onAction = vi.fn()
     const { element } = mount({
-      config: { help: { items: ['shortcuts'], onAction } },
+      config: { help: { enabled: true, items: ['shortcuts'], onAction } },
       help: { items: ['help-center', 'support'] },
     })
     const rows = openMenu(element)
@@ -70,7 +77,7 @@ describe('帮助菜单配置', () => {
 
   it('快捷键项保持内置抽屉，并通知应用，回调参数不会改变内置菜单', async () => {
     const onAction = vi.fn(item => { item.id = 'changed' })
-    const { element } = mount({ help: { items: ['shortcuts'], onAction } })
+    const { element } = mount({ features: { shortcutHelp: true }, help: { enabled: true, items: ['shortcuts'], onAction } })
     const rows = openMenu(element)
     expect(rows).toHaveLength(1)
     rows[0].click()
@@ -81,7 +88,7 @@ describe('帮助菜单配置', () => {
 
   it('patchProps 隐藏已打开菜单，取消待关闭定时器，再启用时使用新配置', async () => {
     const onAction = vi.fn()
-    const { element, doc } = mount()
+    const { element, doc } = mount({ features: { shortcutHelp: true }, help: { enabled: true } })
     const editor = doc.getEditor()
     openMenu(element)
     const previous = element.querySelector('.lark-doc-help-fab-wrap')
@@ -92,11 +99,11 @@ describe('帮助菜单配置', () => {
     expect(previous.isConnected).toBe(false)
     expect(element.querySelector('.lark-doc-help-menu')).toBeNull()
 
-    doc.patchProps({ config: { help: { items: ['support', 'shortcuts'], onAction } } })
+    doc.patchProps({ config: { help: { enabled: true, items: ['support', 'shortcuts'], onAction } } })
     await vi.waitFor(() => expect(element.querySelector('.lark-doc-help-fab')).not.toBeNull())
     expect(doc.getEditor()).toBe(editor)
     expect(openMenu(element).map(row => row.textContent)).toEqual(['联系客服', '快捷键'])
-    doc.patchProps({ config: { help: { items: ['help-center'], onAction } } })
+    doc.patchProps({ config: { help: { enabled: true, items: ['help-center'], onAction } } })
     await vi.waitFor(() => expect([...element.querySelectorAll('.lark-doc-help-menu-item')].map(row => row.textContent)).toEqual(['帮助中心']))
     element.querySelector('.lark-doc-help-menu-item').click()
     expect(onAction).toHaveBeenCalledExactlyOnceWith({ id: 'help-center', label: '帮助中心' })
@@ -106,7 +113,7 @@ describe('帮助菜单配置', () => {
     const failure = new Error('help action failed')
     const onError = vi.fn()
     const onAction = kind === 'throw' ? () => { throw failure } : () => Promise.reject(failure)
-    const { element } = mount({ help: { items: ['shortcuts'], onAction }, onError })
+    const { element } = mount({ features: { shortcutHelp: true }, help: { enabled: true, items: ['shortcuts'], onAction }, onError })
     openMenu(element)[0].click()
     await vi.waitFor(() => expect(onError).toHaveBeenCalledExactlyOnceWith(failure))
     await vi.dynamicImportSettled()
