@@ -54,28 +54,25 @@ VER="$(node -p "require('./package.json').version")"
 echo "lark-doc 内网包 · $NAME@$VER"
 
 # ---------- 1. 构建 ----------
+# 方案 A（瘦身）：内网包只构建 vue2/vue3 两个宿主真正用到的 target：
+#   esm（vue3-vite 主入口）+ cjs（vue2-webpack4 主入口）+ adapters（vue3.mjs）+ vue2（legacy）
+# element/full/fullCjs/lite/features(umd 双份)/plugin 是可选交付或 element 专属，宿主不依赖，不再打包。
 if [ "$SKIP_BUILD" = 0 ]; then
   echo ""
-  echo "[1/3] 构建产物"
+  echo "[1/3] 构建产物（仅宿主必需 target）"
   export NODE_OPTIONS="--max-old-space-size=12288"
   npm run build:esm 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:cjs 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:adapters 2>&1 | tail -1 | sed 's/^/    /'
   npm run build:vue2 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:element 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:features 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:lite 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:full 2>&1 | tail -1 | sed 's/^/    /'
-  npm run build:plugin 2>&1 | tail -1 | sed 's/^/    /'
   unset NODE_OPTIONS
 else
   echo "[1/3] 跳过构建，使用现有 dist"
 fi
 
-# 断言必需产物
+# 断言必需产物（仅宿主必需，element/full/lite 不再要求）
 for f in dist/lark-doc.esm.js dist/lark-doc.common.js dist/lark-doc-vue2.esm.js \
-         dist/lark-doc-vue2.common.js dist/lark-doc-vue3.mjs dist/lark-doc-element.umd.min.js \
-         dist/lark-doc.css dist/lark-doc-full.esm.js dist/lark-doc-lite.esm.js; do
+         dist/lark-doc-vue2.common.js dist/lark-doc-vue3.mjs dist/lark-doc.css; do
   [ -f "$f" ] || { echo "    ✗ 缺少 $f"; exit 1; }
 done
 echo "    ✓ 必需产物齐备"
@@ -83,13 +80,57 @@ echo "    ✓ 必需产物齐备"
 # ---------- 2. CJS 外部闭包 ----------
 echo ""
 echo "[2/3] 计算 CJS 外部闭包"
-ROOTS="@tiptap/pm prosemirror-changeset prosemirror-commands prosemirror-dropcursor prosemirror-gapcursor prosemirror-history prosemirror-inputrules prosemirror-keymap prosemirror-model prosemirror-schema-list prosemirror-state prosemirror-tables prosemirror-transform prosemirror-view rope-sequence w3c-keyname orderedmap"
-CLOSURE=""
-for p in $ROOTS; do
-  [ -d "node_modules/$p" ] || { echo "    ✗ 缺依赖 $p，先 npm ci"; exit 1; }
-  CLOSURE="$CLOSURE $p"
-done
-CLOSURE="$(echo $CLOSURE | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ *$//')"
+# 从 dist 里实际 require 的裸包出发，递归遍历真实依赖树，算出完整闭包。
+# 不再手写包名：手写会漏（例：@tiptap/pm 的 exports 有 13 个子路径对应 13 个 prosemirror，
+# 之前只列了 12 个，漏了 prosemirror-inputrules，导致内网 npm i 报「tiptap 依赖找不到」）。
+# 闭包结果写入 $STAGE 之外的临时文件，供后续组装/打包阶段复用。
+CLOSURE_FILE="$(mktemp "${TMPDIR:-/tmp}/larkdoc-closure.XXXXXX")"
+node - "$CLOSURE_FILE" <<'CLOSURE_NODE'
+const fs = require('fs')
+const path = require('path')
+const out = process.argv[2]
+// Node 内置模块（buffer/util/stream 等）不需要打进闭包，webpack 会自带 polyfill/fallback；
+// 它们来自 docx/mammoth 等库在 Node 端的 polyfill require，浏览器构建不会真正加载。
+const builtins = new Set(require('module').builtinModules)
+// 1) 提取 dist 所有 *.common.js 里 require 的裸包名（含子路径），映射到顶层包。
+// 跳过 lark-doc-collab.*.js：内网包不含协同（组装阶段已删 collab 产物），
+// 否则会把 yjs/@hocuspocus/@tiptap/extension-collaboration 等重闭包误算进来。
+const files = fs.readdirSync('dist').filter(f => f.endsWith('.common.js') && !f.includes('collab'))
+const roots = new Set()
+const RE = /require\(\s*["']([^"']+)["']\s*\)/g
+for (const f of files) {
+  const s = fs.readFileSync(path.join('dist', f), 'utf8')
+  let m
+  while ((m = RE.exec(s))) {
+    const n = m[1]
+    if (n.startsWith('.') || n.startsWith('/') || n.startsWith('node:')) continue
+    const top = n.startsWith('@') ? n.split('/').slice(0, 2).join('/') : n.split('/')[0]
+    if (builtins.has(top)) continue
+    roots.add(top)
+  }
+}
+// 2) 递归遍历依赖树（dependencies + peerDependencies + optionalDependencies），收集闭包
+const closure = new Set()
+function visit(name, depth) {
+  if (closure.has(name)) return
+  const pkgPath = path.join('node_modules', name, 'package.json')
+  if (!fs.existsSync(pkgPath)) throw new Error('缺依赖 ' + name + '，先 npm ci')
+  closure.add(name)
+  const p = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+  const deps = { ...(p.dependencies || {}), ...(p.peerDependencies || {}) }
+  for (const d of Object.keys(deps)) {
+    // 可选依赖缺了不阻断（如 fsevents），跳过
+    if (fs.existsSync(path.join('node_modules', d, 'package.json'))) visit(d, depth + 1)
+    else if (!(p.optionalDependencies || {})[d] && !(p.peerDependenciesMeta || {})[d]) {
+      throw new Error('缺依赖 ' + d + '（' + name + ' 依赖），先 npm ci')
+    }
+  }
+}
+for (const r of [...roots].sort()) visit(r, 0)
+fs.writeFileSync(out, [...closure].sort().join(' ') + '\n')
+console.log('    ✓ 递归闭包 ' + closure.size + ' 个包（含 @tiptap/pm + prosemirror + 传递依赖）')
+CLOSURE_NODE
+CLOSURE="$(cat "$CLOSURE_FILE")"
 NCLOSURE="$(echo $CLOSURE | wc -w | tr -d ' ')"
 echo "    ✓ CJS 外置闭包 $NCLOSURE 个包（纯 JS）"
 
@@ -118,6 +159,23 @@ cp -R dist "$PKG/dist"
 # collab（协作）是可选中级功能，依赖 yjs / @hocuspocus / @tiptap/core 等重闭包，
 # 需要宿主自备服务端，内网包不随带其产物，避免闭包臃肿。
 rm -f "$PKG/dist/lark-doc-collab.common.js" "$PKG/dist/lark-doc-collab.esm.js"
+
+# 方案 A（瘦身）：剔除宿主不用的整套 chunk 树，消除重复副本（同一模块被 esm/cjs/full/
+# lite/element 各自完整复制一份）。esm 主入口只用 lark-doc-*.esm.js 前缀的 chunk，
+# cjs 只用 lark-doc-*.common.js；full/lite/element 前缀的是可选交付的独立 chunk 树。
+#   - lark-doc-full-* / lark-doc-lite-* / lark-doc-element-*  → 删除（可选入口 chunk 树）
+#   - lark-doc-element.umd.min*.js / lark-doc-element.*.js     → 删除（element 专属 UMD + 全量）
+#   - lark-doc-full.*.js / lark-doc-lite.*.js                  → 删除（可选入口文件）
+#   - features/ 目录与 lark-doc-element.umd.min.<feature>.js   → 删除（UMD 双份 + 独立 feature）
+# 注意：lark-doc-mermaid-runtime.{esm,common}.js 是主入口动态 import 的运行时，必须保留；
+#      只删 element 的 UMD mermaid feature（lark-doc-element.umd.min.mermaid.js）。
+rm -f "$PKG"/dist/lark-doc-full-* "$PKG"/dist/lark-doc-lite-* "$PKG"/dist/lark-doc-element-* \
+      "$PKG"/dist/lark-doc-element.umd.min*.js "$PKG"/dist/lark-doc-element.*.js \
+      "$PKG"/dist/lark-doc-full.*.js "$PKG"/dist/lark-doc-lite.*.js \
+      "$PKG"/dist/lark-doc-full.esm.js "$PKG"/dist/lark-doc-full.common.js \
+      "$PKG"/dist/lark-doc-lite.esm.js
+rm -rf "$PKG/dist/features"
+
 # 清理 macOS 构建时混入的 Finder 元数据
 find "$PKG/dist" -name '.DS_Store' -delete 2>/dev/null || true
 # style.css 的 @import 引用 ./src/styles/*.css 与 ./src/components/lark-doc/*.css，
@@ -137,7 +195,7 @@ for p in $CLOSURE; do
   cp -R "node_modules/$p" "$PKG/node_modules/$p"
 done
 
-# 写 package.json：清空 dependencies → 回填 16 个精确版本 + bundleDependencies
+# 写 package.json：清空 dependencies → 回填精确版本 + bundleDependencies
 node - "$PKG/package.json" "$NCLOSURE" <<'NODE'
 const fs = require('fs')
 const path = require('path')
@@ -178,6 +236,11 @@ delete p.browser
 // 剔除 collab 出口（协作产物已从 dist 移除，需要服务端，内网不随带）
 if (p.exports) {
   delete p.exports['./collab']
+  // 方案 A（瘦身）：删除指向已剔除产物的可选出口，避免用户 import 404
+  delete p.exports['./element']    // element 专属 UMD/ESM（Web Component，宿主用 vue 适配器）
+  delete p.exports['./full']       // full 全量入口
+  delete p.exports['./lite']       // lite 精简入口
+  delete p.exports['./features']   // 独立 feature 出口（features/* 目录已删）
 }
 p.engines = { node: '>=14.21.3' }
 p.files = ['dist', 'style.css', 'README.md', 'DEVELOPMENT.md', 'node_modules']

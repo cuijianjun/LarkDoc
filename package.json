@@ -60,6 +60,7 @@
     "build:all": "ROLLUP_TARGET=all node scripts/build-rollup.mjs",
     "build:full": "ROLLUP_TARGET=full node scripts/build-rollup.mjs",
     "pack:sdk": "node scripts/pack-sdk.mjs",
+    "pack:intranet:windows": "node scripts/intranet/pack-windows-offline.mjs",
     "prepublishOnly": "node -e \"console.error('Publish the verified tgz from npm run pack:sdk, or use npm run ship. Publishing the source directory omits bundled runtime dependencies.'); process.exit(1)\""
   },
   "dependencies": {

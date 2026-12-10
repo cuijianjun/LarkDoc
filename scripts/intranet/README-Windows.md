@@ -1,0 +1,66 @@
+# LarkDoc Windows 内网安装
+
+Vue 2 + Webpack 4 和 Vue 3 + Vite 共用 `lark-doc-{{SDK_VERSION}}.tgz`。两个 ZIP 各自带 Windows x64 的 Node、npm、依赖缓存和示例工程。
+
+## 1. 解压并启动
+
+选择宿主对应的 ZIP 并解压，保留 `demo`、`tools` 和 `vendor` 的相对位置。在 `demo` 目录打开 **Git Bash**，逐行执行。
+
+```bash
+export PATH="$(cd ../tools/node && pwd):$PATH"
+export npm_config_prefix="$(cygpath -aw ../tools/node)"
+npm i
+```
+
+| 宿主 | 启动命令 | 浏览器地址 |
+| --- | --- | --- |
+| Vue 2 | `npm run dev` | [本机 4174](http://127.0.0.1:4174) |
+| Vue 3 | `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | [本机 5173](http://127.0.0.1:5173) |
+
+打开页面后编辑正文，再点「读取 JSON」。示例代码在 `demo/src/App.vue`。Vue 2 修改代码后重启开发服务，Vue 3 支持热更新。两套都可用 `npm run build` 生成 `dist`。
+
+## 2. 接入已有宿主
+
+将 SDK 文件放入项目根目录的 `vendor/`，备齐宿主自身的依赖，然后从项目根目录执行以下命令。
+
+```bash
+npm i 'lark-doc@file:./vendor/lark-doc-{{SDK_VERSION}}.tgz' --save-exact --offline --no-audit --no-fund
+```
+
+Vue 2 + Webpack 4 使用下面的 Options API 组件。Vue 3 将样式导入改为 `import 'lark-doc/style.css'`。注册组件后用宿主原有的 `npm run dev` 启动。
+
+```vue
+<template>
+  <div>
+    <button type="button" :disabled="!ready" @click="readJSON">读取 JSON</button>
+    <div ref="editor"></div>
+    <pre v-if="output">{{ output }}</pre>
+  </div>
+</template>
+
+<script>
+import { LarkDoc } from 'lark-doc'
+import 'lark-doc/dist/lark-doc.css'
+
+export default {
+  data() { return { ready: false, output: '' } },
+  mounted() {
+    this.doc = new LarkDoc({
+      element: this.$refs.editor,
+      content: '<p>开始编辑</p>',
+      storage: 'none',
+      features: { mention: false, translation: false, shortcutHelp: false },
+      help: { enabled: false },
+      onReady: () => { this.ready = true },
+    })
+  },
+  beforeDestroy() { this.doc.destroy() },
+  beforeUnmount() { this.doc.destroy() },
+  methods: {
+    readJSON() { this.output = JSON.stringify(this.doc.getJSON(), null, 2) },
+  },
+}
+</script>
+```
+
+`content` 可传 HTML 或文档 JSON。`storage: 'none'` 由宿主负责保存正文。提交宿主项目时一并保留 SDK 文件和 `package-lock.json`。

@@ -34,7 +34,17 @@ npm install lark-doc@0.14.6 --save-exact
 
 GitHub Pages 托管静态页面，服务器上传需要填写你自己的接口。
 
-公开 npm 版 `0.14.6` 保持由宿主共享运行依赖。完全离线接入使用基于它单独构建的 `0.14.6-intranet.1` 自包含 tgz，带齐 SDK 运行依赖和 Webpack4 兼容入口；普通 `npm pack lark-doc@0.14.6` 不能代替它。Vue2 使用 npm，Vue3 使用 pnpm 9/10，安装命令和两套最小 demo 见[内网接入说明](./docs/guide/intranet-migration.md)。npm 本地安装使用显式包名 `lark-doc@file:...`，可省去 npm 8 的一次识名解包。SDK 自包含不包含原应用的 Vue、构建工具和业务依赖。
+## 打包 Windows 内网交付
+
+在可联网的 macOS 或 Linux 上，先用 Node 22.13+ 在仓库根目录执行 `npm ci`。打包机还需 Python 3，以及供 SDK 构建的 Node 14.21.3（见 `.nvmrc`）和 npm 8.19.4。准备好后，用 Node 22.13+ 执行以下命令。
+
+```bash
+npm run pack:intranet:windows
+```
+
+产物位于 `dist-intranet/windows-<当前版本>-intranet.1/`，包含一份共用 SDK、Vue 2 + Webpack 4 和 Vue 3 + Vite 的 Windows x64 ZIP、安装说明和 SHA256 清单。两个 ZIP 都带 Node、npm、锁定的依赖缓存和 demo。内网机器解压后按随包说明运行 `npm i` 和 `npm run dev`。已有项目还需备齐自身的依赖。
+
+如果构建用 Node 14 装在其他位置，可提前设置 `LARK_DOC_NODE14` 为可执行文件路径，也可以追加 `-- --node14 /绝对路径/bin/node`。同一 SDK 版本需要发新版内网包时，用 `-- --revision 2` 递增内网修订号。输出目录已存在时会停止。
 
 ## 文档怎么查
 

@@ -16,8 +16,6 @@ const acorn = require(path.join(tools, 'acorn'))
 const babel = require(path.join(tools, '@babel/core'))
 const auditFile = path.join(path.dirname(sdk), 'compatibility-changes.json')
 if (fs.existsSync(auditFile)) throw Error('Use a fresh staged SDK; compatibility output already exists')
-const shim = 'export * from "./dist/lark-doc-collab.esm.js";\n'
-if (fs.existsSync(path.join(sdk, 'collab.js')) && fs.readFileSync(path.join(sdk, 'collab.js'), 'utf8') !== shim) throw Error('Unexpected existing collab.js; refusing to overwrite')
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'))
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const changed = []
@@ -40,7 +38,6 @@ if (sdkManifest.exports?.['./collab']) {
     if (sdkManifest.devDependencies) delete sdkManifest.devDependencies[name]
   }
   sdkManifest.files = [...new Set([...(sdkManifest.files || []), 'collab.js'])]
-  write(sdk + '/collab.js', shim, 'Webpack4 physical lark-doc/collab subpath')
 }
 write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Assign private intranet version and publish tag')
 const binaryFiles = new Set()
@@ -62,17 +59,6 @@ function collectBinaries(modules) {
   }
 }
 collectBinaries(modulesRoot)
-const pm = sdk + '/node_modules/@tiptap/pm'
-const manifest = json(pm + '/package.json')
-for (const [subpath, entry] of Object.entries(manifest.exports)) {
-  if (!subpath.startsWith('./') || !entry || typeof entry !== 'object' || !entry.import) continue
-  const name = subpath.slice(2)
-  const rawPackage = 'prosemirror-' + name
-  if (!fs.existsSync(sdk + '/node_modules/' + rawPackage + '/package.json')) throw Error('Missing ProseMirror runtime: ' + name)
-  const folder = pm + '/' + name
-  fs.mkdirSync(folder, { recursive: true })
-  write(folder + '/index.js', `export * from ${JSON.stringify(rawPackage)};\n`, 'Webpack4 physical PM subpath; preserve SDK browser mapping to raw PM constructors')
-}
 
 function syntaxCompatible(code) {
   acorn.parse(code.replace(/\bimport\s*\(/g, '__dynamicImport('), { ecmaVersion: 2018, sourceType: 'module', allowReturnOutsideFunction: true, allowHashBang: true })
