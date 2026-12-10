@@ -304,6 +304,18 @@ export default {
       const width = Math.min(rect.width || 232, viewRight - viewLeft)
       const handleRow = plus && this.menuTrigger?.closest?.('.has-column-insert')
       const sideLeft = (handleRow ? handleRow.getBoundingClientRect().left : anchorLeft) - width - 4
+      // 「在下方添加」弹出的插入菜单：底部与块菜单（「在下方添加」按钮）底部平齐，
+      // 菜单向上展开。这样左右两个面板下沿对齐，鼠标横向滑过去时两条边在同一条水平线上。
+      if (plus && this._blockInsertContext) {
+        const gap = 6
+        const available = Math.max(0, Math.min(viewportSpace, below + (anchorBottom - anchorTop) - gap))
+        const maxHeight = Math.max(40, Math.min(desiredHeight, available))
+        const rawTop = anchorBottom - maxHeight
+        const top = Math.max(viewTop, Math.min(viewBottom - maxHeight, rawTop))
+        this.menuPosition = { left: anchorLeft, top }
+        this.menuMaxHeight = Math.round(maxHeight)
+        return
+      }
       if (plus && sideLeft >= viewLeft && Math.max(above, below) < desiredHeight + 6) {
         const centeredTop = (anchorTop + anchorBottom - desiredHeight) / 2
         const top = Math.max(viewTop, Math.min(viewBottom - desiredHeight, centeredTop))
@@ -326,6 +338,18 @@ export default {
       this.schedulePopupHoverClose(() => {
         if (this.menuOpen && this.menuKind === 'plus') this.closeCommandMenu()
       }, 'command')
+    },
+    /**
+     * 从「在下方添加」弹出的插入菜单，鼠标滑回块菜单（句柄/块菜单）不该算「离开」——
+     * 否则左右两个面板之间横向来回移动时，插入菜单会因为短暂 mouseleave 被误关。
+     */
+    onCommandMenuLeave(event) {
+      const target = event?.relatedTarget
+      if (target && this.$refs.root?.contains(target)) {
+        const handle = this.$refs.root.querySelector('.lark-doc-block-handle')
+        if (handle && handle.contains(target)) return
+      }
+      this.scheduleCommandMenuClose()
     },
     closeCommandMenu(restoreFocus = false) {
       this._blockInsertContext = null

@@ -24,6 +24,44 @@ function scrollDocumentPosition(editor, match) {
   }
 }
 
+/**
+ * 把目录点击的目标标题滚到吸顶工具栏的正下方，而不是视口中部。
+ * PM 的 `scrollIntoView()` 默认居中，且 `pagedDocumentView.scrollDocumentSelection`
+ * 也是居中（`(rect.top+rect.bottom - top-bottom)/2`）。这里直接读标题坐标，
+ * 扣掉吸顶 chrome 高度后把滚动容器 scrollTop 一次到位。
+ */
+function scrollSelectionToTop(editor, pos) {
+  const view = editor.view
+  // pos 是标题节点起始位，`nodeDOM` 一定返回标题元素本身。
+  const node = pos != null ? view.nodeDOM(pos) : null
+  if (!(node instanceof Element)) { editor.commands.scrollIntoView(); return }
+  const ownerDoc = view.root?.ownerDocument || node.ownerDocument
+  const win = ownerDoc?.defaultView || window
+  // 找到真正的滚动容器（overflow-y 可滚的祖先），与 pagedDocumentView 同口径。
+  let scrollOwner = view.dom.parentElement
+  while (scrollOwner && scrollOwner !== ownerDoc.body && !(scrollOwner.scrollHeight > scrollOwner.clientHeight + 1 && /(auto|scroll|overlay)/.test(win.getComputedStyle(scrollOwner).overflowY))) scrollOwner = scrollOwner.parentElement
+  if (scrollOwner === ownerDoc.body) scrollOwner = null
+  // 吸顶 chrome 高度 = sticky/fixed 的 topbar + toolbar 高度之和。
+  const shell = node.closest?.('.lark-doc') || view.dom.closest?.('.lark-doc')
+  let inset = 0
+  if (shell) {
+    for (const bar of shell.querySelectorAll('.lark-doc-topbar, .lark-doc-toolbar')) {
+      const barStyle = win.getComputedStyle(bar)
+      if (barStyle.display === 'none') continue
+      if (/^(sticky|fixed)$/.test(barStyle.position)) inset += bar.getBoundingClientRect().height
+    }
+  }
+  // 标题 `margin: 1em 0 8px`：`getBoundingClientRect` 是 border box 不含 margin，
+  // 减去 margin-top 让标题含 margin 的顶部贴住 toolbar 下方（不残留上一段正文）。
+  const rect = node.getBoundingClientRect()
+  const marginTop = parseFloat(win.getComputedStyle(node).marginTop) || 0
+  const currentScroll = scrollOwner ? scrollOwner.scrollTop : (win.pageYOffset ?? ownerDoc.documentElement.scrollTop ?? 0)
+  const targetTop = Math.max(0, rect.top + currentScroll - marginTop - inset)
+  // 直接用 scrollTop 赋值（真实浏览器 / jsdom 都有效），避开 jsdom `scrollTo` 的 not-implemented。
+  if (scrollOwner) scrollOwner.scrollTop = targetTop
+  else if (ownerDoc.documentElement) ownerDoc.documentElement.scrollTop = targetTop
+}
+
 export default {
   data() { return {
     // P4-06：三态模式（07 §1）。`reading` 不再单独存一个布尔 —— 它由 mode 派生
@@ -136,7 +174,16 @@ export default {
       }
       this.editor.commands.setTextSelection(Math.min(pos + 1, this.editor.state.doc.content.size))
       this.activeHeading = pos
-      return scrollDocumentPosition(this.editor)
+      // 跳转锁定：点击目录主动跳转时，`nativeEditorHost.scheduleActiveHeading` 的滚动检测
+      // 会在 `scrollIntoView(center)` 后把 activeHeading 覆盖成「顶部 <=170px 的可见标题」，
+      // 当目标被滚到视口中部（top>170）时就会跳到上一个标题，出现「两个标题先后高亮」。
+      // 锁定一小段时间，让跳转目标的高亮先稳定住，用户真正滚动时才交回滚动检测。
+      this._headingJumpLock = { pos, until: Date.now() + 600 }
+      // 目录跳转要「吸顶」而不是居中：直接置顶滚动，绕过 `scrollDocumentPosition`
+      // 里 `pagedDocumentView.scrollDocumentSelection` 的居中兜底。
+      if (this.editor.storage?.larkDoc?.pagedView?.navigate) return scrollDocumentPosition(this.editor)
+      scrollSelectionToTop(this.editor, pos)
+      return undefined
     },
     /**
      * 重算命中并刷新高亮（P7-04）。

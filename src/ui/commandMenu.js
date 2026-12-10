@@ -72,7 +72,7 @@ export function createCommandMenu(options = {}) {
   el.setAttribute('role', 'menu')
   el.setAttribute('aria-label', '插入内容')
   el.addEventListener('mouseenter', () => call('onMenuEnter'))
-  el.addEventListener('mouseleave', () => call('onMenuLeave'))
+  el.addEventListener('mouseleave', (event) => call('onMenuLeave', event))
   el.addEventListener('keydown', onKeydown)
   /**
    * 图标提示。➕ 菜单「基础」那一格的中文名被 `clip-path` 藏了，是纯图标 → 出提示；

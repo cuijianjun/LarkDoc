@@ -173,6 +173,7 @@ export default {
     },
     onBlockHandleLeave(event) {
       if (event?.relatedTarget?.closest?.('.lark-doc-block-menu')) return
+      if (this.isWithinBlockMenuCluster(event)) return
       // 表格开关会让表格重渲染，浏览器对着句柄派生一次假 mouseleave（鼠标其实没动）：
       // 短窗口内忽略，等真离开时再正常调度关闭。
       if (this._keepMenuThroughRender) { this.handleHovering = true; return }
@@ -187,9 +188,67 @@ export default {
     },
     onBlockMenuLeave(event) {
       if (event?.relatedTarget?.closest?.('.lark-doc-block-handle')) return
+      if (this.isWithinBlockMenuCluster(event)) return
       this.blockMenuHovering = false
       if (this.blockMenuOpen && !this.handlePressed) this.scheduleBlockMenuClose()
       this.refreshHandleHighlight()
+    },
+    // 句柄（右上）与块菜单（左下）是「对角相望」，中间隔着 8px 的 L 形拐角。鼠标
+    // 从句柄滑向菜单时，`relatedTarget` 会先落到这个空白区（既非句柄也非菜单），
+    // 单纯靠 closest 判断会误判为「离开」→ 慢速滑动时菜单闪关。
+    //
+    // 外接矩形兜底不够：句柄在菜单右上角时，鼠标从句柄右下角斜向左下、或先向右再折
+    // 返的自然弧线会短暂越出「句柄 ∪ 菜单」外接矩形的边界（越界即判定离开、调度
+    // 180ms 关闭），菜单照样闪关。这里把判据升级为「句柄矩形 ∪ 菜单矩形」的**凸包**：
+    // 取两个矩形共 8 个顶点求凸包，鼠标只要落在凸包多边形内（含 4px 容差）就视为浮层
+    // 簇内部移动。凸包天然覆盖「句柄到菜单之间的对角走廊」，且自适应句柄在菜单左/右/
+    // 上/下的任意相对方位，不依赖固定方向的楔形假设。
+    isWithinBlockMenuCluster(event) {
+      const x = event?.clientX
+      const y = event?.clientY
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+      const root = this.$refs?.root
+      if (!root || typeof root.querySelector !== 'function') return false
+      const handle = root.querySelector('.lark-doc-block-handle')
+      const menu = root.querySelector('.lark-doc-block-menu')
+      if (!handle || !menu) return false
+      const h = handle.getBoundingClientRect()
+      const m = menu.getBoundingClientRect()
+      const pad = 4
+      // 两个矩形的 8 个顶点（外扩 pad）。
+      const pts = [
+        [h.left - pad, h.top - pad], [h.right + pad, h.top - pad],
+        [h.right + pad, h.bottom + pad], [h.left - pad, h.bottom + pad],
+        [m.left - pad, m.top - pad], [m.right + pad, m.top - pad],
+        [m.right + pad, m.bottom + pad], [m.left - pad, m.bottom + pad],
+      ]
+      // 单调链求凸包（Andrew's monotone chain）。
+      const sorted = pts.slice().sort((a, b) => a[0] === b[0] ? a[1] - b[1] : a[0] - b[0])
+      const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+      const hull = []
+      for (const p of sorted) {
+        while (hull.length >= 2 && cross(hull[hull.length - 2], hull[hull.length - 1], p) <= 0) hull.pop()
+        hull.push(p)
+      }
+      const lower = hull.length + 1
+      for (let i = sorted.length - 2; i >= 0; i--) {
+        const p = sorted[i]
+        while (hull.length >= lower && cross(hull[hull.length - 2], hull[hull.length - 1], p) <= 0) hull.pop()
+        hull.push(p)
+      }
+      hull.pop()
+      if (hull.length < 3) return false
+      // 点在凸多边形内（射线法 / 叉积同号）。
+      let sign = 0
+      for (let i = 0; i < hull.length; i++) {
+        const a = hull[i], b = hull[(i + 1) % hull.length]
+        const c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+        if (c === 0) continue
+        const s = c > 0 ? 1 : -1
+        if (sign === 0) sign = s
+        else if (sign !== s) return false
+      }
+      return true
     },
     onBlockMenuFocusIn() {
       this.clearBlockMenuCloseTimer()

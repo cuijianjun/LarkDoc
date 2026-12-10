@@ -668,7 +668,14 @@ export function createDomRenderer() {
       editorUiRegistry.register({ destroy: () => runtime.destroy() })
       render()
       // Pin the outline at its unscrolled position below the editor chrome.
-      const topBars = [documentHost._topBarUi?.el, documentHost._toolbarUi?.el].filter(Boolean)
+      // Only bars that actually stick (sticky) should contribute to the pin
+      // offset: a non-sticky topbar scrolls away, so counting its height would
+      // leave a dead gap between the stuck toolbar and the outline panel.
+      const layout = state.editorConfig.layout
+      const topBars = [
+        layout.titleBarFixed && documentHost._topBarUi?.el,
+        layout.toolbarFixed && documentHost._toolbarUi?.el,
+      ].filter(Boolean)
       const pinOutline = () => {
         const height = topBars.reduce((sum, bar) => sum + bar.getBoundingClientRect().height, 0)
         shell.root.style.setProperty('--ld-outline-top', `${height}px`)

@@ -71,7 +71,7 @@ export default {
         onClose: () => this.closeCommandMenu(true),
         onViewportResize: () => this.positionCommandMenu(),
         onMenuEnter: () => this.cancelPopupHoverClose('command'),
-        onMenuLeave: () => this.scheduleCommandMenuClose(),
+        onMenuLeave: (event) => this.onCommandMenuLeave(event),
       }
     },
 

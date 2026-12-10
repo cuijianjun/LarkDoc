@@ -315,6 +315,10 @@ export function createTablePickerDialog(options = {}) {
     }
     if (host && el.parentNode !== host) host.appendChild(el)
     // 落点由外层 `positionTablePicker()` 算好推进来；没有就不写，交给 CSS 的兜底位置。
+    // 兜底是 top:0;left:0（左上角），首帧会闪在屏幕左上角再跳回按钮下——所以定位还没到
+    // 之前先用 visibility 隐藏，等 inline style（top/left）写进来再显示，杜绝闪烁。
+    const positioned = state.style && (state.style.top || state.style.left)
+    el.style.visibility = positioned ? '' : 'hidden'
     applyStyle(el, state.style)
     render()
   }

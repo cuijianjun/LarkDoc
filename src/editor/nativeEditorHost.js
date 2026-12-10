@@ -400,6 +400,12 @@ const options = {
       this._activeHeadingTimer = setTimeout(() => {
         this._activeHeadingTimer = null
         if (!this.editor || this.outlinePending || this._isBeingDestroyed || this._isDestroyed) return
+        // 目录点击跳转后短锁定：`jumpHeading` 已把 activeHeading 设为目标标题，这里若
+        // 立刻用滚动可见性覆盖，会在 `scrollIntoView(center)`（目标滚到视口中部、top>170）
+        // 时选中上一个标题，导致「两个标题先后高亮」。锁定期内交还目标高亮。
+        const jumpLock = this._headingJumpLock
+        if (jumpLock && Date.now() < jumpLock.until) return
+        if (jumpLock && jumpLock.until <= Date.now()) this._headingJumpLock = null
         if (this.editor.state.doc.content.size > 500000) {
           // PM's posAtCoords can fall back to reading every child's rect when
           // the point hits whitespace. Bound this lookup to the render window.

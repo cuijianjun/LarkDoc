@@ -59,7 +59,10 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     tables: true, images: true, codeBlocks: true, math: true, emoji: true,
     templates: true, callouts: true, columns: true, search: true, outline: true,
     folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
-    shortcuts: true, shortcutHelp: false, insert: true, mention: true,
+    shortcuts: true, shortcutHelp: false, insert: true,
+    // @ 提及：默认关闭（产品口径未接入真实人员/群/云文档服务前，`@` 触发面板与
+    // 斜杠「团队协作」组的三个 mention 入口一律下线）。
+    mention: false,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
     diagram: true,

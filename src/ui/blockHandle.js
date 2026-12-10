@@ -767,7 +767,7 @@ function openBlockInsertMenu(event) {
       this._blockInsertContext = { editor, doc: editor.state.doc, session: this.session, documentId: this.documentId, sessionDocumentId: this.session?.documentId, range }
       this.openCommandMenu('plus', event)
       const rect = event?.currentTarget?.getBoundingClientRect?.()
-      if (rect) { this.menuAnchor = { left: rect.right + 6, top: rect.top, bottom: rect.top }; this.menuTrigger = null }
+      if (rect) { this.menuAnchor = { left: rect.right + 6, top: rect.top, bottom: rect.bottom }; this.menuTrigger = null }
       this.$nextTick(() => this.positionCommandMenu())
       return true
 }
