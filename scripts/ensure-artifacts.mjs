@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const STAMP = process.env.LARK_DOC_ARTIFACTS_STAMP || join(ROOT, '_codex', 'artifacts-stamp.json') // _codex/ 已被 .gitignore
+const hasCollabExport = Boolean(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).exports?.['./collab'])
 
 /** 产物 → 构建脚本。顺序与原 prepack 一致，不能换（后一步可能依赖前一步产物）。 */
 const ARTIFACTS = [
@@ -35,8 +36,6 @@ const ARTIFACTS = [
   { file: 'dist/lark-doc-full.esm.js', script: 'build:all' },
   { file: 'dist/lark-doc-full.common.js', script: 'build:all' },
   { file: 'dist/lark-doc.esm.js', script: 'build:all' },
-  { file: 'dist/lark-doc-collab.esm.js', script: 'build:all' },
-  { file: 'dist/lark-doc-collab.common.js', script: 'build:all' },
   { file: 'dist/pm/state.js', script: 'build:all' },
   { file: 'dist/lark-doc-mermaid-runtime.esm.js', script: 'build:all' },
   { file: 'dist/lark-doc-mermaid-runtime.common.js', script: 'build:all' },
@@ -55,7 +54,11 @@ const ARTIFACTS = [
   { file: 'dist/lark-doc-vue2.esm.js', script: 'build:all' },
   { file: 'dist/plugin.mjs', script: 'build:all' },
   { file: 'dist/plugin.cjs', script: 'build:all' },
-  { file: 'dist/lark-doc-manifest.json', script: 'build:all' }
+  { file: 'dist/lark-doc-manifest.json', script: 'build:all' },
+  ...(hasCollabExport ? [
+    { file: 'dist/lark-doc-collab.esm.js', script: 'build:collab' },
+    { file: 'dist/lark-doc-collab.common.js', script: 'build:collab' },
+  ] : []),
 ]
 
 /** 整文件参与指纹的构建配置 */
@@ -194,6 +197,24 @@ for (const a of ARTIFACTS) {
 if (inputFingerprint() !== fingerprint) {
   console.error('✗ 构建期间输入发生变动，未更新产物记录；请停止修改后重新构建')
   process.exit(1)
+}
+
+if (!hasCollabExport) {
+  for (const file of ['lark-doc-collab.esm.js', 'lark-doc-collab.common.js']) {
+    const output = join(ROOT, 'dist', file)
+    if (existsSync(output)) unlinkSync(output)
+  }
+  for (const file of ['lark-doc-graph.json', 'lark-doc-manifest.json']) {
+    const output = join(ROOT, 'dist', file)
+    const metadata = JSON.parse(readFileSync(output, 'utf8'))
+    let updated = false
+    for (const key of ['collab', 'collabCjs']) {
+      if (!Object.prototype.hasOwnProperty.call(metadata, key)) continue
+      delete metadata[key]
+      updated = true
+    }
+    if (updated) writeFileSync(output, `${JSON.stringify(metadata, null, 2)}\n`)
+  }
 }
 
 const after = {}

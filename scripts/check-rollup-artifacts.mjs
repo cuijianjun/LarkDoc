@@ -10,6 +10,7 @@ const { parse } = require('acorn')
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname)
 const DIST = resolve(ROOT, 'dist')
+const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'))
 const checks = [
   { file: 'lark-doc.css', required: ['.lark-doc-toolbar', '.lark-doc-topbar', '.katex'], forbidden: [] },
   { file: 'lark-doc.esm.js', required: ['export'], forbidden: ['__webpack_require__', '__webpack_public_path__'] },
@@ -17,14 +18,13 @@ const checks = [
   { file: 'lark-doc-element.umd.min.js', required: ['LarkDoc'], forbidden: ['__webpack_require__', '__webpack_public_path__'] },
   { file: 'lark-doc-vue3.mjs', required: ['export'], forbidden: ['require(', 'module.exports'] },
   { file: 'lark-doc-react.mjs', required: ['export'], forbidden: ['require(', 'module.exports'] },
-  { file: 'lark-doc-collab.esm.js', imports: ['yjs', '@tiptap/extension-collaboration'], forbidden: ['class YDoc', 'module.exports'] },
+  ...(pkg.exports?.['./collab'] ? [{ file: 'lark-doc-collab.esm.js', imports: ['yjs', '@tiptap/extension-collaboration'], forbidden: ['class YDoc', 'module.exports'] }] : []),
   { file: 'lark-doc-manifest.json', required: ['"generatedBy": "rollup"'], forbidden: [] },
 ]
 
 let failed = false
 if (existsSync(resolve(DIST, 'lark-doc-manifest.json'))) {
   const manifest = JSON.parse(readFileSync(resolve(DIST, 'lark-doc-manifest.json'), 'utf8'))
-  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'))
   if (manifest.version !== pkg.version) {
     console.error(`✗ 产物版本 ${manifest.version} 与 package.json ${pkg.version} 不一致，请重新构建`)
     failed = true
@@ -92,7 +92,6 @@ function externalPmFiles(graph) {
 }
 
 if (process.argv.includes('--size')) {
-  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8'))
   const targets = { 'lark-doc.esm.js': 'esm', 'lark-doc.common.js': 'cjs', 'lark-doc-element.umd.min.js': 'element', 'lark-doc-collab.esm.js': 'collab', 'lark-doc-lite.esm.js': 'lite' }
   const graphs = JSON.parse(readFileSync(resolve(DIST, 'lark-doc-graph.json'), 'utf8'))
   for (const budget of pkg['size-limit']) {

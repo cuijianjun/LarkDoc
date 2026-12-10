@@ -48,6 +48,10 @@ jobs:
       - name: Artifact contracts (lite size / legacy syntax / vditor HTML / size limit)
         run: npm run check:lite && npm run check:legacy && npm run check:vditor && npm run size
 
+      # 内部协同集成测试仍使用真实 CJS 产物，公开 SDK 的 build:all 不再发协同入口。
+      - name: Build internal collaboration test artifact
+        run: npm run build:collab
+
       - name: Restore test runtime
         uses: actions/setup-node@v4
         with:

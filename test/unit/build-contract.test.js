@@ -227,9 +227,9 @@ describe('公开产物与轻量包边界', () => {
     }
     expect(pkg.browser[pkg.main]).toBeUndefined()
     expect(pkg.browser['./dist/lark-doc.esm.js']).toBeUndefined()
-    expect(pkg.exports['./collab'].node).toBe('./dist/lark-doc-collab.common.js')
-    expect(pkg.exports['./collab'].require).toBe('./dist/lark-doc-collab.common.js')
-    expect(pkg.exports['./collab'].import).toBe('./dist/lark-doc-collab.esm.js')
+    expect(pkg.exports['./collab']).toBeUndefined()
+    expect(targetsFor('all')).not.toContain('collab')
+    expect(targetsFor('all')).not.toContain('collabCjs')
   })
 
   it('local PM builds precede every browser ESM route and comma-separated collab targets deduplicate', () => {

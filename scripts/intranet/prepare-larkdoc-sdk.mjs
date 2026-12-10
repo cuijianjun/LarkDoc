@@ -29,17 +29,20 @@ function write(file, contents, reason) {
   changed.push({ file: path.relative(sdk, file), reason, originalSHA256: before && hash(before), sha256: hash(after) })
 }
 const sdkManifest = json(sdk + '/package.json')
-if (sdkManifest.name !== 'lark-doc' || !Array.isArray(sdkManifest.bundleDependencies) || !sdkManifest.collabDependencies) throw Error('Expected a self-contained LarkDoc staging package with its collaboration contract included')
+if (sdkManifest.name !== 'lark-doc' || !Array.isArray(sdkManifest.bundleDependencies)) throw Error('Expected a self-contained LarkDoc staging package')
 if (!/^\d+\.\d+\.\d+-intranet\.(0|[1-9]\d*)$/.test(version) || !version.startsWith(sdkManifest.version + '-intranet.')) throw Error('Use a private intranet revision of the source public version')
 sdkManifest.version = version
 sdkManifest.publishConfig = { ...sdkManifest.publishConfig, tag: 'intranet' }
-for (const name of Object.keys(sdkManifest.collabDependencies || {})) {
-  if (!sdkManifest.dependencies[name]) throw Error('Contract runtime was not included: ' + name)
-  if (sdkManifest.devDependencies) delete sdkManifest.devDependencies[name]
+if (sdkManifest.exports?.['./collab']) {
+  if (!sdkManifest.collabDependencies) throw Error('Expected the collaboration runtime contract')
+  for (const name of Object.keys(sdkManifest.collabDependencies)) {
+    if (!sdkManifest.dependencies[name]) throw Error('Contract runtime was not included: ' + name)
+    if (sdkManifest.devDependencies) delete sdkManifest.devDependencies[name]
+  }
+  sdkManifest.files = [...new Set([...(sdkManifest.files || []), 'collab.js'])]
+  write(sdk + '/collab.js', shim, 'Webpack4 physical lark-doc/collab subpath')
 }
-sdkManifest.files = [...new Set([...(sdkManifest.files || []), 'collab.js'])]
-write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Include Webpack4 collab subpath shim')
-write(sdk + '/collab.js', shim, 'Webpack4 physical lark-doc/collab subpath')
+write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Assign private intranet version and publish tag')
 const binaryFiles = new Set()
 const modulesRoot = sdk + '/node_modules'
 function collectBinaries(modules) {

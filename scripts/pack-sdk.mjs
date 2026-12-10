@@ -46,6 +46,7 @@ for (const directory of [out, work]) {
 }
 if (contained(out, work) || contained(work, out)) throw Error('Output and work directories must be separate')
 const manifest = json(path.join(root, 'package.json'))
+const contract = manifest.exports?.['./collab'] ? ['--include-contract', 'collabDependencies'] : []
 const lock = json(path.join(root, 'package-lock.json'))
 if (lock.version !== manifest.version || lock.packages[''].version !== manifest.version) throw Error('Source manifest and lock versions differ')
 const intranetVersion = args['intranet-version']
@@ -69,7 +70,7 @@ delete buildEnv.npm_config_user_agent
 const buildNpm = path.join(path.dirname(node14), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
 run(node14, [buildNpm, 'run', args['skip-build'] ? 'artifacts:check' : 'prepack'], { env: buildEnv })
 if (args['skip-build']) run(node14, ['scripts/check-rollup-artifacts.mjs', '--size'], { env: buildEnv })
-const sourceInputs = new Map(['package.json', 'package-lock.json', 'collab.js'].map(file => [file, digest(fs.readFileSync(path.join(root, file)), 'sha256')]))
+const sourceInputs = new Map(['package.json', 'package-lock.json', ...(contract.length ? ['collab.js'] : [])].map(file => [file, digest(fs.readFileSync(path.join(root, file)), 'sha256')]))
 function checkSource() {
   run(node14, [buildNpm, 'run', 'artifacts:check'], { env: buildEnv })
   checkSDK()
@@ -128,7 +129,7 @@ function visit(directory) {
   if (directory !== root && !contained(modules, directory)) throw Error('Runtime resolution escapes source node_modules: ' + directory)
   const pkg = json(path.join(directory, 'package.json'))
   selected.set(directory, pkg)
-  const dependencies = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies, ...(directory === root ? pkg.collabDependencies : {}) }
+  const dependencies = { ...pkg.peerDependencies, ...pkg.dependencies, ...pkg.optionalDependencies, ...(directory === root && contract.length ? pkg.collabDependencies : {}) }
   for (const [name, range] of Object.entries(dependencies).sort(([a], [b]) => a.localeCompare(b))) {
     const found = resolvePackage(name, directory)
     if (!found) {
@@ -190,7 +191,7 @@ const bundle = { sdk: { name: manifest.name, version: manifest.version, file: pa
 fs.writeFileSync(path.join(archivesDir, 'bundle.json'), JSON.stringify(bundle, null, 2) + '\n')
 const filename = `${manifest.name.replace(/^@/, '').replace('/', '-')}-${intranetVersion}.tgz`
 const tarball = path.join(out, filename)
-run(process.execPath, ['scripts/intranet/pack-bundled-sdk.mjs', '--sdk', sdk, '--sdk-sha256', bundle.sdk.sha256, '--installed-sdk', root, '--modules-root', modules, '--archives-bundle', archivesDir, '--out', tarball, '--work', path.join(work, 'stage'), '--include-contract', 'collabDependencies', '--larkdoc-webpack4-tools', modules, '--private-version', intranetVersion])
+run(process.execPath, ['scripts/intranet/pack-bundled-sdk.mjs', '--sdk', sdk, '--sdk-sha256', bundle.sdk.sha256, '--installed-sdk', root, '--modules-root', modules, '--archives-bundle', archivesDir, '--out', tarball, '--work', path.join(work, 'stage'), ...contract, '--larkdoc-webpack4-tools', modules, '--private-version', intranetVersion])
 const stage = path.join(work, 'stage', 'package')
 // SDK files themselves must still match the source snapshot; only bundled
 // dependency syntax and the staged package manifest may change.
