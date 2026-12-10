@@ -51,8 +51,8 @@ const variants = [
   },
 ]
 
-async function download(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120000) })
+async function download(url, timeout = 120000) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
   if (!response.ok) throw Error(`Download failed (${response.status}): ${url}`)
   return Buffer.from(await response.arrayBuffer())
 }
@@ -97,7 +97,7 @@ async function fillCache(directory, packages) {
 async function stageNode(variant, stage, work) {
   const name = `node-v${variant.node}-win-x64`
   const archive = path.join(work, name + '.zip')
-  const bytes = await download(`https://nodejs.org/dist/v${variant.node}/${name}.zip`)
+  const bytes = await download(`https://nodejs.org/dist/v${variant.node}/${name}.zip`, 600000)
   assert.equal(digest(bytes), variant.sha256, name)
   await fs.writeFile(archive, bytes)
   const tools = path.join(stage, 'tools')
@@ -207,17 +207,20 @@ try {
   assert.deepEqual([...sdk.bundleDependencies].sort(), Object.keys(sdk.dependencies).sort())
   const readme = (await fs.readFile(new URL('./README-Windows.md', import.meta.url), 'utf8'))
     .replaceAll('{{SDK_VERSION}}', version)
+  const beginnerReadme = (await fs.readFile(new URL('./README-新手安装.md', import.meta.url), 'utf8'))
+    .replaceAll('{{SDK_VERSION}}', version)
   await fs.mkdir(outputParent, { recursive: true })
   release = await fs.mkdtemp(path.join(outputParent, `.windows-${version}-`))
   await fs.copyFile(sdkPath, path.join(release, sdkName))
   await fs.writeFile(path.join(release, 'README-内网安装.md'), readme)
+  await fs.writeFile(path.join(release, 'README-新手安装.md'), beginnerReadme)
 
   for (const variant of variants) {
     console.log(`Preparing ${variant.host} (Node ${variant.node}, npm ${variant.npm})`)
     const stage = path.join(work, variant.host)
     await fs.mkdir(path.join(stage, 'vendor'), { recursive: true })
     await fs.copyFile(sdkPath, path.join(stage, 'vendor', sdkName))
-    await fs.writeFile(path.join(stage, 'README.md'), readme)
+    await fs.writeFile(path.join(stage, 'README.md'), beginnerReadme)
     await stageDemo(variant, stage, sdk, sdkReport.integrity)
     await stageNode(variant, stage, work)
     zipDelivery(stage, path.join(release, `lark-doc-${variant.host}-${version}-windows-x64.zip`))

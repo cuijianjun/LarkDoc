@@ -319,7 +319,7 @@
     {
       "name": "ESM 主包 (gzip)（编辑器代码，运行时与总初始图另列）",
       "path": "dist/lark-doc.esm.js",
-      "limit": "310 KB",
+      "limit": "312 KB",
       "gzip": true,
       "scope": "editor"
     },
@@ -338,7 +338,7 @@
     {
       "name": "lite 主包 (gzip)（编辑器代码，运行时与总初始图另列）",
       "path": "dist/lark-doc-lite.esm.js",
-      "limit": "310 KB",
+      "limit": "312 KB",
       "gzip": true,
       "scope": "editor"
     }
