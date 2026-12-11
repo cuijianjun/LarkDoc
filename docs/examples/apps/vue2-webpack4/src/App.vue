@@ -61,7 +61,7 @@ export default {
         '<p>应急预案的内容描述。</p>',
       ].join(''),
       storage: 'none',
-      layout: { toolbarFixed: true },
+      layout: { headerVisible: true, titleBarFixed: true, toolbarFixed: true },
       uploader: {
         onStart: event => { this.uploadStatus = `上传中（${event.mode}）` },
         onSuccess: () => { this.uploadStatus = '取得图片结果' },

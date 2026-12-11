@@ -60,8 +60,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     templates: true, callouts: true, columns: true, search: true, outline: true,
     folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
     shortcuts: true, shortcutHelp: false, insert: true,
-    // @ 提及：默认关闭（产品口径未接入真实人员/群/云文档服务前，`@` 触发面板与
-    // 斜杠「团队协作」组的三个 mention 入口一律下线）。
+    // 新建提及已停用，保留键用于兼容旧宿主配置。
     mention: false,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
@@ -218,7 +217,7 @@ export function createLarkDocConfig(overrides = {}) {
   const source = isPlainObject(overrides) ? overrides : {}
   const config = {
     ...DEFAULT_LARK_DOC_CONFIG,
-    features: mergeSection(DEFAULT_LARK_DOC_CONFIG.features, source.features),
+    features: { ...mergeSection(DEFAULT_LARK_DOC_CONFIG.features, source.features), mention: false },
     toolbar: mergeSection(DEFAULT_LARK_DOC_CONFIG.toolbar, source.toolbar),
     commands: mergeSection(DEFAULT_LARK_DOC_CONFIG.commands, source.commands),
     blockMenu: mergeSection(DEFAULT_LARK_DOC_CONFIG.blockMenu, source.blockMenu),
@@ -309,7 +308,7 @@ function normalizeFormatList(value, catalog, fallback) {
 }
 
 export function isConfigEnabled(config, feature) {
-  return !config || !config.features || config.features[feature] !== false
+  return feature !== 'mention' && (!config || !config.features || config.features[feature] !== false)
 }
 
 /* ------------------------------------------------------------------
@@ -389,7 +388,6 @@ function listAllows(list, id) {
 
 export function isCommandEnabled(config, id, feature) {
   if (!isConfigEnabled(config, feature)) return false
-  if (feature === 'mention' && !isConfigEnabled(config, 'insert')) return false
   const commands = config?.commands || {}
   if (Array.isArray(commands.disabled) && commands.disabled.includes(id)) return false
   return listAllows(commands.allow, id)

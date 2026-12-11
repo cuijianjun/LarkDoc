@@ -47,6 +47,28 @@ describe('restoreFlattenedDiagramSource', () => {
     ])
   })
 
+  it('类图恢复保留关系标签和多重性，未知语句原样保留', () => {
+    const flat = 'classDiagram class A { +start() } class B A "1" --> "*" B : owns B --> C : uses'
+    const restored = restoreFlattenedDiagramSource(flat)
+    expect(restored).toContain('\n  A "1" --> "*" B : owns\n  B --> C : uses')
+    expect(restored.replace(/\s+/g, '')).toBe(flat.replace(/\s+/g, ''))
+    const unknown = 'classDiagram class A { +start() } click A href "/details"'
+    expect(restoreFlattenedDiagramSource(unknown)).toBe(unknown)
+  })
+
+  it.each([
+    'classDiagram\n  Animal --> Dog : call A --> B',
+    'classDiagram\n  A --> B : [tag] Foo..Bar',
+    'stateDiagram-v2\n  A --> B : A --> B label',
+  ])('保留有效多行图表的关系标签 %s', (source) => {
+    expect(restoreFlattenedDiagramSource(source)).toBe(source)
+  })
+
+  it('还原单行类图时保留标签里的箭头文字', () => {
+    const flat = 'classDiagram Animal --> Dog : call A --> B'
+    expect(restoreFlattenedDiagramSource(flat)).toBe('classDiagram\n  Animal --> Dog : call A --> B')
+  })
+
   it('flowchart 塌陷后按分号分行', () => {
     const flat = flatten(DIAGRAM_SOURCES.flowchart)
     const out = restoreFlattenedDiagramSource(flat)
@@ -66,6 +88,16 @@ describe('restoreFlattenedDiagramSource', () => {
     const halfFlattened = 'stateDiagram-v2\n  [*] --> 空闲 空闲 --> 运行中: 启动 运行中 --> 已暂停: 暂停'
     const out = restoreFlattenedDiagramSource(halfFlattened)
     expect(out.split('\n').length).toBe(4)
+  })
+
+  it('半塌陷状态图只拆链式转移，保留标签里的箭头', () => {
+    const source = 'stateDiagram-v2\n  [*] --> A A --> B : A --> B label'
+    expect(restoreFlattenedDiagramSource(source)).toBe('stateDiagram-v2\n  [*] --> A\n  A --> B : A --> B label')
+  })
+
+  it('单行状态图的无标签结束边保持独立', () => {
+    const source = 'stateDiagram-v2 [*] --> A A --> B: Go B --> [*]'
+    expect(restoreFlattenedDiagramSource(source)).toBe('stateDiagram-v2\n  [*] --> A\n  A --> B: Go\n  B --> [*]')
   })
 
   it('识别不出结构时返回原文，不静默改写语义', () => {

@@ -60,13 +60,13 @@ function mountWithView(source) {
 }
 
 describe('进入编辑态时自愈塌陷源码', () => {
-  it('单行 stateDiagram 点「编辑源码」后按语法展开写回文档', async () => {
+  it('单行 stateDiagram 点「编辑源码」同步展开，先于用户的第一笔编辑', () => {
     const { nodeView, calls } = mountWithView(SINGLE)
     const button = Array.from(nodeView.dom.querySelectorAll('button'))
       .find(item => item.textContent === '编辑源码')
     expect(button).toBeTruthy()
     button.click()
-    await vi.waitFor(() => expect(calls.dispatched).toBe(1))
+    expect(calls.dispatched).toBe(1)
     expect(calls.insert.text.split('\n')).toEqual([
       'stateDiagram-v2',
       '  [*] --> 空闲',
@@ -77,6 +77,13 @@ describe('进入编辑态时自愈塌陷源码', () => {
     ])
     expect(calls.insert.from).toBe(1)
     expect(calls.insert.to).toBe(1 + SINGLE.length)
+  })
+
+  it('头部独占一行的历史状态图也在编辑前恢复，保留改过的状态名及标签', () => {
+    const source = SINGLE.replace('v2 ', 'v2\n  ').replace(/空闲/g, '空123闲')
+    const { nodeView, calls } = mountWithView(source)
+    nodeView.dom.querySelector('.lark-doc-code-toolbar button').click()
+    expect(calls.insert?.text).toContain('\n  [*] --> 空123闲\n  空123闲 --> 运行中: 启动')
   })
 
   it('正常多行源码进入编辑态不写回', async () => {

@@ -104,8 +104,10 @@ export default {
       const root = this.$refs.root
       // 表格按钮收进「更多」后不在 DOM 里（`syncChildren` 直接摘节点）：改贴「更多」按钮，
       // 否则面板会落在 `positionToolbarPopup` 的兜底位置（左上角）。
-      const trigger = root?.querySelector('button[aria-label="插入表格"], button[aria-label="表格工具"]')
-        || root?.querySelector('button[aria-label="更多"]')
+      const toolbar = root?.querySelector('.lark-doc-toolbar')
+      const trigger = ['插入表格', '表格工具', '更多']
+        .map(label => toolbar?.querySelector(`button[aria-label="${label}"]`))
+        .find(button => button?.getBoundingClientRect().width > 0)
       const panel = root?.querySelector('.lark-doc-table-picker')
       // 首次打开时懒加载可能还没把面板插进文档：`onReady` 会再调一次，这里静默跳过。
       if (!trigger || !panel) return

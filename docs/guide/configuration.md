@@ -115,11 +115,11 @@ doc.getEditor().commands.setBookmark({
 | `templates` | 模板 | `importExport` | 导入导出 |
 | `callouts` | 高亮块 | `diagram` | 图表（mermaid） |
 | `columns` | 分栏 | `versionHistory` | 版本历史入口（默认关） |
-| `translation` | 文档翻译（六点菜单、划词、表格选区、AI 面板） | `mention` | @ 提及和斜杠菜单的人员、群名片、云文档入口 |
+| `translation` | 文档翻译（六点菜单、划词、表格选区、AI 面板） | | |
 
 `features: { translation: false }` 隐藏文档翻译入口，其他 AI 操作仍可用。
 
-`features: { mention: false }` 关闭新建提及入口。正文仍可输入普通的 `@`，已有提及可正常显示。
+正文中的 `@` 是普通字符。新建提及已停用，旧配置 `features.mention` 不再开启面板，历史提及仍可显示。
 
 ::::
 

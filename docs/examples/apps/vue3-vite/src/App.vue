@@ -29,6 +29,7 @@ onMounted(() => {
     title: 'Vue3 + Vite',
     content: '<p>开始编辑，也可以选图、粘贴或拖入图片。</p>',
     storage: 'none',
+    layout: { headerVisible: true, titleBarFixed: true, toolbarFixed: true },
     uploader: {
       onStart: event => { uploadStatus.value = `上传中（${event.mode}）` },
       onSuccess: () => { uploadStatus.value = '取得图片结果' },

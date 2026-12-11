@@ -68,7 +68,7 @@ function mount(component, propsData) {
 const emitted = (vm, event) => vm.$emit.mock.calls.filter(([name]) => name === event).map(([, payload]) => payload)
 
 describe('无SFC Vue2 options 薄适配器', () => {
-  it('真实 renderer 的引用候选和按钮动作采用替换后的 props', { timeout: 60000 }, async () => {
+  it('真实 renderer 更新日历和按钮 props，提及入口保持关闭', { timeout: 60000 }, async () => {
     const createRange = document.createRange.bind(document)
     vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
       getClientRects: () => [],
@@ -85,7 +85,7 @@ describe('无SFC Vue2 options 薄适配器', () => {
     })
     const handle = vm._nativeHandle
     const next = {
-      mentionSource: [{ kind: 'user', id: 'new-user', name: 'New User' }],
+      mentionSource: { search: vi.fn(async () => [{ kind: 'user', id: 'new-user', name: 'New User' }]) },
       calendarSource: [{ eventId: 'new-event', title: 'New Event', start: '2026-11-11T10:00:00Z' }],
       onIsvButtonAction: nextAction,
     }
@@ -100,9 +100,9 @@ describe('无SFC Vue2 options 薄适配器', () => {
     expect(nextAction).toHaveBeenCalledOnce()
     expect(oldAction).not.toHaveBeenCalled()
     host.onMention({ from: 1, to: 1, query: '' })
-    await vi.waitFor(() => expect(host.mentionItems[0]?.id).toBe('new-user'))
-    host.closeMentionPanel()
-    await new Promise(resolve => requestAnimationFrame(resolve))
+    expect(host.mentionOpen).toBe(false)
+    expect(host.mentionItems).toEqual([])
+    expect(next.mentionSource.search).not.toHaveBeenCalled()
     host.startCalendarEvent()
     await vi.waitFor(() => expect(host.calendarEvents[0]?.eventId).toBe('new-event'))
   })

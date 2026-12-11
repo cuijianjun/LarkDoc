@@ -3535,28 +3535,29 @@ describe('public reference content and asynchronous comments', () => {
     } finally { doc.destroy(); element.remove() }
   })
 
-  it('passes host directories and actions through the real facade to candidates and node views', async () => {
+  it('keeps @ as plain text while passing calendar and node actions through the real facade', async () => {
     stubRangeLayout()
     const element = document.createElement('div')
     document.body.appendChild(element)
-    const mentionSource = [{ id: 'u-parity', kind: 'user', name: 'Parity User' }]
+    const mentionSource = { search: vi.fn(async () => [{ id: 'u-parity', kind: 'user', name: 'Parity User' }]) }
     const event = { eventId: 'event-parity', title: 'Parity Event', start: '2026-11-11T10:00:00+08:00', end: '2026-11-11T11:00:00+08:00' }
     const calendarSource = { search: vi.fn(async () => [event]) }
     const onCalendarEventJoin = vi.fn()
     const calendarEventRefetch = vi.fn()
     const onIsvButtonAction = vi.fn()
     const onIsvCatalogJump = vi.fn()
-    const doc = new LarkDoc({ element, storage: 'none', content: '<p></p>', mentionSource, calendarSource,
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p></p>', features: { mention: true }, mentionSource, calendarSource,
       onCalendarEventJoin, calendarEventRefetch, onIsvButtonAction, onIsvCatalogJump })
     try {
       const host = doc._handle.nativeHost.host
       host.startMention('mentionUser')
-      await vi.waitFor(() => expect(host.mentionItems[0]?.id).toBe('u-parity'))
-      host.setMentionNotify(false)
-      host.chooseMention(host.mentionItems[0])
-      expect(doc.getHTML()).toContain('Parity User')
-      // Finish the mention command's scheduled focus before opening the next UI.
-      await new Promise(resolve => requestAnimationFrame(resolve))
+      const editor = doc.getEditor()
+      editor.commands.insertContent('@Parity')
+      expect(doc.getConfig().features.mention).toBe(false)
+      expect(editor.state.doc.textContent).toBe('@Parity')
+      expect(editor.state.doc.firstChild.firstChild.isText).toBe(true)
+      expect(element.querySelector('.lark-doc-mention-panel')).toBeNull()
+      expect(mentionSource.search).not.toHaveBeenCalled()
       host.startCalendarEvent()
       expect(calendarSource.search).toHaveBeenCalledWith({ query: '', range: 'future' })
       await vi.waitFor(() => expect({ open: host.calendarOpen, loading: host.calendarLoading, events: host.calendarEvents })
@@ -4836,10 +4837,23 @@ describe('图表菜单交互', () => {
   // `insertTable()`，弹窗组件挂着却没人调）。
   it('工具栏表格按钮先开 9×9 选择器，选 4 列 2 行才真正插入', async () => {
     const { root, host, editor } = fixture()
-    root.querySelector('button[aria-label="插入表格"]').click()
+    const trigger = root.querySelector('button[aria-label="插入表格"]')
+    trigger.getBoundingClientRect = () => ({ left: 320, top: 60, right: 360, bottom: 90, width: 40, height: 30 })
+    const dialogHost = host.$refs.dialogHost
+    const append = dialogHost.appendChild.bind(dialogHost)
+    let initialVisibility
+    vi.spyOn(dialogHost, 'appendChild').mockImplementation(node => {
+      if (node.classList?.contains('lark-doc-table-picker')) initialVisibility = node.style.visibility
+      return append(node)
+    })
+    trigger.click()
     await vi.dynamicImportSettled()
     expect(host.tablePicker).toBe(true)
     await vi.waitFor(() => expect(root.querySelectorAll('.lark-doc-table-grid button')).toHaveLength(81))
+    const dialog = root.querySelector('.lark-doc-table-picker')
+    expect(initialVisibility).toBe('hidden')
+    expect(dialog.style.visibility).toBe('')
+    expect(dialog.style.left).toBe('320px')
     expect(root.querySelector('.lark-doc-table-grid-size').textContent).toBe('1 × 1')
     // 单元格 aria-label 是「先列后行」，索引 = (row-1)*9 + (col-1)：点第 2 行第 4 列。
     root.querySelectorAll('.lark-doc-table-grid button')[12].click()

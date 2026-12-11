@@ -21,7 +21,7 @@ import { applyLineStartMarker, verticalBoundarySelection } from './document-help
 import { createDocumentCommands } from './document-commands'
 import { createDocumentDecorations, updateDocumentDecorations } from './document-decorations'
 import { PAGED_IMPORT_META } from '../transactionMetadata'
-import { isCommandEnabled } from '../../components/lark-doc/larkDocConfig'
+import { isCommandEnabled, isConfigEnabled } from '../../components/lark-doc/larkDocConfig'
 
 /**
  * @param {object} options 装配层传下来的全部选项（`config` / 各类回调）
@@ -31,7 +31,7 @@ import { isCommandEnabled } from '../../components/lark-doc/larkDocConfig'
  */
 export function documentExtension(options, injected) {
   const enabled = (name) => options.config?.features?.[name] !== false
-  const mentionEnabled = () => options.isMentionEnabled?.() ?? (enabled('insert') && enabled('mention'))
+  const mentionEnabled = () => isConfigEnabled(options.config, 'mention') && (options.isMentionEnabled?.() ?? enabled('insert'))
   // 粘贴/拖入的 HTML 先做安全清洗，再按离线策略拦截远端图片地址。
   const network = injected || createNetworkPolicy(options.config?.network)
   /**

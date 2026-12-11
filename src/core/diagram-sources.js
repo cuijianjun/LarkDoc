@@ -21,7 +21,6 @@ export const DIAGRAM_SOURCES = {
  */
 
 const DIAGRAM_HEADER = /^(stateDiagram-v2|stateDiagram|classDiagram-v2|classDiagram|sequenceDiagram|flowchart[ \t]+[A-Za-z]+|graph[ \t]+[A-Za-z]+)\b/i
-const ARROW = /-->|---|==>|-\.->|-->>|->>|->/g
 
 const FLATTENED_FLOWCHART_TEMPLATE = new RegExp([
   /^(graph TD)/.source,
@@ -31,22 +30,6 @@ const FLATTENED_FLOWCHART_TEMPLATE = new RegExp([
   /(C --> E\[[^\]\r\n;]+\])/.source,
   /(D --> E)$/.source,
 ].join('[ \\t]+'))
-
-/** 单行 / 半塌陷判定：某一行里堆了两条以上箭头，说明换行被压没了。 */
-function looksFlattened(text) {
-  return text.split(/\r?\n/).some((line) => {
-    const arrows = (line.match(/-->|-->>|->>/g) || []).length
-    return arrows >= 2
-  })
-}
-
-/** 从箭头位置回退到它前一个 token 的起点。 */
-function tokenStartBefore(body, index) {
-  let i = index
-  while (i > 0 && /\s/.test(body[i - 1])) i -= 1
-  while (i > 0 && !/\s/.test(body[i - 1])) i -= 1
-  return i
-}
 
 function sliceAt(body, starts) {
   const out = []
@@ -62,47 +45,75 @@ function sliceAt(body, starts) {
   return out
 }
 
-/** 在每条箭头语句的起点切开：`A --> B  B --> C: 标签` → 两条语句。 */
-function splitByArrows(body) {
-  const re = new RegExp(ARROW.source, 'g')
-  const starts = []
-  let m
-  while ((m = re.exec(body))) {
-    const at = tokenStartBefore(body, m.index)
-    if (at >= m.index) continue
-    if (starts.length && at <= starts[starts.length - 1]) continue
-    starts.push(at)
-  }
-  return starts.length ? sliceAt(body, starts) : null
-}
-
 function expandState(body) {
   // 复合状态 / note / direction 会打乱块结构，不自动还原。
   if (/[{}]/.test(body) || /(?:^|\s)(?:note|direction|state)[ \t]/i.test(body)) return null
-  return splitByArrows(body)
+  const edge = /(^|\s+)(\[\*\]|[\w\u4e00-\u9fff-]+)[ \t]*-->[ \t]*(\[\*\]|[\w\u4e00-\u9fff-]+)/g
+  const starts = []
+  let end = 0
+  let target
+  let match
+  while ((match = edge.exec(body))) {
+    const start = match.index + match[1].length
+    const suffix = body.slice(end, start).trim()
+    // Split chained edges with their own label or an unlabelled terminal edge.
+    if (suffix.startsWith(':')) {
+      const next = body.slice(edge.lastIndex)
+      const terminal = match[3] === '[*]' && !next.trim()
+      if (match[2] !== target || (!terminal && !/^[ \t]*:/.test(next))) continue
+    }
+    if (suffix && !suffix.startsWith(':')) return null
+    starts.push(start)
+    target = match[3]
+    end = edge.lastIndex
+  }
+  const tail = body.slice(end).trim()
+  return starts.length && (!tail || tail.startsWith(':')) ? sliceAt(body, starts) : null
 }
 
+const CLASS_ID = '[\\w\\u4e00-\\u9fff]+'
+const CARDINALITY = '"[^"\\r\\n]*"'
+const CLASS_ARROW = '(?:<\\|--|--\\|>|<\\|\\.\\.|\\.\\.\\|>|\\*--|--\\*|o--|--o|\\.\\.>|<\\.\\.|-->|<--|--|\\.\\.)'
 const CLASS_PART = [
   'class[ \t]+([\\w\\u4e00-\\u9fa5]+)[ \t]*\\{',                 // class 名 {
   '\\}',                                                        // }
   '\\bclass[ \t]+([\\w\\u4e00-\\u9fa5]+)',                      // class 名（中文没有 \b 边界）
   '([+\\-#~][^\\s{}]+(?:[ \t]+(?![+\\-#~])[^\\s{}]+)*)',        // 成员：+String 名称 / +吃()
-  '([\\w\\u4e00-\\u9fa5]+[ \t]*(?:<\\|--|--\\|>|<\\|\\.\\.|\\.\\.\\|>|\\*--|--\\*|o--|--o|\\.\\.>|<\\.\\.|-->|--|\\.\\.)[ \t]*[\\w\\u4e00-\\u9fa5]+)',
+  `((${CLASS_ID})[ \t]*(?:${CARDINALITY}[ \t]*)?${CLASS_ARROW}[ \t]*(?:${CARDINALITY}[ \t]*)?(${CLASS_ID}))`,
 ].join('|')
 
 function expandClass(body) {
   const lines = []
+  let end = 0
+  let relationTarget = null
+  let inClass = false
+  const declared = new Set()
+  function finishStatement(index) {
+    const remaining = body.slice(end, index).trimEnd()
+    if (!remaining.trim()) return true
+    // Only a relation may have a suffix. Unknown statements must never be dropped on writeback.
+    if (!relationTarget || !/^\s*:/.test(remaining) || /[\r\n;]|%%|\s(?:click|link|callback|note|namespace|style|classDef|cssClass|direction)\s/.test(remaining)) return false
+    lines[lines.length - 1] += remaining
+    return true
+  }
   let m
   const re = new RegExp(CLASS_PART, 'g')
   while ((m = re.exec(body))) {
-    if (m[1]) lines.push({ depth: 0, text: 'class ' + m[1] + ' {' })
-    else if (m[0] === '}') lines.push({ depth: 0, text: '}' })
-    else if (m[2]) lines.push({ depth: 0, text: 'class ' + m[2] })
-    else if (m[3]) lines.push({ depth: 1, text: m[3] })
-    else if (m[4]) lines.push({ depth: 0, text: m[4] })
+    if (relationTarget && /^\s*:/.test(body.slice(end, m.index))) {
+      if (!m[4]) return null
+      // Require a known source and a new label to split an arrow inside a label.
+      if ((m[5] !== relationTarget && !declared.has(m[5])) || !/^[ \t]*:/.test(body.slice(re.lastIndex))) continue
+    }
+    if (!finishStatement(m.index)) return null
+    const closesClass = m[0] === '}'
+    if (inClass !== Boolean(m[3] || closesClass)) return null
+    lines.push((m[3] ? '  ' : '') + m[0])
+    if (m[1] || closesClass) inClass = !inClass
+    if (m[1] || m[2]) declared.add(m[1] || m[2])
+    relationTarget = m[6] || null
+    end = re.lastIndex
   }
-  if (!lines.length) return null
-  return lines.map((line) => '  '.repeat(line.depth) + line.text)
+  return !inClass && finishStatement(body.length) ? lines : null
 }
 
 /**
@@ -113,7 +124,12 @@ export function restoreFlattenedDiagramSource(source) {
   const original = String(source == null ? '' : source)
   const text = original.trim()
   if (!text) return original
-  if (text.split(/\r?\n/).length > 1 && !looksFlattened(text)) return original
+  const sourceLines = text.split(/\r?\n/)
+  // A labeled transition can legitimately contain more arrows. For a two-line state
+  // diagram, require an unlabeled initial edge directly followed by its next edge.
+  const collapsedStateBody = sourceLines.length === 2 && /^stateDiagram(?:-v2)?$/i.test(sourceLines[0].trim())
+    && /^\[\*\][ \t]*-->[ \t]*([^\s:]+)[ \t]+\1[ \t]*-->/.test(sourceLines[1].trim())
+  if (sourceLines.length > 1 && !collapsedStateBody) return original
 
   // 换行被整段删光（连行首缩进一起消失）时语法上已无法判界，只有与内置模板
   // 逐字相同才能确定原样 —— 这比猜可靠，也不会误伤用户改过的内容。
@@ -137,6 +153,6 @@ export function restoreFlattenedDiagramSource(source) {
   const body = text.slice(header.length).replace(/^[;,][ \t]*/, '').trim()
   if (!body) return original
   const lines = /^state/.test(kind) ? expandState(body) : expandClass(body)
-  if (!lines || lines.length < 2) return original
+  if (!lines?.length) return original
   return [header].concat(lines.map((line) => '  ' + line)).join('\n')
 }

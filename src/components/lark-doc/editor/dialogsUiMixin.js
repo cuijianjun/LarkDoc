@@ -26,16 +26,12 @@ import { appPreviewOf } from '../../../core/embed/app-preview'
 export default {
   watch: {
     /**
-     * 表格选择器：复位 → 渲染 → 聚焦首格。
-     *
-     * 复位必须在渲染前（否则会先画出上一次的 5×3），聚焦必须在渲染后（节点不在文档里
-     * `focus()` 静默失败，稳态就卡在 3×3）。原 watch 里 `$nextTick` 的那一拍在这里
-     * 由「原生渲染是同步的」替代。
+     * 表格选择器先复位并隐藏挂载，量到位置后由视图显示并聚焦首格。
      */
     tablePicker(value) {
       if (value) this.tablePickerHover = { rows: 3, cols: 3 }
       this.refreshDialogs()
-      if (value) { this._dialogsUi?.table.focusTableGrid(); this.positionTablePicker() }
+      if (value) this.positionTablePicker()
     },
     tablePickerHover: { deep: true, handler() { this.refreshDialogs() } },
     // 落点是 span 第二步：`positionTablePicker()` 量完写进这里，再推一次让面板拿到 inline style。

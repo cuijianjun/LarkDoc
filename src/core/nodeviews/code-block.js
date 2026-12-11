@@ -16,6 +16,7 @@
  */
 import { INDENT_STEP_PX, clampBlockIndent } from '../documentOperations'
 import { isDiagramLanguage, renderDiagram } from '../diagram'
+import { restoreFlattenedDiagramSource } from '../diagram-sources'
 import { readContentTheme, subscribeContentTheme } from '../themeSignal'
 import { loadFeature } from '../features/registry'
 import { CODE_BLOCK_LANGUAGES, normalizeCodeLanguage } from './code-languages'
@@ -530,22 +531,17 @@ export function createCodeBlockNodeView(props) {
   function expandFlattenedSource() {
     if (!isDiagram() || !editor || editor.isDestroyed || !editor.isEditable || !view) return
     const source = currentNode.textContent || ''
-    if (!source.trim() || /\r?\n/.test(source.trim())) return
+    const expanded = restoreFlattenedDiagramSource(source)
+    if (expanded === source) return
     let pos
     try { pos = typeof getPos === 'function' ? getPos() : null } catch (_) { return }
     if (typeof pos !== 'number' || pos < 0) return
-    import('../diagram-sources').then(({ restoreFlattenedDiagramSource }) => {
-      if (destroyed || !view || editor.isDestroyed) return
-      const { state } = view
-      const node = state.doc.nodeAt(pos)
-      // 期间用户已经敲过字：不再回写，避免覆盖他的输入。
-      if (!node || node.textContent !== source) return
-      const expanded = restoreFlattenedDiagramSource(source)
-      if (expanded === source) return
-      const start = pos + 1
-      if (start + source.length > state.doc.content.size) return
-      view.dispatch(state.tr.insertText(expanded, start, start + source.length))
-    }).catch(() => {})
+    const { state } = view
+    const node = state.doc.nodeAt(pos)
+    if (node !== currentNode || node.textContent !== source) return
+    const start = pos + 1
+    // Write before exposing the content DOM so the first keystroke sees the recovered lines.
+    view.dispatch(state.tr.insertText(expanded, start, start + source.length))
   }
   function togglePreview() {
     previewShown = !previewShown

@@ -123,7 +123,7 @@ export default {
       const context = this._tableHandleContext?.doc === this.editor?.state?.doc ? this._tableHandleContext : null
       const otherNode = context && this.handleNodeFor(context.other)
       const emptyCellBlock = context && this.handleIsEmptyParagraph
-      const { columnInsert, columnInsertOnly } = this.blockHandlePosition
+      const { columnInsert, columnInsertOnly } = this.blockHandlePosition || {}
       return {
         // 模板条件：`ed.editor && !ed.effectiveReadonly && featureEnabled('blockHandle') && handleRange`
         // Keep the table six-dot handle beside the active-cell plus control.

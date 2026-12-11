@@ -133,8 +133,7 @@ async function stageDemo(variant, stage, sdk, sdkIntegrity) {
   assert(configAnchor.test(source), `Missing demo configuration in ${variant.host}`)
   await fs.writeFile(component, source.replace(configAnchor, (line, indent) => [
     line,
-    indent + 'features: { translation: false, mention: false, shortcutHelp: false },',
-    indent + 'layout: { headerVisible: true, titleBarFixed: true, toolbarFixed: true },',
+    indent + 'features: { translation: false, shortcutHelp: false },',
   ].join('\n')))
   const manifest = await json(path.join(files, 'package.json'))
   const lock = await json(path.join(files, 'package-lock.json'))

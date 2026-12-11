@@ -236,10 +236,7 @@ export function createTemplateSaveDialog({ host, name = '', handlers = {} }) {
  * 「图表」下拉同一套交互。`.lark-doc-table-picker` 因此**没有** backdrop，
  * `aria-modal` 也不加 —— 它是浮层，不该锁住整页。
  *
- * 🔴 稳态是 **1 × 1**，不是 3 × 3：打开时先把 hover 复位成 3×3，紧跟着聚焦网格首格，
- * 首格的 `focus` 又调一次 `preview(1, 1)`。原生化照抄这条链路 —— `focusTableGrid()`
- * 必须由外层的 `tablePicker` watcher 在 `update()` 之后同步调用，别改成「直接推 1×1」，
- * 那样首格就没有焦点，`measureTablePicker()` 的 `firstFocused` 会红。
+ * 首次定位并显示后聚焦网格首格，由它的 focus 事件把尺寸预览改为 1×1。
  */
 export function createTablePickerDialog(options = {}) {
   const handlers = options.handlers || {}
@@ -255,6 +252,7 @@ export function createTablePickerDialog(options = {}) {
 
   const el = document.createElement('div')
   el.className = 'lark-doc-table-picker'
+  el.style.visibility = 'hidden'
   el.setAttribute('role', 'dialog')
   el.setAttribute('aria-label', '插入表格')
   // 从按钮移进面板不该判成「离开」—— 与「图表」下拉同一条 hover 接力。
@@ -310,24 +308,24 @@ export function createTablePickerDialog(options = {}) {
   function update(patch) {
     Object.assign(state, patch || {})
     if (!state.open) {
+      el.style.visibility = 'hidden'
       if (el.parentNode) el.parentNode.removeChild(el)
       return
     }
-    if (host && el.parentNode !== host) host.appendChild(el)
-    // 落点由外层 `positionTablePicker()` 算好推进来；没有就不写，交给 CSS 的兜底位置。
-    // 兜底是 top:0;left:0（左上角），首帧会闪在屏幕左上角再跳回按钮下——所以定位还没到
-    // 之前先用 visibility 隐藏，等 inline style（top/left）写进来再显示，杜绝闪烁。
-    const positioned = state.style && (state.style.top || state.style.left)
-    el.style.visibility = positioned ? '' : 'hidden'
+    // Mount hidden for measurement and apply both coordinates before revealing the picker.
+    const positioned = Boolean(state.style?.top && state.style?.left)
+    const reveal = positioned && el.style.visibility === 'hidden'
+    if (!positioned) el.style.visibility = 'hidden'
     applyStyle(el, state.style)
+    if (host && el.parentNode !== host) host.appendChild(el)
+    if (positioned) el.style.visibility = ''
     render()
+    if (reveal && el.isConnected) cells[0].focus({ preventScroll: true })
   }
 
   return {
     el,
     update,
-    /** 打开即聚焦首格 —— 稳态 1×1 就靠这条 `focus` 链。 */
-    focusTableGrid() { if (cells[0] && el.parentNode) cells[0].focus() },
     destroy() { if (el.parentNode) el.parentNode.removeChild(el) },
   }
 }

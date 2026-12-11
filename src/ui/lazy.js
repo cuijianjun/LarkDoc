@@ -49,7 +49,6 @@ export function createLazyUi({ load, create, isOpen = state => !!state?.open, on
     focus(...args) { focusWhenReady('focus', args) },
     focusReply(...args) { focusWhenReady('focusReply', args) },
     focusSearch(...args) { focusWhenReady('focusSearch', args) },
-    focusTableGrid(...args) { focusWhenReady('focusTableGrid', args) },
     focusFirstField(...args) { focusWhenReady('focusFirstField', args) },
     focusClose(...args) { focusWhenReady('focusClose', args) },
     focusTemplateSearch(...args) { focusWhenReady('focusTemplateSearch', args) },

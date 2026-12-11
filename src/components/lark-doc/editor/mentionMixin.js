@@ -70,7 +70,7 @@ export default {
      */
     onMention(match) {
       if (this._isDestroyed) return
-      if (!match || !this.writable() || this.effectiveReadonly) {
+      if (!match || !this.featureEnabled('mention') || !this.writable() || this.effectiveReadonly) {
         if (this.mentionOpen) this.closeMentionPanel()
         return
       }
@@ -128,7 +128,7 @@ export default {
      * 读到的是此刻的 `mentionKind`。
      */
     startMention(id) {
-      if (!this.editor || !this.writable()) return
+      if (!this.editor || !this.featureEnabled('mention') || !this.writable()) return
       this.mentionKind = id === 'mentionChat' ? 'chat' : id === 'mentionPage' ? 'page' : 'user'
       this.editor.chain().focus().insertContent('@').run()
     },
