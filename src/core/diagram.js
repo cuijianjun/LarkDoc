@@ -242,8 +242,10 @@ export function renderDiagram(source, options = {}) {
   const id = 'lark-doc-diagram-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
   const theme = options.theme || readContentTheme()
   const text = String(source || '')
-  const prepared = /[\r\n]/.test(text.trim()) ? text
-    : import('./diagram-sources').then(({ restoreFlattenedDiagramSource }) => restoreFlattenedDiagramSource(text))
+  // 单行 / 半塌陷源码先按语法还原；已经是正常多行的原样返回（见 diagram-sources）。
+  // 不能只看「有没有换行」就放行：头部保留一行、其余塌成一行时同样有 `\n`。
+  const prepared = import('./diagram-sources')
+    .then(({ restoreFlattenedDiagramSource }) => restoreFlattenedDiagramSource(text))
   return Promise.resolve(prepared)
     .then(renderSource => loadRenderer(options.scriptUrl, theme).then(mermaid => mermaid.render(id, renderSource)))
     .then((result) => {
