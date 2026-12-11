@@ -146,6 +146,10 @@ function externals(target, format) {
   return (id) => {
     if (builtins.has(id)) return true
     if (id === 'lark-doc/mermaid-vendor' && mermaidTarget(target)) return true
+    // CJS 仍保留 ProseMirror 为外部依赖（宿主必须与 SDK 共用同一份 PM 实例），
+    // 但必须落成 prosemirror-* 实体包：webpack4 不读 package.json 的 exports 字段，
+    // 而 @tiptap/pm 3.x 的子路径目录只有 index.ts（靠 exports 映射到 dist/*），
+    // 按 @tiptap/pm/xxx 引用时 webpack4 在目录里找不到可解析入口，直接编译失败。
     if (target !== 'pm' && format !== 'umd' && (id.startsWith('@tiptap/pm/') || id.startsWith('prosemirror-'))) return true
     if ((target === 'collab' || target === 'collabCjs') && (collabPeers.has(id) || [...collabPeers].some((peer) => id.startsWith(`${peer}/`)))) return true
     if ((target === 'plugin' || target === 'pluginCjs') && isBare(id)) return true
@@ -437,7 +441,10 @@ export function getRollupConfig(target = process.env.ROLLUP_TARGET || 'esm') {
       }
       const name = pmName(id)
       if (!name || normalizedTarget === 'pm' || selected.format === 'umd') return id
-      if (selected.format === 'cjs' || normalizedTarget === 'collab') return `@tiptap/pm/${name}`
+      // CJS 落到 prosemirror-* 实体包（其 package.json 有 main，webpack4 可直接解析）；
+      // @tiptap/pm/<name> 只是 `export * from 'prosemirror-<name>'`，两者语义等价。
+      if (selected.format === 'cjs') return `prosemirror-${name}`
+      if (normalizedTarget === 'collab') return `@tiptap/pm/${name}`
       return `${normalizedTarget.startsWith('feature:') ? '..' : '.'}/pm/${name}.js`
     },
     ...(['esm', 'cjs', 'full', 'fullCjs', 'lite', 'legacy', 'legacyEsm', 'elementEsm'].includes(normalizedTarget) ? { manualChunks(id) {

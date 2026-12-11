@@ -208,10 +208,12 @@ describe('公开产物与轻量包边界', () => {
     expect(getRollupConfig('element').external('@tiptap/pm/state')).toBe(false)
     expect(getRollupConfig('pm').external('@tiptap/pm/state')).toBe(false)
     expect(getRollupConfig('esm').output.paths('@tiptap/pm/state')).toBe('./pm/state.js')
-    for (const target of ['cjs', 'fullCjs', 'legacy', 'collabCjs', 'collab']) {
-      expect(getRollupConfig(target).output.paths('@tiptap/pm/state')).toBe('@tiptap/pm/state')
-      expect(getRollupConfig(target).output.paths('prosemirror-view')).toBe('@tiptap/pm/view')
+    for (const target of ['cjs', 'fullCjs', 'legacy', 'collabCjs']) {
+      // CJS 输出 prosemirror-* 实体包：语义等价于 @tiptap/pm/<name>，但 webpack4 能解析。
+      expect(getRollupConfig(target).output.paths('@tiptap/pm/state')).toBe('prosemirror-state')
+      expect(getRollupConfig(target).output.paths('prosemirror-view')).toBe('prosemirror-view')
     }
+    expect(getRollupConfig('collab').output.paths('@tiptap/pm/state')).toBe('@tiptap/pm/state')
     expect(getRollupConfig('collabCjs').output.format).toBe('cjs')
     expect(getRollupConfig('feature:office').output.paths('@tiptap/pm/model')).toBe('../pm/model.js')
   })
@@ -345,15 +347,19 @@ describe('公开产物与轻量包边界', () => {
       const chunks = output.filter(item => item.type === 'chunk')
       expect(chunks.flatMap(item => Object.keys(item.modules)).some(id => /node_modules\/(?:@tiptap\/pm|prosemirror-)/.test(id))).toBe(false)
       const [entry] = normalizeOutput(chunks, config.output)
-      expect(entry.imports).toContain(target === 'esm' ? 'pm/model.js' : '@tiptap/pm/model')
+      // CJS 以 prosemirror-* 实体包对外：@tiptap/pm/<name> 只是 `export * from
+      // 'prosemirror-<name>'`，两者同源同实例；而 webpack4 不认 exports 字段，
+      // 只有 prosemirror-* 的 package.json main 能被解析。
+      expect(entry.imports).toContain(target === 'esm' ? 'pm/model.js' : 'prosemirror-model')
       if (target === 'cjs') {
-        // The SDK's own bare PM packages may be nested; consumers must use the wrapper's scope.
+        // CJS 只做 require：实例必须来自消费者侧的解析结果（这里用 nested 模拟解析目标），
+        // 产物自身不得携带 PM 类实现——否则宿主与 SDK 会各持一份 PM，instanceof 全错。
         const nested = { 'prosemirror-model': { Node: class ForeignNode {} }, 'prosemirror-view': { DecorationSet: class ForeignDecorations {} } }
         const result = evaluateCjsChunks(chunks, chunks.find(item => item.isEntry).fileName, id => nested[id] || requireHere(id)).exports
-        expect(result.Node).toBe(requireHere('@tiptap/pm/model').Node)
-        expect(result.EditorState).toBe(requireHere('@tiptap/pm/state').EditorState)
-        expect(result.ReplaceStep).toBe(requireHere('@tiptap/pm/transform').ReplaceStep)
-        expect(result.DecorationSet).toBe(requireHere('@tiptap/pm/view').DecorationSet)
+        expect(result.Node).toBe(nested['prosemirror-model'].Node)
+        expect(result.DecorationSet).toBe(nested['prosemirror-view'].DecorationSet)
+        expect(result.EditorState).toBe(requireHere('prosemirror-state').EditorState)
+        expect(result.ReplaceStep).toBe(requireHere('prosemirror-transform').ReplaceStep)
       }
     } finally { await bundle.close() }
   }))

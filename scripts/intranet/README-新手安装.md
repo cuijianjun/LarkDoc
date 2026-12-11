@@ -97,6 +97,23 @@ node -e "console.log(typeof require('lark-doc').LarkDoc)"   # 输出 function �
 
 > 注意：SDK 已内置全部运行依赖，**不要**加 `--legacy-peer-deps`（npm 6 会报错），也**不要**再装 `@tiptap/vue-2`（会双实例）。
 
+#### 已经装过旧版本（intranet.1），怎么换成本版
+
+旧包在 webpack 4 项目里会报 11 条 `Can't resolve '@tiptap/pm/xxx'`，本版已修复，按下面顺序换：
+
+```bash
+# 1. 停掉 dev server，删干净旧包与锁文件
+rm -rf node_modules package-lock.json
+
+# 2. 把 vendor/ 里的 tgz 换成新版（文件名带 intranet.2）
+#    同时改 package.json 的依赖指向新文件名
+
+# 3. 重新装
+npm install --no-audit --no-fund
+```
+
+> 只删 `node_modules/lark-doc` 不够：旧版把 `@tiptap/pm` 提到了项目顶层，残留的旧拷贝还会被 webpack 4 解析到。整包删干净最省事。
+
 ---
 
 ### 3.2 Vue 2 接入
@@ -277,7 +294,7 @@ new LarkDoc({
 |---|---|
 | `npm i` 报 401 / 找不到包 | 确认用的是 `vendor/` 里的 tgz，不是 `npm install lark-doc`（那会去公网） |
 | 界面样式乱 | 检查有没有 `import 'lark-doc/style.css'` |
-| 报 `Cannot find module '@tiptap/pm/xxx'` | 别手动删 `node_modules/lark-doc/node_modules`，删掉重装 |
+| 报 `Module not found: Can't resolve '@tiptap/pm/xxx'`（一串 11 条） | 这是 `intranet.1` 的已知缺陷：CJS 产物把 ProseMirror 当外部依赖，而 **webpack 4 不认 `package.json` 的 `exports` 字段**，`@tiptap/pm/commands` 这类子路径解析不到。`intranet.2` 起已把 ProseMirror 全量内联进产物，**换成新版并删 `node_modules` 重装即可**。不要去手改 `node_modules/@tiptap/pm/*` 里的文件绕过，那只是掩盖问题。 |
 | 升级版本报 `EINTEGRITY` | 必须换版本号（同版本号重打会冲突），升级时先删 `node_modules` 和锁文件重装 |
 
 ---
