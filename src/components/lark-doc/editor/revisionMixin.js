@@ -65,11 +65,10 @@ export default {
   },
   computed: {
     /**
-     * 是否处于 read 态（P6b-05）。`interactionMode` 由 readingModeMixin 提供；
-     * 那个 mixin 没挂载时它是 undefined，这里恒 false —— 保持旧行为，不误伤编辑态。
+     * 阅读或导入期间保留修订记录的只读展示。
      */
     revisionReadonly() {
-      return this.interactionMode === 'read'
+      return !!this.importing || this.interactionMode === 'read'
     },
     revisionPanelTitle() {
       return REVISION_PANEL_TITLE

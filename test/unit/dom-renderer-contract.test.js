@@ -81,7 +81,7 @@ describe('菜单所属工作区与键盘焦点', () => {
   })
   it('滚动父菜单里的下拉移到工作区根，窄短视窗内完整可滚动且仍可点击', () => {
     const root = document.createElement('div'), parent = document.createElement('div')
-    root.className = 'lark-doc'; parent.className = 'lark-doc-header-menu'
+    root.className = 'lark-doc'; parent.className = 'lark-doc-more-menu'
     root.appendChild(parent); document.body.appendChild(root)
     const changed = vi.fn(), select = createSelect({ ariaLabel: '文档更多操作', options: [{ value: 'history', label: '历史记录', hint: '完整的历史记录说明' }], onChange: changed })
     parent.appendChild(select.el)
@@ -144,7 +144,8 @@ describe('菜单所属工作区与键盘焦点', () => {
 })
 
 describe('源模板插入与更多模板闭环', () => {
-  it('完成提示使用独立正常布局宿主，关闭按钮保持可用', () => {
+  it('完成消息可手动关闭且三秒后自动收起，较长提示保留', () => {
+    vi.useFakeTimers()
     const shell = createWorkspaceShell(), clearNotice = vi.fn()
     const ui = createWorkspace({ panelHost: shell.panelHost, noticeHost: shell.noticeHost, handlers: { clearNotice } })
     try {
@@ -153,11 +154,21 @@ describe('源模板插入与更多模板闭环', () => {
       expect(notice).not.toBeNull()
       expect(shell.externalPanel.contains(notice)).toBe(false)
       expect(notice.parentElement).toBe(shell.noticeHost)
+      expect(notice.classList.contains('is-import-success')).toBe(true)
       notice.querySelector('button').click()
+      ui.update({ notice: '' })
+      vi.advanceTimersByTime(3000)
       expect(clearNotice).toHaveBeenCalledOnce()
+      ui.update({ notice: '导入完成' })
+      vi.advanceTimersByTime(3000)
+      expect(clearNotice).toHaveBeenLastCalledWith('导入完成')
+      ui.update({ notice: '导入失败，原正文未替换' })
+      expect(notice.classList.contains('is-import-success')).toBe(false)
+      vi.advanceTimersByTime(3000)
+      expect(clearNotice).toHaveBeenCalledTimes(2)
       ui.update({ notice: '' })
       expect(shell.noticeHost.childElementCount).toBe(0)
-    } finally { ui.destroy() }
+    } finally { ui.destroy(); vi.useRealTimers() }
   })
   it('查找按目标文本块滚动，不能把页容器当成命中目标', () => withTemplateDocument(async ({ host, editor }) => {
     await vi.dynamicImportSettled()
@@ -328,6 +339,8 @@ describe('源模板插入与更多模板闭环', () => {
     const before = editor.state.doc
     const pending = doc._handle.workspaceController.importDocument({ target: { files: [{ name: '示例.html', size: 10, text: async () => '<p>new</p>' }], value: 'selected' } })
     await vi.waitFor(() => expect(element.querySelector('[role="dialog"]')).not.toBeNull())
+    expect(editor.isEditable).toBe(true)
+    expect(doc._handle.workspaceController.state.importing).toBe(false)
     const dialog = element.querySelector('[role="dialog"]')
     expect(dialog.classList.contains('lark-doc-import-confirm')).toBe(true)
     expect(dialog.textContent).toContain('示例.html')
@@ -336,16 +349,82 @@ describe('源模板插入与更多模板闭环', () => {
     await pending
     expect(editor.state.doc).toBe(before)
   }))
-  it('关闭文档操作父弹窗同步收起其浮出的导出菜单', () => withTemplateDocument(async ({ host, element }) => {
-    await vi.dynamicImportSettled()
-    host.openHeaderMenuFrom({ currentTarget: { getBoundingClientRect: () => ({ left: 100, right: 140, top: 40, bottom: 70, width: 40, height: 30 }) } })
-    await Promise.resolve()
-    const button = element.querySelector('.lark-doc-header-menu button[aria-label="导出文档格式"]')
-    expect(button).not.toBeNull(); button.click()
-    expect(element.querySelector('.lark-doc-select-menu')).not.toBeNull()
-    host.closeHeaderMenu()
+  it('确认导入后锁定正文，等待读取期间保持编辑模式和标题栏布局', () => withTemplateDocument(async ({ doc, host, editor, element }) => {
+    let finishRead
+    const text = vi.fn(() => new Promise(resolve => { finishRead = resolve }))
+    const pending = doc._handle.workspaceController.importDocument({ target: { files: [{ name: '导入.html', size: 20, text }], value: 'selected' } })
+    await vi.waitFor(() => expect(element.querySelector('[role="dialog"]')).not.toBeNull())
+    const dialog = element.querySelector('[role="dialog"]')
+    ;[...dialog.querySelectorAll('button')].find(button => button.textContent === '导入并替换').click()
+    await vi.waitFor(() => expect(text).toHaveBeenCalledOnce())
+    expect(editor.isEditable).toBe(false)
+    expect(host.interactionMode).toBe('edit')
+    expect(element.querySelector('.lark-doc-topbar').textContent).not.toContain('阅读中')
+    expect(editor.state.doc.textContent).toBe('前文目标正文')
+    finishRead('<p>导入后的正文</p>')
+    await pending
+    await vi.waitFor(() => expect(editor.isEditable).toBe(true))
+    expect(editor.state.doc.textContent).toBe('导入后的正文')
+  }))
+  it('更多直接显示顶栏操作，关闭父菜单同步收起导出选项', () => withTemplateDocument(async ({ host, element }) => {
+    const trigger = element.querySelector('button[aria-label="更多"]')
+    expect(trigger).not.toBeNull()
+    trigger.click()
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-more-menu')?.style.left).toMatch(/px$/))
+    const menu = element.querySelector('.lark-doc-more-menu')
+    expect(menu.textContent).not.toContain('文档操作')
+    expect(menu.querySelector('.lark-doc-local-badge')).toBeNull()
+    expect(menu.querySelector('[aria-label="字数上限"]')).toBeNull()
+    expect(menu.querySelector('.lark-doc-save-status')).toBeNull()
+    expect(menu.querySelector('.lark-doc-file-input')).not.toBeNull()
+    const button = menu.querySelector('button[aria-label="导出文档格式"]')
+    expect(button).not.toBeNull()
+    button.click()
+    const options = element.querySelector('.lark-doc-select-menu')
+    expect(options).not.toBeNull()
+    options.querySelector('button').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    expect(host.moreMenuOpen).toBe(true)
+    host.closeMoreMenu()
     await vi.waitFor(() => expect(element.querySelector('.lark-doc-select-menu')).toBeNull())
   }, { config: { layout: { headerVisible: false } } }))
+  it('更多的顶栏操作可逐项热更新，显示顶栏后恢复原有操作', () => withTemplateDocument(async ({ doc, element }) => {
+    const trigger = element.querySelector('button[aria-label="更多"]')
+    trigger.click()
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-more-menu')).not.toBeNull())
+    const root = element.querySelector('.lark-doc')
+    const saveStatus = () => root.querySelector('.lark-doc-more-menu .lark-doc-save-status')
+    expect(saveStatus()).toBeNull()
+    const input = () => root.querySelector('.lark-doc-more-menu input[type="file"]')
+    expect(input()).not.toBeNull()
+    doc.patchProps({ config: { layout: { headerVisible: false, headerActionsInMore: { import: false, saveStatus: false } } } })
+    await vi.waitFor(() => expect(input()).toBeNull())
+    expect(root.querySelector('.lark-doc-more-menu button[aria-label="导出文档格式"]')).not.toBeNull()
+    expect(saveStatus()).toBeNull()
+    doc.patchProps({ config: { layout: { headerVisible: true } } })
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-topbar input[type="file"]')).not.toBeNull())
+  }, { config: { layout: { headerVisible: false, headerActionsInMore: { saveStatus: false } } } }))
+  it('全屏导入导出跟随工具栏折叠并保留同一个文件输入', () => withTemplateDocument(async ({ host, element }) => {
+    vi.spyOn(host, 'evaluateToolbarFit').mockResolvedValue()
+    const root = element.querySelector('.lark-doc')
+    const toolbar = root.querySelector('.lark-doc-toolbar')
+    const filesInput = () => toolbar.querySelector('input[type="file"]')
+    const exportButton = () => toolbar.querySelector('[aria-label="导出文档格式"]')
+    host.fullscreen = true
+    await vi.waitFor(() => expect(filesInput()).not.toBeNull())
+    const file = filesInput()
+    expect(exportButton()).not.toBeNull()
+    host.collapsedGroups = ['fileActions']
+    await vi.waitFor(() => expect(filesInput()).toBeNull())
+    expect(file.isConnected).toBe(true)
+    host.toggleMoreMenu()
+    await vi.waitFor(() => expect(filesInput()).toBe(file))
+    expect(exportButton().closest('.lark-doc-more-menu')).not.toBeNull()
+    host.collapsedGroups = []
+    await vi.waitFor(() => expect(filesInput()).toBe(file))
+    expect(exportButton().closest('.lark-doc-more-menu')).toBeNull()
+    host.fullscreen = false
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-topbar input[type="file"]')).toBe(file))
+  }))
   it.each([[false, false], [false, true], [true, false], [true, true]])('嵌套Markdown任务独立保留父%s/子%s勾选，普通项不变', (parent, child) => withTemplateDocument(async ({ doc, editor, element }) => {
     const text = `- [${parent ? 'x' : ' '}] 父任务\n  - [${child ? 'x' : ' '}] 子任务\n- 普通项\n  - [x] 普通项下的完成任务\n`
     const pending = doc._handle.workspaceController.importDocument({ target: { files: [{ name: '嵌套.md', size: text.length, text: async () => text }], value: 'selected' } })
@@ -4564,7 +4643,11 @@ describe('图表菜单交互', () => {
     const { host, root } = fixture()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     host.openHeadingMenuOnHover(); host.scheduleHeadingMenuClose()
-    if (target === 'more') host.openMoreMenuOnHover()
+    if (target === 'more') {
+      vi.spyOn(host, 'evaluateToolbarFit').mockResolvedValue()
+      host.collapsedGroups = ['toolsEnd']
+      host.openMoreMenuOnHover()
+    }
     if (target === 'color') host.openColorPaletteOnHover()
     if (target === 'diagram') host.openDiagramMenuOnHover()
     if (target === 'insert') root.querySelector('button[aria-label="插入"]').dispatchEvent(new MouseEvent('mouseenter'))
@@ -5454,7 +5537,7 @@ describe('迁移期 DOM renderer 契约', () => {
     } finally { renderer.destroy(handle); vi.useRealTimers() }
   })
 
-  it('partial config patch 保留未修改的布局与网络段，文档操作入口不丢失', async () => {
+  it('partial config patch 保留未修改的布局与网络段，更多入口不丢失', async () => {
     const host = document.createElement('div')
     const renderer = createDomRenderer()
     const handle = mountRenderer(renderer, {
@@ -5465,13 +5548,13 @@ describe('迁移期 DOM renderer 契约', () => {
       },
     })
     await Promise.resolve()
-    expect(renderer.getRoot(handle).querySelector('[aria-label="文档操作"]')).not.toBeNull()
+    expect(renderer.getRoot(handle).querySelector('[aria-label="更多"]')).not.toBeNull()
     renderer.update(handle, { config: { features: { marks: false } } })
     await Promise.resolve()
     expect(handle.state.editorConfig.layout.headerVisible).toBe(false)
     expect(handle.state.editorConfig.layout.toolbarFixed).toBe(true)
     expect(handle.state.editorConfig.network).toEqual({ mode: 'allowlist', allowlist: ['example.com'] })
-    expect(renderer.getRoot(handle).querySelector('[aria-label="文档操作"]')).not.toBeNull()
+    expect(renderer.getRoot(handle).querySelector('[aria-label="更多"]')).not.toBeNull()
     expect(renderer.getRoot(handle).querySelector('.lark-doc-mark-bold')).toBeNull()
     renderer.destroy(handle)
   })
@@ -5496,7 +5579,7 @@ describe('真实工作台导入导出配置', () => {
     try {
       const editor = doc.getEditor()
       await vi.waitFor(() => expect(element.querySelector('input[aria-label="导入文档"]')?.accept).toBe('.json'))
-      // 「文档操作」弹窗内不放原生 title（会弹黑底提示）：导入按钮只靠可见文案标识。
+      // 导入按钮只靠可见文案标识，避免原生 title 提示。
       const importButton = Array.from(element.querySelectorAll('.lark-doc-workspace-actions button'))
         .find(b => b.textContent.trim() === '读取 JSON')
       expect(importButton).toBeTruthy()

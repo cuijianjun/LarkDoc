@@ -579,29 +579,30 @@ async function readImportText(file, current) {
   return parts.join('')
 }
 
-export async function importWorkspaceFile(controller, file, importingEditor) {
-  if (!importingEditor || controller.getEditor() !== importingEditor || controller._disposed) return
+export async function importWorkspaceFile(controller, file, source) {
+  const { editor: importingEditor, initialDoc, session, documentId, sessionDocumentId } = source
+  if (controller.getEditor() !== importingEditor || controller._disposed) return
   const format = resolveImportFormatId(controller.state.editorConfig, file.name.split('.').pop())
   if (!format) {
     controller.state.notice = `不支持的文件格式，可导入：${controller.state.editorConfig.importExport.importFormats.join(' / ').toUpperCase()}`
     return
   }
   if ((format === 'docx' || format === 'md') && file.size > 10 * 1024 * 1024) { controller.state.notice = `${format.toUpperCase()} 导入文件不能超过 10 MB`; return }
+  const checkCurrent = () => {
+    if (controller._disposed || controller.getEditor() !== importingEditor || importingEditor.isDestroyed) return false
+    if (controller.getSession() !== session || session?._destroyed || controller.props.documentId !== documentId || session?.documentId !== sessionDocumentId) return false
+    if (!isImportEnabled(controller.state.editorConfig) || resolveImportFormatId(controller.state.editorConfig, file.name.split('.').pop()) !== format) return false
+    if (typeof session?.can === 'function' && (!session.can('canView') || !session.can('canEdit'))) return false
+    if (importingEditor.state.doc !== initialDoc) throw new Error('正文已发生变化，已取消本次导入')
+    return controller.state.mode !== 'read' && !controller.state.forcedReadonly && !controller.props.readonly
+  }
+  const message = '导入并替换当前正文？原正文可通过撤销恢复。'
+  if (!await (controller.host.confirmImport ? controller.host.confirmImport(message, { fileName: file.name }) : controller.confirm(message))) return
+  if (controller.state.importing || !checkCurrent() || !controller.writable()) return
+  if (controller.state.notice === '导入完成') controller.state.notice = ''
+  // 等用户确认再锁定编辑，避免打开确认框就触发一次阅读模式切换。
   controller.state.importing = true
   try {
-    const initialDoc = importingEditor.state.doc
-    const session = controller.getSession(), documentId = controller.props.documentId, sessionDocumentId = session?.documentId
-    const message = '导入并替换当前正文？原正文可通过撤销恢复。'
-    if (!await (controller.host.confirmImport ? controller.host.confirmImport(message, { fileName: file.name }) : controller.confirm(message))) return
-    const checkCurrent = () => {
-      if (controller._disposed || controller.getEditor() !== importingEditor || importingEditor.isDestroyed) return false
-      if (controller.getSession() !== session || session?._destroyed || controller.props.documentId !== documentId || session?.documentId !== sessionDocumentId) return false
-      if (!isImportEnabled(controller.state.editorConfig) || resolveImportFormatId(controller.state.editorConfig, file.name.split('.').pop()) !== format) return false
-      if (typeof session?.can === 'function' && (!session.can('canView') || !session.can('canEdit'))) return false
-      if (importingEditor.state.doc !== initialDoc) throw new Error('正文已发生变化，已取消本次导入')
-      return controller.state.mode !== 'read' && !controller.state.forcedReadonly
-    }
-    if (!checkCurrent()) return
     let content
     let importedTitle
     let compatibilityWarnings = []
@@ -628,12 +629,8 @@ export async function importWorkspaceFile(controller, file, importingEditor) {
         if (prepared.converted) sourceReport = { ...prepared.report, source: 'markdown' }
       } else throw new Error('只支持 HTML / JSON / Markdown / DOCX')
     }
-    const activeEditor = controller.getEditor()
-    // The host aliases `readonly` to `source.importing`, so `effectiveReadonly` is
-    // intentionally true during this read. Only abort for an actual read mode or a
-    // forced readonly prop; otherwise every import would self-cancel here.
-    const actuallyReadonly = controller.state.mode === 'read' || controller.state.forcedReadonly
-    if (controller._disposed || !activeEditor || activeEditor.isDestroyed || actuallyReadonly || !checkCurrent()) return
+    // importing 会临时锁定编辑，当前会话和实际权限由 checkCurrent 校验。
+    if (!checkCurrent()) return
     if (typeof content === 'string' && !controller.host.setContentAsync) {
       const container = (controller.getWindow().document || document).createElement('div')
       container.innerHTML = content

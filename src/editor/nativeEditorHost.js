@@ -80,7 +80,7 @@ const options = {
     effectiveImageMaxSize() { return this.larkDocConfig.limits.maxImageSize },
     effectiveFileMaxSize() { return this.larkDocConfig.limits.maxFileSize },
     titleLength() { return this.larkDocConfig.limits.titleLength },
-    effectiveReadonly() { return this.interactionMode === 'read' },
+    effectiveReadonly() { return this.isReadMode || !!this.importing },
     hasTextSelection() { return !!this.editor && !this.editor.state.selection.empty },
     visibleBlockActions() { return this.blockActions.filter(item => this.isBlockActionEnabled(item.id) && (item.id !== 'translate' || this.featureEnabled('ai'))) },
     visibleBlockTypeActions() {
@@ -343,7 +343,8 @@ const options = {
     onDocumentScroll(event) {
       if (!this.editor) return
       if (event?.type === 'scroll') {
-        if (event.target?.closest?.('.lark-doc-callout-emoji-picker')) return
+        // 菜单内部滚动不移动工具栏。重新测高会临时撑大菜单，把滚动位置截回去。
+        if (event.target?.closest?.('.lark-doc-callout-emoji-picker, .lark-doc-more-menu, .lark-doc-select-menu')) return
         if (this.calloutEmojiOpen || this._calloutEmojiOpening) this.closeCalloutEmoji()
       }
       const largeDocument = this.editor.state.doc.content.size > 500000
@@ -360,7 +361,7 @@ const options = {
       const needsGeometry = (handleGeometry && this.handleRange) || handleEngaged
         || this.bubbleVisible || this.bubbleAlignOpen || this.linkDialog || this.tableToolsOpen
         || this.tableBoundary?.visible || this._tableOverlayHover || this.headingOpen || this.menuOpen
-        || this.calloutEmojiOpen || this.headerMenuOpen || this.moreMenuOpen
+        || this.calloutEmojiOpen || this.moreMenuOpen
       this.scheduleActiveHeading()
       if (largeDocument && !needsGeometry) { this._handleResizePending = false; return }
       this._outlineFrame = requestAnimationFrame(() => {
@@ -380,7 +381,6 @@ const options = {
         if (this.tableBoundary?.visible || this._tableBoundaryHoverTable) this.updateTableBoundary()
         if (this.tableToolsOpen || this._tableOverlayHover) this.refreshTableOverlays?.()
         if (this.headingOpen) this.positionHeadingMenu()
-        if (this.headerMenuOpen) this.positionHeaderMenu()
         if (this.moreMenuOpen) this.positionMoreMenu()
         if (this.menuOpen) this.positionCommandMenu()
         if (this._calloutToolsUi?.el?.isConnected) this.updateCalloutTools()
@@ -454,7 +454,7 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
       localTitle: { get: (_host, source) => source.title, set: (value, _host, source) => { source.title = value } },
       session: { get: (_host, source) => source.sessionInstance, set: (value, _host, source) => { source.sessionInstance = value } },
       foldPersistKey: { get: (_host, source, input) => input.foldPersistKey ?? source.sessionInstance?.documentId ?? input.documentId ?? 'local' },
-      readonly: { get: (_host, source, input) => !!(input.readonly || source.forcedReadonly || source.importing) },
+      readonly: { get: (_host, source, input) => !!(input.readonly || source.forcedReadonly) },
       config: { get: (_host, source) => source.editorConfig },
       templates: { get: (_host, _source, input) => Array.isArray(input.templates) ? input.templates : INSERT_TEMPLATES },
       resolveImageFile: { get: () => resolveImageFile },

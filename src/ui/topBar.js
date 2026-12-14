@@ -154,8 +154,9 @@ export function createTopBar(options = {}) {
     setAttr(titleInput, 'maxlength', state.titleLength == null ? null : state.titleLength)
     const readonly = Boolean(state.readonly)
     setAttr(titleInput, 'readonly', readonly ? '' : null)
-    if (readonly && !titleSub.parentNode) titleWrap.appendChild(titleSub)
-    else if (!readonly && titleSub.parentNode) titleSub.remove()
+    const reading = state.reading ?? readonly
+    if (reading && !titleSub.parentNode) titleWrap.appendChild(titleSub)
+    else if (!reading && titleSub.parentNode) titleSub.remove()
 
     // 隐藏时摘掉整个控件，不留按钮或间距占位；重新显示仍排在宿主动作之前。
     if (state.modeVisible !== false) {

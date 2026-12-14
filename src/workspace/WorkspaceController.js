@@ -44,7 +44,6 @@ export function createWorkspaceState({ initialContent, initialTitle, templates, 
     mode: 'edit',
     modeMenuOpen: false,
     modeToast: '',
-    headerMenuOpen: false,
     searchOpen: false,
     slides: false,
     slideIndex: 0,
@@ -417,15 +416,17 @@ class WorkspaceController {
     if (!isImportEnabled(this.state.editorConfig)) return
     const file = event.target.files && event.target.files[0]
     event.target.value = ''
-    if (!file || this.state.importing || !this.writable()) return
-    const importingEditor = this.getEditor()
-    if (!importingEditor || !importingEditor.isEditable) return
-    this.state.importing = true
+    if (!file || this._fileImportPending || this.state.importing || !this.writable()) return
+    const editor = this.getEditor()
+    if (!editor?.isEditable) return
+    const session = this.getSession()
+    const source = { editor, initialDoc: editor.state.doc, session, documentId: this.props.documentId, sessionDocumentId: session?.documentId }
+    this._fileImportPending = true
     try {
       const { importWorkspaceFile } = await import('../editor/pagedDocumentSource')
-      if (!this._disposed) return await importWorkspaceFile(this, file, importingEditor)
+      if (!this._disposed) return await importWorkspaceFile(this, file, source)
     } catch (error) { if (!this._disposed) this.state.notice = `导入失败：${error.message}` }
-    finally { if (!this._disposed) this.state.importing = false }
+    finally { this._fileImportPending = false }
   }
 
   async exportDocument(format) {

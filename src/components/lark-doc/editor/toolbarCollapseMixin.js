@@ -96,7 +96,6 @@ export default {
         )
       }
       if (this.toolbarEnabled('shortcuts')) toolItems.push({ label: '快捷键帮助', icon: 'help-keyboard', run: () => this.toggleHelpOpen() })
-      if (!this.larkDocConfig.layout.headerVisible && this.$slots['header-actions']) toolItems.push({ label: '文档操作…', run: (event) => this.openHeaderMenuFrom(event) })
       if (toolItems.length) sections.push({ id: 'toolsEnd', title: '视图与工具', items: toolItems })
       return sections
     },
@@ -137,10 +136,16 @@ export default {
         const bar = this.$refs.root && this.$refs.root.querySelector('.lark-doc-toolbar')
         if (!bar) return
         const overflow = () => bar.scrollWidth > bar.clientWidth + 1
+        const hasFullscreenFiles = this.fullscreen && this._hasFileActions
+        const order = hasFullscreenFiles ? ['fileActions', ...TOOLBAR_COLLAPSE_ORDER] : TOOLBAR_COLLAPSE_ORDER
+        if (!hasFullscreenFiles && this.collapsedGroups.includes('fileActions')) {
+          this.collapsedGroups = this.collapsedGroups.filter(group => group !== 'fileActions')
+          await this.$nextTick()
+        }
         let guard = 0
         // 收纳：溢出时按优先序收组，直到放下或全收。
-        while (overflow() && this.collapsedGroups.length < TOOLBAR_COLLAPSE_ORDER.length && guard++ < 12) {
-          const next = TOOLBAR_COLLAPSE_ORDER.find((id) => !this.collapsedGroups.includes(id))
+        while (overflow() && this.collapsedGroups.length < order.length && guard++ < 12) {
+          const next = order.find((id) => !this.collapsedGroups.includes(id))
           if (!next) break
           this.collapsedGroups.push(next)
           await this.$nextTick()
@@ -152,24 +157,27 @@ export default {
           await this.$nextTick()
           if (overflow()) { this.collapsedGroups.push(last); await this.$nextTick(); break }
         }
+        this.positionMoreMenu()
       } finally {
         this._fitRunning = false
         if (this._fitPending) { this._fitPending = false; this.evaluateToolbarFit() }
       }
     },
     toggleMoreMenu() {
-      this.moreMenuOpen = !this.moreMenuOpen
-      if (this.moreMenuOpen) {
-        this.$nextTick(() => this.positionMoreMenu())
-        document.addEventListener('pointerdown', this.onMoreMenuOutside, true)
-        document.addEventListener('keydown', this.onMoreMenuKeydown, true)
-      } else this.teardownMoreMenu()
+      if (this.moreMenuOpen) { this.closeMoreMenu(); return }
+      this.moreMenuOpen = true
+      this.$nextTick(() => this.positionMoreMenu())
+      document.addEventListener('pointerdown', this.onMoreMenuOutside, true)
+      document.addEventListener('keydown', this.onMoreMenuKeydown, true)
     },
     openMoreMenuOnHover() {
       this.cancelPopupHoverClose('more')
       if (!this.moreMenuOpen) { this._moreHoverOpened = true; this.toggleMoreMenu() }
     },
-    scheduleMoreMenuClose() { this.schedulePopupHoverClose(() => { this._moreHoverOpened = false; this.closeMoreMenu() }, 'more') },
+    scheduleMoreMenuClose(event) {
+      if (this.isInsideMoreMenu(event?.relatedTarget)) return
+      this.schedulePopupHoverClose(() => this.closeMoreMenu(), 'more')
+    },
     // hover 已打开时点击不关闭（飞书行为：hover 弹窗靠移开鼠标关闭）。
     toggleMoreMenuGuarded() { if (this._moreHoverOpened && this.moreMenuOpen) return; this.toggleMoreMenu() },
     positionMoreMenu() {
@@ -178,32 +186,32 @@ export default {
       if (!trigger) return
       const menu = this.$refs.root.querySelector('.lark-doc-more-menu')
       if (!menu) return
-      menu.style.width = '200px'
-      this.moreMenuStyle = { ...placeMenu(menu, trigger, 8, { align: 'end' }), width: '200px' }
+      this.moreMenuStyle = placeMenu(menu, trigger, 8, { align: 'end' })
     },
     closeMoreMenu() {
       if (!this.moreMenuOpen) return
       this.moreMenuOpen = false
       this.moreMenuStyle = {}
+      this._moreHoverOpened = false
+      this.cancelPopupHoverClose('more')
       this.teardownMoreMenu()
     },
     teardownMoreMenu() {
       document.removeEventListener('pointerdown', this.onMoreMenuOutside, true)
       document.removeEventListener('keydown', this.onMoreMenuKeydown, true)
     },
+    isInsideMoreMenu(target) {
+      if (!target?.nodeType || !this.$refs.root?.contains(target)) return false
+      return !!(target.closest?.('.lark-doc-more-menu, button[aria-label="更多"]')
+        || target.closest?.('.lark-doc-select-menu')?._larkDocSelectOwner?.closest('.lark-doc-more-menu'))
+    },
     onMoreMenuOutside(event) {
-      const root = this.$refs.root
-      if (root && root.contains(event.target)) {
-        // 点击弹层内部或「更多」触发按钮本身不关闭（触发按钮的 click 负责切换）。
-        if (event.target.closest?.('.lark-doc-more-menu')) return
-        if (event.target.closest?.('button[aria-label="更多"]')) return
-      }
-      this.closeMoreMenu()
+      if (!this.isInsideMoreMenu(event.target)) this.closeMoreMenu()
     },
     onMoreMenuKeydown(event) {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
       const root = this.$refs.root
-      const returnFocus = root?.querySelector('.lark-doc-more-menu')?.contains(document.activeElement)
+      const returnFocus = this.isInsideMoreMenu(document.activeElement)
       event.stopPropagation()
       this.closeMoreMenu()
       if (returnFocus) root.querySelector('button[aria-label="更多"]')?.focus()

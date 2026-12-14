@@ -98,6 +98,7 @@ export function createImportConfirmation({ host, message, fileName }) {
     settle(accepted)
   }
   const { backdrop: el, section } = createDialogShell('导入并替换正文', () => close(false))
+  el.classList.add('lark-doc-import-confirm-backdrop')
   section.classList.add('lark-doc-import-confirm')
   const { header, button: dismiss } = createDialogHeader({ title: '导入文档', closeLabel: '取消导入', onClose: () => close(false) })
   dismiss.classList.add('lark-doc-import-confirm-close')
@@ -112,7 +113,7 @@ export function createImportConfirmation({ host, message, fileName }) {
   const cancel = owner.createElement('button'), accept = owner.createElement('button')
   cancel.type = accept.type = 'button'
   cancel.textContent = '取消'; accept.textContent = '导入并替换'
-  accept.className = 'primary'
+  accept.className = 'lark-doc-import-confirm-accept'
   cancel.addEventListener('click', () => close(false))
   accept.addEventListener('click', () => close(true))
   footer.append(cancel, accept); section.appendChild(header)

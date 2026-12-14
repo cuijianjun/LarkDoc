@@ -44,7 +44,16 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const right = x + (viewport?.width || win.innerWidth) - MENU_MARGIN
   const bottom = y + (viewport?.height || win.innerHeight) - MENU_MARGIN
   const safeTop = Math.min(Math.max(y + MENU_MARGIN, minTop), bottom)
-  const maxWidth = Math.max(0, Math.min(options.maxWidth || Infinity, right - x - MENU_MARGIN))
+  const gap = options.gap ?? MENU_GAP
+  const leftEdge = Math.min(right, triggerRect.left - gap)
+  const rightEdge = Math.max(x + MENU_MARGIN, triggerRect.right + gap)
+  const leftSpace = leftEdge - x - MENU_MARGIN
+  const rightSpace = right - rightEdge
+  // 宿主嵌在视口左侧窄栏时，左侧放不下最小宽度才借用更宽的右侧。
+  const flipRight = options.side === 'left' && leftSpace < parseFloat(menu.style.minWidth) && rightSpace > leftSpace
+  const openLeft = options.side === 'left' && !flipRight && leftSpace > 0
+  const available = openLeft ? leftSpace : flipRight ? rightSpace : right - x - MENU_MARGIN
+  const maxWidth = Math.max(0, Math.min(options.maxWidth || Infinity, available))
   let maxHeight = Math.max(0, bottom - safeTop)
   menu.style.maxWidth = `${maxWidth}px`
   menu.style.maxHeight = `${maxHeight}px`
@@ -55,9 +64,8 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const box = menu.getBoundingClientRect()
   const width = Math.min(box.width || parseFloat(computed.width) || Math.max(minWidth, 230), maxWidth)
   let height = Math.min(box.height || menu.offsetHeight, maxHeight)
-  const gap = options.gap ?? MENU_GAP
-  const sideLeft = triggerRect.right + gap
-  if (options.side === 'right' && sideLeft + width <= right) {
+  const sideLeft = openLeft ? leftEdge - width : rightEdge
+  if (openLeft || flipRight || (options.side === 'right' && sideLeft + width <= right)) {
     const top = Math.max(safeTop, Math.min(bottom - height, triggerRect.top))
     const style = { left: `${sideLeft}px`, top: `${top}px`, right: 'auto', maxWidth: `${maxWidth}px`, maxHeight: `${maxHeight}px`, marginTop: '0px' }
     Object.assign(menu.style, style)

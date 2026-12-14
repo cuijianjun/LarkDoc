@@ -16,6 +16,7 @@
   --ld-text-tertiary: #72817c;      /* 次级说明文字（旧 --lark-doc-muted） */
   --ld-text-disabled: #BBBFC4;      /* 禁用（两档同，06 实测） */
   --ld-text-on-brand: #FFFFFF;      /* 品牌色底上的文字 */
+  --ld-text-import-confirm: #101b18; /* 不支持 contrast-color 的浏览器，亮绿底配深色文字 */
   --ld-text-link: #245BDB;          /* 链接（值待 B4 收编时对现状核定） */
   --ld-text-accent: #087f60;        /* 激活强调文字（button.active 等生效态） */
   --ld-text-accent-hover: #0c7a58;  /* hover/菜单选中强调文字 */
@@ -468,17 +469,24 @@
 .lark-doc .lark-doc-select-item-label { font-size: inherit; line-height: inherit; }
 .lark-doc .lark-doc-select-item-hint { font-size: 12px; line-height: 18px; color: var(--ld-text-secondary); }
 /* 工具栏自适应折叠：tools-end 内层容器 + 「更多」弹层分节样式。 */
-.lark-doc .lark-doc-tools-end-inner { display: flex; align-items: center; gap: 1px; }
+.lark-doc .lark-doc-tools-end-inner, .lark-doc .lark-doc-tools-end > .lark-doc-workspace-file-actions { display: flex; align-items: center; gap: 1px; }
+.lark-doc .lark-doc-workspace-file-actions { display: contents; }
 .lark-doc .lark-doc-more-title { padding: 7px 10px 3px; font-size: 11px; color: var(--lark-doc-muted); border-bottom: 1px solid var(--ld-border-chrome); }
-.lark-doc .lark-doc-more-menu > button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; font-size: 13px; text-align: left; color: var(--lark-doc-ink); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
-.lark-doc .lark-doc-more-menu > button:hover { background: var(--ld-bg-hover-select); }
-.lark-doc .lark-doc-more-menu > button:disabled { opacity: 0.45; cursor: default; }
+.lark-doc .lark-doc-more-sections > button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; font-size: 13px; text-align: left; color: var(--lark-doc-ink); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.lark-doc .lark-doc-more-sections > button:hover { background: var(--ld-bg-hover-select); }
+.lark-doc .lark-doc-more-sections > button:disabled { opacity: 0.45; cursor: default; }
 .lark-doc .lark-doc-more-menu .lark-doc-select-check { width: 14px; flex: 0 0 14px; color: var(--ld-text-check); }
-/* 顶栏隐藏时工具栏「⋯」下拉：纵向菜单承接原 header-actions 插槽内容 */
-.lark-doc .lark-doc-header-menu { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 280px; margin-top: 0; }
-.lark-doc .lark-doc-header-menu > * { min-width: 0; }
-.lark-doc .lark-doc-header-menu button, .lark-doc .lark-doc-header-menu select { width: 100%; min-height: 32px; border-color: var(--ld-border-chrome); }
-.lark-doc .lark-doc-header-menu .lark-doc-save-status { padding: 2px 4px; }
+/* 标题栏隐藏时，操作和状态直接列在「更多」内。 */
+.lark-doc .lark-doc-more-sections { display: contents; }
+.lark-doc .lark-doc-more-menu { width: min(200px, 50vw); }
+.lark-doc .lark-doc-more-menu .lark-doc-select-caret { transform: rotate(90deg); }
+.lark-doc .lark-doc-more-menu .opens-right .lark-doc-select-caret { transform: rotate(-90deg); }
+/* 定位时同步测量最终高度，避免减弱动态效果下读到过渡前的 max-height。 */
+.lark-doc .lark-doc-more-menu, .lark-doc > .lark-doc-select-menu { transition-property: none; }
+.lark-doc > .lark-doc-select-menu button { overflow-wrap: anywhere; }
+.lark-doc .lark-doc-more-menu .lark-doc-workspace-actions { display: grid; min-width: 0; }
+.lark-doc .lark-doc-more-menu :is(.lark-doc-workspace-actions, .lark-doc-workspace-file-actions) button { width: 100%; min-height: 28px; height: auto; padding: 4px 10px; font-size: 13px; text-align: left; justify-content: space-between; }
+.lark-doc .lark-doc-more-menu .lark-doc-workspace-actions :is(.lark-doc-local-badge, .lark-doc-save-status) { padding: 4px 10px; justify-self: start; }
 /* 展开菜单时提升其父堆叠上下文，避免窄屏目录/帮助悬浮钮盖住菜单。 */
 .lark-doc .lark-doc-toolbar:has(.lark-doc-dropdown, .lark-doc-select-menu),
 .lark-doc .lark-doc-topbar:has(.lark-doc-select-menu) { z-index: 65; }
@@ -761,11 +769,12 @@
 .lark-doc .lark-doc-external-panel { position: fixed; z-index: 45; top: 125px; right: 12px; width: 270px; max-height: calc(100vh - 145px); overflow-y: auto; padding: 0; pointer-events: none; }
 .lark-doc .lark-doc-external-panel > * { pointer-events: auto; }
 .lark-doc .lark-doc-external-panel:empty { display: none; }
-.lark-doc .lark-doc-notice-host:not(:empty) { padding: 0 12px 8px; }
-.lark-doc .lark-doc-notice { display: flex; box-sizing: border-box; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--ld-border-notice); border-radius: 7px; background: var(--ld-bg-notice); color: var(--ld-text-notice); box-shadow: var(--ld-shadow-notice); }
+.lark-doc .lark-doc-notice { display: flex; box-sizing: border-box; align-items: center; gap: 8px; width: max-content; max-width: min(440px, calc(100vw - 24px)); margin: 8px auto; padding: 8px 12px; border: 1px solid var(--ld-border-notice); border-radius: 7px; background: var(--ld-bg-notice); color: var(--ld-text-notice); box-shadow: var(--ld-shadow-notice); }
+.lark-doc .lark-doc-notice.is-import-success { position: fixed; z-index: 1000; top: 24px; left: 50%; transform: translateX(-50%); margin: 0; }
 @media print { .lark-doc .lark-doc-notice-host { display: none; } }
 .lark-doc .lark-doc-notice span { min-width: 0; overflow-wrap: anywhere; }
-.lark-doc .lark-doc-notice button { flex: 0 0 auto; }
+.lark-doc .lark-doc-notice button { flex: 0 0 auto; min-width: 24px; min-height: 24px; padding: 2px; }
+.lark-doc .lark-doc-notice-success { flex: none; }
 .lark-doc .lark-doc-side-panel { padding: 14px; margin-bottom: 10px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-panel); }
 .lark-doc .lark-doc-panel-heading { display: flex; align-items: center; justify-content: space-between; }.lark-doc .lark-doc-panel-heading h2 { margin: 0; font-size: 15px; }.lark-doc .lark-doc-side-panel p { color: var(--lark-doc-muted); font-size: 12px; }.lark-doc .lark-doc-side-panel button { border-color: var(--ld-border-chrome); }.lark-doc .lark-doc-side-panel input, .lark-doc .lark-doc-side-panel select { width: 100%; max-width: 100%; }.lark-doc .lark-doc-panel-buttons { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0; }.lark-doc .lark-doc-ai-result { min-height: 95px; max-height: 250px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--lark-doc-soft); padding: 10px; border-radius: 5px; }.lark-doc .lark-doc-snapshot-list { padding-left: 16px; }
 .lark-doc .lark-doc-ai-panel { display: flex; flex-direction: column; gap: 12px; }.lark-doc .lark-doc-ai-panel h2 small { color: var(--lark-doc-muted); font-size: 11px; font-weight: 500; }.lark-doc .lark-doc-ai-panel label { color: var(--lark-doc-muted); font-size: 12px; }.lark-doc .lark-doc-ai-context { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: var(--ld-bg-ai-context); }.lark-doc .lark-doc-ai-context-summary, .lark-doc .lark-doc-ai-status { color: var(--lark-doc-muted); font-size: 12px; }.lark-doc .lark-doc-ai-status { margin: 0; }.lark-doc .lark-doc-ai-messages, .lark-doc .lark-doc-ai-review-list { display: grid; gap: 6px; max-height: 150px; margin: 0; padding: 0; overflow: auto; list-style: none; }.lark-doc .lark-doc-ai-messages li { display: grid; grid-template-columns: 28px 1fr; gap: 6px; padding: 6px 8px; border-radius: 6px; background: var(--lark-doc-soft); }.lark-doc .lark-doc-ai-messages li.is-user { background: var(--ld-bg-accent); }.lark-doc .lark-doc-ai-messages span { white-space: pre-wrap; overflow-wrap: anywhere; }.lark-doc .lark-doc-ai-review-list li, .lark-doc .lark-doc-ai-proposal { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: var(--ld-bg-ai-review); }.lark-doc .lark-doc-ai-review-list small { color: var(--lark-doc-muted); }.lark-doc .lark-doc-ai-review-list button { justify-self: start; }.lark-doc .lark-doc-ai-proposal { background: var(--ld-bg-ai-proposal); }.lark-doc .lark-doc-ai-proposal p { margin: 0; }.lark-doc .lark-doc-ai-proposal pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1083,6 +1092,7 @@
 .lark-doc .lark-doc-select-menu button { white-space: normal; }
 .lark-doc .lark-doc-select-text { min-width: 0; overflow-wrap: anywhere; }
 .lark-doc .lark-doc-dialog { box-sizing: border-box; max-height: calc(100vh - 32px); }
+.lark-doc .lark-doc-import-confirm-backdrop { z-index: 1100; }
 .lark-doc .lark-doc-import-confirm { width: min(460px, 100%); padding: 24px; border: 1px solid var(--ld-border-chrome); border-radius: 12px; }
 .lark-doc .lark-doc-import-confirm header strong { font-size: 16px; line-height: 24px; }
 .lark-doc .lark-doc-import-confirm .lark-doc-import-confirm-close { display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-color: transparent; }
@@ -1090,7 +1100,21 @@
 .lark-doc .lark-doc-import-confirm p { margin: 16px 0 0; font-size: 14px; line-height: 22px; }
 .lark-doc .lark-doc-import-confirm footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .lark-doc .lark-doc-import-confirm footer button { min-height: 32px; padding: 4px 16px; }
-.lark-doc .lark-doc-import-confirm footer .primary { border-color: var(--ld-brand-chrome); background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-dialog.lark-doc-import-confirm button.lark-doc-import-confirm-accept,
+.lark-doc .lark-doc-dialog.lark-doc-import-confirm button.lark-doc-import-confirm-accept:is(:hover, :focus-visible) {
+  border-color: var(--ld-brand-chrome);
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-import-confirm);
+  font-weight: 600;
+}
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) {
+  --ld-text-import-confirm: var(--ld-text-on-brand);
+}
+@supports (color: contrast-color(currentColor)) {
+  .lark-doc .lark-doc-dialog.lark-doc-import-confirm button.lark-doc-import-confirm-accept {
+    --ld-text-import-confirm: contrast-color(var(--ld-brand-chrome));
+  }
+}
 
 /* —— 标题编号（对齐飞书：编号是块级 UI，蓝色可点，不在正文文本里）—— */
 /* 编号使用飞书的稳定数字字体与 6px 间距，不继承正文的比例数字宽度。

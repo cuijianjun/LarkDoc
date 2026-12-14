@@ -211,9 +211,18 @@ export function createSelect(options = {}) {
     el.classList.toggle('lark-doc-select-open', open)
   }
 
-  function position() {
-    if (!open) return
+  function position(event) {
+    if (!open || event?.target === menu) return
     const rect = trigger.getBoundingClientRect()
+    if (parentMenu) {
+      const parent = parentMenu.getBoundingClientRect()
+      if (parent.height && (rect.bottom <= parent.top || rect.top >= parent.bottom)) { close(); return }
+      // 水平贴父菜单外沿，垂直对齐当前行，给相邻的「导入」保留完整点击区域。
+      menu.style.minWidth = `${menuMinWidth}px`
+      const style = placeMenu(menu, { left: parent.left, right: parent.right, top: rect.top, bottom: rect.bottom }, 8, { side: 'left', gap: 2 })
+      el.classList.toggle('opens-right', parseFloat(style.left) >= parent.right)
+      return
+    }
     const minWidth = Math.min(Math.max(rect.width, menuMinWidth), Math.max(0, window.innerWidth - 16))
     // 先钉宽、再量高：宽度决定文案折不折行，顺序倒过来会拿到偏高的 offsetHeight，
     // 于是「下方放不放得下」判错，菜单该翻上去的时候不翻。
@@ -248,6 +257,12 @@ export function createSelect(options = {}) {
     window.removeEventListener('resize', position)
   }
 
+  for (const type of ['mouseenter', 'mouseleave']) {
+    menu.addEventListener(type, event => {
+      parentMenu?.dispatchEvent(new MouseEvent(type, { relatedTarget: event.relatedTarget }))
+    })
+  }
+
   function openMenu() {
     if (open) return
     open = true
@@ -255,9 +270,9 @@ export function createSelect(options = {}) {
     highlightIndex = current === -1 ? 0 : current
     paintTrigger()
     paintRows()
-    // 文档操作中的嵌套下拉浮出滚动区域；普通下拉保留原有结构和变体样式。
+    // 「更多」里的选项列表浮出滚动区域。
     menu._larkDocSelectOwner = el
-    parentMenu = el.closest('.lark-doc-header-menu')
+    parentMenu = el.closest('.lark-doc-more-menu')
     parentMenu?.addEventListener('close', close)
     ;(parentMenu && el.closest('.lark-doc') || el).appendChild(menu)
     position()
@@ -269,6 +284,7 @@ export function createSelect(options = {}) {
     open = false
     parentMenu?.removeEventListener('close', close)
     parentMenu = null
+    el.classList.remove('opens-right')
     menu.style.left = ''
     menu.style.top = ''
     menu.style.minWidth = ''

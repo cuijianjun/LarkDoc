@@ -17,7 +17,7 @@
  *
  * 与 SFC 的一处**刻意不同**：`header-actions` 是 Vue 插槽，原生层无法承接，
  * 所以调用方把一个 Vue 持有的宿主节点（`actionsHost`）传进来，本模块负责把它
- * 搬进 `.lark-doc-header-menu`；关菜单后由调用方挪回隐藏停泊位。
+ * 搬进 `.lark-doc-more-menu`；关菜单后由调用方挪回隐藏停泊位。
  * 这只是节点搬运，插槽内容始终由 Vue 渲染与更新。
  */
 
@@ -60,6 +60,8 @@ const MARK_ICONS = {
 export function createToolbar(options = {}) {
   const handlers = options.handlers || {}
   const actionsHost = options.actionsHost || null
+  const fileActions = options.fileActions
+  const actionsPark = options.actionsPark
   let alignNames = options.alignNames || {}
 
   const call = (name, ...args) => {
@@ -288,7 +290,6 @@ export function createToolbar(options = {}) {
   const fullscreenButton = makeButton({ label: '全屏', icon: 'fullscreen', onClick: () => call('toggleFullscreen') })
   const slidesButton = makeButton({ label: '演示模式', icon: 'slides', onClick: () => call('toggleSlides') })
   const shortcutsButton = makeButton({ label: '快捷键帮助', icon: 'help-keyboard', popup: 'dialog', iconSize: 18, onClick: () => call('toggleHelpOpen') })
-  const docOpsButton = makeButton({ label: '文档操作', icon: 'more-horizontal', iconSize: 18, onClick: () => call('toggleHeaderMenu') })
 
   toolsEndInner.appendChild(searchButton)
   toolsEndInner.appendChild(outlineButton)
@@ -297,13 +298,6 @@ export function createToolbar(options = {}) {
   toolsEndInner.appendChild(fullscreenButton)
   toolsEndInner.appendChild(slidesButton)
   toolsEndInner.appendChild(shortcutsButton)
-  toolsEndInner.appendChild(docOpsButton)
-
-  const headerMenu = document.createElement('div')
-  headerMenu.className = 'lark-doc-dropdown lark-doc-header-menu'
-  headerMenu.setAttribute('role', 'menu')
-  headerMenu.setAttribute('aria-label', '文档操作')
-  let headerMenuWasOpen = false
 
   const moreButton = document.createElement('button')
   moreButton.type = 'button'
@@ -321,7 +315,10 @@ export function createToolbar(options = {}) {
   moreMenu.setAttribute('role', 'menu')
   moreMenu.setAttribute('aria-label', '更多工具')
   moreMenu.addEventListener('mouseenter', () => call('cancelPopupHoverClose', 'more'))
-  moreMenu.addEventListener('mouseleave', () => call('scheduleMoreMenuClose'))
+  moreMenu.addEventListener('mouseleave', event => call('scheduleMoreMenuClose', event))
+  const moreSections = document.createElement('div')
+  moreSections.className = 'lark-doc-more-sections'
+  moreMenu.appendChild(moreSections)
 
   groupEls.toolsEnd.appendChild(toolsEndInner)
 
@@ -341,12 +338,12 @@ export function createToolbar(options = {}) {
     ].join('\u0003')).join('\u0004')
     if (signature === moreSignature) return
     moreSignature = signature
-    moreMenu.textContent = ''
+    moreSections.textContent = ''
     sections.forEach((section) => {
       const title = document.createElement('div')
       title.className = 'lark-doc-more-title'
       title.textContent = section.title
-      moreMenu.appendChild(title)
+      moreSections.appendChild(title)
       section.items.forEach((item) => {
         const button = document.createElement('button')
         button.type = 'button'
@@ -371,7 +368,7 @@ export function createToolbar(options = {}) {
         button.appendChild(check)
         if (item.icon) button.appendChild(iconNode(item.icon, 16, 'lark-doc-tool-icon'))
         button.appendChild(document.createTextNode(item.label))
-        moreMenu.appendChild(button)
+        moreSections.appendChild(button)
       })
     })
   }
@@ -498,7 +495,6 @@ export function createToolbar(options = {}) {
       { node: slidesButton, on: features.viewModes !== false },
       { node: shortcutsButton, on: features.shortcuts !== false },
       // `v-if="!headerVisible && $slots['header-actions']"` —— 有没有插槽由调用方算好传进来
-      { node: docOpsButton, on: features.docOps === true },
     ])
 
     setAttr(outlineButton, 'aria-expanded', view.outlineOpen ? 'true' : 'false')
@@ -519,29 +515,32 @@ export function createToolbar(options = {}) {
     setAttr(slidesButton, 'title', slidesLabel)
     setAttr(slidesButton, 'aria-pressed', view.slides ? 'true' : 'false')
 
-    // 「文档操作」弹层：只读态下它仍要能开（保存/导出/快照都在里面）
-    const headerState = next.headerMenu || {}
-    if (headerMenuWasOpen && !headerState.open) headerMenu.dispatchEvent(new Event('close'))
-    headerMenuWasOpen = !!headerState.open
-    setAttr(docOpsButton, 'aria-expanded', headerState.open ? 'true' : 'false')
-    if (headerState.open) applyStyle(headerMenu, headerState.style)
-    // 承接插槽：宿主节点由调用方持有，这里只保证它在菜单里（`appendChild` 就是搬运）
-    if (headerState.open && actionsHost && actionsHost.parentNode !== headerMenu) headerMenu.appendChild(actionsHost)
-
-    // 「更多」：只有真的收纳过某些组才出现，否则连节点都不要留
     const more = next.more || {}
     setAttr(moreButton, 'aria-expanded', more.open ? 'true' : 'false')
+    if (moreMenu.isConnected && !more.open) moreMenu.dispatchEvent(new Event('close'))
+    const filesTarget = next.filesInline ? groupEls.toolsEnd : more.files ? (more.open ? moreMenu : actionsPark) : null
+    let focusedFileAction
+    if (fileActions && filesTarget && fileActions.el.parentNode !== filesTarget) {
+      const active = el.ownerDocument.activeElement
+      if (fileActions.el.contains(active)) focusedFileAction = active
+      fileActions.close()
+      // 行内组由 syncChildren 插入到「更多」之前，避免先追加到尾端再移动。
+      if (filesTarget !== groupEls.toolsEnd) filesTarget.appendChild(fileActions.el)
+    }
     if (more.open) {
       syncMoreSections(more.sections || [])
-      applyStyle(moreMenu, more.style)
+      if (more.headerActions && actionsHost && actionsHost.parentNode !== moreMenu) moreMenu.appendChild(actionsHost)
     }
-    // 顺序即模板顺序：span → header-menu → 更多 → 更多弹层
+    // 先挂载以便测量，拿到锚点坐标后才展示，避免首帧出现在默认位置。
+    applyStyle(moreMenu, more.style)
+    moreMenu.style.visibility = more.style?.top ? '' : 'hidden'
     syncChildren(groupEls.toolsEnd, [
       { node: toolsEndInner, on: true },
-      { node: headerMenu, on: !!headerState.open },
+      { node: fileActions?.el, on: !!next.filesInline },
       { node: moreButton, on: !!more.visible },
       { node: moreMenu, on: !!more.open },
     ])
+    if (focusedFileAction) (filesTarget === actionsPark ? moreButton : focusedFileAction).focus({ preventScroll: true })
     syncTooltip()
   }
 
@@ -586,14 +585,14 @@ export function createToolbar(options = {}) {
     el,
     update,
     destroy() {
-      headerMenu.dispatchEvent(new Event('close'))
+      moreMenu.dispatchEvent(new Event('close'))
       tooltipEvents.forEach(([name, handler]) => el.removeEventListener(name, handler))
       tooltipWindow.removeEventListener('scroll', hideTip, true)
       tooltipWindow.removeEventListener('resize', hideTip)
       el.ownerDocument.removeEventListener('keydown', hideTip, true)
       tooltipAnchor = null; tooltip.destroy(); diagramMenu.destroy()
       // 插槽宿主是 Vue 的资产：交还调用方，不能跟着工具栏一起被丢掉
-      if (actionsHost && actionsHost.parentNode === headerMenu) headerMenu.removeChild(actionsHost)
+      if (actionsHost?.parentNode === moreMenu) moreMenu.removeChild(actionsHost)
       if (el.parentNode) el.parentNode.removeChild(el)
     },
   }

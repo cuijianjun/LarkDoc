@@ -426,8 +426,8 @@ describe('规格层 · reading.css / 面板 / 接线点', () => {
     expect(revisionMixinSrc).not.toContain("this.mode === 'suggest' && ")
   })
 
-  it('根 class 仍由 effectiveReadonly 挂 lark-doc-reading（reading.css 的作用域依赖它）', () => {
+  it('根 class 仅在真正处于阅读模式时挂 lark-doc-reading', () => {
     expect(renderer).toContain('const readonly = documentHost.effectiveReadonly')
-    expect(renderer).toContain("shell.root.classList.toggle('lark-doc-reading', readonly)")
+    expect(renderer).toContain("shell.root.classList.toggle('lark-doc-reading', documentHost.isReadMode)")
   })
 })

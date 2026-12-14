@@ -32,8 +32,6 @@ export default {
     /* ---------- 工具栏：四个下拉 ---------- */
     headingOpen() { this.refreshToolbar() },
     headingStyle() { this.refreshToolbar() },
-    headerMenuOpen() { this.refreshToolbar() },
-    headerMenuStyle() { this.refreshToolbar() },
     diagramMenuOpen() { this.refreshToolbar() },
     diagramMenuStyle() { this.refreshToolbar() },
     // 表格选择下拉只影响按钮的 aria-expanded（面板本体由 dialogsUiMixin 挂）。
@@ -47,17 +45,18 @@ export default {
     appliedTextStyle: { deep: true, handler() { this.refreshToolbar() } },
     /* ---------- 工具栏：只读 / 视图态 ---------- */
     effectiveReadonly() { this.refreshToolbar(); this.refreshTopBar() },
+    isReadMode() { this.refreshTopBar() },
     widthMode() { this.refreshToolbar() },
     outlineOpen() { this.refreshToolbar() },
     reading() { this.refreshToolbar() },
-    fullscreen() { this.refreshToolbar() },
+    fullscreen() { this.refreshToolbar(); this.scheduleToolbarFit() },
     slides() { this.refreshToolbar() },
     helpOpen() { this.refreshToolbar() },
     // 对齐按钮的文案来自 alignNames（宿主可换语言），换配置要跟着变。
     alignNames: { deep: true, handler() { this.refreshToolbar() } },
     // `larkDocConfig` 是 computed，配置一变就是新对象：分组显隐（toolbarEnabled）、
-    // 「文档操作」按钮（layout.headerVisible）全在它身上。
-    larkDocConfig() { this.refreshToolbar(); this.refreshTopBar() },
+    // 顶栏与其操作的归属（layout.headerVisible）全在它身上。
+    larkDocConfig() { this.refreshToolbar(); this.refreshTopBar(); this.scheduleToolbarFit() },
     /* ---------- 顶栏 ---------- */
     // 模式下拉的开合不在这里：它由 `ui/select.js` 自己管（hover/click/Esc/外部点击），
     // 顶栏只在 mode / 标题变化时重推一次状态。
@@ -81,6 +80,8 @@ export default {
       this._toolbarUi = createToolbar({
         handlers: this.toolbarHandlers(),
         actionsHost: this.$refs.actionsHost || null,
+        actionsPark: this.$refs.actionsPark,
+        fileActions: this._workspaceFileActions,
         alignNames: this.alignNames,
       })
       anchor.parentNode.insertBefore(this._toolbarUi.el, anchor)
@@ -195,10 +196,9 @@ export default {
         toggleFullscreen: () => this.toggleFullscreen(),
         toggleSlides: () => this.toggleSlides(),
         toggleHelpOpen: () => this.toggleHelpOpen(),
-        /* ---------- 收尾：文档操作 / 更多 ---------- */
-        toggleHeaderMenu: () => this.toggleHeaderMenu(),
+        /* ---------- 收尾：更多 ---------- */
         openMoreMenuOnHover: () => this.openMoreMenuOnHover(),
-        scheduleMoreMenuClose: () => this.scheduleMoreMenuClose(),
+        scheduleMoreMenuClose: (event) => this.scheduleMoreMenuClose(event),
         toggleMoreMenuGuarded: () => this.toggleMoreMenuGuarded(),
         runMoreItem: (item, event) => this.runMoreItem(item, event),
       }
@@ -211,7 +211,9 @@ export default {
     refreshToolbar() {
       const ui = this._toolbarUi
       if (!ui) return
-      ui.update(this.buildToolbarState())
+      const state = this.buildToolbarState()
+      if (!state.more.visible) this.closeMoreMenu()
+      ui.update(state)
       this.parkActionsHost()
     },
     refreshTopBar() {
@@ -222,7 +224,7 @@ export default {
     },
     /**
      * `header-actions` 宿主的归属只有一个真相：**在 DOM 里就行**。
-     * 顶栏可见 → 在顶栏右侧；「⋯」菜单开 → 在下拉里；两者都不成立（顶栏被隐藏、
+     * 顶栏可见 → 在顶栏右侧；「更多」菜单开 → 在下拉里；两者都不成立（顶栏被隐藏、
      * 菜单又没开）→ 宿主的祖先已被整体摘掉，这时搬回停泊位，让 Vue 的插槽内容
      * 始终落在一个挂着的子树里（否则宿主的 DOM 更新会落进游离节点）。
      */
@@ -250,6 +252,7 @@ export default {
         title: this.localTitle,
         titleLength: this.titleLength,
         readonly: this.effectiveReadonly,
+        reading: this.isReadMode,
         mode: this.mode,
         modeVisible: this.modesConfig.visible,
         modeLabel: this.modeLabel,
@@ -266,11 +269,12 @@ export default {
      * 注意三处**条件不是单字段**，照抄模板：
      * - `insert` 分组的 `v-if` 是 `insert || tables || ai` 三者取或；
      * - 图表按钮要 `toolbarEnabled('insert')` **且** `features.diagram`；
-     * - 「文档操作」按钮要 `!headerVisible` **且** 宿主真的传了 `header-actions` 插槽。
      */
     buildToolbarState() {
-      const layout = this.larkDocConfig.layout
-      const docOps = !layout.headerVisible && !!this.$slots['header-actions']
+      const headerActions = !this.larkDocConfig.layout.headerVisible && !!this._moreHeaderActionsVisible
+      const fullscreenFiles = this.fullscreen && this._hasFileActions
+      const filesInMore = fullscreenFiles && this.collapsedGroups.includes('fileActions')
+      const moreVisible = headerActions || filesInMore || this.collapsedGroups.some(group => group !== 'fileActions')
 
       const marks = this.visibleMarks
       const active = {}
@@ -325,7 +329,6 @@ export default {
           // `modes.allow` 不含 read 时，「阅读模式」按钮没有意义（点了也不会切）→ 一并隐藏。
           read: this.modesConfig.allow.indexOf('read') >= 0,
           shortcuts: this.toolbarEnabled('shortcuts'),
-          docOps,
         },
         table: { open: !!this.tablePicker && !this.effectiveReadonly && this.toolbarEnabled('tables') },
         diagram: {
@@ -340,10 +343,12 @@ export default {
           outlineOpen: this.outlineOpen,
         },
         widthMode: this.widthMode,
-        headerMenu: { open: this.headerMenuOpen, style: this.headerMenuStyle },
+        filesInline: fullscreenFiles && !filesInMore,
         more: {
-          visible: this.collapsedGroups.length > 0,
-          open: this.moreMenuOpen,
+          files: filesInMore,
+          visible: moreVisible,
+          headerActions,
+          open: moreVisible && this.moreMenuOpen,
           // `visibleToolbarSections` 是 computed，而里面的 `isActive()` 读编辑器实时
           // state（非响应式）—— 缓存值在选区变化后是旧的。所以只在弹层打开时取：
           // 打开动作一定会让 `moreMenuOpen` 变化并重新触发本方法，而弹层内的勾选态

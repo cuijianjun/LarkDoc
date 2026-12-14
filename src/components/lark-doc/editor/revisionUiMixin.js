@@ -6,7 +6,7 @@ export default {
     revisionPanels: { deep: true, handler() { this.refreshRevisionPanels() } },
     revisionActiveId() { this.refreshRevisionPanels() },
     revisionHoverId() { this.refreshRevisionPanels() },
-    interactionMode() { this.refreshRevisionPanels() },
+    revisionReadonly() { this.refreshRevisionPanels() },
   },
   methods: {
     mountRevisionPanels() {

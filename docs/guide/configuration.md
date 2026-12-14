@@ -300,10 +300,14 @@ new LarkDoc({ element: '#viewer', modes: { allow: ['edit', 'read'], default: 're
 | --- | --- | --- |
 | `config.commands` | `disabled` / `allow` | 按命令 id 禁用或白名单。 |
 | `config.blockMenu` | `disabled` / `allow` | 块句柄菜单动作裁剪（`duplicate` / `delete` 等）。 |
-| `layout` | `headerVisible` / `titleBarFixed` / `toolbarFixed` | 顶栏显隐与吸附。`headerVisible: false` 时操作入口收进工具栏「⋯」。 |
+| `layout` | `headerVisible` / `headerActionsInMore` / `titleBarFixed` / `toolbarFixed` | 顶栏显隐与吸附。`headerVisible: false` 时操作直接列在工具栏「更多」中。 |
 | `modes` | `visible` / `default` / `allow` / `persist` / `labels` / `shortcuts` | 顶栏编辑 / 修订 / 阅读入口及三态，见上一节。 |
 | `limits` | `titleLength` 120、`maxLength` 0、`maxImageSize` 5MB、`maxTableRows` 9、`maxIndent` 5、`maxSnapshots` 20 | 各项上限（`maxLength: 0` = 不限）。 |
 | `config.performance` | `changeDebounce` 16、`syntaxHighlight` true、`diagramScriptUrl` null | 通知防抖、代码高亮、图表脚本地址（默认走包内懒加载，内网不用配）。 |
+
+`layout.headerActionsInMore` 仅在顶栏隐藏时生效。把对应项设为 `false` 即可在「更多」中隐藏，例如 `layout: { headerVisible: false, headerActionsInMore: { import: false, saveStatus: false } }`。
+
+「更多」默认隐藏 `localBadge`（本地 Demo）、`maxLength`（字数上限）和 `saveStatus`（保存状态），设为 `true` 可恢复。其他可配置项包括 `save`、`templates`、`import`、`export`、`saveVersion`、`versionHistory`、`commentHistory`，各项仍受对应功能开关和权限控制。编辑器全屏时，导入与导出随工具栏可用宽度切换到行内或「更多」。
 
 ::::
 

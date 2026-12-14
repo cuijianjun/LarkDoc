@@ -321,7 +321,10 @@ export function createDomRenderer() {
           const { createImportConfirmation } = await import('../ui/dialogs')
           if (destroyed) return false
           importConfirmation?.destroy()
-          const dialog = importConfirmation = createImportConfirmation({ host: shell.panelHost, message, ...details })
+          documentHost.closeMoreMenu()
+          documentHost.closeEditingOverlays()
+          runtime.flush()
+          const dialog = importConfirmation = createImportConfirmation({ host: shell.dialogHost, message, ...details })
           try { return await dialog.result }
           finally { if (importConfirmation === dialog) importConfirmation = null }
         },
@@ -345,12 +348,18 @@ export function createDomRenderer() {
         setMaxLength: value => { state.editorConfig.limits.maxLength = value },
         save: () => workspaceController.save(true),
         applyTemplate: value => workspaceController.applyTemplate(value),
-        importDocument: event => workspaceController.importDocument(event),
+        importDocument: event => {
+          if (event.target.files?.length && documentHost.moreMenuOpen) {
+            documentHost.closeMoreMenu()
+            shell.root.querySelector('button[aria-label="更多"]')?.focus({ preventScroll: true })
+          }
+          return workspaceController.importDocument(event)
+        },
         exportDocument: value => workspaceController.exportDocument(value),
         toggleHistory: () => workspaceController.toggleHistory(),
-        openVersionHistory: renderNow(() => documentHost.openVersionPanel()),
-        openSaveVersion: renderNow(() => documentHost.openSaveVersionDialog()),
-        openCommentHistory: renderNow(() => { documentHost.closeHeaderMenu(); documentHost.openCommentHistory() }),
+        openVersionHistory: renderNow(() => { documentHost.closeMoreMenu(); documentHost.openVersionPanel() }),
+        openSaveVersion: renderNow(() => { documentHost.closeMoreMenu(); documentHost.openSaveVersionDialog() }),
+        openCommentHistory: renderNow(() => { documentHost.closeMoreMenu(); documentHost.openCommentHistory() }),
         closeTemplate: () => workspaceController.closeTemplatePicker(),
         setTemplateQuery: value => { state.templateQuery = value },
         chooseTemplate: id => workspaceController.chooseTemplate(id),
@@ -377,9 +386,10 @@ export function createDomRenderer() {
         ignoreReviewIssue: id => workspaceController.ignoreReviewIssue(id),
         applyAIProposal: () => workspaceController.applyAIProposal(),
         cancelAIProposal: () => { state.aiProposal = null },
-        clearNotice: () => { state.notice = '' },
+        clearNotice: expected => { if (!expected || state.notice === expected) state.notice = '' },
       }
       workspaceUi = createWorkspace({ headerHost: shell.actionsHost, panelHost: shell.panelHost, noticeHost: shell.noticeHost, handlers: workspaceHandlers })
+      documentHost._workspaceFileActions = workspaceUi.fileActions
       const errorText = shell.root.ownerDocument.createTextNode('')
       const closeError = shell.root.ownerDocument.createElement('button')
       closeError.type = 'button'
@@ -404,8 +414,11 @@ export function createDomRenderer() {
         const projected = createWorkspaceViewState(state, props)
         const templateItems = state.templateItems || []
         const query = String(state.templateQuery || '').trim().toLocaleLowerCase()
-        workspaceUi.update({
+        const moreActionsVisible = workspaceUi.update({
           ...projected,
+          headerVisible: state.editorConfig.layout.headerVisible,
+          fullscreen: state.fullscreen,
+          headerActionsInMore: state.editorConfig.layout.headerActionsInMore,
           maxLength: state.editorConfig.limits.maxLength,
           maxLengthOptions: state.maxLengthOptions,
           saveStatus: state.saveStatus,
@@ -452,12 +465,19 @@ export function createDomRenderer() {
           aiTranslationPreview: state.aiGeneratedAction === 'translate',
           aiReplaceDisabled: !!(state.aiBudgetExceeded && state.aiGeneratedAction !== 'title'),
         })
+        const hasFileActions = workspaceUi.fileActions.el.childElementCount > 0
+        if (documentHost._moreHeaderActionsVisible !== moreActionsVisible || documentHost._hasFileActions !== hasFileActions) {
+          documentHost._moreHeaderActionsVisible = moreActionsVisible
+          documentHost._hasFileActions = hasFileActions
+          documentHost.refreshToolbar()
+          documentHost.scheduleToolbarFit()
+        }
         const readonly = documentHost.effectiveReadonly
         state.effectiveReadonly = readonly
         shell.paper.style.display = state.slides ? 'none' : ''
         shell.root.classList.toggle('lark-doc-slides', state.slides)
         shell.root.classList.toggle('lark-doc-fullscreen', !!state.fullscreen)
-        shell.root.classList.toggle('lark-doc-reading', readonly)
+        shell.root.classList.toggle('lark-doc-reading', documentHost.isReadMode)
         shell.root.classList.toggle('lark-doc-callouts-disabled', !documentHost.featureEnabled('callouts'))
         shell.root.classList.toggle('lark-doc-has-image-ai', !!(state.aiOpen && (state.aiImageChat || state.aiSelectionChat)))
         shell.root.classList.toggle('lark-doc-mode-suggest', state.mode === 'suggest')
@@ -473,7 +493,7 @@ export function createDomRenderer() {
         // every render makes the entire document's editing/layout state dirty
         // and fights the host's MutationObserver on the next microtask.
         shell.statusSummary.textContent = `${state.wordCount}${documentHost.effectiveMaxLength > 0 ? ` / ${documentHost.effectiveMaxLength}` : ''} 字 · ${state.outline.length} 个标题`
-        shell.statusHint.textContent = readonly ? '仅阅读' : '输入 / 快速插入'
+        shell.statusHint.textContent = documentHost.isReadMode ? '仅阅读' : '输入 / 快速插入'
         shell.modeToastText.textContent = state.modeToast
         shell.modeToast.hidden = !state.modeToast
         errorText.textContent = state.error

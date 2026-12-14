@@ -182,9 +182,15 @@ async function main() {
     check('Resolve updates the runtime highlight without rewriting document JSON', await page.locator('.tiptap .lark-doc-comment[data-resolved="true"]').count() > 0 && JSON.stringify(await snapshot()) === pureBody)
     const history = page.getByRole('dialog', { name: '历史评论', exact: true })
     const openHistory = async () => {
-      if (!await page.getByRole('combobox', { name: '文档更多操作', exact: true }).isVisible()) await page.getByRole('button', { name: '文档操作', exact: true }).click()
-      await page.getByRole('combobox', { name: '文档更多操作', exact: true }).click()
-      await page.getByRole('option', { name: '历史评论', exact: true }).click()
+      const versionMenu = page.getByRole('combobox', { name: '文档更多操作', exact: true })
+      if (await versionMenu.isVisible()) {
+        await versionMenu.click()
+        await page.getByRole('option', { name: '历史评论', exact: true }).click()
+      } else {
+        const more = page.getByRole('button', { name: '更多', exact: true })
+        if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
+        await page.getByRole('menu', { name: '更多工具' }).getByRole('button', { name: '历史评论', exact: true }).click()
+      }
       await history.waitFor()
     }
     await openHistory()

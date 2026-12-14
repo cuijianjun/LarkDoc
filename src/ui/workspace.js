@@ -78,31 +78,55 @@ export function createWorkspace(options = {}) {
     placeholder: '导出',
     onChange: value => call(handlers, 'exportDocument', value),
   })
+  const fileActions = document.createElement('div')
+  fileActions.className = 'lark-doc-workspace-file-actions'
+  const versionActions = [
+    { value: 'save-version', label: '另存为版本', key: 'saveVersion', handler: 'openSaveVersion' },
+    { value: 'history', label: '历史记录', key: 'versionHistory', handler: 'openVersionHistory' },
+    { value: 'comments-history', label: '历史评论', key: 'commentHistory', handler: 'openCommentHistory' },
+  ]
+  versionActions.forEach(action => { action.button = button(action.label, () => call(handlers, action.handler)) })
   const versionMenu = createSelect({
     ariaLabel: '文档更多操作', placeholder: '⋯', menuMinWidth: 200,
     onChange: value => {
       versionMenu.update({ value: '' })
-      call(handlers, { 'save-version': 'openSaveVersion', history: 'openVersionHistory', 'comments-history': 'openCommentHistory' }[value])
+      call(handlers, versionActions.find(action => action.value === value)?.handler)
     },
   })
-  function syncHeader() {
-    syncChildren(header, [
-      { node: localBadge, on: true },
-      { node: maxLengthSelect.el, on: true },
-      { node: saveStatus, on: true },
-      { node: saveButton, on: !!state.persistenceEnabled },
-      { node: templateSelect.el, on: !!state.templatesEnabled },
-      { node: importButton, on: !!state.importEnabled },
-      { node: importInput, on: !!state.importEnabled },
-      { node: exportSelect.el, on: !!state.exportEnabled },
-      { node: versionMenu.el, on: !!(state.historyEnabled || state.commentHistoryAvailable) },
+  function syncHeader(versions) {
+    const inMore = state.headerVisible === false
+    const visible = (key, enabled = true) => !!enabled && (!inMore || state.headerActionsInMore?.[key] !== false)
+    const importVisible = visible('import', state.importEnabled)
+    const exportVisible = visible('export', state.exportEnabled)
+    syncChildren(fileActions, [
+      { node: importButton, on: importVisible },
+      { node: importInput, on: importVisible },
+      { node: exportSelect.el, on: exportVisible },
     ])
+    if (!exportVisible || (!state.fullscreen && fileActions.parentNode !== header)) exportSelect.close()
+    syncChildren(header, [
+      { node: localBadge, on: visible('localBadge') },
+      { node: maxLengthSelect.el, on: visible('maxLength') },
+      { node: saveStatus, on: visible('saveStatus') },
+      { node: saveButton, on: visible('save', state.persistenceEnabled) },
+      { node: templateSelect.el, on: visible('templates', state.templatesEnabled) },
+      { node: fileActions, on: !state.fullscreen && (importVisible || exportVisible) },
+      { node: versionMenu.el, on: !inMore && versions.length > 0 },
+      ...versionActions.map(action => ({
+        node: action.button,
+        on: inMore && visible(action.key, versions.includes(action)),
+      })),
+    ])
+    return inMore && header.childElementCount > 0
   }
 
   const notice = document.createElement('div')
   notice.className = 'lark-doc-notice'
   notice.setAttribute('role', 'status')
+  const successIcon = iconNode('check', 14, 'lark-doc-notice-success')
   const noticeText = document.createElement('span')
+  let noticeTimer
+  let lastNotice
   const noticeClose = closeButton('关闭提示', () => call(handlers, 'clearNotice'))
   notice.appendChild(noticeText)
   notice.appendChild(noticeClose)
@@ -115,41 +139,49 @@ export function createWorkspace(options = {}) {
 
   function update(next = {}) {
     Object.assign(state, next)
-    syncHeader()
+    const versions = versionActions.filter(action => action.key === 'commentHistory' ? state.commentHistoryAvailable : state.historyEnabled)
+    const moreActionsVisible = syncHeader(versions)
     if (headerHost) mountNode(headerHost, header, true)
     mountNode(noticeHost, notice, !!state.notice)
     panels.update(state)
 
     maxLengthSelect.update({ options: state.maxLengthOptions, value: state.maxLength })
-    versionMenu.update({ value: '', options: [
-      ...(state.historyEnabled ? [
-        { value: 'save-version', label: '另存为版本', disabled: !state.versionCanCreate },
-        { value: 'history', label: '历史记录' },
-      ] : []),
-      ...(state.commentHistoryAvailable ? [{ value: 'comments-history', label: '历史评论' }] : []),
-    ] })
+    const saveVersionDisabled = !state.versionCanCreate || state.importing
+    versionActions[0].button.disabled = saveVersionDisabled
+    versionMenu.update({ value: '', options: versions.map(({ value, label }) => ({ value, label, disabled: value === 'save-version' && saveVersionDisabled })) })
     saveStatus.classList.toggle('is-error', !!state.storageError)
     setText(saveStatus, state.saveStatus)
     setDisabled(saveButton, state.readonly || state.importing)
-    // 这三个按钮在「文档操作」弹窗（role=menu）里，原生 title 会弹黑底提示；
-    // 保存目标只作读屏补充，走 aria-description，不改按钮的可访问名（仍是「保存」）。
+    // 保存目标只用于读屏补充，入口保持「保存」。
     setAttr(saveButton, 'aria-description', state.persistenceLabel ? `保存到${state.persistenceLabel}` : null)
     templateSelect.update({ options: state.templateOptions, value: '', disabled: state.readonly || state.importing })
     setDisabled(importButton, state.readonly || state.importing)
-    setText(importButton, state.importing ? '导入中…' : (state.importLabel || '导入'))
+    setText(importButton, state.importLabel || '导入')
+    setAttr(importButton, 'aria-busy', state.importing ? 'true' : null)
     if (state.importAccept) importInput.accept = state.importAccept
     exportSelect.update({ options: state.exportOptions, value: '' })
 
     setText(noticeText, state.notice)
-
+    if (lastNotice !== state.notice) {
+      lastNotice = state.notice
+      clearTimeout(noticeTimer)
+      const imported = state.notice === '导入完成'
+      notice.classList.toggle('is-import-success', imported)
+      if (imported) notice.insertBefore(successIcon, noticeText)
+      else successIcon.remove()
+      if (imported) noticeTimer = setTimeout(() => call(handlers, 'clearNotice', '导入完成'), 3000)
+    }
+    return moreActionsVisible
   }
 
   return {
     el: header,
+    fileActions: { el: fileActions, close: exportSelect.close },
     update,
     focusTemplateSearch() { panels.focusTemplateSearch() },
     focusImageAI() { panels.focusImageAI() },
     destroy() {
+      clearTimeout(noticeTimer)
       versionMenu.destroy()
       maxLengthSelect.destroy()
       templateSelect.destroy()

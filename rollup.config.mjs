@@ -55,7 +55,12 @@ export function isRuntimeChunk(chunk) {
 }
 
 function compatibilityPlugins(format) {
-  const babel = getBabelOutputPlugin({ allowAllFormats: true, compact: true, presets: [['@babel/preset-env', { targets: { chrome: '64', node: '14.21' }, modules: false, bugfixes: true }]] })
+  const babel = getBabelOutputPlugin({
+    allowAllFormats: true, compact: true,
+    // 编辑器不使用 document.all，降级可选链时用一次空值判断即可。
+    assumptions: { noDocumentAll: true },
+    presets: [['@babel/preset-env', { targets: { chrome: '64', node: '14.21' }, modules: false, bugfixes: true }]],
+  })
   // webpack4未正确识别具名类表达式的内部作用域，短类名与import别名撞名会构造错误对象。
   const minify = terser({ maxWorkers: 2, ecma: 2018, keep_classnames: format === 'es', format: { comments: false }, compress: { passes: 1 } })
   return [{

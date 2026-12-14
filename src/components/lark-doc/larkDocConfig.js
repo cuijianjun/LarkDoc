@@ -96,8 +96,9 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     // 工具栏吸附顶端：开启后滚动时格式工具栏固定在标题栏下方。
     toolbarFixed: false,
     // 顶部标题栏可见性：置 false 时整行隐藏，原有 header-actions 插槽内容
-    // 自动移入工具栏右侧「⋯」下拉弹窗，功能入口不丢失。
+    // 直接显示在工具栏「更多」中。各项可在 headerActionsInMore 中单独关闭。
     headerVisible: true,
+    headerActionsInMore: { localBadge: false, maxLength: false, saveStatus: false },
   },
   /**
    * 文档三态（编辑 / 修订 / 阅读）—— 顶栏「编辑」下拉、工具栏「阅读模式」按钮、
@@ -245,6 +246,7 @@ export function createLarkDocConfig(overrides = {}) {
   config.layout.titleBarFixed = config.layout.titleBarFixed === true
   config.layout.toolbarFixed = config.layout.toolbarFixed === true
   config.layout.headerVisible = config.layout.headerVisible !== false
+  config.layout.headerActionsInMore = mergeSection(DEFAULT_LARK_DOC_CONFIG.layout.headerActionsInMore, config.layout.headerActionsInMore)
   config.toolbar.marksAllow = Array.isArray(config.toolbar.marksAllow) ? config.toolbar.marksAllow.filter((id) => typeof id === 'string') : null
   config.network.mode = ['offline', 'allowlist', 'open'].includes(config.network.mode) ? config.network.mode : DEFAULT_LARK_DOC_CONFIG.network.mode
   config.network.allowlist = Array.isArray(config.network.allowlist)

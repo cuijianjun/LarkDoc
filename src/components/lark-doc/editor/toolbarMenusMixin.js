@@ -6,7 +6,6 @@
  */
 import { normalizeLinkUrl } from '../../../core/documentOperations'
 import { closeHistory } from '@tiptap/pm/history'
-import { placeMenu } from '../../../ui/menuLayout'
 import { openMathAt } from '../../../core/nodeviews/math'
 import { EMBED_MENU_ITEMS } from '../../../core/embed/presets'
 import { appPreviewOf } from '../../../core/embed/app-preview'
@@ -22,7 +21,6 @@ export default {
   data() { return {
     headingOpen: false, headingStyle: {},
     // 顶栏隐藏时（layout.headerVisible=false），工具栏「⋯」下拉承接 header-actions 插槽。
-    headerMenuOpen: false, headerMenuStyle: {},
     linkDialog: false, linkValue: '', linkText: '', linkInsertMode: false, linkEditing: false, linkDialogAnchor: null,
     // P3-07：内嵌网页「粘贴链接」浮层。embedDialog 存的是**菜单项 id**（null = 关闭），
     // 浮层标题由 EMBED_MENU_ITEMS 按当前菜单项查找。
@@ -132,35 +130,6 @@ export default {
       return { top: `${Math.max(margin, Math.min(window.innerHeight - maxHeight - margin, top))}px`, left: `${left}px`, maxHeight: `${maxHeight}px`, marginTop: '0px' }
     },
     /** 打开/关闭工具栏右侧「⋯」文档操作下拉（fixed 定位，贴按钮右下）。 */
-    toggleHeaderMenu() {
-      this._headerMenuAnchor = null
-      this.headerMenuOpen = !this.headerMenuOpen
-      this.headerMenuStyle = {}
-      if (this.headerMenuOpen) this.$nextTick(() => this.positionHeaderMenu())
-    },
-    closeHeaderMenu() { this.headerMenuOpen = false; this.headerMenuStyle = {}; this._headerMenuAnchor = null },
-    /** 「更多」弹层中的文档操作入口：内联「⋯」按钮被收纳隐藏时，以点击位置为锚点打开。 */
-    openHeaderMenuFrom(event) {
-      this.headerMenuOpen = true
-      this.headerMenuStyle = {}
-      const anchor = event?.currentTarget?.getBoundingClientRect?.()
-      this._headerMenuAnchor = anchor
-      this.$nextTick(() => {
-        if (!this.headerMenuOpen || !this.$refs.root?.querySelector('.lark-doc-header-menu')) return
-        if (!anchor || !anchor.width) { this.positionHeaderMenu(); return }
-        this.headerMenuStyle = placeMenu(this.$refs.root.querySelector('.lark-doc-header-menu'), anchor, 8, { align: 'end', maxWidth: 280 })
-      })
-    },
-    positionHeaderMenu() {
-      if (!this.headerMenuOpen) return
-      const root = this.$refs.root
-      // 触发按钮可能在 .lark-doc-tools-end-inner（折叠改造后的内层容器）或 .lark-doc-tools-end 直接子级。
-      const trigger = root?.querySelector('button[aria-label="文档操作"]')
-      const menu = root?.querySelector('.lark-doc-header-menu')
-      if (!menu) return
-      const anchor = trigger?.getBoundingClientRect().width ? trigger : this._headerMenuAnchor
-      if (anchor) this.headerMenuStyle = placeMenu(menu, anchor, 8, { align: 'end', maxWidth: 280 })
-    },
     openLinkDialog(allowEmpty = true) {
       if (!this.writable() || !this.featureEnabled('marks') || (!allowEmpty && this.editor.state.selection.empty)) return
       if (this.linkCommandEnabled?.() === false) return

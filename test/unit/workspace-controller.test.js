@@ -348,7 +348,7 @@ describe('WorkspaceController 阶段7主壳前置', () => {
     const pending = controller.importDocument({ target: { files: [file], value: 'selected' } })
     await vi.waitFor(() => expect(confirmImport).toHaveBeenCalledOnce())
     expect(file.text).not.toHaveBeenCalled()
-    expect(state.importing).toBe(true)
+    expect(state.importing).toBe(false)
     if (mode === 'changed') editor.state.doc = {}
     if (mode === 'disabled') state.editorConfig.importExport.importEnabled = false
     if (mode === 'format') state.editorConfig.importExport.importFormats = ['json']
@@ -373,6 +373,7 @@ describe('WorkspaceController 阶段7主壳前置', () => {
     const file = { name: 'local.html', size: 100, text: vi.fn(() => new Promise(resolve => { release = resolve })) }
     const pending = controller.importDocument({ target: { files: [file], value: 'selected' } })
     await vi.waitFor(() => expect(file.text).toHaveBeenCalledOnce())
+    expect(state.importing).toBe(true)
     if (mode === 'permission') state.sessionInstance.can = () => false
     else state.sessionInstance = { ...state.sessionInstance }
     release('<p>late content</p>')
@@ -435,12 +436,12 @@ describe('WorkspaceController 阶段7主壳前置', () => {
     dom.window.close()
   })
 
-  it('动态区块加载前即锁定文件导入，重复选择不读取第二份文件', async () => {
+  it('加载导入区块时保持编辑状态，重复选择不读取第二份文件', async () => {
     const { controller, state } = createHarness()
     const first = { name: 'unsupported.invalid', size: 100, text: vi.fn() }
     const second = { name: 'second.html', size: 100, text: vi.fn() }
     const pending = controller.importDocument({ target: { files: [first], value: 'selected' } })
-    expect(state.importing).toBe(true)
+    expect(state.importing).toBe(false)
     await controller.importDocument({ target: { files: [second], value: 'selected' } })
     expect(second.text).not.toHaveBeenCalled()
     await pending

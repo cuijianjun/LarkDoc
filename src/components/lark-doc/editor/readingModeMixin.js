@@ -93,7 +93,7 @@ export default {
     },
     /** 编辑态浮层能不能出现（§1 表：只有阅读行是 ❌）。 */
     canShowChrome() {
-      return canShowEditingChrome(this.interactionMode)
+      return !this.importing && canShowEditingChrome(this.interactionMode)
     },
     /** 评论入口。三档都可评论，实际取决于能力位 —— read 态保留的就是它。 */
     canCommentNow() {
@@ -109,6 +109,7 @@ export default {
     },
   },
   watch: {
+    importing() { this.applyInteractionMode() },
     // 副作用**只有这一个入口**（见文件头负结论第 1 条）：四源不论怎么组合变化，
     // 最终只会在这里收口一次，`slides` 打开而 `mode` 没变这类组合不会漏。
     interactionMode(mode, previous) {
@@ -128,7 +129,7 @@ export default {
      */
     applyInteractionMode(mode) {
       const current = mode || this.interactionMode
-      const editable = canEditContent(current)
+      const editable = !this.importing && canEditContent(current)
       const editor = this.editor
       // `setEditable` 每次都会往 ProseMirror 派一条 meta 事务，先比一次省掉无谓的重算。
       if (editor && !editor.isDestroyed && editor.isEditable !== editable) {
@@ -173,12 +174,12 @@ export default {
     writable() {
       if (this._isBeingDestroyed || this._isDestroyed) return false
       // 修订态算可写：它的「写」落到建议上（§1 表 ⚠️），不是落到正文。
-      if (!canEditContent(this.interactionMode)) return false
+      if (this.importing || !canEditContent(this.interactionMode)) return false
       return !!(this.editor && this.editor.isEditable && !this.editor.isDestroyed)
     },
     /** 块手柄 / 气泡条 / 斜杠菜单的显示闸门，给模板 `v-if` 用。 */
     showEditingChrome() {
-      return canShowEditingChrome(this.interactionMode)
+      return !this.importing && canShowEditingChrome(this.interactionMode)
     },
   },
 }

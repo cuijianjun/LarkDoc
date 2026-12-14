@@ -26,19 +26,21 @@ async function main() {
   const editor = () => page.locator('.lark-doc-paper .tiptap').first()
   const history = () => page.getByRole('dialog', { name: '历史记录', exact: true })
   const confirm = () => page.getByRole('dialog', { name: '还原此记录？', exact: true })
+  async function versionAction(name) {
+    const versionMenu = page.getByRole('combobox', { name: '文档更多操作', exact: true })
+    if (await versionMenu.isVisible()) {
+      if (await versionMenu.getAttribute('aria-expanded') !== 'true') await click(versionMenu)
+      return page.getByRole('option', { name, exact: true })
+    }
+    const more = page.getByRole('button', { name: '更多', exact: true })
+    if (await more.getAttribute('aria-expanded') !== 'true') await click(more)
+    return page.getByRole('menu', { name: '更多工具' }).getByRole('button', { name, exact: true })
+  }
   const openAction = async name => {
-    if (!await page.getByRole('combobox', { name: '文档更多操作', exact: true }).isVisible()) await click(page.getByRole('button', { name: '文档操作', exact: true }))
-    await click(page.getByRole('combobox', { name: '文档更多操作', exact: true }))
-    // The shared select opens on hover and closes 150ms after the pointer leaves
-    // the trigger. Playwright's locator.click waits between move and click long
-    // enough to lose the menu; use the same immediate pointer sequence as a
-    // human click across the 4px trigger/menu gap.
-    const option = page.getByRole('option', { name, exact: true })
-    const box = await option.boundingBox()
-    if (!box) throw new Error(`版本菜单选项未定位：${name}`)
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 1 })
-    await page.mouse.down()
-    await page.mouse.up()
+    const action = await versionAction(name)
+    const box = await action.boundingBox()
+    if (!box) throw new Error(`版本操作未定位：${name}`)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   }
   const save = async label => {
     await openAction('另存为版本')
@@ -139,10 +141,8 @@ async function main() {
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-version-preview.png') })
     await click(history().getByRole('button', { name: '返回文档', exact: true }))
     await page.evaluate(() => { window.__versionDoc.setReadonly(true) })
-    if (!await page.getByRole('combobox', { name: '文档更多操作', exact: true }).isVisible()) await click(page.getByRole('button', { name: '文档操作', exact: true }))
-    await click(page.getByRole('combobox', { name: '文档更多操作', exact: true }))
-    check('Readonly mode keeps history available while disabling version creation', await page.getByRole('option', { name: '另存为版本', exact: true }).isDisabled())
-    await click(page.getByRole('option', { name: '历史记录', exact: true }))
+    check('Readonly mode keeps history available while disabling version creation', await (await versionAction('另存为版本')).isDisabled())
+    await openAction('历史记录')
     await history().locator('[aria-label="历史版本正文"]').waitFor()
     await click(history().locator('.lark-doc-version-item').nth(2))
     check('Readonly history never enables restoring an older version', await history().locator('.lark-doc-version-restore').isDisabled())
