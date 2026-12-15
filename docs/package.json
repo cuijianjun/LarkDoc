@@ -18,6 +18,6 @@
     "vitepress": "^1.6.3"
   },
   "dependencies": {
-    "lark-doc": "0.14.12"
+    "lark-doc": "file:.."
   }
 }

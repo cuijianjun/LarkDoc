@@ -57,7 +57,7 @@ npm run pack:sdk -- --out /tmp/larkdoc-sdk --work /tmp/larkdoc-sdk-work \
   --node14 "$LARK_DOC_NODE14_DIR/node"
 ```
 
-输出目录和工作目录必须在仓库外，使用新目录，不能覆盖已交付版本。默认生成公开版 `lark-doc-0.14.6.tgz`，保留 external 依赖，由宿主安装并共享；`scripts/release.sh` 只发布经过验证的这份公开 tgz 为 `latest`。
+输出目录和工作目录必须在仓库外，使用新目录，不能覆盖已交付版本。默认生成公开版 `lark-doc-<当前版本>.tgz`，保留 external 依赖，由宿主安装并共享；`scripts/release.sh` 只发布经过验证的这份公开 tgz 为 `latest`。
 
 Windows 离线交付统一从仓库根目录执行以下命令。
 
@@ -95,6 +95,8 @@ bash scripts/pack-docs.sh --base / --skip-install --out /tmp/larkdoc-docs
 ## 变更与上线记录
 
 ### 未发布
+
+- **0.14.15 候选（2026-12-15）**。基于 `cd59b79`，窄屏「更多」增加文档操作分组，导入导出按配置排序，`pdf` 兼容 `print`，仅打印当前正文。功能演示随仓库构建。当前版本不提供 `lark-doc/collab` 子入口。Windows 包 `0.14.14-intranet.6` 已单独验收，公开 npm 状态以 registry 为准。
 
 - **2026-11-20 master 可见功能验收 · 0.14.12 候选**。窄屏「更多」保留四种对齐、选中反馈与关闭后焦点，高图滚出顶部后图片工具条仍可编辑。双吸顶栏按顶栏实测高度衔接。在 320、393、1440px 验证吸顶与图片操作。热更新保留宿主保存总闸，启用保存的实例可重开恢复正文。最终 Chrome 工具栏 60/60、宿主配置 11/11、分页 58/58、AI 11/11。全量 Vitest 110 文件，3,129 项通过、1 项跳过。离线、包契约、lint、架构和主题通过。Node 14 产物 25/25，指纹 `1ac085f4`。2,000 块性能门禁 7/7，冷就绪 1,474 ms、首个实际输入 850 ms、击键 P95 130 ms、滚动 60.3 FPS。证据及 AI 接入验证范围见 [Spec Kit 验收任务](./specs/008-master-visible-acceptance/tasks.md)。
 

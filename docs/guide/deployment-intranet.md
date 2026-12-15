@@ -625,7 +625,7 @@ import 'lark-doc/dist/lark-doc-element.umd.min.js'
 要做协同 → 需要**两个**东西：
 
 1. 一个 WebSocket 服务端（独立包 `@lark-doc/collab-server`，**不在本仓库**）
-2. 宿主用打包器接 `lark-doc/collab` 子入口
+2. 宿主自行对接实时同步客户端。当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
 
 ### 6.2 服务端契约（给运维/后端对齐用）
 

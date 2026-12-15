@@ -12,10 +12,10 @@ import EnvironmentPreview from './EnvironmentPreview.vue'
 
 ## 1. 安装
 
-已有应用在项目根目录执行：
+独立示例保留上面的兼容版本。已有应用可在根目录安装最新版，参阅[版本与安装说明](/guide/install)。
 
 ```bash
-npm install lark-doc@0.14.10 buffer@5.7.1 --save-exact
+npm install lark-doc@latest buffer@5.7.1 --save-exact
 ```
 
 Webpack5 不再自动补齐 Node 的 `Buffer`，Word 导入依赖会用到它，因此这里一并安装浏览器实现 `buffer@5.7.1`。

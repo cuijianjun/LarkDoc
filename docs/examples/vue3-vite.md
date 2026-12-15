@@ -12,10 +12,10 @@ import EnvironmentPreview from './EnvironmentPreview.vue'
 
 ## 1. 安装
 
-已有应用在项目根目录执行：
+独立示例保留上面的兼容版本。已有应用可在根目录安装最新版，参阅[版本与安装说明](/guide/install)。
 
 ```bash
-npm install lark-doc@0.14.10 --save-exact
+npm install lark-doc@latest --save-exact
 ```
 
 保留已有的 Vue3 和 Vite 配置。下面的独立工程用于从空目录练习，不需要拿它覆盖已有项目的配置，也不需要为 SDK 安装其他框架。

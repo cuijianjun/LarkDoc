@@ -1,5 +1,9 @@
 # 协同服务端契约
 
+::: warning 源码开发参考
+当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。以下子入口示例仅适用于额外构建协同模块并配置入口的环境。常规接入请看[会话与权限](/guide/collaboration)。
+:::
+
 lark-doc 的协同服务端是**独立 package `@lark-doc/collab-server`**（独立仓库、独立发布），不在本仓库。本页是它的**实现契约**：任何满足本契约的服务端（自研或第三方）都能驱动 lark-doc 客户端，客户端代码只对契约编程。
 
 本仓库只保留三样：① 客户端入口 `lark-doc/collab`（`src/collab/index.js`）；② 本契约文档；③ e2e 里用第三方 `@hocuspocus/server` 起内存实例。

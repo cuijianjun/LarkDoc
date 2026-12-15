@@ -180,6 +180,13 @@ export const featureConfigurations = {
     steps: ['在正文输入 /，搜索模板或打开「更多模板」。', '空数组会保留空模板集合。'],
   }],
   'import-export': [{
+    example: 'formats', label: '限制导入格式，PDF 排在导出首位',
+    config: {
+      layout: { headerVisible: false },
+      importExport: { importFormats: ['docx', 'md'], exportFormats: ['pdf', 'docx', 'json'] },
+    },
+    steps: ['打开「更多」，选择「导入」可选 Word 或 Markdown。', '展开「导出」，按顺序查看打印 / PDF、Word 和 JSON。'],
+  }, {
     example: 'export-only', label: '只开放 Markdown 和 HTML 导出',
     config: { importExport: { importEnabled: false, exportFormats: ['md', 'html'] } },
     load: ['markdown'],

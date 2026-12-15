@@ -7,15 +7,17 @@
 Vue2、Vue3、React 和无框架应用使用相同命令：
 
 ```bash
-npm install lark-doc@0.14.12 --save-exact
+npm install lark-doc@latest --save-exact
 npm ls lark-doc
 ```
+
+本页功能示例对应 `0.14.15`。请用 `npm ls lark-doc` 核对实际安装版本。升级到本版前，使用旧协同子入口的项目请先阅读[兼容性说明](/guide/collaboration)。
 
 提交应用的锁文件，让本地和 CI 安装同一版本。Node 版本按应用的 Vite、Webpack 或 Vue CLI 要求选择。
 
 ## 内网安装 {#do-install-intranet}
 
-如果收到的是独立交付的 `0.14.6-intranet.1`，将校验过的 tgz 放进应用的 `vendor/`，按[内网迁移](/guide/intranet-migration)安装。内网包带齐 SDK 的运行依赖，框架和业务依赖仍需由应用准备。
+收到 Windows `0.14.14-intranet.6` ZIP 后，先完整解压，在 `demo` 中按[内网迁移](/guide/intranet-migration#mig-vendor)设置 Git Bash 并运行 `npm i`。内网包带齐 SDK 的运行依赖，框架和业务依赖仍需由应用准备。
 
 源码出包及版本规则见[开发手册的 SDK 与内网交付](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#distribution)。
 

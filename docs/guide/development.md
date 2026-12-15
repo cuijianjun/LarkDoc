@@ -59,7 +59,9 @@ npm run check:legacy
 npm run size
 ```
 
-上述命令描述构建与验收方式，不代表当前 worktree 的全部验收已经完成。`npm run pack:sdk` 默认生成公开包，保留由宿主共享的 external 依赖；显式加 `--intranet-version 0.14.6-intranet.1` 才生成基于公开 `0.14.6` 的自包含离线包。普通 `npm pack lark-doc@0.14.6` 不能代替内网包；出包与发布流程见[仓库开发入口](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md)。
+切回 Node 22.13+，保留 Node 14.21.3 构建环境。执行 `npm run pack:sdk -- --out /tmp/larkdoc-sdk` 生成公开包，输出目录须在仓库外且尚不存在。
+
+Windows 离线交付使用 `npm run pack:intranet:windows -- --revision 1`，同一版本再次交付要递增修订号。详见[发布说明](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#distribution)。
 
 构建复用按输入和产物完整性判断；`npm run artifacts:check` 只检查，不自动重建。保持子进程使用同一 Node/npm 入口，避免 PATH 中其他 npm 导致重复构建或环境漂移。
 
@@ -71,7 +73,7 @@ npm --prefix docs run examples:vite
 npm --prefix docs run examples:check
 ```
 
-Vite 示例按各自锁定的 `lark-doc@0.14.6` 构建，和页面中的 npm 安装示例一致。
+框架示例使用各自锁文件。功能演示通过 `file:..` 引用仓库根包，须先构建 SDK。
 `examples:check` 会检查全部六个预览，缺文件、源码变化或产物被修改时会报错，避免发布旧预览。
 
 示例说明在 `docs/examples/`，可复制的最小工程在 `docs/examples/apps/`。

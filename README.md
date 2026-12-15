@@ -20,10 +20,10 @@
 已有应用先安装 SDK，再按对应环境页检查构建配置；原有框架和打包器保持不变：
 
 ```bash
-npm install lark-doc@0.14.6 --save-exact
+npm install lark-doc@latest --save-exact
 ```
 
-六个示例使用同一版本。库由 Rollup 构建，不携带 Vue 或 Webpack 运行时；Vue/React 由应用提供。
+各示例的锁定版本见示例中心。库由 Rollup 构建，不携带 Vue 或 Webpack 运行时；Vue/React 由应用提供。
 
 ## 跑起来之后
 
@@ -36,7 +36,7 @@ GitHub Pages 托管静态页面，服务器上传需要填写你自己的接口�
 
 ## 配置导入和导出格式
 
-以下示例适用于当前仓库源码和 Windows 内网包 `0.14.14-intranet.6`。上方示例使用的 npm 版 `0.14.6` 请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
+以下示例适用于当前仓库源码和 Windows 内网包 `0.14.14-intranet.6`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
 
 在 `new LarkDoc({ ... })` 中加入以下配置，可只允许导入 Word 和 Markdown，按顺序提供 PDF、Word 和 JSON 导出。
 

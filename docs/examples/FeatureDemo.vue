@@ -38,7 +38,7 @@ async function copyCode() {
 </script>
 
 <template>
-  <p>在已有的 Vue 3 项目中安装 <code>npm install lark-doc@0.14.12</code>，展开代码后复制到 <code>App.vue</code>。</p>
+  <p>在已有的 Vue 3 项目中安装 <code>npm install lark-doc@latest</code>，展开代码后复制到 <code>App.vue</code>。</p>
   <div class="demo-modes" role="group" aria-label="引入方式">
     <button v-for="(option, key) in demoModes" :key="key" type="button" :aria-pressed="mode === key" @click="mode = key; feedback = ''">
       {{ option.label }}

@@ -6,31 +6,46 @@
 
 | 交付包 | 用途 | 开发环境 |
 | --- | --- | --- |
-| `lark-doc-vue2-webpack4-0.14.6-intranet.1-windows-x64.zip` | 在已有 Vue2 + Webpack4 应用接入 | Windows x64、Git Bash、npm |
-| `lark-doc-vue3-0.14.6-intranet.1-windows-x64.zip` | 在已有 Vue3 应用接入 | Windows x64、Git Bash、pnpm 9/10 |
+| `lark-doc-vue2-webpack4-0.14.14-intranet.6-windows-x64.zip` | 在已有 Vue2 + Webpack4 应用接入 | Windows x64、Git Bash、npm |
+| `lark-doc-vue3-vite-0.14.14-intranet.6-windows-x64.zip` | 在已有 Vue3 应用接入 | Windows x64、Git Bash、npm |
 | 独立文档部署目录（含 `site.tar.gz`） | 部署本开发文档网站 | Linux、Nginx，无需 Node/npm |
 
 应用沿用原有框架和构建工具。Vue3 随包参考 demo 使用 Vite；既有应用不必改用 Vite。
 
 ## 包里有什么 {#mig-pack}
 
-两个 Windows 包各带 `README.md`、`vendor/lark-doc-0.14.6-intranet.1.tgz`、本环境 `demo/` 源码和校验清单。按对应 README 在自己的应用中接入，demo 用于对照。
+两个 Windows 包各带 `README.md`、`vendor/lark-doc-0.14.14-intranet.6.tgz`、本环境 `demo/` 源码和校验清单。按对应 README 在自己的应用中接入，demo 用于对照。
 
-`0.14.6-intranet.1` 是基于公开 `0.14.6` 单独构建的自包含离线版本，包含 SDK 的完整运行依赖。公开 npm 版保持由宿主共享依赖，普通 `npm pack lark-doc@0.14.6` 不能作为完全离线包。Windows 包使用经过校验的内网 tgz，代码中仍从 `lark-doc` 引入。它不负责原应用的 Vue、构建工具和其他业务依赖；这些依赖继续由原项目准备。
+内网 ZIP 自带 Windows x64 的 Node、npm、锁文件和示例依赖缓存。公开 npm 包使用外部依赖，不能直接替代离线包。
 
 Linux 文档部署目录单独携带完整静态站点、Nginx 配置和部署说明，不重复塞进两个 Windows 包。
 
 ## 完全断网安装 {#mig-vendor}
 
-先把所选包的 SDK tgz 复制到**原应用**的 `vendor/`，再执行对应命令。以下 `/d/` 表示 Windows 的 D 盘，路径换成你自己的目录。
+完整解压到短路径，如 `C:\ld2` 或 `C:\ld3`。进入解压后的 **demo** 文件夹，右键打开 Git Bash。保留 `demo/.npmrc`、`tools` 和 `vendor`。每次新开终端先执行前两行。
+
+```bash
+export PATH="$(cd ../tools/node && pwd):$PATH"
+export npm_config_prefix="$(cygpath -aw ../tools/node)"
+npm i
+```
+
+| 示例 | 启动命令 | 访问地址 |
+| --- | --- | --- |
+| Vue 2 + Webpack 4 | `npm run dev` | http://127.0.0.1:4174 |
+| Vue 3 + Vite | `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | http://127.0.0.1:5173 |
+
+输入文字，点「读取 JSON」核对内容。打开 `demo/src/App.vue`，在 `new LarkDoc` 里加入[格式配置](/blocks/import-export#demo)。Vue 2 需重启服务并刷新。两套示例均可运行 `npm run build`。
+
+已有项目请备齐自身依赖，按下列步骤从项目根目录安装 SDK。把示例路径换成实际解压路径。
 
 ### Vue2 + Webpack4 {#mig-vue2-wp4}
 
 ```bash
 cd "/d/work/your-vue2-app"
 mkdir -p "./vendor"
-cp "/d/larkdoc-vue2/vendor/lark-doc-0.14.6-intranet.1.tgz" "./vendor/"
-npm install "lark-doc@file:./vendor/lark-doc-0.14.6-intranet.1.tgz" --save-exact --offline --no-audit --no-fund
+cp "/d/larkdoc-vue2/vendor/lark-doc-0.14.14-intranet.6.tgz" "./vendor/"
+npm install "lark-doc@file:./vendor/lark-doc-0.14.14-intranet.6.tgz" --save-exact --offline --no-audit --no-fund
 ```
 
 ```js
@@ -47,8 +62,8 @@ import 'lark-doc/dist/lark-doc.css'
 ```bash
 cd "/d/work/your-vue3-app"
 mkdir -p "./vendor"
-cp "/d/larkdoc-vue3/vendor/lark-doc-0.14.6-intranet.1.tgz" "./vendor/"
-pnpm add "./vendor/lark-doc-0.14.6-intranet.1.tgz" --save-exact --offline
+cp "/d/larkdoc-vue3/vendor/lark-doc-0.14.14-intranet.6.tgz" "./vendor/"
+npm install "lark-doc@file:./vendor/lark-doc-0.14.14-intranet.6.tgz" --save-exact --offline --no-audit --no-fund
 ```
 
 ```js
@@ -56,7 +71,7 @@ import { LarkDoc } from 'lark-doc'
 import 'lark-doc/style.css'
 ```
 
-在组件 `onMounted()` 中创建实例，`onBeforeUnmount()` 中销毁。使用 `pnpm-lock.yaml`，沿用原项目固定的 pnpm 版本。随包 demo 的具体版本及验证结果以其 README 为准，不把 npm 验证当作 pnpm 验证。
+在组件 `onMounted()` 中创建实例，`onBeforeUnmount()` 中销毁。保留应用的锁文件。
 
 Vue2、Vue3 的完整最小组件、初始化参数和原应用验证步骤，都在各自包内的 README。SDK 实例使用普通字段或变量，不放进响应式对象。
 
@@ -72,12 +87,12 @@ Vue2 + Webpack5 的安装与组件写法见[对应环境示例](/examples/vue2-w
 
 此路线要求开发机能访问内网 npm。由管理员把同一个自包含 tgz 导入公司可发布仓库，开发者从公司的安装仓库安装。SDK 的运行依赖已经在 tgz 内，不需要逐个导入这些依赖。
 
-仓库地址、登录和发布步骤集中在包内 README。发布仓库与安装仓库可能不同。同名同版本已存在时先核对内容，不能覆盖；内容不一致应由维护者重新生成独立版本。
+仓库地址与账号由公司管理员提供。发布仓库与安装仓库可能不同。同名同版本已存在时先核对内容，不能覆盖；内容不一致应由维护者重新生成独立版本。
 
 例如管理员在解压后的包根目录执行，仓库地址改为公司的可发布仓库：
 
 ```bash
-npm publish ./vendor/lark-doc-0.14.6-intranet.1.tgz --registry='http://npm.intra.example/repository/npm-hosted/' --tag intranet
+npm publish ./vendor/lark-doc-0.14.14-intranet.6.tgz --registry='http://npm.intra.example/repository/npm-hosted/' --tag intranet
 ```
 
 已有应用的锁文件下载地址、scope 仓库设置也须指向内网；只添加 `--registry` 不会迁移原锁中的公网地址。要按私服实际返回的 `dist.tarball` 处理，不能只替换域名。
@@ -111,9 +126,7 @@ sudo nginx -t
 
 交付验收应分别核对 npm 空缓存、pnpm 空 store 的禁网安装和实际构建。Linux/macOS 验证不能作为 Windows Git Bash 已实机运行的证明，具体范围以随包 README 为准。
 
-此前的 `lark-doc-0.14.5-intranet.tgz` 漏带了可选协同依赖，请换用完整内网 SDK。普通编辑只需 `import { LarkDoc } from 'lark-doc'`；需要协同时再引入 `lark-doc/collab`。修复版同时处理 Webpack4 的子入口与依赖语法，应用无需因此新增 alias 或更换构建工具。
-
-`lark-doc/collab` 是已有的可选底层入口，默认编辑器不会启用多人协同，也不附带完整服务端。使用内网包的该入口时，从 SDK 导出的 `Yjs` 创建文档；不同物理副本或 ESM/CJS 的 Yjs 实例不能混用，即使版本相同。公开版原有共享方式与完整接法见[协同契约](/guide/collab-server)。
+当前离线包和公开版均不提供 `lark-doc/collab` 子入口。见[会话与权限](/guide/collaboration)。
 
 ## 历史安装耗时参考
 

@@ -20,7 +20,7 @@ npm run dev -- --host 127.0.0.1
 在已有项目根目录安装 SDK。
 
 ```bash
-npm install lark-doc@0.14.12 --save-exact
+npm install lark-doc@latest --save-exact
 ```
 
 在页面放一个 `<div id="editor"></div>`，容器挂载后执行以下代码。离开页面时调用 `doc.destroy()`。
@@ -43,6 +43,7 @@ const doc = new LarkDoc({
 | 想做什么 | 从哪里开始 |
 | --- | --- |
 | 调整界面和编辑功能 | [功能总览](/blocks/) · [常用配置](/guide/configuration) |
+| 设置可导入的文件和导出菜单顺序 | [导入导出](/blocks/import-export#demo) |
 | 读取内容、监听变化 | [实例与事件](/guide/instance) |
 | 使用服务器上传 | [图片上传](/blocks/uploader#初始化配置-http-上传) |
 | 加评论、权限或多人协同 | [协同与权限](/guide/collaboration) |

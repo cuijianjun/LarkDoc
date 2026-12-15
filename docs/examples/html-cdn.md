@@ -4,11 +4,11 @@ import EnvironmentPreview from './EnvironmentPreview.vue'
 
 # 原生 HTML / CDN
 
-用普通 `<div>` 容器运行编辑器。准备 Node/npm 获取 **lark-doc 0.14.10**，再用 Python 3 启动本地服务。
+用普通 `<div>` 容器运行编辑器。准备 Node/npm 获取 **lark-doc 0.14.15**，再用 Python 3 启动本地服务。
 
 <EnvironmentPreview env="html-cdn" title="原生 HTML / CDN" />
 
-预览使用下面的完整 HTML 与同版本 SDK 静态资源。修改正文、点击“读取 JSON”或插入图片，都能在页面上看到实际状态。
+预览使用下面的完整 HTML 与仓库当前构建的 SDK 静态资源。修改正文、点击“读取 JSON”或插入图片，都能在页面上看到实际状态。
 
 ## 1. 安装与准备资源
 
@@ -16,7 +16,7 @@ import EnvironmentPreview from './EnvironmentPreview.vue'
 
 ```bash
 npm init -y
-npm install lark-doc@0.14.10 --save-exact
+npm install lark-doc@latest --save-exact
 mkdir -p public/vendor
 cp -R node_modules/lark-doc/dist/. public/vendor/
 ```

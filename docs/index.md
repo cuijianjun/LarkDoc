@@ -1,6 +1,12 @@
 # LarkDoc 开发文档
 
-从左侧选择功能，在同一页试用编辑器、复制 Vue 3 代码和查参数。功能页示例使用 `lark-doc@0.14.12`。
+从左侧选择功能，在同一页试用编辑器、复制 Vue 3 代码和查参数。功能页演示直接使用本次构建的 LarkDoc 0.14.15。
+
+## 本版接入要点
+
+- [配置导入导出](/blocks/import-export#demo)可分别限制格式并指定顺序。选择「打印 / PDF」只输出当前正文，包括折叠内容。
+- [精简工具栏](/guide/configuration)可把模板、导入、导出收进「更多」。窄屏下这三个入口集中在「文档操作」分组。
+- [Windows 离线安装](/guide/intranet-migration)提供 Vue 2 和 Vue 3 两种启动方式。
 
 第一次接入可以先跑一个最小工程。[快速开始](/guide/getting-started) · [选择接入环境](/examples/)
 

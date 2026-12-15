@@ -12,7 +12,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 
 ## 介绍
 
-单人编辑可直接使用[快速开始](/guide/getting-started)。要让多个用户同时编辑同一份正文，应用需要接入 `lark-doc/collab`、Yjs 和自己的实时服务。
+单人编辑可直接使用[快速开始](/guide/getting-started)。当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
 
 </div>
 
@@ -35,7 +35,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 | 权限、评论、版本和连接状态 | 本页的 `DocumentSession` 与各类 Provider |
 | 多人实时同步正文 | [协同服务端契约](./collab-server.md)中的 Yjs 接入 |
 
-会话层的 `providers.collaboration` 管理连接状态，正文通过 Yjs 实时链路同步。
+会话层的 `providers.collaboration` 管理连接状态，不会自动同步正文。
 
 ## 架构分层
 
@@ -53,28 +53,11 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 
 ## 快速接入
 
-### 方式一：直接传会话实例
+### 由编辑器创建会话
 
 ```ts
 import { LarkDoc } from 'lark-doc'
-import { createDocumentSession } from 'lark-doc/collab'
 
-const session = createDocumentSession({
-  documentId: 'doc-1',
-  user: { id: 'u-1', name: '张三' },
-  providers: {
-    collaboration: myCollaborationProvider, // 实现 connect/disconnect
-    authorization: myAuthorizationProvider, // 实现 getCapabilities
-  },
-  mode: 'collaborative',
-})
-
-const doc = new LarkDoc({ element: '#editor', session })
-```
-
-### 方式二：散配置快捷项（门面代建会话）
-
-```ts
 const doc = new LarkDoc({
   element: '#editor',
   documentId: 'doc-1',

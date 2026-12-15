@@ -146,7 +146,7 @@ const record = {
 
 先接入服务端保存，再按需添加权限、版本、评论与协同。权限 UI 不代替服务端鉴权；版本恢复应创建新修订，评论锚点使用稳定身份而非临时选区坐标。
 
-显式协同从 `lark-doc/collab` 接入，宿主提供匹配的单例和同格式 ProseMirror/Yjs：ESM 配 ESM，CJS 配 CJS，UMD 不接外部协同扩展。`collabDependencies` 是契约元数据，不是 npm 安装约束。当前验证使用 Node22、Yjs13.6.33、Hocuspocus Provider4.7.1 与 Tiptap 协同扩展3.32.0，不能据此推定任意旧版本兼容；Node14 普通编辑契约不扩展为 Node14 协同承诺。详细配置见[协同接入](./collaboration.md)与[服务端契约](./collab-server.md)。
+当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
 
 ## 更新上传配置
 
