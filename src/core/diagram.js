@@ -180,6 +180,8 @@ function buildConfig(theme) {
     // 样式（行高/字号/边距）两边继承不一致，节点文字就会上下偏移——
     // 这是此前「文字偏上/偏下」反复出现的根因。SVG 文本由 mermaid 用
     // getBBox 实测尺寸定位，居中精确且不受宿主任何 CSS 影响。
+    // 甘特图默认按整个窗口宽度布局，宽屏重开时正文内的文字会同比缩小。
+    gantt: { useWidth: typeof window === 'undefined' ? 800 : Math.min(window.innerWidth, 800) },
     flowchart: { htmlLabels: false },
     class: { htmlLabels: false },
     state: { htmlLabels: false },
@@ -251,6 +253,13 @@ export function renderDiagram(source, options = {}) {
     .then((result) => {
       const svg = result && result.svg
       if (!svg) throw new Error('empty svg')
+      // Mermaid 对空时序图、空饼图和全零饼图可能返回无效 SVG 而非拒绝渲染。
+      if (/<svg\b[^>]*\bviewBox=["'][^"']*(?:Infinity|NaN)/.test(svg)) {
+        throw new Error('图表数据不完整，请补充内容后重试')
+      }
+      if (/<text\b[^>]*\bclass=["']slice["'][^>]*>NaN%<\/text>/.test(svg)) {
+        throw new Error('饼图数据总和必须大于 0')
+      }
       return svg
     })
     .finally(() => {

@@ -3,7 +3,7 @@ import { closeHistory } from '@tiptap/pm/history'
 import { aggregateHeadingContainers, restoreUnknownBlocks, validateDocument } from '../components/lark-doc/documentOperations'
 import { setTransactionMetadata, TRANSACTION_ORIGINS } from '../core/transactionMetadata'
 import { DEFER_BLOCK_ID_META, normalizeImportedBlockAttributes } from '../core/blocks/block-fixes'
-import { applyMediaHtmlMode } from '../core/media/htmlMode'
+import { applyMediaHtmlMode, protectDiagramWhitespace } from '../core/media/htmlMode'
 import { createNetworkPolicy } from '../networkPolicy'
 import { LARGE_DOCUMENT_SIZE } from './documentStats'
 
@@ -75,7 +75,7 @@ export class EditorController {
     if (!Object.prototype.hasOwnProperty.call(this._snapshot, format)) {
       this._snapshot[format] = format === 'json'
         ? aggregateHeadingContainers(restoreUnknownBlocks(this.editor.getJSON()))
-        : format === 'html' ? this.editor.getHTML() || '' : this.editor.getText() || ''
+        : format === 'html' ? protectDiagramWhitespace(this.editor.getHTML() || '') : this.editor.getText() || ''
     }
     return this._snapshot[format]
   }

@@ -69,8 +69,8 @@
 .lark-doc .lark-doc-diagram { border-top: 1px solid var(--ld-diagram-preview-border); background: var(--ld-diagram-preview-bg); padding: 16px; display: flex; justify-content: center; overflow: auto; }
 .lark-doc .lark-doc-diagram-status { color: var(--ld-diagram-status-text); font-size: 13px; padding: 8px; }
 .lark-doc .lark-doc-diagram-error { color: var(--ld-diagram-error); }
-.lark-doc .lark-doc-diagram-svg { max-width: 100%; }
-.lark-doc .lark-doc-diagram-svg svg { max-width: 100%; height: auto; user-select: none; }
+.lark-doc .lark-doc-diagram-svg { width: 100%; min-width: 0; }
+.lark-doc .lark-doc-diagram-svg svg { display: block; margin: 0 auto; max-width: 100%; height: auto; user-select: none; }
 /* 图表标签为 SVG 原生 <text>（diagram.js 关闭 htmlLabels），不经过 foreignObject，
    天然不受宿主 CSS 继承影响；overflow 放开只为边标签的测量误差兜底。 */
 .lark-doc .lark-doc-diagram-svg svg { overflow: visible; }

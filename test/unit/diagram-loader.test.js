@@ -30,6 +30,18 @@ afterEach(() => {
 })
 
 describe('图表渲染器加载隔离', () => {
+  it.each([
+    ['pie title 统计', '<svg viewBox="0 0 -Infinity 450"></svg>'],
+    ['sequenceDiagram', '<svg viewBox="NaN -10 NaN NaN"></svg>'],
+    ['pie\n "A":0', '<svg><text class="slice" style="text-anchor:middle">NaN%</text></svg>'],
+  ])('拒绝无效图表结果，补齐数据后仍能渲染 %s', async (source, svg) => {
+    const renderer = runtime('pie')
+    renderer.render.mockResolvedValueOnce({ svg })
+    disposers.push(registerFeature('mermaid', () => renderer))
+    await expect(renderDiagram(source)).rejects.toThrow('数据')
+    await expect(renderDiagram('pie title 统计\n  "项目" : 10')).resolves.toContain('pie')
+  })
+
   it('旧流程图模板丢失换行后仍送出完整语句，其他源码原样交给 Mermaid', async () => {
     const renderer = runtime('bundled')
     disposers.push(registerFeature('mermaid', () => renderer))

@@ -34,9 +34,15 @@ npm install lark-doc@latest --save-exact
 
 GitHub Pages 托管静态页面，服务器上传需要填写你自己的接口。
 
+## 保存和重开图表
+
+流程图、时序图、甘特图、饼图、状态图和类图都保存在正文中。编辑源码后可直接保存，无需先点「预览图表」。宿主用 `doc.getJSON()` 保存正文，下次将原对象传给 `content`。如果保存 HTML，请保留代码块的换行、缩进和转义字符。
+
+本次图表修复已包含在 Windows 内网包 `0.14.15-intranet.1` 中。公开 npm 版 `0.14.15` 尚未包含这次修复。
+
 ## 配置导入和导出格式
 
-以下示例适用于当前仓库源码和 Windows 内网包 `0.14.14-intranet.6`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
+以下示例适用于当前仓库源码和 Windows 内网包 `0.14.15-intranet.1`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
 
 在 `new LarkDoc({ ... })` 中加入以下配置，可只允许导入 Word 和 Markdown，按顺序提供 PDF、Word 和 JSON 导出。
 

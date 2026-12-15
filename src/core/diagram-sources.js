@@ -13,12 +13,29 @@ export const DIAGRAM_SOURCES = {
  *
  * 为什么需要：图表源码的权威副本是 codeBlock 的文本节点。宿主若让内容过一次
  * HTML（innerText / 后端空白清洗 / minify），`\n` 会被压成单个空格，源码变单行。
- * stateDiagram / classDiagram 严格依赖换行，单行必报 Parse error；flowchart /
- * sequence / gantt / pie 单行本身可解析，不做拆分。
+ * 换行丢失会导致解析失败，也可能让 Mermaid 把多行任务、数据吞进标题。
  *
  * 原则：只按语法重新分句，不猜内容。识别不出结构就返回原文，由渲染层原样
  * 报错 —— 绝不静默改写用户图表语义。
  */
+
+// 只接受与内置模板语句逐行对应的旧数据。允许替换文字、数值，保留原始标点和关系。
+// 各行单独捕获，避免用户输入被当作替换表达式，或猜测任意单行图的语句边界。
+const templatePatterns = Object.values(DIAGRAM_SOURCES).map(source => {
+  const lines = source.split('\n')
+  const patterns = lines.map(line => line.trim().replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+    .replace(/[\u4e00-\u9fff]+|\b\d+/g, token => {
+      if (/^\d/.test(token)) return source === DIAGRAM_SOURCES.pie ? '\\d+(?:\\.\\d+)?' : '\\d+'
+      const word = '[\\w\\u4e00-\\u9fff-]+'
+      return /title |->>/.test(line) ? word + '(?: ' + word + ')*' : word
+    }))
+  // 只在完整语句之间接受被转义的换行，不能全局替换标签中的路径（如 C:\new）。
+  const separator = '(?:[ \\t]+|\\\\(?:r\\\\)?n[ \\t]*)'
+  return {
+    pattern: new RegExp('^(' + patterns.join(')' + separator + '(') + ')$'),
+    indents: lines.map(line => line.match(/^ */)[0]),
+  }
+})
 
 const DIAGRAM_HEADER = /^(stateDiagram-v2|stateDiagram|classDiagram-v2|classDiagram|sequenceDiagram|flowchart[ \t]+[A-Za-z]+|graph[ \t]+[A-Za-z]+)\b/i
 
@@ -131,18 +148,19 @@ export function restoreFlattenedDiagramSource(source) {
     && /^\[\*\][ \t]*-->[ \t]*([^\s:]+)[ \t]+\1[ \t]*-->/.test(sourceLines[1].trim())
   if (sourceLines.length > 1 && !collapsedStateBody) return original
 
-  // 换行被整段删光（连行首缩进一起消失）时语法上已无法判界，只有与内置模板
-  // 逐字相同才能确定原样 —— 这比猜可靠，也不会误伤用户改过的内容。
-  const template = Object.values(DIAGRAM_SOURCES).find((item) =>
-    text === item.replace(/\n/g, '') || text === item.replace(/\n[ \t]*/g, ' '))
-  if (template) return template
+  if (sourceLines.length === 1) {
+    for (const { pattern, indents } of templatePatterns) {
+      const match = pattern.exec(text)
+      if (match) return indents.map((indent, i) => indent + match[i + 1]).join('\n')
+    }
+  }
 
   // 旧流程图模板的固定结构（节点文字可改，结构不变）。
   if (FLATTENED_FLOWCHART_TEMPLATE.test(text)) {
     return text.replace(FLATTENED_FLOWCHART_TEMPLATE, '$1\n  $2\n  $3\n  $4\n  $5\n  $6')
   }
 
-  // 只有 stateDiagram / classDiagram 单行必崩，按语法重新分句；其余交给 Mermaid。
+  // 自定义状态图和类图继续按语法分句。
   const head = text.match(DIAGRAM_HEADER)
   if (!head) return original
   const header = head[0]

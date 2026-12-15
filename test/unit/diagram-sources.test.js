@@ -113,10 +113,26 @@ describe('restoreFlattenedDiagramSource', () => {
     expect(restoreFlattenedDiagramSource(flatten(DIAGRAM_SOURCES.pie))).toBe(DIAGRAM_SOURCES.pie)
   })
 
-  it('单行可解析的图（sequence / gantt / pie）改字后不猜，原文交给 Mermaid', () => {
-    const gantt = flatten(DIAGRAM_SOURCES.gantt).replace('项目计划', '新项目')
-    expect(restoreFlattenedDiagramSource(gantt)).toBe(gantt)
-    const sequence = flatten(DIAGRAM_SOURCES.sequence).replace('发起请求', '提交订单')
-    expect(restoreFlattenedDiagramSource(sequence)).toBe(sequence)
+  it.each([
+    ['flowchart', '开始', '流程验证'],
+    ['sequence', '发起请求', '提交订单'],
+    ['gantt', '项目计划', '项目 A'],
+    ['gantt', '3d', '12d'],
+    ['pie', '40', '40.5'],
+    ['sequence', '发起请求', '提交 订单'],
+    ['pie', '数据占比', '新占比'],
+    ['state', '启动', '启动验证'],
+    ['class', '名称', '新名称'],
+  ])('恢复改过文字的 %s 模板，保留编辑结果', (kind, from, to) => {
+    const edited = DIAGRAM_SOURCES[kind].replace(from, to)
+    for (const compact of [flatten(edited), edited.replace(/\n/g, ''), edited.replace(/\n/g, '\\n')]) {
+      expect(restoreFlattenedDiagramSource(compact)).toBe(edited)
+    }
+  })
+
+  it('不猜测自定义单行标题和标签内的换行', () => {
+    for (const source of ['pie title C:\\new', 'graph TD;\\n  A["C:\\new"] --> B', 'gantt title 自定义 section 注意事项', 'sequenceDiagram Alice->>Bob: hi', 'graph TD; A[hello\\nworld] --> B;']) {
+      expect(restoreFlattenedDiagramSource(source)).toBe(source)
+    }
   })
 })

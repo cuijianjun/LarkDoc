@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DIAGRAM_SOURCES } from '../../src/core/diagram-sources'
 import { Editor } from '@tiptap/core'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import { collectOutline, computeHeadingNumbers, aggregateHeadingContainers, restoreUnknownBlocks, moveBlockRange } from '../../src/core/documentOperations'
@@ -575,6 +576,22 @@ describe('large document snapshots preserve the public codecs', () => {
       expect(wait).not.toHaveBeenCalled()
       controller.destroy()
     } finally { vi.useRealTimers() }
+  })
+
+  it('六类图表编辑后经 HTML 空白压缩或删除换行，重开仍保留原始源码', async () => {
+    const sources = Object.values(DIAGRAM_SOURCES).map(source => source.replace(/[\u4e00-\u9fff]+/, '验  证'))
+    const content = sources.map(text => ({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text }] }))
+    const editor = makeEditor({ type: 'doc', content })
+    const controller = createEditorController({ editor })
+    const reader = createDocumentSnapshotReader({ workerFactory: () => null })
+    for (const media of [{ mode: 'inline' }, { mode: 'link' }]) {
+      const html = controller.getHTML({ media })
+      expect((await reader.read(editor, { media })).html).toBe(html)
+      for (const saved of [html.replace(/\s+/g, ' '), html.replace(/\n */g, '')]) {
+        const reopened = makeEditor(saved)
+        expect(reopened.getJSON().content.filter(n => n.type === 'codeBlock').map(n => n.content[0].text)).toEqual(sources)
+      }
+    }
   })
 
   it('cooperative fallback equals HTML, JSON, text and media-link output from the real schema', async () => {

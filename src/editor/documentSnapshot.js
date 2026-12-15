@@ -1,7 +1,7 @@
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { getTextBetween, getTextSerializersFromSchema } from '@tiptap/core'
 import { createDocumentJSONCodec } from '../core/documentJSON'
-import { applyMediaHtmlMode } from '../core/media/htmlMode'
+import { applyMediaHtmlMode, protectDiagramWhitespace } from '../core/media/htmlMode'
 import { iterateHeadingNumbers, headingOutlineText, HEADING_NUMBER_CONTAINERS } from '../core/documentOperations'
 
 export { LARGE_DOCUMENT_SIZE } from './documentStats'
@@ -108,7 +108,7 @@ export function createDocumentSnapshotReader({ workerFactory = createJSONWorker 
             let block = cache.get(node)
             if (!block) {
               container.replaceChildren(serializer.serializeFragment(Fragment.from(node)))
-              block = { html: container.innerHTML, json: node.toJSON() }
+              block = { html: protectDiagramWhitespace(container.innerHTML), json: node.toJSON() }
               cache.set(node, block)
             }
             html.push(applyMediaHtmlMode(block.html, media))

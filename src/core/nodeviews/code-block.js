@@ -441,10 +441,16 @@ export function createCodeBlockNodeView(props) {
     return previousLength - start - end > 8 || nextLength - start - end > 8
   }
 
+  function cancelDiagramRender() {
+    diagramVersion += 1
+    if (diagramTimer) { clearTimeout(diagramTimer); diagramTimer = null }
+    // 防抖期间撤销回原源码时，已作废的请求不能被当成缓存命中。
+    if (diagramState === 'loading') lastRenderedSource = null
+  }
   function scheduleDiagramRender() {
     if (!showPreview()) return
     const source = currentNode.textContent || ''
-    if (diagramTimer) { clearTimeout(diagramTimer); diagramTimer = null }
+    if (source !== lastRenderedSource || diagramTimer) cancelDiagramRender()
     // 同一份源码已经渲染过（或正在渲染）：无关事务不必重画。错误态例外，
     // 允许后续 update 重试，渲染器补回 chunk 后无需改动内容即可恢复。
     if (source === lastRenderedSource && diagramState !== 'error') return
@@ -455,6 +461,7 @@ export function createCodeBlockNodeView(props) {
   }
   function renderDiagramNow() {
     if (!isDiagram()) return
+    if (diagramTimer) cancelDiagramRender()
     const version = (diagramVersion += 1)
     const source = currentNode.textContent
     lastRenderedSource = source
@@ -546,7 +553,11 @@ export function createCodeBlockNodeView(props) {
   function togglePreview() {
     previewShown = !previewShown
     if (previewShown) renderDiagramNow()
-    else expandFlattenedSource()
+    else {
+      // 已切回源码，旧预览的异步错误不能再通知宿主。
+      cancelDiagramRender()
+      expandFlattenedSource()
+    }
     syncDom()
   }
   let clipboardUi = null
@@ -597,7 +608,11 @@ export function createCodeBlockNodeView(props) {
     editable = next
     captionEditable = nextCaption
     // 进入只读态时若无预览则渲染一份；回到编辑态保留用户当前的切换选择。
-    if (isDiagram() && !previewShown && !next) previewShown = true
+    if (isDiagram() && !previewShown && !next) {
+      previewShown = true
+      renderDiagramNow()
+      return
+    }
     syncDom()
   }
   if (editor && typeof editor.on === 'function') {
@@ -647,8 +662,7 @@ export function createCodeBlockNodeView(props) {
       languageUi?.destroy()
       lineObserver?.disconnect()
       if (lineFrame != null) { cancelFrame(lineFrame); lineFrame = null }
-      diagramVersion += 1
-      if (diagramTimer) { clearTimeout(diagramTimer); diagramTimer = null }
+      cancelDiagramRender()
       if (unsubscribeTheme) { unsubscribeTheme(); unsubscribeTheme = null }
       if (editor && typeof editor.off === 'function') {
         editor.off('update', syncEditable)

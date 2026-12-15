@@ -92,6 +92,54 @@ describe('图表渲染调度：离散动作立即渲染，逐字编辑才防抖'
     expect(render).toHaveBeenCalledTimes(1)
   })
 
+  it('编辑源码后直接进入只读，展示当前版本而非上次预览', async () => {
+    const render = mockMermaid()
+    const editor = { isEditable: true, on: vi.fn() }
+    const view = createCodeBlockNodeView({ node: node('graph TD; A-->B;'), editor })
+    mounted.push(view)
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1))
+    view.togglePreview()
+    const edited = 'graph TD; A-->C;'
+    view.update(node(edited))
+    editor.isEditable = false
+    editor.on.mock.calls.find(([event]) => event === 'transaction')[1]()
+    await vi.waitFor(() => expect(render.mock.lastCall[1]).toBe(edited))
+    expect(view.getState().showPreview).toBe(true)
+  })
+
+  it('进入源码模式后，旧预览失败不得触发错误通知', async () => {
+    let reject
+    const render = vi.fn(() => new Promise((resolve, fail) => { reject = fail }))
+    unregister.push(registerFeature('mermaid', () => ({ initialize: vi.fn(), render })))
+    const onDiagramError = vi.fn()
+    const view = mount('graph TD; A[', { onDiagramError })
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1))
+    view.togglePreview()
+    view.update(node('graph TD; A-->B;'))
+    reject(new Error('过时语法错误'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onDiagramError).not.toHaveBeenCalled()
+  })
+
+  it.each(['成功', '失败'])('防抖期间忽略旧预览的%s结果，撤销后能重新渲染', async outcome => {
+    let finish
+    const render = vi.fn().mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => outcome === '成功' ? resolve({ svg: '<svg>旧图</svg>' }) : reject(new Error('旧错误'))
+    })).mockResolvedValue({ svg: '<svg>当前图</svg>' })
+    unregister.push(registerFeature('mermaid', () => ({ initialize: vi.fn(), render })))
+    const onDiagramError = vi.fn()
+    const source = 'graph TD; A-->B;'
+    const view = mount(source, { onDiagramError })
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1))
+    view.update(node('graph TD; A-->C;'))
+    finish()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onDiagramError).not.toHaveBeenCalled()
+    expect(view.dom.textContent).not.toContain('旧图')
+    view.update(node(source))
+    await vi.waitFor(() => expect(view.dom.textContent).toContain('当前图'), { timeout: 1500 })
+  })
+
   it('正文轨换档即使源码不变也会用新配色重画', async () => {
     const render = mockMermaid()
     const view = mount()

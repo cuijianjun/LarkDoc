@@ -18,6 +18,15 @@
  * 不再还原成媒体块 —— 要保留可逆性请用 JSON（`getJSON()` / `.json` 导出）。
  */
 
+// HTML 保存链路可能压缩空白。只保护 Mermaid 文本，HTML 解析时自动解码，
+// 不在节点上另存可能过期的源码副本，也不改动修订标记的属性。
+export function protectDiagramWhitespace(html) {
+  if (!html.includes('language-mermaid')) return html
+  return html.replace(/<code class="language-mermaid">[\s\S]*?<\/code>/g, code =>
+    code.replace(/<[^>]*>|[\t\n\r]| {2,}/g, part => part[0] === '<' ? part
+      : ('&#' + part.charCodeAt(0) + ';').repeat(part.length)))
+}
+
 /** 允许改写成链接的媒体选择器（本体 + 容器）。 */
 const MEDIA_SELECTORS = [
   'figure[data-type="image"]',
@@ -118,5 +127,5 @@ export function applyMediaHtmlMode(html, options = {}) {
     wrapper.appendChild(anchor)
     el.replaceWith(wrapper)
   })
-  return container.innerHTML
+  return protectDiagramWhitespace(container.innerHTML)
 }
