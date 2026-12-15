@@ -115,14 +115,36 @@ async function main() {
     const word = await exportFile('Word')
     check('Word 导出产生 docx 下载', /\.docx$/i.test(word.filename) && word.body.length > 0, { filename: word.filename, bytes: word.body.length })
 
-    let printed = 0
-    await page.evaluate(() => { window.__verifyPrintCount = 0; window.print = () => { window.__verifyPrintCount += 1 } })
+    await page.evaluate(() => window.__larkDoc.patchProps({ config: { importExport: {
+      importFormats: ['docx', 'md'], exportFormats: ['pdf', 'docx', 'json'],
+    } } }))
+    await waitRender()
+    const accept = await page.locator('input[aria-label="导入文档"]').getAttribute('accept')
+    check('导入仅允许配置的文件类型', accept === '.docx,.md,.markdown', accept)
+    await page.evaluate(() => {
+      window.__verifyPrintCount = 0
+      window.print = () => { window.__verifyPrintCount += 1 }
+      const wrapper = document.querySelector('.lark-doc').parentElement
+      wrapper.prepend('宿主文字')
+      const style = document.createElement('style')
+      style.textContent = 'body::before { content: "宿主页眉"; }'
+      document.head.append(style)
+    })
     await page.locator('button[role="combobox"][aria-label="导出文档格式"]').hover()
+    const labels = await page.locator('[role="listbox"][aria-label="导出文档格式"] .lark-doc-select-item-label').allTextContents()
+    check('按配置顺序显示导出格式', labels.join('|') === '导出|打印 / PDF|Word|JSON（完整正文）', labels)
     await page.locator('[role="listbox"][aria-label="导出文档格式"] [role="option"]')
       .filter({ has: page.locator('.lark-doc-select-item-label').filter({ hasText: /^打印 \/ PDF$/ }) }).click()
-    await page.waitForTimeout(700)
-    printed = await page.evaluate(() => window.__verifyPrintCount)
-    check('打印/PDF 选项调用浏览器打印入口', printed === 1, { printed })
+    await page.waitForFunction(() => window.__verifyPrintCount === 1)
+    await page.emulateMedia({ media: 'print' })
+    const printed = await page.evaluate(() => document.body.innerText.trim())
+    check('打印/PDF 只包含正文', printed.replace(/\s/g, '') === 'Markdown导入标题Markdown正文', printed)
+    check('打印时隐藏宿主生成的页眉', await page.evaluate(() => getComputedStyle(document.body, '::before').display === 'none'))
+    await page.emulateMedia({ media: 'screen' })
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    check('关闭打印框后还原宿主布局', await page.locator('.lark-doc-printing, .lark-doc-print-hidden, .lark-doc-print-path, .lark-doc-print-root').count() === 0)
+    check('关闭打印框后宿主文字和页眉可见', await page.evaluate(() =>
+      document.body.innerText.includes('宿主文字') && getComputedStyle(document.body, '::before').display !== 'none'))
 
     await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { importExport: false } } }))
     await waitRender()

@@ -219,8 +219,7 @@ export function createSelect(options = {}) {
       if (parent.height && (rect.bottom <= parent.top || rect.top >= parent.bottom)) { close(); return }
       // 水平贴父菜单外沿，垂直对齐当前行，给相邻的「导入」保留完整点击区域。
       menu.style.minWidth = `${menuMinWidth}px`
-      const style = placeMenu(menu, { left: parent.left, right: parent.right, top: rect.top, bottom: rect.bottom }, 8, { side: 'left', gap: 2 })
-      el.classList.toggle('opens-right', parseFloat(style.left) >= parent.right)
+      placeMenu(menu, { left: parent.left, right: parent.right, top: rect.top, bottom: rect.bottom }, 8, { side: 'left', gap: 2 })
       return
     }
     const minWidth = Math.min(Math.max(rect.width, menuMinWidth), Math.max(0, window.innerWidth - 16))
@@ -284,7 +283,6 @@ export function createSelect(options = {}) {
     open = false
     parentMenu?.removeEventListener('close', close)
     parentMenu = null
-    el.classList.remove('opens-right')
     menu.style.left = ''
     menu.style.top = ''
     menu.style.minWidth = ''

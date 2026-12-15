@@ -265,10 +265,21 @@
    pdf.js 只负责**打标记**，这里负责**长什么样**。
    —————————————————————————————————————————————————— */
 @media print {
-  /* 不在打印内容链上的 body 直接子节点（侧边栏、宿主自己的导航等）：整块消失。 */
-  .lark-doc-print-hidden { display: none !important; }
+  /* 正文可能嵌套在定高或全屏容器中，打印时只让正文参与分页。 */
+  body.lark-doc-printing { display: block !important; height: auto !important; overflow: visible !important; margin: 0; }
+  .lark-doc-printing .lark-doc-print-path { display: contents !important; }
+  .lark-doc-printing .lark-doc-print-hidden { display: none !important; }
+  /* 宿主直接写在容器内的文字和伪元素没有可隐藏的兄弟标签。 */
+  body.lark-doc-printing,
+  .lark-doc-printing .lark-doc-print-path { visibility: hidden !important; font-size: 0 !important; line-height: 0 !important; }
+  .lark-doc-print-root { visibility: visible !important; font-size: medium; line-height: normal; }
+  body.lark-doc-printing::before, body.lark-doc-printing::after,
+  .lark-doc-printing .lark-doc-print-path::before, .lark-doc-printing .lark-doc-print-path::after { display: none !important; }
+  /* 只在打印介质展开折叠内容，屏幕上的折叠状态不变。 */
+  .lark-doc-print-root .lark-doc-fold-hidden { display: revert !important; }
 
   /* 打印根：解除屏幕态的滚动与定高约束，让内容自然铺开成多页。 */
+  .lark-doc-print-root.ProseMirror,
   .lark-doc-print-root,
   .lark-doc-print-root .lark-doc-body,
   .lark-doc-print-root .lark-doc-main,
@@ -298,6 +309,8 @@
   /* 编辑器 chrome：打印版只要正文。 */
   .lark-doc-print-root .lark-doc-topbar,
   .lark-doc-print-root .lark-doc-toolbar,
+  .lark-doc-print-root .lark-doc-code-toolbar,
+  .lark-doc-print-root .lark-doc-heading-fold-toggle,
   .lark-doc-print-root .lark-doc-outline,
   .lark-doc-print-root .lark-doc-outline-reopen,
   .lark-doc-print-root .lark-doc-external-panel,

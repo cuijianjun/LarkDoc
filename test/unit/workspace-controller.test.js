@@ -81,6 +81,35 @@ function createHarness(overrides = {}) {
   return { controller, state, persistence, events, editor }
 }
 
+describe('工作区打印正文', () => {
+  it('按当前编辑器定位正文，打印异常时还原宿主和其他编辑器', async () => {
+    const { controller, editor, state } = createHarness({ config: { importExport: { exportFormats: ['pdf'] } } })
+    const { window } = new JSDOM('<main><div>其他文档</div><div>当前正文</div></main>')
+    const root = window.document.querySelector('main').lastElementChild
+    editor.view = { dom: root }
+    editor.storage = { larkDoc: {} }
+    window.print = vi.fn(() => {
+      expect(root.classList.contains('lark-doc-print-root')).toBe(true)
+      expect(root.previousElementSibling.classList.contains('lark-doc-print-hidden')).toBe(true)
+      throw new Error('浏览器拒绝打印')
+    })
+    await controller.exportDocument('print')
+    expect(window.print).toHaveBeenCalledOnce()
+    expect(state.notice).toContain('浏览器拒绝打印')
+    expect(window.document.querySelector('[class*="lark-doc-print"]')).toBeNull()
+    window.close()
+  })
+
+  it('加载打印模块期间收回导出权限时不再打印', async () => {
+    const { controller, editor, state } = createHarness()
+    editor.storage = { larkDoc: {} }
+    const pending = controller.exportDocument('print')
+    state.sessionInstance.can = name => name !== 'canExport'
+    await pending
+    expect(state.notice).toContain('没有导出权限')
+  })
+})
+
 describe('工作区 Word 下载闭环', () => {
   const content = () => ({ type: 'doc', content: [
     { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '格式标题', marks: [{ type: 'bold' }] }] },

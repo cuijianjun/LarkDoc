@@ -86,6 +86,15 @@ describe('workspace view state 纯函数', () => {
     expect(view.exportOptions.map(item => item.value)).toEqual(['', 'html', 'json', 'md', 'txt', 'docx', 'print'])
   })
 
+  it('按配置顺序过滤格式，PDF 与旧版 print 只显示一次', () => {
+    const view = createWorkspaceViewState({ editorConfig: createLarkDocConfig({ importExport: {
+      importFormats: ['docx', 'pdf', 'md', 'docx'],
+      exportFormats: ['pdf', 'docx', 'print', 'unknown', 'json'],
+    } }) })
+    expect(view.importAccept).toBe('.docx,.md,.markdown')
+    expect(view.exportOptions.map(item => item.value)).toEqual(['', 'print', 'docx', 'json'])
+  })
+
   it('从当前配置投影独立开关、格式与文案，配置变化后不保留旧菜单', () => {
     const state = { editorConfig: createLarkDocConfig({ importExport: {
       importEnabled: false, exportEnabled: true,

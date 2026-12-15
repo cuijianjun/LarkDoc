@@ -362,8 +362,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!moreMenu && moreMenu.role === 'menu' && moreMenu.label === '更多工具' && moreMenu.display === 'grid',
     moreMenu ? `${moreMenu.role}/${moreMenu.label}/${moreMenu.display}` : '未打开')
 
-  record('[折叠] 弹层按被收纳的分组顺序分节（段落 / 插入 / 视图与工具）',
-    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(['段落', '插入', '视图与工具']),
+  record('[折叠] 弹层按被收纳的分组顺序分节（段落 / 插入 / 视图与工具 / 文档操作）',
+    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(['段落', '插入', '视图与工具', '文档操作']),
     moreMenu ? moreMenu.titles.join(' | ') : '')
 
   record('[折叠] 弹层保留行高、对齐、缩进、清除格式、插入和查找入口',
@@ -385,6 +385,18 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
       && [...files.querySelectorAll('button')].every(button => button.getBoundingClientRect().bottom <= bottom)
   })
   record('[折叠] 无滚动条的「更多」可滚到底，导入导出完整可见', reachedEnd)
+  record('[折叠] 模板、导入、导出文字居中，两个箭头默认向右', await overflowMenu.evaluate(menu => {
+    const box = menu.getBoundingClientRect()
+    const actions = [...menu.querySelectorAll('.lark-doc-workspace-actions button')].filter(button => ['模板', '导入', '导出'].includes(button.textContent.trim()))
+    return actions.length === 3 && actions.every(button => {
+      const range = document.createRange()
+      range.selectNodeContents(button.querySelector('.lark-doc-select-label') || button)
+      const text = range.getBoundingClientRect()
+      const caret = button.querySelector('.lark-doc-select-caret')
+      return Math.abs(text.left + text.right - box.left - box.right) <= 2
+        && (button.textContent.trim() === '导入' || (caret && getComputedStyle(caret).transform === 'matrix(0, -1, 1, 0, 0, 0)'))
+    })
+  }))
   for (const name of ['选择文档模板', '导出文档格式']) {
     await overflowMenu.getByRole('combobox', { name }).hover()
     const submenu = page.getByRole('listbox', { name })
@@ -429,7 +441,7 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
       role: menu.getAttribute('role'),
       label: menu.getAttribute('aria-label'),
       labels: [...menu.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') || b.textContent.trim()),
-      hiddenDefaults: !menu.querySelector('.lark-doc-local-badge, [aria-label="字数上限"], .lark-doc-save-status'),
+      hiddenDefaults: !menu.querySelector('.lark-doc-local-badge, [aria-label="字数上限"], .lark-doc-save-status, .lark-doc-more-title'),
       expanded: document.querySelector('.lark-doc-toolbar button[aria-label="更多"]')?.getAttribute('aria-expanded'),
     }
   })

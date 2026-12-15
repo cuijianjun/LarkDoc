@@ -435,6 +435,18 @@ class WorkspaceController {
     if (!this.state.editorConfig.importExport.exportFormats.includes(format)) return
     if (format === 'docx') return this.exportWordDocument()
     try {
+      if (format === 'print') {
+        const editor = this.getEditor(), session = this.getSession()
+        const source = editor?.state.doc
+        const { printDocument } = await import('../utils/export/pdf')
+        if (this._disposed || !editor || editor.isDestroyed || this.getEditor() !== editor || editor.state.doc !== source
+          || this.getSession() !== session || this.state.importing || editor.storage.larkDoc.pagedImport) return false
+        if (!isExportEnabled(this.state.editorConfig) || !this.state.editorConfig.importExport.exportFormats.includes('print')
+          || (session?.can && (!session.can('canView') || !session.can('canExport')))) throw new Error('当前用户没有导出权限或导出已关闭')
+        const result = printDocument(editor.view.dom)
+        if (!result.ok) throw new Error(result.reason)
+        return true
+      }
       const { downloadText, htmlToMarkdown, safeFileName } = await import(/* webpackChunkName: "import-export" */ '../utils/importExport')
       const filename = safeFileName(this.state.title)
       if (format === 'html') downloadText(this.getExportHTML(), `${filename}.html`, 'text/html;charset=utf-8')
@@ -443,14 +455,6 @@ class WorkspaceController {
       else if (format === 'md') {
         downloadText(await htmlToMarkdown(this.getExportHTML()), `${filename}.md`, 'text/markdown;charset=utf-8')
         this.state.notice = 'Markdown 为简化导出，字体、分栏、公式和图片裁剪布局可能降级；JSON 可保留完整正文'
-      } else if (format === 'print') {
-        const editor = this.getEditor()
-        const folded = Array.from(editor.storage.larkDoc.folded)
-        folded.forEach(id => editor.commands.toggleLarkDocFoldById(id))
-        if (this.host.nextTick) this.host.nextTick(() => {
-          this.getWindow().print()
-          if (!this._disposed) folded.forEach(id => editor.commands.toggleLarkDocFoldById(id))
-        })
       }
     } catch (error) { this.state.notice = `导出失败：${error.message}` }
   }

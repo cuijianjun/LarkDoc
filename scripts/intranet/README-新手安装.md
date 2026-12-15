@@ -30,6 +30,26 @@ npm i
 - **隐藏第一行**可将 `layout` 中的 `headerVisible` 改为 `false`。导入、导出等操作会移入工具栏的「更多」。
 - **保存文档**时参考示例的 `readJSON()`。把返回的 `title` 和 `content` 存到自己的后台，下次初始化时分别传回。示例用 `storage: 'none'`，刷新会丢失修改。
 
+### 限制导入和导出格式
+
+在 `new LarkDoc({ ... })` 里，把下面这段放在 `storage: 'none',` 下一行。已有 `importExport` 时直接修改它。
+
+```js
+importExport: {
+  importFormats: ['docx', 'md'],
+  exportFormats: ['pdf', 'docx', 'json'],
+},
+```
+
+这样只能导入 Word 和 Markdown，导出菜单依次显示「打印 / PDF」「Word」「JSON」。选择「打印 / PDF」可另存为 PDF，只输出正文。要去掉日期和网址，请在打印窗口取消勾选「页眉和页脚」。
+
+| 文件格式 | 配置值 | 支持操作 |
+| --- | --- | --- |
+| Word、Markdown、HTML、JSON | `docx`、`md`、`html`、`json` | 导入和导出 |
+| 纯文本、PDF | `txt`、`pdf`（兼容 `print`） | 仅导出 |
+
+省略某个列表、传空数组或全部填错时，该列表恢复默认全部格式。要隐藏入口，在 `importExport` 里加 `importEnabled: false` 或 `exportEnabled: false`。
+
 Vue 2 修改后按 `Ctrl+C` 停止，再执行 `npm run dev` 并刷新。Vue 3 保存代码后会自动更新。要生成生产文件，先停止服务再执行 `npm run build`，结果在 `demo/dist`。
 
 ## 3. 接到已有项目（可选）
@@ -40,6 +60,6 @@ Vue 2 修改后按 `Ctrl+C` 停止，再执行 `npm run dev` 并刷新。Vue 3 �
 npm i 'lark-doc@file:./vendor/lark-doc-{{SDK_VERSION}}.tgz' --save-exact --offline --no-audit --no-fund
 ```
 
-将同版本示例的 `demo/src/App.vue` 复制为项目的 `src/components/LarkDocDemo.vue`。在目标页面导入该组件，Vue 2 还需在 `components` 中注册，然后在模板里放入 `<LarkDocDemo />`。保留组件内的样式导入和销毁代码，按原项目方式启动。
+将同版本示例的 `demo/src/App.vue` 复制为项目的 `src/components/LarkDocDemo.vue`。去掉示例页底部的全局样式，保留编辑器 CSS 导入和销毁代码。在目标页面导入该组件，Vue 2 还需在 `components` 中注册，然后在模板里放入 `<LarkDocDemo />`。按原项目方式启动。
 
 如果示例安装提示 `ENOTCACHED`，请检查是否在 `demo` 目录、是否完整解压了 `vendor/npm-cache`，并重新执行第 1 步的命令。保留随包的 `package-lock.json`。

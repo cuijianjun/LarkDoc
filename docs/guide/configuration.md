@@ -213,7 +213,7 @@ importExport: {
   exportEnabled: true,                                  // false = 「导出」下拉消失
   importLabel: '导入', exportLabel: '导出',
   importFormats: ['html', 'json', 'md', 'docx'],
-  exportFormats: ['html', 'json', 'md', 'txt', 'docx', 'print'],   // 数组顺序 = 菜单顺序
+  exportFormats: ['html', 'json', 'md', 'txt', 'docx', 'pdf'],   // 按数组顺序显示，pdf 兼容原来的 print
 }
 ```
 

@@ -546,23 +546,30 @@ describe('P6b-04 统一出口：文件名与内容范围', () => {
     const root = window.document.createElement('div')
     root.innerHTML = '<h2>标题</h2><table><tr><td>1</td></tr></table>'
     window.document.body.appendChild(sibling)
-    window.document.body.appendChild(root)
+    const host = window.document.createElement('main')
+    const toolbar = window.document.createElement('nav')
+    host.append(toolbar, root)
+    window.document.body.appendChild(host)
 
     const result = exportPdf(root, { scope: 'contentOnly' })
     expect(result.ok).toBe(true)
     expect(result.scope).toBe('contentOnly')
     expect(root.classList.contains(PRINT_CLASS.root)).toBe(true)
     expect(sibling.classList.contains(PRINT_CLASS.hidden)).toBe(true)
+    expect(toolbar.classList.contains(PRINT_CLASS.hidden)).toBe(true)
+    expect(host.classList.contains(PRINT_CLASS.path)).toBe(true)
     expect(root.querySelector('table').classList.contains(PRINT_CLASS.avoidBreak)).toBe(true)
     expect(root.querySelector('h2').classList.contains(PRINT_CLASS.keepWithNext)).toBe(true)
 
-    result.cleanup()
+    window.dispatchEvent(new window.Event('afterprint'))
     expect(root.classList.contains(PRINT_CLASS.root)).toBe(false)
     expect(sibling.classList.contains(PRINT_CLASS.hidden)).toBe(false)
+    expect(toolbar.classList.contains(PRINT_CLASS.hidden)).toBe(false)
+    expect(host.classList.contains(PRINT_CLASS.path)).toBe(false)
     expect(root.querySelector('table').classList.contains(PRINT_CLASS.avoidBreak)).toBe(false)
     expect(root.querySelector('h2').classList.contains(PRINT_CLASS.keepWithNext)).toBe(false)
 
-    root.remove()
+    host.remove()
     sibling.remove()
   })
 

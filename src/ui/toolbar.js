@@ -319,6 +319,9 @@ export function createToolbar(options = {}) {
   const moreSections = document.createElement('div')
   moreSections.className = 'lark-doc-more-sections'
   moreMenu.appendChild(moreSections)
+  const actionsTitle = document.createElement('div')
+  actionsTitle.className = 'lark-doc-more-title'
+  actionsTitle.textContent = '文档操作'
 
   groupEls.toolsEnd.appendChild(toolsEndInner)
 
@@ -528,7 +531,12 @@ export function createToolbar(options = {}) {
       if (filesTarget !== groupEls.toolsEnd) filesTarget.appendChild(fileActions.el)
     }
     if (more.open) {
-      syncMoreSections(more.sections || [])
+      const sections = more.sections || []
+      syncMoreSections(sections)
+      const grouped = sections.length > 0 && (more.headerActions || more.files)
+      moreMenu.classList.toggle('has-document-actions', !!grouped)
+      if (grouped && !actionsTitle.parentNode) moreSections.after(actionsTitle)
+      if (!grouped) actionsTitle.remove()
       if (more.headerActions && actionsHost && actionsHost.parentNode !== moreMenu) moreMenu.appendChild(actionsHost)
     }
     // 先挂载以便测量，拿到锚点坐标后才展示，避免首帧出现在默认位置。

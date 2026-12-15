@@ -28,7 +28,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 | `importExport.importEnabled` | 显示导入入口 | `boolean` | true / false | true |
 | `importExport.exportEnabled` | 显示导出入口 | `boolean` | true / false | true |
 | `importExport.importFormats` | 可导入的格式和排列顺序 | `string[]` | html / json / md / docx | 全部 |
-| `importExport.exportFormats` | 可导出的格式和排列顺序 | `string[]` | html / json / md / txt / docx / print | 全部 |
+| `importExport.exportFormats` | 可导出的格式和排列顺序 | `string[]` | html / json / md / txt / docx / pdf（兼容 print） | 全部 |
 
 ## 配置
 
@@ -41,7 +41,7 @@ new LarkDoc({
     exportEnabled: true,                 // false = 只留导入
     importLabel: '导入', exportLabel: '导出',
     importFormats: ['html', 'json', 'md', 'docx'],
-    exportFormats: ['html', 'json', 'md', 'txt', 'docx', 'print'],
+    exportFormats: ['html', 'json', 'md', 'txt', 'docx', 'pdf'],
   },
 })
 ```
@@ -54,6 +54,19 @@ new LarkDoc({
 | `importEnabled` / `exportEnabled` | 只关其中一个入口 | `importEnabled: false` |
 | `importFormats` / `exportFormats` | 格式白名单 + 顺序 | `exportFormats: ['md', 'html']` |
 
+已创建的编辑器也可以直接更新。例如只允许导入 Word、Markdown，导出菜单依次显示 PDF、Word 和 JSON。
+
+```js
+doc.patchProps({
+  config: {
+    importExport: {
+      importFormats: ['docx', 'md'],
+      exportFormats: ['pdf', 'docx', 'json'],
+    },
+  },
+})
+```
+
 ## 格式对照
 
 | id | 导入 | 导出 | 说明 |
@@ -61,16 +74,12 @@ new LarkDoc({
 | `html` | `.html` `.htm` | ✅ | 媒体写法由 `media.htmlMode` 决定，见[图片](/blocks/image) |
 | `json` | `.json` | ✅ | **唯一无损往返**格式，要来回编辑就用它 |
 | `md` | `.md` `.markdown` | ✅ | 导出是简化版，表格 / 分栏 / 高亮块退化成顺序文本 |
-| `docx` | `.docx` | ✅ | 导出是纯文本段落，面向归档不还原排版 |
+| `docx` | `.docx` | ✅ | 导出 Word 文档，无法转换的公式和图表以源码保留 |
 | `txt` | — | ✅ | 只有正文文字 |
-| `print` | — | ✅ | 调浏览器打印，可存成 PDF；打印前自动展开折叠块 |
+| `pdf` 或 `print` | — | ✅ | 「打印 / PDF」只打印当前正文，包含折叠内容。在浏览器中选「另存为 PDF」，取消勾选「页眉和页脚」可去掉网址和日期 |
 
 几个细节：
 
 - 两边格式互不影响：只允许导入 Markdown 的同时导出全部格式，是合法配置；
 - `importFormats` 同时决定文件选择框的 `accept`，选中白名单外的扩展名会被挡下并提示，不会静默失败；
-- 数组按内置目录去重；传空数组或全非法值会回落到默认列表，避免配错后入口变成死的。
-
-::: warning DOCX 只做归档
-DOCX 导出是「标题 + 段落文字」，不还原飞书式排版。要高保真 Word 交付，建议导 HTML 后由宿主自己转换。
-:::
+- 按配置顺序去重，`pdf` 和 `print` 是同一个选项。空数组或全部无效时恢复默认列表。需要彻底关闭某个入口时，把对应的 `importEnabled` 或 `exportEnabled` 设为 `false`。

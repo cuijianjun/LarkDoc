@@ -297,15 +297,15 @@ function normalizeLabel(value, fallback) {
 }
 
 /**
- * 格式白名单归一：只保留目录里真实存在的 value，并按目录顺序输出（菜单顺序稳定、
- * 不因宿主数组顺序抖动）；传入非数组或过滤后为空时回落默认清单 —— 一个格式也
+ * 格式白名单按宿主顺序去重，导出 pdf 沿用 print 命令。
+ * 传入非数组或过滤后为空时回落默认清单 —— 一个格式也
  * 不允许的入口应该用 `importEnabled/exportEnabled:false` 关掉，而不是清空数组。
  */
 function normalizeFormatList(value, catalog, fallback) {
   if (!Array.isArray(value)) return fallback.slice()
   const allowed = catalog.map((item) => item.value)
-  const picked = value.filter((item) => allowed.includes(item))
-  const unique = allowed.filter((item) => picked.includes(item))
+  const picked = value.map(item => catalog === LARK_DOC_EXPORT_FORMATS && item === 'pdf' ? 'print' : item)
+  const unique = [...new Set(picked.filter(item => allowed.includes(item)))]
   return unique.length ? unique : fallback.slice()
 }
 
@@ -336,8 +336,9 @@ export function isExportEnabled(config) {
 export function resolveImportAccept(config) {
   const formats = section(config, 'importExport').importFormats || []
   const extensions = []
-  LARK_DOC_IMPORT_FORMATS.forEach((item) => {
-    if (formats.includes(item.value)) extensions.push(...item.extensions)
+  formats.forEach(value => {
+    const item = LARK_DOC_IMPORT_FORMATS.find(format => format.value === value)
+    if (item) extensions.push(...item.extensions)
   })
   return extensions.map((ext) => `.${ext}`).join(',')
 }
@@ -358,8 +359,9 @@ export function resolveExportOptions(config) {
   const settings = section(config, 'importExport')
   const formats = settings.exportFormats || []
   const options = [{ value: '', label: settings.exportLabel || DEFAULT_LARK_DOC_CONFIG.importExport.exportLabel }]
-  LARK_DOC_EXPORT_FORMATS.forEach((item) => {
-    if (formats.includes(item.value)) options.push({ value: item.value, label: item.label, hint: item.hint })
+  formats.forEach(value => {
+    const item = LARK_DOC_EXPORT_FORMATS.find(format => format.value === value)
+    if (item) options.push({ ...item })
   })
   return options
 }

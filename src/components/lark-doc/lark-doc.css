@@ -479,13 +479,14 @@
 /* 标题栏隐藏时，操作和状态直接列在「更多」内。 */
 .lark-doc .lark-doc-more-sections { display: contents; }
 .lark-doc .lark-doc-more-menu { width: min(200px, 50vw); }
-.lark-doc .lark-doc-more-menu .lark-doc-select-caret { transform: rotate(90deg); }
-.lark-doc .lark-doc-more-menu .opens-right .lark-doc-select-caret { transform: rotate(-90deg); }
+.lark-doc .lark-doc-more-menu .lark-doc-select-caret { transform: rotate(-90deg); }
 /* 定位时同步测量最终高度，避免减弱动态效果下读到过渡前的 max-height。 */
 .lark-doc .lark-doc-more-menu, .lark-doc > .lark-doc-select-menu { transition-property: none; }
 .lark-doc > .lark-doc-select-menu button { overflow-wrap: anywhere; }
 .lark-doc .lark-doc-more-menu .lark-doc-workspace-actions { display: grid; min-width: 0; }
 .lark-doc .lark-doc-more-menu :is(.lark-doc-workspace-actions, .lark-doc-workspace-file-actions) button { width: 100%; min-height: 28px; height: auto; padding: 4px 10px; font-size: 13px; text-align: left; justify-content: space-between; }
+.lark-doc .lark-doc-more-menu.has-document-actions :is(.lark-doc-workspace-actions, .lark-doc-workspace-file-actions) button { justify-content: center; text-align: center; padding-inline: 24px; }
+.lark-doc .lark-doc-more-menu.has-document-actions .lark-doc-select-caret { position: absolute; right: 10px; }
 .lark-doc .lark-doc-more-menu .lark-doc-workspace-actions :is(.lark-doc-local-badge, .lark-doc-save-status) { padding: 4px 10px; justify-self: start; }
 /* 展开菜单时提升其父堆叠上下文，避免窄屏目录/帮助悬浮钮盖住菜单。 */
 .lark-doc .lark-doc-toolbar:has(.lark-doc-dropdown, .lark-doc-select-menu),

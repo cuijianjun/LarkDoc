@@ -19,7 +19,29 @@ npm i
 
 打开页面后编辑正文，再点「读取 JSON」。示例代码在 `demo/src/App.vue`。Vue 2 修改代码后重启开发服务，Vue 3 支持热更新。两套都可用 `npm run build` 生成 `dist`。
 
-## 2. 接入已有宿主
+## 2. 配置导入和导出格式
+
+打开 `demo/src/App.vue`，Vue 2 和 Vue 3 写法相同。
+
+在 `new LarkDoc({ ... })` 里，把下面这段放在 `storage: 'none',` 下一行。已有 `importExport` 时直接修改它。
+
+```js
+importExport: {
+  importFormats: ['docx', 'md'],
+  exportFormats: ['pdf', 'docx', 'json'],
+},
+```
+
+这样只能导入 Word 和 Markdown，导出菜单依次显示「打印 / PDF」「Word」「JSON」。选择「打印 / PDF」可另存为 PDF，只输出正文。要去掉日期和网址，请在打印窗口取消勾选「页眉和页脚」。
+
+| 文件格式 | 配置值 | 支持操作 |
+| --- | --- | --- |
+| Word、Markdown、HTML、JSON | `docx`、`md`、`html`、`json` | 导入和导出 |
+| 纯文本、PDF | `txt`、`pdf`（兼容 `print`） | 仅导出 |
+
+省略某个列表、传空数组或全部填错时，该列表恢复默认全部格式。要隐藏入口，在 `importExport` 里加 `importEnabled: false` 或 `exportEnabled: false`。
+
+## 3. 接入已有宿主
 
 将 SDK 文件放入项目根目录的 `vendor/`，备齐宿主自身的依赖，然后从项目根目录执行以下命令。
 

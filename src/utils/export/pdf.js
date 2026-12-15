@@ -30,6 +30,8 @@ export const PRINT_CLASS = Object.freeze({
   body: 'lark-doc-printing',
   /** 不在打印内容链上的节点（侧边栏、工具栏等）。 */
   hidden: 'lark-doc-print-hidden',
+  /** 正文到 body 之间的布局容器，打印时解除定高和裁切。 */
+  path: 'lark-doc-print-path',
   /** 表格 / 代码块 / 图片：别被拦腰截断。 */
   avoidBreak: 'lark-doc-print-avoid-break',
   /** 标题：别孤零零落在页尾。 */
@@ -46,36 +48,23 @@ function resolveRoot(rootEl) {
   return document.querySelector(`.${PRINT_CLASS.root}`) || document.querySelector('.lark-doc-editor')
 }
 
-/** root 到 body 的祖先链。 */
-function ancestorsOf(root) {
-  const chain = []
-  let node = root
-  while (node && node.parentElement) {
-    node = node.parentElement
-    chain.push(node)
-  }
-  return chain
-}
-
-/**
- * 把「不在打印内容链上」的 body 直接子节点藏起来。
- *
- * 为什么必须运行时标记：CSS 写不出「body 下所有元素，除了 root 的祖先链」这种选择器，
- * 而 root 在 DOM 里的深度不固定。这里只打标记，真正的隐藏交给 print.css。
- */
+/** 宿主导航、其他编辑器可能位于任意一层，只保留当前正文所在的分支。 */
 function markOutsideNodes(root) {
-  const document = root.ownerDocument
-  if (!document?.body) return []
-  const chain = ancestorsOf(root)
-  const marked = []
-  const kids = document.body.children
-  for (let i = 0; i < kids.length; i += 1) {
-    const kid = kids[i]
-    if (kid === root || chain.indexOf(kid) !== -1) continue
-    kid.classList.add(PRINT_CLASS.hidden)
-    marked.push(kid)
+  const body = root.ownerDocument.body
+  const hidden = [], path = []
+  for (let node = root; node !== body; node = node.parentElement) {
+    const parent = node.parentElement
+    if (parent !== body && !parent.classList.contains(PRINT_CLASS.path)) {
+      parent.classList.add(PRINT_CLASS.path)
+      path.push(parent)
+    }
+    for (const sibling of parent.children) {
+      if (sibling === node || sibling.classList.contains(PRINT_CLASS.hidden)) continue
+      sibling.classList.add(PRINT_CLASS.hidden)
+      hidden.push(sibling)
+    }
   }
-  return marked
+  return { hidden, path }
 }
 
 /**
@@ -153,8 +142,9 @@ function commentsAppendix(root, comments) {
  */
 export function printDocument(rootEl, opts) {
   const options = opts || {}
-  const root = resolveRoot(rootEl)
-  if (!root) return { ok: false, reason: 'no-root' }
+  const host = resolveRoot(rootEl)
+  if (!host || !host.ownerDocument.body?.contains(host)) return { ok: false, reason: 'no-root' }
+  const root = options.comments?.length ? host : host.querySelector('.lark-doc-editor-content .ProseMirror') || host
   const document = root.ownerDocument
   const window = document.defaultView
   if (!window || typeof window.print !== 'function') {
@@ -163,7 +153,7 @@ export function printDocument(rootEl, opts) {
   if (typeof options.shouldPrint === 'function' && options.shouldPrint() !== true) return { ok: false, reason: '导出条件已改变，请重新导出' }
 
   const appendix = commentsAppendix(root, options.comments)
-  const hidden = markOutsideNodes(root)
+  const { hidden, path } = markOutsideNodes(root)
   const breaks = markBreakPoints(root)
   const hasBody = typeof document !== 'undefined' && Boolean(document.body)
   root.classList.add(PRINT_CLASS.root)
@@ -185,6 +175,7 @@ export function printDocument(rootEl, opts) {
     appendix?.remove()
     if (hasBody) document.body.classList.remove(PRINT_CLASS.body)
     removeClasses(hidden, PRINT_CLASS.hidden)
+    removeClasses(path, PRINT_CLASS.path)
     removeClasses(breaks.keepInside, PRINT_CLASS.avoidBreak)
     removeClasses(breaks.keepNext, PRINT_CLASS.keepWithNext)
     if (options.title && hasBody) document.title = previousTitle
