@@ -1,3 +1,4 @@
+import { replaceChildren } from '../utils/replaceChildren'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { getTextBetween, getTextSerializersFromSchema } from '@tiptap/core'
 import { createDocumentJSONCodec } from '../core/documentJSON'
@@ -107,7 +108,7 @@ export function createDocumentSnapshotReader({ workerFactory = createJSONWorker 
             const node = doc.child(index)
             let block = cache.get(node)
             if (!block) {
-              container.replaceChildren(serializer.serializeFragment(Fragment.from(node)))
+              replaceChildren(container, serializer.serializeFragment(Fragment.from(node)))
               block = { html: protectDiagramWhitespace(container.innerHTML), json: node.toJSON() }
               cache.set(node, block)
             }

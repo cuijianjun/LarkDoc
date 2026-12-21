@@ -5,6 +5,7 @@
  * `preview/use/close` 回调；宿主不需要 Vue。
  * 默认「使用」通知云盘宿主复制文档；编辑器 insert mode 使用独立的 onInsert 合同。
  */
+import { replaceChildren } from '../utils/replaceChildren'
 import { mountNode, setAttr, setText, syncChildren } from './dom'
 import {
   TEMPLATE_GRID, TEMPLATE_HEADER, TEMPLATE_MODAL, TEMPLATE_SIDEBAR, TEMPLATE_TEXT,
@@ -100,7 +101,7 @@ export function createTemplateLibrary(options = {}) {
   function showPreview(template) {
     if (!current()) return
     if (!insertMode) { callHandler(handlers, 'onPreview', template); return }
-    refs.previewBody.replaceChildren()
+    replaceChildren(refs.previewBody)
     try {
       options.renderDocument(refs.previewBody, template)
       previewTemplate = template
@@ -339,7 +340,7 @@ export function createTemplateLibrary(options = {}) {
         setAttr(entry.use, 'aria-description', source?.unavailable || null)
         if (entry.html !== source?.html) {
           entry.html = source?.html
-          entry.thumb.replaceChildren()
+          replaceChildren(entry.thumb)
           if (available) {
             try { options.renderDocument(entry.thumb, template) }
             catch (_) { /* An unavailable thumbnail must not invent a document preview. */ }

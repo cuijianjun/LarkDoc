@@ -6,11 +6,16 @@ Vue 2 + Webpack 4 和 Vue 3 + Vite 共用 `lark-doc-{{SDK_VERSION}}.tgz`。两�
 
 选择宿主对应的 ZIP 并解压，保留 `demo`、`tools` 和 `vendor` 的相对位置。在 `demo` 目录打开 **Git Bash**，逐行执行。
 
+两个包都自带 **npm 6.14.18**。Vue 2 用 Node 14.21.3，Vue 3 用 Node 22.23.3。请用各自包里的工具，不用更改电脑全局版本。保留随包的 v1 锁文件和离线缓存。
+
 ```bash
 export PATH="$(cd ../tools/node && pwd):$PATH"
 export npm_config_prefix="$(cygpath -aw ../tools/node)"
+npm -v    # 应显示 6.14.18
 npm i
 ```
+
+如果只看到 `npm WARN optional` 跳过其他平台的依赖（如 `fsevents`），且最后显示 `added` 或 `up to date`，可以继续。出现 `npm ERR!` 请停止，先核对 npm 版本、解压目录和离线缓存。
 
 | 宿主 | 启动命令 | 浏览器地址 |
 | --- | --- | --- |
@@ -26,6 +31,8 @@ npm i
 3. 接入后台时保留 `storage: 'none'`，保存 `doc.getJSON()` 返回的正文对象，下次将它传给 `content`。如果使用 HTML，请勿压缩代码块的空白或重复转义换行。
 
 图表报错时可直接修改源码。饼图至少要有一个大于 0 的数值，时序图要有参与者或消息。
+
+**Chrome 79** 随包示例已配置。已有 Vue 3 项目请把 `demo/vite.config.js` 的 `target` 常量和 `build`、`esbuild`、`optimizeDeps` 三项合并到宿主配置，保留原插件。更新 SDK 和样式后重启开发服务，发布前重新构建。
 
 ## 2. 配置导入和导出格式
 

@@ -1,4 +1,5 @@
 /** Pure DOM link block. Preview loading obeys the host network policy. */
+import { replaceChildren } from '../../utils/replaceChildren'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { BOOKMARK_VARIANT, readBookmark, readBookmarkMeta, renderBookmarkCard, safeLinkCardMeta } from '../embed/bookmark'
 import { safeUrl } from '../documentOperations'
@@ -60,7 +61,7 @@ export function createLinkEmbedNodeView(props) {
         link.target = '_blank'
         link.rel = 'noopener noreferrer'
         link.textContent = node.attrs.href
-        fallback.replaceChildren(hint, link)
+        replaceChildren(fallback, hint, link)
       }
     }
     const commitSize = (width, height) => {
@@ -177,7 +178,7 @@ export function createLinkEmbedNodeView(props) {
 
   function render() {
     const { href, title, view, blockId } = node.attrs
-    dom.replaceChildren()
+    replaceChildren(dom)
     dom.setAttribute('data-view', view)
     if (blockId) dom.setAttribute('data-block-id', blockId)
     else dom.removeAttribute('data-block-id')

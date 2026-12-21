@@ -40,6 +40,7 @@
  *   `display: contents`，不占一格 flex。
  */
 
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { iconNode } from './icon'
 
@@ -254,7 +255,7 @@ export function createVersionPanel(options = {}) {
     previewCleanup?.()
     previewCleanup = null
     previewKey = null
-    documentPreview.replaceChildren()
+    replaceChildren(documentPreview)
   }
   bodyBox.appendChild(binaryPayload)
   bodyBox.appendChild(binaryMissing)
@@ -836,7 +837,7 @@ export function createCommentComposer({ host, handlers = {} } = {}) {
       setInputValue(input, state.value)
       input.readOnly = !!state.busy || !!state.readonly
       attach.disabled = !state.canAttach || !!state.busy
-      attachments.replaceChildren(...commentAttachmentNodes(state.attachments, true, (name, id) => {
+      replaceChildren(attachments, ...commentAttachmentNodes(state.attachments, true, (name, id) => {
         if (root.isConnected && handlers.isCurrentContext?.() !== false && !state.busy) handlers[name]?.(id)
       }))
       error.textContent = state.error || ''
@@ -994,10 +995,10 @@ export function createCommentPanel(options = {}) {
     applyStyle(reactionPicker, state.reaction.style)
     if (reactionCatalog !== state.reactionCatalog) {
       reactionCatalog = state.reactionCatalog
-      reactionGrid.replaceChildren(...reactionCatalog.items.map(item => reactionButton(item, 24)))
+      replaceChildren(reactionGrid, ...reactionCatalog.items.map(item => reactionButton(item, 24)))
     }
     const keys = [...new Set([...(state.reactionRecent || []), 'applaud_v2', 'thumbsup_v2', 'typing', 'fighton_v2', 'ok_v2', 'heart', 'plusone'])].slice(0, 7)
-    reactionRecent.replaceChildren(...keys.map(key => reactionCatalog.items.find(item => item.id === key)).filter(Boolean).map(item => reactionButton(item, 28)))
+    replaceChildren(reactionRecent, ...keys.map(key => reactionCatalog.items.find(item => item.id === key)).filter(Boolean).map(item => reactionButton(item, 28)))
   }
 
   /** @type {Map<string, ReturnType<typeof createPanelNode>>} */
@@ -1279,7 +1280,7 @@ export function createCommentPanel(options = {}) {
           onMouseDownPrevent(button, handler)
           actions.appendChild(button)
         }
-        body.replaceChildren(input, actions)
+        replaceChildren(body, input, actions)
         queueMicrotask(() => { if (input.isConnected) { input.focus(); input.setSelectionRange(input.value.length, input.value.length) } })
       }
       right.appendChild(info)
@@ -1425,7 +1426,7 @@ export function createCommentPanel(options = {}) {
         mention.contentEditable = 'false'
         mention.dataset.userId = target.authorId
         mention.textContent = prefix
-        entry.textarea.replaceChildren(mention, document.createTextNode(value.slice(prefix.length)))
+        replaceChildren(entry.textarea, mention, document.createTextNode(value.slice(prefix.length)))
       } else entry.textarea.textContent = value
     }
     entry.textarea.setAttribute('contenteditable', String(!textareaState.readonly))
@@ -1434,7 +1435,7 @@ export function createCommentPanel(options = {}) {
     entry.sendAction.disabled = item.sendReady === false
     entry.sendAction.textContent = item.submitBusy ? '发送中…' : '回复'
     entry.operation.disabled = !item.canAttach || !!item.submitBusy
-    entry.attachments.replaceChildren(...commentAttachmentNodes(item.attachments, true, (name, attachmentId) => entry.call(name, item.id, attachmentId)))
+    replaceChildren(entry.attachments, ...commentAttachmentNodes(item.attachments, true, (name, attachmentId) => entry.call(name, item.id, attachmentId)))
     syncChildren(entry.textareaWrap, [
       { node: entry.inputRow, on: true },
       { node: entry.attachmentInput, on: true },

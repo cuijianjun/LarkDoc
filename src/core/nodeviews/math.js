@@ -1,4 +1,5 @@
 /** Inline / legacy block math share an anchored editor. Escape finishes the current edit. */
+import { replaceChildren } from '../../utils/replaceChildren'
 import { TextSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 
@@ -44,7 +45,7 @@ export function createMathNodeView({ node, editor, getPos, extension }, { loadKa
         warning.className = 'lark-doc-math-warning'
         warning.setAttribute('aria-hidden', 'true')
         warning.textContent = '!'
-        dom.replaceChildren(warning, document.createTextNode('无效公式'))
+        replaceChildren(dom, warning, document.createTextNode('无效公式'))
         dom.classList.add('lark-doc-math-invalid')
       }
       if (panel) place()

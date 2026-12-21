@@ -4,6 +4,7 @@
  * 会调用 blockHandleMixin 的 closeBlockMenu、tableToolsMixin 的 insertTable、toolbarMenusMixin 的 openLinkDialog。
  * 采用 mixin 而非子组件：菜单模板留在主 SFC，命令执行复用主组件的 run/featureEnabled 管线。
  */
+import { replaceChildren } from '../../../utils/replaceChildren'
 import { TextSelection } from '@tiptap/pm/state'
 import { DOMParser, DOMSerializer } from '@tiptap/pm/model'
 import { closeHistory } from '@tiptap/pm/history'
@@ -180,7 +181,7 @@ export default {
           body.setAttribute('contenteditable', 'false')
           body.appendChild(DOMSerializer.fromSchema(scope.editor.schema).serializeFragment(content.content, { document }))
           body.querySelectorAll('input, textarea, select, button').forEach(control => { control.disabled = true })
-          element.replaceChildren(body)
+          replaceChildren(element, body)
         },
         handlers: {
           onClose: () => { if (this._templateInsertion === scope) this.closeTemplateLibrary(true) },

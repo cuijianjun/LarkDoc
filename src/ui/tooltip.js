@@ -1,3 +1,4 @@
+import { replaceChildren } from '../utils/replaceChildren'
 /** Shared, non-interactive tooltip. Content is always rendered as plain text. */
 const inPopup = element => !!element.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')
 
@@ -37,7 +38,7 @@ export function createTooltip({ host, delay = 150, allowInPopup = false }) {
     const a = anchor.getBoundingClientRect()
     if (a.width <= 0 || a.height <= 0) { hide(); return }
     const title = data.title || anchor.dataset.tooltipTitle || anchor.getAttribute('aria-label') || anchor.textContent
-    tip.replaceChildren()
+    replaceChildren(tip)
     for (const line of [title + (data.shortcut ? ` (${data.shortcut})` : ''), data.markdown && `Markdown: ${data.markdown}`, data.description]) {
       if (!line) continue
       const row = owner.createElement('div'); row.textContent = line; tip.appendChild(row)

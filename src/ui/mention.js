@@ -1,3 +1,4 @@
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { safeUrl } from '../core/documentOperations'
 import { createNetworkPolicy } from '../core/policy/network'
@@ -108,7 +109,7 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
             image.removeAttribute('src')
             avatar.textContent = Array.from(String(node.__ldMentionItem?.name || ''))[0] || ''
           })
-          avatar.replaceChildren(image)
+          replaceChildren(avatar, image)
           image.setAttribute('src', src)
         }
       } else if (!avatar.querySelector('img')) avatar.textContent = initial

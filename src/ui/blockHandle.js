@@ -21,6 +21,7 @@
  * 各自维护一份会互相摘掉对方的节点。
  */
 
+import { replaceChildren } from '../utils/replaceChildren'
 import { iconNode as defaultIconNode } from './icon'
 import { BLOCK_TYPE_ICONS } from './commandIcons'
 import { applyStyle, setAttr, syncChildren } from './dom'
@@ -341,7 +342,7 @@ export function createBlockHandle(options = {}) {
     const signature = JSON.stringify([colors, backgrounds])
     if (signature === colorSignature) return
     colorSignature = signature
-    colorMenu.replaceChildren()
+    replaceChildren(colorMenu)
     for (const [kind, label, options] of [['text', '字体颜色', colors], ['background', '背景颜色', backgrounds]]) {
       const group = document.createElement('div')
       group.className = 'lark-doc-block-color-swatches'

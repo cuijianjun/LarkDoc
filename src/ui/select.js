@@ -262,6 +262,7 @@ export function createSelect(options = {}) {
     })
   }
 
+  let dropdownBar
   function openMenu() {
     if (open) return
     open = true
@@ -274,6 +275,8 @@ export function createSelect(options = {}) {
     parentMenu = el.closest('.lark-doc-more-menu')
     parentMenu?.addEventListener('close', close)
     ;(parentMenu && el.closest('.lark-doc') || el).appendChild(menu)
+    dropdownBar = el.closest('.lark-doc-toolbar, .lark-doc-topbar')
+    dropdownBar?.classList.add('has-open-select')
     position()
     bindGlobal()
   }
@@ -288,6 +291,8 @@ export function createSelect(options = {}) {
     menu.style.minWidth = ''
     paintTrigger()
     if (menu.parentNode) menu.parentNode.removeChild(menu)
+    if (!dropdownBar?.querySelector('.lark-doc-select-menu')) dropdownBar?.classList.remove('has-open-select')
+    dropdownBar = null
     unbindGlobal()
   }
 

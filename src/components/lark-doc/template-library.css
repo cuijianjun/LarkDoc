@@ -13,8 +13,8 @@
    几何数字只在 core/templates/library.js 写一次，这里全部读 `--tpl-*`。
    由 style.css `@import` 引进来，与其余四份样式同一条构建链。
    ================================================================== */
-.lark-doc-template-library { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; box-sizing: border-box; }
-.lark-doc-template-library-mask { position: absolute; inset: 0; background: var(--tpl-mask); }
+.lark-doc-template-library { position: fixed; z-index: 1200; top: 0; right: 0; bottom: 0; left: 0; inset: 0; display: grid; place-items: center; box-sizing: border-box; }
+.lark-doc-template-library-mask { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; background: var(--tpl-mask); }
 .lark-doc-template-library-modal { position: relative; box-sizing: border-box; display: flex; width: calc(100% - var(--tpl-width-inset)); height: calc(100% - var(--tpl-height-inset)); flex-direction: column; overflow: hidden; border-radius: var(--tpl-modal-radius); background: var(--tpl-body-bg); }
 .lark-doc-template-library-header { position: relative; display: flex; box-sizing: border-box; height: var(--tpl-header-height); flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; background: rgb(255, 255, 255); }
 .lark-doc-template-target { margin: 0; color: rgb(31, 35, 41); font-size: 14px; line-height: 22px; }

@@ -14,6 +14,7 @@
  *     笔记）与换档这类离散动作立即渲染，避免打开文档先空等 300ms；
  *     正文轨换档只对图表块重画（代码块颜色全在 CSS 里）。
  */
+import { replaceChildren } from '../../utils/replaceChildren'
 import { INDENT_STEP_PX, clampBlockIndent } from '../documentOperations'
 import { isDiagramLanguage, renderDiagram } from '../diagram'
 import { restoreFlattenedDiagramSource } from '../diagram-sources'
@@ -240,9 +241,9 @@ export function createCodeBlockNodeView(props) {
     } else {
       toolbar.appendChild(foldWrapper)
       toolbar.appendChild(caption)
-      actions.replaceChildren(languageButton, wrapButton, copyButton)
+      replaceChildren(actions, languageButton, wrapButton, copyButton)
       toolbar.appendChild(actions)
-      copyButton.replaceChildren(codeIcon('copy'), document.createTextNode('复制'))
+      replaceChildren(copyButton, codeIcon('copy'), document.createTextNode('复制'))
     }
     if (toolbarMode === 'diagram') toolbar.appendChild(copyButton)
     toolbar.appendChild(statusNode)
@@ -523,7 +524,7 @@ export function createCodeBlockNodeView(props) {
     if (!CODE_BLOCK_LANGUAGES.some(item => item.value === language)) return false
     if (!updateAttributes({ language })) return false
     if (editor.storage?.codeBlock) editor.storage.codeBlock.lastLanguage = language
-    statusNode.replaceChildren()
+    replaceChildren(statusNode)
     // 切成图表语言立即给预览；切走则丢弃渲染结果。
     if (isDiagramLanguage(language)) { previewShown = true; renderDiagramNow() }
     else { diagramState = 'idle'; diagramSvg = ''; diagramError = '' }

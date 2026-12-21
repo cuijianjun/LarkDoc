@@ -70,7 +70,7 @@
 .lark-doc .lark-doc-export-backdrop {
   position: fixed;
   z-index: 1000;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0; inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -174,7 +174,7 @@
 }
 .lark-doc .lark-doc-export-radio-input {
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0; inset: 0;
   width: 16px;
   height: 16px;
   margin: 0;
@@ -183,7 +183,7 @@
 }
 .lark-doc .lark-doc-export-radio-wallpaper {
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0; inset: 0;
   box-sizing: border-box;
   border: 1px solid rgb(143, 149, 158);
   border-radius: 999999px;

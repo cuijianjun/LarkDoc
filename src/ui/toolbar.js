@@ -519,6 +519,7 @@ export function createToolbar(options = {}) {
     setAttr(slidesButton, 'aria-pressed', view.slides ? 'true' : 'false')
 
     const more = next.more || {}
+    el.classList.toggle('has-open-dropdown', !!(more.open || next.heading?.open || next.diagram?.open || next.table?.open))
     setAttr(moreButton, 'aria-expanded', more.open ? 'true' : 'false')
     if (moreMenu.isConnected && !more.open) moreMenu.dispatchEvent(new Event('close'))
     const filesTarget = next.filesInline ? groupEls.toolsEnd : more.files ? (more.open ? moreMenu : actionsPark) : null

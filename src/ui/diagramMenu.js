@@ -1,4 +1,5 @@
 /** Diagram icons and their picker are loaded together on first use. */
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode } from './dom'
 import { closeHistory } from '@tiptap/pm/history'
 import { TextSelection } from '@tiptap/pm/state'
@@ -40,7 +41,7 @@ export function createDiagramMenu({ host, handlers = {} }) {
       if (!state.open) { mountNode(host, el, false); return }
       const types = state.types || [], next = JSON.stringify(types.map(item => [item.id, item.label, item.description]))
       if (signature !== next) {
-        signature = next; el.replaceChildren()
+        signature = next; replaceChildren(el)
         for (const item of types) {
           const button = document.createElement('button'), label = document.createElement('span')
           button.type = 'button'; button.setAttribute('role', 'menuitem'); button.setAttribute('aria-label', item.label)

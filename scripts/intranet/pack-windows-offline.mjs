@@ -40,21 +40,27 @@ audit=false
 fund=false
 update-notifier=false
 `
+const npmVersion = '6.14.18'
 const variants = [
   {
-    host: 'vue2-webpack4', config: 'webpack.config.cjs', node: '14.21.3', npm: '8.19.4',
+    host: 'vue2-webpack4', config: 'webpack.config.cjs', node: '14.21.3',
     sha256: '47cfb919bb86ab681369636a9cb925e2bd61991aad1638b2e38e61ec956796a6',
   },
   {
-    host: 'vue3-vite', config: 'vite.config.js', node: '22.23.3', npm: '10.9.9',
+    host: 'vue3-vite', config: 'vite.config.js', node: '22.23.3',
     sha256: '2b0ff57b049cda1bbcea2240eec20467018713c1efe1f7360c2681859b90ed71',
   },
 ]
 
-async function download(url, timeout = 120000) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
-  if (!response.ok) throw Error(`Download failed (${response.status}): ${url}`)
-  return Buffer.from(await response.arrayBuffer())
+async function download(url, timeout = 120000, retries = 2) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
+    if (!response.ok) throw Error(`Download failed (${response.status}): ${url}`)
+    return Buffer.from(await response.arrayBuffer())
+  } catch (error) {
+    if (!retries || error.cause?.code !== 'ECONNRESET') throw error
+    return download(url, timeout, retries - 1)
+  }
 }
 
 function registryURL(resolved) {
@@ -73,7 +79,6 @@ function supports(values, target) {
 
 async function fillCache(directory, packages) {
   const entries = [...new Map(packages
-    .filter(record => supports(record.os, 'win32') && supports(record.cpu, 'x64'))
     .map(record => [record.resolved, record.integrity])).entries()]
   let next = 0
   const workers = Array.from({ length: 10 }, async () => {
@@ -105,11 +110,10 @@ async function stageNode(variant, stage, work) {
   const node = path.join(tools, 'node')
   await fs.rename(path.join(tools, name), node)
   const npm = path.join(node, 'node_modules/npm')
-  if (variant.npm === '8.19.4') {
-    // Node 14 ships npm 6. Match the repository's pinned installer and its Git Bash shims.
-    const tarball = await download(registry + 'npm/-/npm-8.19.4.tgz')
+  if ((await json(path.join(npm, 'package.json'))).version !== npmVersion) {
+    const tarball = await download(registry + 'npm/-/npm-' + npmVersion + '.tgz')
     assert.equal(digest(tarball, 'sha512', 'base64'),
-      '3HANl8i9DKnUA89P4KEgVNN28EjSeDCmvEqbzOAuxCFDzdBZzjUl99zgnGpOUumvW5lvJo2HKcjrsc+tfyv1Hw==')
+      'p3SjqSchSuNQUqbJBgwdv0L3O6bKkaSfQrQzJsskNpNKLg0g37c5xTXFV0SqTlX9GWvoGxBELVJMRWq0J8oaLA==')
     await fs.rm(npm, { recursive: true })
     await fs.mkdir(npm)
     execFileSync('tar', ['-xzf', '-', '--strip-components', '1', '-C', npm], { input: tarball })
@@ -117,7 +121,7 @@ async function stageNode(variant, stage, work) {
       await fs.copyFile(path.join(npm, 'bin', shim), path.join(node, shim))
     }
   }
-  assert.equal((await json(path.join(npm, 'package.json'))).version, variant.npm)
+  assert.equal((await json(path.join(npm, 'package.json'))).version, npmVersion)
 }
 
 async function stageDemo(variant, stage, sdk, sdkIntegrity) {
@@ -142,20 +146,30 @@ async function stageDemo(variant, stage, sdk, sdkIntegrity) {
   assert(!Object.keys(lock.packages).some(key => key.startsWith(sdkKey + '/')), 'Expected a flat demo SDK lock')
   assert.deepEqual(lock.packages[''].dependencies, manifest.dependencies)
   assert.deepEqual(lock.packages[''].devDependencies, manifest.devDependencies)
-  const hostRecords = Object.entries(lock.packages)
-    .filter(([name]) => name !== '' && name !== sdkKey)
-    .map(([, record]) => record)
-  for (const record of hostRecords) record.resolved = registryURL(record.resolved)
-  for (const record of Object.values(lock.dependencies)) normalizeLegacy(record)
-
-  manifest.packageManager = 'npm@' + variant.npm
-  manifest.engines.npm = '>=' + variant.npm
-  manifest.dependencies['lark-doc'] = sdkSpec
-  Object.assign(lock.packages[''], { engines: manifest.engines, dependencies: manifest.dependencies })
-  lock.packages[sdkKey] = {
-    version, resolved: sdkSpec, integrity: sdkIntegrity, license: sdk.license, engines: sdk.engines,
-    bundleDependencies: sdk.bundleDependencies, dependencies: sdk.dependencies,
+  // The v2 lock includes npm 6's v1 tree. Ship only Windows x64 entries and their cache.
+  const hostRecords = []
+  const omitted = new Set()
+  for (const [key, record] of Object.entries(lock.packages)) {
+    if (!key || key === sdkKey) continue
+    if (!supports(record.os, 'win32') || !supports(record.cpu, 'x64')) {
+      assert(record.optional, 'Cannot omit required dependency: ' + key)
+      omitted.add(key.split('node_modules/').pop())
+      continue
+    }
+    record.resolved = registryURL(record.resolved)
+    hostRecords.push(record)
   }
+  for (const key of Object.keys(lock.packages)) {
+    if (omitted.has(key.split('node_modules/').pop())) {
+      assert(!hostRecords.includes(lock.packages[key]), 'Mixed platform variants: ' + key)
+    }
+  }
+  normalizeLegacy(lock.dependencies, omitted)
+  manifest.packageManager = sdk.packageManager
+  manifest.engines.npm = sdk.engines.npm
+  manifest.dependencies['lark-doc'] = sdkSpec
+  delete lock.packages
+  lock.lockfileVersion = 1
   lock.dependencies['lark-doc'] = { version: sdkSpec, integrity: sdkIntegrity, requires: sdk.dependencies }
   await writeJSON(path.join(demo, 'package.json'), manifest)
   await writeJSON(path.join(demo, 'package-lock.json'), lock)
@@ -163,9 +177,18 @@ async function stageDemo(variant, stage, sdk, sdkIntegrity) {
   await fillCache(path.join(stage, 'vendor/npm-cache/_cacache'), hostRecords)
 }
 
-function normalizeLegacy(record) {
-  if (record.resolved) record.resolved = registryURL(record.resolved)
-  for (const child of Object.values(record.dependencies || {})) normalizeLegacy(child)
+function normalizeLegacy(dependencies, omitted) {
+  for (const [name, record] of Object.entries(dependencies)) {
+    if (omitted.has(name)) {
+      delete dependencies[name]
+      continue
+    }
+    if (record.resolved) record.resolved = registryURL(record.resolved)
+    for (const dep of Object.keys(record.requires || {})) {
+      if (omitted.has(dep)) delete record.requires[dep]
+    }
+    if (record.dependencies) normalizeLegacy(record.dependencies, omitted)
+  }
 }
 
 function zipDelivery(stage, destination) {
@@ -203,6 +226,8 @@ try {
   assert.equal(digest(sdkBytes), sdkReport.sha256, 'SDK checksum mismatch')
   const sdk = JSON.parse(execFileSync('tar', ['-xOzf', sdkPath, 'package/package.json'], { encoding: 'utf8' }))
   assert.equal(sdk.version, version)
+  assert.equal(sdk.packageManager, 'npm@' + npmVersion)
+  assert.equal(sdk.engines.npm, '>=' + npmVersion)
   assert.deepEqual([...sdk.bundleDependencies].sort(), Object.keys(sdk.dependencies).sort())
   const readme = (await fs.readFile(new URL('./README-Windows.md', import.meta.url), 'utf8'))
     .replaceAll('{{SDK_VERSION}}', version)
@@ -215,7 +240,7 @@ try {
   await fs.writeFile(path.join(release, 'README-新手安装.md'), beginnerReadme)
 
   for (const variant of variants) {
-    console.log(`Preparing ${variant.host} (Node ${variant.node}, npm ${variant.npm})`)
+    console.log(`Preparing ${variant.host} (Node ${variant.node}, npm ${npmVersion})`)
     const stage = path.join(work, variant.host)
     await fs.mkdir(path.join(stage, 'vendor'), { recursive: true })
     await fs.copyFile(sdkPath, path.join(stage, 'vendor', sdkName))

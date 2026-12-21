@@ -5,13 +5,18 @@
 准备 Windows x64 和 Git Bash（安装 Git for Windows 时自带）。ZIP 里已有 Node、npm 和示例依赖，无需联网或另装 Vue。
 
 1. 选一个 ZIP，完整解压到短路径，例如 `C:\ld2` 或 `C:\ld3`。保留 `demo`、`tools`、`vendor` 和 `demo/.npmrc`。
-2. 进入解压后的 **demo 文件夹**，在空白处右键选 **Open Git Bash here**。逐行运行下面三条命令。每次新开终端都要先执行前两行。
+2. 进入解压后的 **demo 文件夹**，在空白处右键选 **Open Git Bash here**。逐行运行下面的命令。每次新开终端都要先执行前两行。
+
+两个包都自带 **npm 6.14.18**。Vue 2 用 Node 14.21.3，Vue 3 用 Node 22.23.3。请用各自包里的工具，不用更改电脑全局版本。保留随包的 v1 锁文件和离线缓存。
 
 ```bash
 export PATH="$(cd ../tools/node && pwd):$PATH"
 export npm_config_prefix="$(cygpath -aw ../tools/node)"
+npm -v    # 应显示 6.14.18
 npm i
 ```
+
+如果只看到 `npm WARN optional` 跳过其他平台的依赖（如 `fsevents`），且最后显示 `added` 或 `up to date`，可以继续。出现 `npm ERR!` 请停止，先核对 npm 版本、解压目录和离线缓存。
 
 3. 安装完成后，在同一窗口运行对应命令。保持窗口打开。
 
@@ -21,6 +26,8 @@ npm i
 | vue3-vite | `npm run dev -- --host 127.0.0.1 --port 5173 --strictPort` | [http://127.0.0.1:5173](http://127.0.0.1:5173) |
 
 在正文输入几个字，点「读取 JSON」。下方出现刚输入的文字就成功了。
+
+**Chrome 79** 随包示例已配置。已有 Vue 3 项目请把 `demo/vite.config.js` 的 `target` 常量和 `build`、`esbuild`、`optimizeDeps` 三项合并到宿主配置，保留原插件。更新 SDK 和样式后重启开发服务，发布前重新构建。
 
 ## 2. 修改配置，开始开发
 

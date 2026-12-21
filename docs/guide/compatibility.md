@@ -104,6 +104,22 @@ export default {
 }
 ```
 
+### Windows 内网使用 Chrome 79
+
+Vue 2 + Webpack 4 可沿用内网示例。Vue 3 + Vite 需要同时处理开发客户端、依赖预构建和生产包。在已有的 `vite.config.js` 中合并以下配置，保留原来的 Vue 插件、路径别名和其他选项。
+
+```js
+const target = 'chrome79'
+
+export default {
+  build: { target, cssTarget: target },
+  esbuild: { target, include: /\.(?:m?[jt]s|[jt]sx)$/, exclude: [] },
+  optimizeDeps: { esbuildOptions: { target } },
+}
+```
+
+可对照仓库中的 `docs/examples/apps/vue3-vite/vite.config.js`。更新 SDK 时同步更新样式和动态加载的文件。修改配置后重启开发服务，发布前重新构建宿主。内网定制浏览器还需核对下载和打印权限。
+
 ### SSR
 
 编辑器依赖 DOM，只在客户端创建：

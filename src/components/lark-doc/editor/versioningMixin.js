@@ -5,6 +5,7 @@
  * Escape cancels that confirmation, backdrop clicks keep it open; restoring retains history.
  * The outer history view still closes through 返回文档. Summary helpers remain independently usable.
  */
+import { replaceChildren } from '../../../utils/replaceChildren'
 import {
   E_SNAPSHOT_AUTHOR,
   E_SNAPSHOT_JSON_NOT_ALLOWED,
@@ -433,12 +434,12 @@ export default {
           extensions: createLarkDocExtensions({ config: this.larkDocConfig, getImageOptions: () => ({ canLoad: src => createNetworkPolicy(this.larkDocConfig?.network).allows(src) }) }),
           editorProps: { attributes: { 'aria-label': '历史版本正文' } },
         })
-        return () => { preview.destroy(); element.replaceChildren() }
+        return () => { preview.destroy(); replaceChildren(element) }
       } catch (error) {
         const message = element.ownerDocument.createElement('p')
         message.textContent = `无法预览此版本：${error.message}`
         element.appendChild(message)
-        return () => element.replaceChildren()
+        return () => replaceChildren(element)
       }
     },
     /**

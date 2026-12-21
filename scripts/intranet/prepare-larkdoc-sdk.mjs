@@ -30,6 +30,8 @@ const sdkManifest = json(sdk + '/package.json')
 if (sdkManifest.name !== 'lark-doc' || !Array.isArray(sdkManifest.bundleDependencies)) throw Error('Expected a self-contained LarkDoc staging package')
 if (!/^\d+\.\d+\.\d+-intranet\.(0|[1-9]\d*)$/.test(version) || !version.startsWith(sdkManifest.version + '-intranet.')) throw Error('Use a private intranet revision of the source public version')
 sdkManifest.version = version
+sdkManifest.packageManager = 'npm@6.14.18'
+sdkManifest.engines.npm = '>=6.14.18'
 sdkManifest.publishConfig = { ...sdkManifest.publishConfig, tag: 'intranet' }
 if (sdkManifest.exports?.['./collab']) {
   if (!sdkManifest.collabDependencies) throw Error('Expected the collaboration runtime contract')
@@ -39,7 +41,7 @@ if (sdkManifest.exports?.['./collab']) {
   }
   sdkManifest.files = [...new Set([...(sdkManifest.files || []), 'collab.js'])]
 }
-write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Assign private intranet version and publish tag')
+write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Assign private intranet version, npm support and publish tag')
 const binaryFiles = new Set()
 const modulesRoot = sdk + '/node_modules'
 function collectBinaries(modules) {
@@ -71,7 +73,7 @@ function transpile(directory) {
     if (entry.isDirectory()) { transpile(file); continue }
     if (!/\.(?:js|mjs|cjs)$/.test(entry.name) || binaryFiles.has(file)) continue
     const code = fs.readFileSync(file, 'utf8')
-    try { syntaxCompatible(code); continue } catch (_) {}
+    try { syntaxCompatible(code); continue } catch (_) { /* 旧版 Webpack 不支持的语法由下方 Babel 转换。 */ }
     const transformed = babel.transformSync(code, {
       filename: file,
       babelrc: false,

@@ -3,6 +3,7 @@
  *
  * 颜色工具条定位在正文纸张内，表情面板挂在编辑器根节点避免被正文裁切。
  */
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode, setAttr, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { wrap } from './icons'
@@ -91,7 +92,7 @@ function createPicker(handlers) {
   random.className = 'lark-doc-callout-emoji-random'
   const randomIcon = iconNode(RANDOM_ICON, 18)
   randomIcon.setAttribute('aria-hidden', 'true')
-  random.replaceChildren(randomIcon)
+  replaceChildren(random, randomIcon)
   head.append(searchLabel, random)
 
   const tabs = document.createElement('div')
@@ -248,11 +249,11 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     data.recentItems = next.recentItems
     const activeItem = picker.ownerDocument.activeElement?.__ldItem
     if (next.query.trim()) {
-      if (catalogChanged) grid.replaceChildren(section(null, '', next.items, '没有匹配的表情'))
+      if (catalogChanged) replaceChildren(grid, section(null, '', next.items, '没有匹配的表情'))
     } else {
       const recent = section('recent', '最近使用', next.recentItems, '暂无最近使用')
       if (catalogChanged || grid.firstElementChild?.dataset.category !== 'recent') {
-        grid.replaceChildren(recent, ...next.categories.map(({ key, label }) => section(key, label, next.items.filter(item => item.category === label))))
+        replaceChildren(grid, recent, ...next.categories.map(({ key, label }) => section(key, label, next.items.filter(item => item.category === label))))
       } else {
         const previous = grid.firstElementChild, before = previous.offsetHeight
         const scrolledPastRecent = grid.scrollTop >= before

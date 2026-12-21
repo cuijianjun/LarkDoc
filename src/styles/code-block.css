@@ -16,7 +16,7 @@
 .lark-doc .lark-doc-code-body { position: relative; overflow-x: auto; }
 .lark-doc .lark-doc-code-body pre { margin: 0; padding: 16px; border: 0; border-radius: 0; background: transparent; font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-height: 52px; box-sizing: border-box; }
 .lark-doc .lark-doc-code-body code { font: inherit; padding: 0; background: transparent; border: 0; border-radius: 0; }
-.lark-doc .lark-doc-code-highlight { position: absolute; inset: 0; color: var(--ld-code-text); pointer-events: none; }
+.lark-doc .lark-doc-code-highlight { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; color: var(--ld-code-text); pointer-events: none; }
 .lark-doc .lark-doc-code-input { position: relative; color: transparent; caret-color: var(--ld-code-caret); }
 .lark-doc .lark-doc-code-input code { color: transparent; }
 .lark-doc .lark-doc-code-input ::selection { background: var(--ld-code-selection); }
@@ -75,9 +75,15 @@
    天然不受宿主 CSS 继承影响；overflow 放开只为边标签的测量误差兜底。 */
 .lark-doc .lark-doc-diagram-svg svg { overflow: visible; }
 /* 普通代码卡片使用浅底文字色，避免深底专用语法色在浅底上失去对比。 */
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-keyword, .hljs-selector-tag, .hljs-title, .hljs-built_in) { color: var(--ld-text-link); }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-string, .hljs-attr) { color: var(--ld-text-accent); }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-number, .hljs-literal, .hljs-comment) { color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-keyword,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-selector-tag,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-title,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-built_in { color: var(--ld-text-link); }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-string,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-attr { color: var(--ld-text-accent); }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-number,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-literal,
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-comment { color: var(--ld-text-secondary); }
 /* 飞书视觉口径（浅底恒定色）：const 紫红 / var 橙 / function 与函数名紫 / 字符串绿。
    选择器特异性高于上面的主题 token 规则，且不影响图表块的 inherit 降级。 */
 .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-kw-const { color: #c678dd; }

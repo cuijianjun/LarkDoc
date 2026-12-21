@@ -1,4 +1,5 @@
 /** Full-document presentation. It only clones the live readonly view while open. */
+import { replaceChildren } from '../utils/replaceChildren'
 import { mountNode, setText } from './dom'
 import { iconNode } from './icon'
 import { safeUrl } from '../core/documentOperations'
@@ -203,7 +204,7 @@ export function createSlideStage({ host, handlers = {} }) {
     closeViewer()
     const top = el.scrollTop
     setText(title, state.title)
-    if (state.source) { body.className = ''; body.replaceChildren(clonePresentation(state.source, state)) }
+    if (state.source) { body.className = ''; replaceChildren(body, clonePresentation(state.source, state)) }
     else { body.className = 'ProseMirror'; body.textContent = state.text }
     el.scrollTop = top
   }
@@ -265,7 +266,7 @@ export function createSlideStage({ host, handlers = {} }) {
     if (measureFrame !== null) { cancelFrame(measureFrame); measureFrame = null }
     refreshPending = false
     win.removeEventListener('resize', measure)
-    body.replaceChildren()
+    replaceChildren(body)
     setText(title, '')
     state.source = null
     state.images = []

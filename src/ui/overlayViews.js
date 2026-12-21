@@ -4,6 +4,7 @@
  * 原 SharePopover.vue、PermissionDialog.vue、ExportDialog.vue 的渲染层集中在这里；
  * 状态和业务动作仍由 shareMixin / exportMixin 持有，渲染器只负责 DOM、事件和显隐。
  */
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { SECURE_CONFIRM_MESSAGES, SECURE_LINK_TIP, cloneShareExcerpt } from '../components/lark-doc/editor/shareMixin'
@@ -549,12 +550,12 @@ function createImageShareView(handlers) {
     if (safeUrl(item.avatar, true) && network.allows(item.avatar)) {
       const img = document.createElement('img')
       img.src = item.avatar; img.alt = ''
-      avatar.replaceChildren(img)
+      replaceChildren(avatar, img)
     }
     return avatar
   }
   function renderResults() {
-    results.replaceChildren()
+    replaceChildren(results)
     results.hidden = !searchOpen
     input.setAttribute('aria-expanded', String(searchOpen))
     if (!current) return
@@ -613,7 +614,7 @@ function createImageShareView(handlers) {
   excerpt.append(before, viewport, caption, after)
   frame.appendChild(excerpt)
   function paintContext(node, value) {
-    if (value?.dom) node.replaceChildren(cloneShareExcerpt(value.dom, network))
+    if (value?.dom) replaceChildren(node, cloneShareExcerpt(value.dom, network))
     else node.textContent = value?.text || ''
   }
   function paintSelectionPreview() {
@@ -643,7 +644,7 @@ function createImageShareView(handlers) {
     viewport.className = 'lark-doc-selection-share-content ProseMirror'
     applyStyle(viewport, { position: 'relative', width: `${unsupported ? 344 : 340}px`, height: `${height * factor}px`, minHeight: '0', padding: '0', overflow: 'hidden', flexShrink: '0' })
     Object.assign(content.style, { width: `${width}px`, minWidth: '0', maxWidth: 'none', margin: '0', transform: `scale(${factor})`, transformOrigin: 'top left' })
-    viewport.replaceChildren(content)
+    replaceChildren(viewport, content)
     Object.assign(excerpt.style, { height: `${excerptHeight}px`, transform: `scale(${scale})` })
     Object.assign(frame.style, { width: `${400 * scale + 2}px`, height: `${excerptHeight * scale}px` })
     paintContext(before, current.excerpt?.before)
@@ -655,7 +656,7 @@ function createImageShareView(handlers) {
     if (excerpt.classList.contains('is-unsupported')) applyStyle(viewport, {})
     excerpt.classList.remove('is-unsupported')
     viewport.className = ''
-    if (viewport.firstChild !== image || viewport.childNodes.length !== 1) viewport.replaceChildren(image)
+    if (viewport.firstChild !== image || viewport.childNodes.length !== 1) replaceChildren(viewport, image)
     const width = current.image.naturalWidth || image.naturalWidth, height = current.image.naturalHeight || image.naturalHeight
     const natural = imageCropGeometry(width, height, current.image.crop)
     if (!natural) return
@@ -710,7 +711,7 @@ function createImageShareView(handlers) {
       if (input.value !== current.query) input.value = current.query
       input.placeholder = current.recipients.length ? '' : '搜索'
       if (message.value !== current.message) message.value = current.message
-      chips.replaceChildren()
+      replaceChildren(chips)
       for (const item of current.recipients) {
         const chip = button('', '', () => choose(item))
         chip.append(recipientAvatar(item), document.createTextNode(`${item.name} ×`))

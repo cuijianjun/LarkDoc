@@ -1,4 +1,5 @@
 /** Pure DOM image viewer. Viewing never changes the document or its image attributes. */
+import { replaceChildren } from '../../utils/replaceChildren'
 import { safeUrl } from '../documentOperations'
 import { imageCropGeometry, normalizeImageCrop, cropImageBlob } from '../media/image-crop'
 
@@ -136,7 +137,7 @@ export function createImageViewer({ host, images, index = 0, initialScale, onClo
     percentage.textContent = `${Math.round(scale * 100)}%`
     original.title = Math.abs(scale - 1) < 0.001 ? '适应窗口' : '原始尺寸'
     original.setAttribute('aria-label', original.title)
-    original.replaceChildren(icon(Math.abs(scale - 1) < 0.001 ? 'fit' : 'original'))
+    replaceChildren(original, icon(Math.abs(scale - 1) < 0.001 ? 'fit' : 'original'))
     setButtonDisabled(buttons.out, scale <= 0.1)
     setButtonDisabled(buttons.in, scale >= 5)
   }

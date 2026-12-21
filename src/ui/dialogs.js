@@ -4,6 +4,7 @@
  * Formula editing lives with its core NodeView and uses the source anchored editor.
  */
 
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, setAttr, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { DRAWER_GROUPS } from './shortcutGroups'
@@ -146,7 +147,7 @@ export function createInlineEmojiDialog({ host, search, onChoose, onClose }) {
   const grid = owner.createElement('div')
   grid.className = 'lark-doc-inline-emoji-grid'
   const render = () => {
-    grid.replaceChildren()
+    replaceChildren(grid)
     const matches = search(input.value.trim()).slice(0, 72)
     if (!matches.length) {
       const empty = owner.createElement('p')

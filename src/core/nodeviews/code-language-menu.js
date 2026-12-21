@@ -1,4 +1,5 @@
 /** Cold code language popup; source editing remains synchronous in the extension. */
+import { replaceChildren } from '../../utils/replaceChildren'
 import { CODE_BLOCK_LANGUAGES, filterCodeBlockLanguages } from './code-languages'
 
 const MENU_ICONS = {
@@ -155,10 +156,10 @@ export function copyCodeText(text, document) {
 
 export function createCodeClipboard({ document, statusNode }) {
   let destroyed = false, timer = null
-  const clear = () => { if (!destroyed) statusNode.replaceChildren() }
+  const clear = () => { if (!destroyed) replaceChildren(statusNode) }
   const message = text => {
     if (destroyed) return
-    statusNode.replaceChildren()
+    replaceChildren(statusNode)
     if (text === '复制成功') statusNode.appendChild(menuIcon('check'))
     statusNode.appendChild(document.createTextNode(text))
     clearTimeout(timer)

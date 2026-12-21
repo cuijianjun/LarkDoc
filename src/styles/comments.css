@@ -503,7 +503,7 @@
 .lark-doc .lark-doc-comment-attachment button { padding: 0; border: 0; background: transparent; color: var(--ld-brand-chrome); font: inherit; cursor: pointer; }
 .lark-doc .lark-doc-comment-attachment .lark-doc-comment-attachment-preview { display: block; width: 62px; height: 62px; }
 .lark-doc .lark-doc-comment-attachment .lark-doc-comment-attachment-remove { position: absolute; top: 0; right: 0; z-index: 2; width: 24px; height: 24px; border-radius: 50%; background: var(--ld-mask); color: var(--ld-text-on-brand); font-size: 18px; line-height: 24px; }
-.lark-doc .lark-doc-comment-attachment-status { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 5px; background: var(--ld-mask); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-comment-attachment-status { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 5px; background: var(--ld-mask); color: var(--ld-text-on-brand); }
 .lark-doc .lark-doc-comment-attachment-status progress { width: 42px; height: 4px; accent-color: var(--ld-brand-chrome); }
 .lark-doc .lark-doc-comment-attachment .lark-doc-comment-attachment-retry { position: absolute; bottom: 0; left: 0; width: 100%; background: var(--ld-comment-surface); }
 .lark-doc .lark-doc-comment-attachment-viewer { z-index: 1061; }

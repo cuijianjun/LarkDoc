@@ -13,7 +13,7 @@ import { createRenderer, setRenderer } from '../../src/mount'
 import { LarkDoc } from '../../src/LarkDoc'
 import { createUploadProvider } from '../../src/core/media/upload'
 import { diagramTypes } from '../../src/components/lark-doc/editor/constants'
-import { DIAGRAM_SOURCES } from '../../src/ui/diagramMenu'
+import { createDiagramMenu, DIAGRAM_SOURCES } from '../../src/ui/diagramMenu'
 import { createMemoryCommentsProvider } from '../../src/core/comments/memory-provider'
 import { createDocumentSession } from '../../src/session/DocumentSession'
 import { BLOCKED_IMAGE_PLACEHOLDER, createNetworkPolicy } from '../../src/core/policy/network'
@@ -29,6 +29,7 @@ import { DEFER_BLOCK_ID_META } from '../../src/core/blocks/block-fixes'
 import { createWorkspace } from '../../src/ui/workspace'
 import { createWorkspaceShell } from '../../src/ui/workspaceShell'
 import { createSelect } from '../../src/ui/select'
+import { replaceChildren } from '../../src/utils/replaceChildren'
 import { placeMenu } from '../../src/ui/menuLayout'
 import { createTableOverlays } from '../../src/ui/tableOverlays'
 
@@ -372,6 +373,8 @@ describe('源模板插入与更多模板闭环', () => {
     trigger.click()
     await vi.waitFor(() => expect(element.querySelector('.lark-doc-more-menu')?.style.left).toMatch(/px$/))
     const menu = element.querySelector('.lark-doc-more-menu')
+    const toolbar = trigger.closest('.lark-doc-toolbar')
+    expect(toolbar.classList.contains('has-open-dropdown')).toBe(true)
     expect(menu.textContent).not.toContain('文档操作')
     expect(menu.querySelector('.lark-doc-local-badge')).toBeNull()
     expect(menu.querySelector('[aria-label="字数上限"]')).toBeNull()
@@ -386,6 +389,7 @@ describe('源模板插入与更多模板闭环', () => {
     expect(host.moreMenuOpen).toBe(true)
     host.closeMoreMenu()
     await vi.waitFor(() => expect(element.querySelector('.lark-doc-select-menu')).toBeNull())
+    expect(toolbar.classList.contains('has-open-dropdown')).toBe(false)
   }, { config: { layout: { headerVisible: false } } }))
   it('更多的顶栏操作可逐项热更新，显示顶栏后恢复原有操作', () => withTemplateDocument(async ({ doc, element }) => {
     const trigger = element.querySelector('button[aria-label="更多"]')
@@ -2120,6 +2124,8 @@ describe('源模板插入与更多模板闭环', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/components/lark-doc/lark-doc.css'), 'utf8')
     const rule = css.match(/\.lark-doc \.lark-doc-file\[data-upload-kind="video"\]\.is-uploading \.lark-doc-file-preview\s*\{[^}]*\}/)
     expect(rule).not.toBeNull()
+    expect(css).toContain('@supports not (aspect-ratio: 16 / 9)')
+    expect(css).toMatch(/is-uploading \.lark-doc-file-preview\s*\{[^}]*height: 0;\s*padding-top: 56\.25%/)
     expect(rule[0]).toMatch(/aspect-ratio\s*:\s*16\s*\/\s*9/)
     // 完成态播放器同样声明了 16:9，两者几何一致。
     const ready = css.match(/\.lark-doc \.lark-doc-video-player\s*\{[^}]*\}/)
@@ -4819,6 +4825,32 @@ describe('图表菜单交互', () => {
     expect(editor.getText()).toBe(replaced)
     editor.commands.undo()
     expect(editor.getText()).toBe(before)
+  })
+
+  it('Chrome 79 替换子节点保留节点身份、事件和纯文本', () => {
+    const host = document.createElement('div')
+    Object.defineProperty(host, 'replaceChildren', { value: undefined })
+    const button = document.createElement('button'), click = vi.fn()
+    button.addEventListener('click', click)
+    host.append('旧内容', button)
+    const fragment = document.createDocumentFragment()
+    fragment.append('片段')
+    replaceChildren(host, button, fragment, '<b>文本</b>')
+    expect(host.firstChild).toBe(button)
+    expect(host.textContent).toBe('片段<b>文本</b>')
+    button.click()
+    expect(click).toHaveBeenCalledOnce()
+  })
+
+  it('Chrome 79 没有 replaceChildren 时能打开和刷新图表菜单', () => {
+    const host = document.createElement('div')
+    const menu = createDiagramMenu({ host })
+    Object.defineProperty(menu.el, 'replaceChildren', { value: undefined })
+    menu.update({ open: true, types: diagramTypes })
+    expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(6)
+    menu.update({ open: true, types: diagramTypes.slice(0, 1) })
+    expect(host.textContent).toBe(diagramTypes[0].label)
+    menu.destroy()
   })
 
   it('工具栏图表显示文字和箭头，六种菜单项各有不同的 SVG 图标', async () => {
