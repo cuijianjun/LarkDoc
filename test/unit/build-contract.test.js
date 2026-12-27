@@ -1950,12 +1950,13 @@ describe('classic segmented document feature boundary', () => {
         const runtime = path.join(dist, 'lark-doc-element.runtime.umd.min.js')
         const payload = path.join(dist, 'lark-doc-element.umd.min.document.js')
         fs.writeFileSync(runtime, loaderOutput.output.find(item => item.type === 'chunk').code)
+        // The document bundle can exceed Linux's per-argument limit for node -e.
         const result = spawnSync(process.execPath, ['-e', `
           (async()=>{
             const fs=require('fs'),api=require(${JSON.stringify(runtime)});
             let missing=false;try{await api.loadFeature('document.segmented')}catch(error){missing=/Cannot find module/.test(error.message)}
             if(!missing)throw Error('Node must attempt the adjacent real document feature');
-            fs.writeFileSync(${JSON.stringify(payload)},${JSON.stringify(chunks[0].code)});
+            fs.writeFileSync(${JSON.stringify(payload)},fs.readFileSync(0));
             const model=await api.loadFeature('document.segmented');
             if(model.createSegmentedDocumentModel({childCount:0}).segmentCount!==0)throw Error('Missing real synchronous model');
             if(await api.loadFeature('document.segmented')!==model)throw Error('Duplicate model namespace');
@@ -1963,7 +1964,8 @@ describe('classic segmented document feature boundary', () => {
             if(!classic)throw Error('Node fallback must not change the existing six classic groups');
             console.log('adjacent-document-model-ready');
           })().catch(error=>{console.error(error);process.exitCode=1})
-        `], { encoding: 'utf8' })
+        `], { input: chunks[0].code, encoding: 'utf8' })
+        if (result.error) throw result.error
         expect(result.status, result.stderr).toBe(0)
         expect(result.stdout).toContain('adjacent-document-model-ready')
       })
