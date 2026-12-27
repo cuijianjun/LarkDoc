@@ -156,6 +156,26 @@ describe('Element 引导器只在需要时拉 runtime（L0）', () => {
     expect(observer.targets).toHaveLength(1)
   })
 
+  it('从其他目录的脚本调用时，样式、兼容包和内核仍相对 loader 加载', async () => {
+    const base = 'https://example.test/demo/vendor/'
+    const current = vi.spyOn(document, 'currentScript', 'get')
+    try {
+      current.mockReturnValue({ src: base + 'lark-doc-element.umd.min.js?v=1' })
+      const loader = await freshLoader()
+      current.mockReturnValue({ src: 'https://example.test/demo/assets/playground.js' })
+      breakApi(Array.prototype, 'findLast')
+      loader.runtimeReady()
+      expect(document.querySelector('link[data-lark-doc-style]').href).toBe(base + 'lark-doc-element.css')
+      const polyfill = polyfillScripts()[0]
+      expect(polyfill.src).toBe(base + 'lark-doc-element.polyfills.umd.min.js')
+      polyfill.onload()
+      await flush()
+      expect(runtimeScripts()[0].src).toBe(base + 'lark-doc-element.runtime.umd.min.js')
+    } finally {
+      current.mockRestore()
+    }
+  })
+
   it('runtimeReady() 在未触发时调用会立即拉取', async () => {
     const loader = await freshLoader()
     expect(runtimeScripts()).toHaveLength(0)

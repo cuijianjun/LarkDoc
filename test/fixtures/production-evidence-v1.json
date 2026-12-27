@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "larkdoc-production-evidence-v1",
+  "title": "LarkDoc C15 execution evidence",
+  "description": "按.specify/memory/constitution.md:29：E0文档静态、E1单元/mock、E2真实协议/DB集成、E3真实账号浏览器/故障、E4批准生产观测。执行/身份独立记录，合成账号不得自升真实账号或生产验收，历史2703不能复用。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runId", "level", "levelDefinition", "scope", "status", "startedAt", "endedAt", "revisions", "environment", "identities", "artifacts", "steps", "budgets", "claims", "limitations", "blockedReasons", "previousRuns", "acIndex"],
+  "properties": {
+    "schemaVersion": { "const": "larkdoc-production-evidence-v1" },
+    "runId": { "type": "string", "minLength": 8 },
+    "level": { "enum": ["E0", "E1", "E2", "E3", "E4"] },
+    "levelDefinition": { "type": "object", "additionalProperties": false, "required": ["definition", "source"], "properties": { "definition": { "enum": ["文档静态", "单元/mock", "真实协议/DB集成", "真实账号浏览器/故障", "批准生产观测"] }, "source": { "const": ".specify/memory/constitution.md:29" } } },
+    "scope": { "enum": ["tool-validation", "p0-increment", "release-candidate"] },
+    "status": { "$ref": "#/definitions/status" },
+    "productionApproval": { "type": ["object", "null"], "properties": { "reference": { "type": "string", "minLength": 1 }, "approvedAt": { "type": "string", "format": "date-time" }, "scope": { "type": "string", "minLength": 1 } }, "required": ["reference", "approvedAt", "scope"], "additionalProperties": false },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "endedAt": { "type": "string", "format": "date-time" },
+    "revisions": { "type": "object", "additionalProperties": false, "required": ["frontend", "backend"], "properties": { "frontend": { "$ref": "#/definitions/revision" }, "backend": { "$ref": "#/definitions/revision" } } },
+    "environment": {
+      "type": "object", "additionalProperties": false, "required": ["os", "arch", "node", "browser", "device", "database", "services"],
+      "properties": {
+        "os": { "type": "string", "minLength": 1 }, "arch": { "type": "string", "minLength": 1 }, "node": { "type": "string", "minLength": 1 },
+        "browser": { "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/browser" }] },
+        "device": { "enum": ["desktop", "touch-emulated", "touch-hardware", "not-executed"] },
+        "database": { "enum": ["none", "in-memory", "injected-port", "isolated-postgresql", "approved-integration"] },
+        "services": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "kind"], "properties": { "name": { "type": "string" }, "kind": { "enum": ["real-local", "real-integration", "injected-port", "in-memory", "unavailable"] } } } }
+      }
+    },
+    "identities": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["alias", "tenantAlias", "kind", "roles", "credentialsIncluded"], "properties": { "alias": { "type": "string", "minLength": 1 }, "tenantAlias": { "type": "string", "minLength": 1 }, "kind": { "enum": ["synthetic-local", "contract-fixture", "real-idp-test", "production-approved"] }, "roles": { "type": "array", "items": { "type": "string" } }, "credentialsIncluded": { "const": false } } } },
+    "artifacts": { "type": "array", "items": { "$ref": "#/definitions/artifact" } },
+    "steps": { "type": "array", "items": { "$ref": "#/definitions/step" } },
+    "budgets": {
+      "type": "object", "additionalProperties": false, "required": ["elementGzipBytes", "regressionLimit", "seed", "blockCount", "approvedSlo", "size", "performance"],
+      "properties": {
+        "elementGzipBytes": { "const": 475000 }, "regressionLimit": { "const": 0.2 }, "seed": { "const": 42 }, "blockCount": { "const": 2000 },
+        "approvedSlo": { "type": "null", "description": "未获批SLO不得填合成值；本工具不批准生产容量或RPO/RTO。" },
+        "size": { "$ref": "#/definitions/budgetResult" }, "performance": { "$ref": "#/definitions/budgetResult" }
+      }
+    },
+    "claims": { "type": "object", "additionalProperties": false, "required": ["realBrowserMatrix", "durableBackend", "nativeSafari", "hardwareTouch", "productionAcceptance", "historical2703Reused"], "properties": { "realBrowserMatrix": { "type": "boolean" }, "durableBackend": { "type": "boolean" }, "nativeSafari": { "type": "boolean" }, "hardwareTouch": { "type": "boolean" }, "productionAcceptance": { "const": false }, "historical2703Reused": { "const": false } } },
+    "limitations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "blockedReasons": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "previousRuns": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["runId", "status", "report"], "properties": { "runId": { "type": "string" }, "status": { "$ref": "#/definitions/status" }, "report": { "$ref": "#/definitions/artifact" } } } },
+    "acIndex": { "type": "array", "minItems": 7, "maxItems": 7, "items": { "type": "object", "additionalProperties": false, "required": ["acId", "status", "stepIds"], "properties": { "acId": { "enum": ["AC-15-S", "AC-15-F", "AC-15-A", "AC-15-C", "AC-15-D", "AC-15-R", "AC-15-Q"] }, "status": { "$ref": "#/definitions/status" }, "stepIds": { "type": "array", "items": { "type": "string" } } } } }
+  },
+  "definitions": {
+    "taskLocalStatus": { "enum": ["PASS", "PARTIAL", "NOT_RUN", "BLOCKED"] },
+    "taskExternalStatus": { "enum": ["BLOCKED", "NOT_REQUIRED", "VERIFIED"] },
+    "taskReference": {
+      "type": "object", "additionalProperties": false, "required": ["runId", "caseName"],
+      "properties": { "runId": { "type": "string", "minLength": 1 }, "caseName": { "type": "string", "minLength": 1 } }
+    },
+    "taskSource": {
+      "type": "object", "additionalProperties": false, "required": ["sourceRoot", "path", "sha256"],
+      "properties": { "sourceRoot": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/definitions/sha256" } }
+    },
+    "taskIndex": {
+      "description": "独立126任务/105AC索引；不替代原七项C15执行报告，不自动批准或勾选任务。",
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "level", "levelDefinition", "sourceRoots", "runs", "tasks", "acIndex"],
+      "properties": {
+        "schemaVersion": { "const": "larkdoc-task-index-v1" },
+        "level": { "enum": ["E0", "E1", "E2", "E3", "E4"] },
+        "levelDefinition": { "type": "object", "additionalProperties": false, "required": ["definition", "source"], "properties": { "definition": { "type": "string", "minLength": 1 }, "source": { "const": ".specify/memory/constitution.md:29" } } },
+        "sourceRoots": { "type": "object", "additionalProperties": false, "required": ["frontend", "backend"], "properties": { "frontend": { "type": "string", "minLength": 1 }, "backend": { "type": "string", "minLength": 1 }, "spec": { "type": "string", "minLength": 1 } } },
+        "runs": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["runId", "path", "sha256", "sourceRoot", "kind", "identityKind", "current"],
+            "properties": {
+              "runId": { "type": "string", "minLength": 1 }, "path": { "type": "string", "minLength": 1 },
+              "sha256": { "$ref": "#/definitions/sha256" }, "sourceRoot": { "type": "string", "minLength": 1 }, "current": { "type": "boolean" },
+              "kind": { "enum": ["static", "unit", "injected-port", "in-memory", "real-database", "real-browser", "hardware-device", "fault-injection", "approved-production-observation"] },
+              "identityKind": { "enum": ["synthetic-local", "contract-fixture", "real-idp-test", "production-approved"] }
+            }
+          }
+        },
+        "tasks": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["taskId", "implementation", "localIntegration", "externalAcceptance", "reason", "acIds", "sourceFiles", "refs"],
+            "properties": {
+              "taskId": { "type": "string", "pattern": "^T[0-9]{3}$" },
+              "implementation": { "enum": ["local-complete", "partial", "not-started"] },
+              "localIntegration": { "$ref": "#/definitions/taskLocalStatus" }, "externalAcceptance": { "$ref": "#/definitions/taskExternalStatus" },
+              "reason": { "type": "string", "minLength": 1 },
+              "acIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+              "sourceFiles": { "type": "array", "items": { "$ref": "#/definitions/taskSource" } },
+              "refs": { "type": "array", "items": { "$ref": "#/definitions/taskReference" } }
+            }
+          }
+        },
+        "acIndex": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["acId", "fullStatus", "localCoverage", "externalAcceptance", "reason", "refs"],
+            "properties": {
+              "acId": { "type": "string" }, "fullStatus": { "$ref": "#/definitions/status" },
+              "localCoverage": { "$ref": "#/definitions/taskLocalStatus" }, "externalAcceptance": { "$ref": "#/definitions/taskExternalStatus" },
+              "reason": { "type": "string", "minLength": 1 }, "refs": { "type": "array", "items": { "$ref": "#/definitions/taskReference" } }
+            }
+          }
+        }
+      }
+    },
+    "status": { "enum": ["PASS", "FAIL", "BLOCKED"] },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "revision": { "type": "object", "additionalProperties": false, "required": ["commit", "dirty", "sourceHash", "reason"], "properties": { "commit": { "type": ["string", "null"] }, "dirty": { "type": ["boolean", "null"] }, "sourceHash": { "$ref": "#/definitions/sha256" }, "reason": { "type": ["string", "null"] } } },
+    "artifact": { "type": "object", "additionalProperties": false, "required": ["id", "role", "path", "sha256", "bytes"], "properties": { "id": { "type": "string", "minLength": 1 }, "role": { "enum": ["frontend", "backend", "fixture", "baseline", "raw-report", "source", "browser-log", "performance"] }, "path": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/definitions/sha256" }, "sourceHash": { "$ref": "#/definitions/sha256" }, "bytes": { "type": "integer", "minimum": 0 } } },
+    "browser": { "type": "object", "additionalProperties": false, "required": ["name", "version", "engine", "automation", "native", "userAgent"], "properties": { "name": { "enum": ["Chromium", "Safari", "Other"] }, "version": { "type": "string", "minLength": 1 }, "engine": { "type": "string", "minLength": 1 }, "automation": { "enum": ["playwright-chromium", "native-safaridriver", "approved-device-driver"] }, "native": { "type": "boolean" }, "userAgent": { "type": "string", "minLength": 1 } } },
+    "budgetResult": { "type": "object", "required": ["status", "detail"], "properties": { "status": { "$ref": "#/definitions/status" }, "detail": { "type": "string" }, "actual": { "type": ["number", "null"] }, "comparison": { "type": ["object", "null"] } }, "additionalProperties": false },
+    "step": {
+      "type": "object", "additionalProperties": false, "required": ["id", "name", "executionType", "status", "startedAt", "endedAt", "command", "acIds", "rawArtifactIds", "observed", "limitations"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 }, "name": { "type": "string", "minLength": 1 },
+        "executionType": { "enum": ["static", "unit", "injected-port", "in-memory", "real-database", "real-browser", "hardware-device", "fault-injection", "manual-review", "approved-production-observation", "not-executed"] },
+        "status": { "$ref": "#/definitions/status" }, "startedAt": { "type": "string", "format": "date-time" }, "endedAt": { "type": "string", "format": "date-time" },
+        "command": { "type": "array", "items": { "type": "string" } }, "acIds": { "type": "array", "items": { "type": "string" } },
+        "rawArtifactIds": { "type": "array", "items": { "type": "string" } }, "observed": { "type": ["object", "null"] }, "limitations": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

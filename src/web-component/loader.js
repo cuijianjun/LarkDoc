@@ -23,10 +23,12 @@ let armed = false
 let intersection = null
 let mutation = null
 
+// 延迟调用 runtimeReady 时 currentScript 可能已指向另一个目录的业务脚本。
+const loaderSrc = typeof document !== 'undefined' && document.currentScript?.src
+
 function runtimeBase() {
   if (typeof document === 'undefined') return ''
-  const current = document.currentScript && document.currentScript.src
-  if (current) return current
+  if (loaderSrc) return loaderSrc
   const candidate = Array.from(document.scripts || []).find(script => /lark-doc(?:-element|-wc)?[^/]*\.js(?:\?|$)/i.test(script.src || ''))
   return candidate?.src || document.baseURI || ''
 }

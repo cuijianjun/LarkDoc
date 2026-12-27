@@ -3,8 +3,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { AC_IDS, ALL_AC_IDS, EVIDENCE_LEVELS, EVIDENCE_SOURCE, artifact, compareBudgets, preserveReport, validateEvidence, validateTaskIndex, sourceFiles, revision, sha256 } from '../../scripts/production-evidence.mjs'
+import { AC_IDS, ALL_AC_IDS, EVIDENCE_LEVELS, EVIDENCE_SOURCE, artifact, compareBudgets, preserveReport, validateEvidence as checkEvidence, validateTaskIndex as checkTaskIndex, sourceFiles, revision, sha256 } from '../../scripts/production-evidence.mjs'
 import { PERF_METRICS } from '../../scripts/perf/gate.mjs'
+
+// Public contract from cuijianjun/lark-doc-backend@b05e7b56, test/evidence/schema.json.
+// Synthetic unit tests run in a standalone checkout. Live acceptance still uses the backend schema.
+const schemaPath = path.resolve(__dirname, '../fixtures/production-evidence-v1.json')
+const validateEvidence = report => checkEvidence(report, { schemaPath })
+const validateTaskIndex = report => checkTaskIndex(report, { schemaPath })
 
 const directories = []
 afterEach(() => directories.splice(0).forEach(directory => fs.rmSync(directory, { recursive: true, force: true })))
