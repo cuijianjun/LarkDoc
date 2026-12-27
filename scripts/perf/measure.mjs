@@ -189,17 +189,7 @@ async function main() {
     await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await waitForHostReady(page)
     const editorReadyObservedMs = await page.evaluate(() => performance.now())
-    await page.waitForFunction((names) => {
-      const workspace = window.__larkDoc.document.getWorkspace(), mounted = new Set()
-      const visit = component => {
-        mounted.add(component.$options.name)
-        component.$children.forEach(visit)
-      }
-      visit(workspace)
-      return names.every(name => name === 'LarkDocNotificationPanel' && !workspace.notificationsScopeValid || mounted.has(name))
-    }, ['LarkDocP6bOverlays', 'LarkDocSearchPanel', 'LarkDocIsvButtonPanel', 'LarkDocRevisionPanel', 'LarkDocOutlinePanel',
-      'LarkDocBubbleBar', 'LarkDocTableTools', 'LarkDocTableBoundaryTools', 'LarkDocColorPalette', 'LarkDocCalloutTools',
-      'HelpDialog', 'HelpFab', 'LarkDocNotificationPanel'], { timeout: 60000 })
+    await page.waitForFunction(() => window.__larkDoc.getEditor().view.editable, null, { timeout: 60000 })
 
     // 1. 保留历史第一笔事务的打点，再单独测量真实键入。
     console.log(`[measure] 1/6 首屏灌入 ${BLOCKS} 块（${Math.round(html.length / 1024)} KB）...`)
@@ -314,7 +304,7 @@ async function main() {
     // 单轮采样会让门禁在 1.7~3.7 之间随机摆动（±95%），完全无法判定退化。
     console.log(`[measure] 4/6 滚动帧率（${SCROLL_SECONDS}s，预热 1 轮后取 ${SCROLL_ROUNDS} 轮中位数）...`)
     const runScroll = () => page.evaluate((seconds) => {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         const candidates = [document.scrollingElement, ...document.querySelectorAll('lark-doc, lark-doc *')]
         let scroller = document.scrollingElement
         for (const el of candidates) {
@@ -322,7 +312,8 @@ async function main() {
           const style = getComputedStyle(el)
           if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 500) { scroller = el; break }
         }
-        const startTop = scroller.scrollTop + scroller.scrollHeight * 0.25
+        // 每轮复用同一个区间，避免累加到页面底部后测到静止帧。
+        const startTop = (scroller.scrollHeight - scroller.clientHeight) * 0.25
         scroller.scrollTop = startTop
         let frames = 0
         const startAt = performance.now()
@@ -330,6 +321,7 @@ async function main() {
           frames += 1
           scroller.scrollTop = startTop + ((performance.now() - startAt) / 1000) * 2200
           if (performance.now() - startAt < seconds * 1000) requestAnimationFrame(tick)
+          else if (scroller.scrollTop <= startTop + 1) reject(new Error('滚动采样未发生实际位移'))
           else resolve(frames / seconds)
         }
         requestAnimationFrame(tick)

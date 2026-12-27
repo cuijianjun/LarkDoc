@@ -66,7 +66,7 @@ export function serveStatic(dir) {
       const urlPath = req.url.split('?')[0]
       const file = path.join(dir, urlPath === '/' ? 'index.html' : urlPath)
       try {
-        res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8')
+        res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html; charset=utf-8')
         res.end(fs.readFileSync(file))
       } catch (err) {
         res.statusCode = 404
@@ -78,7 +78,7 @@ export function serveStatic(dir) {
 }
 
 /**
- * 把 element UMD 及其同前缀JS分块与宿主页铺到运行目录，返回该目录。
+ * 把 element UMD 及其同前缀的脚本和样式与宿主页铺到运行目录，返回该目录。
  *
  * 宿主页与 `measure.mjs` 完全同构，只有 `window.__larkDoc` 一个契约 —— 归因脚本量的必须是
  * 采集脚本量的那个页面，否则两张数字放在同一份报告里没有意义。
@@ -94,16 +94,19 @@ export function prepareHostPage(runDir) {
     '</body></html>',
   ].join('\n'))
   for (const file of fs.readdirSync(path.join(REPO_ROOT, 'dist'))) {
-    if (file.startsWith('lark-doc-element.') && file.endsWith('.js')) fs.copyFileSync(path.join(REPO_ROOT, 'dist', file), path.join(runDir, file))
+    if (file.startsWith('lark-doc-element.') && /\.(?:js|css)$/.test(file)) fs.copyFileSync(path.join(REPO_ROOT, 'dist', file), path.join(runDir, file))
   }
   return runDir
 }
 
-/** 等正文与异步交互层挂载，避免把首次加载工作混入性能采样。 */
+// Element 和门面宿主都暴露 getEditor。按需浮层在首次交互前不会挂载。
 export async function waitForHostReady(page) {
-  await page.waitForFunction(
-    () => window.__larkDoc && typeof window.__larkDoc.getEditor === 'function' && window.__larkDoc.getEditor(),
-    { timeout: 60000 },
-  )
-  await page.waitForSelector('.lark-doc-p6b-layer', { state: 'attached', timeout: 60000 })
+  await page.waitForFunction(() => {
+    const host = window.__larkDoc
+    const editor = host?.getEditor?.()
+    if (!editor || editor.isDestroyed || !editor.view.dom.isConnected) return false
+    if (!(host instanceof HTMLElement)) return true
+    const style = document.querySelector('link[data-lark-doc-style="true"]')
+    return host.ready && style?.sheet?.cssRules.length > 0
+  }, null, { timeout: 60000 })
 }
