@@ -29,6 +29,7 @@ const BASE_URL = process.argv[2] || 'http://localhost:8080/lark-doc'
 const SHOT_DIR = process.env.LARK_DOC_EVIDENCE_DIR || path.join(__dirname, '..', '.verify-shots')
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME || '', 'Library', 'Caches', 'ms-playwright')
   if (!fs.existsSync(cache)) return null
   const dirs = fs.readdirSync(cache)

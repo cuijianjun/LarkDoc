@@ -26,15 +26,20 @@
  * 历史上有一次「用 slot 替换掉 mode-switch」的改法让宿主控件全消失）。
  */
 
+import { createTooltip } from './tooltip'
 import { createSelect } from './select'
 import { lockPageScroll, mountNode, setAttr, setText } from './dom'
-import { iconNode } from './icon'
+import { iconNode, setIcon } from './icon'
 import { createScrollNavigator } from './scrollNavigator'
 import { createTopBarMenus } from './topBarMenus'
+import { createTopBarVersion } from './topBarVersion'
+import { createTopBarTranslation } from './topBarTranslation'
 import { createDesktopHeaderDetails } from './desktopHeaderDetails'
-import { TOPBAR_MORE_CAPABILITY } from '../components/lark-doc/editor/topbarMoreMixin'
+import { TOPBAR_MORE_CAPABILITY } from '../components/lark-doc/editor/constants'
 import { MODE_ICONS, MODE_MENU_MIN_WIDTH } from '../components/lark-doc/editor/docModes'
-import { createMobileLibrary } from './mobileLibrary'
+import { createLazyView } from './lazy'
+import { createRecentVisits } from './recentVisits'
+import { workspaceSearchHistory } from './workspaceSearchHistory'
 
 /** 缺省副标题（`effectiveReadonly` 为假时的文案）。 */
 const SUB_EDITABLE = '单人编辑'
@@ -64,6 +69,15 @@ export function createTopBar(options = {}) {
   const actionsHost = options.actionsHost || null
   const paperTitle = document.createElement('h1')
   paperTitle.className = 'lark-doc-mobile-document-title'
+  // 翻译态「原文和译文」的英文标题行：独立节点，不进 `paperTitle`（标题编辑/搜索高亮只认中文节点）。
+  const translationTitleEn = document.createElement('div')
+  translationTitleEn.className = 'lark-doc-translation-title-en'
+  translationTitleEn.hidden = true
+  const verification = document.createElement('details')
+  verification.className = 'lark-doc-translation-check'
+  const verificationLabel = document.createElement('summary')
+  verificationLabel.textContent = '翻译校验助手'
+  verification.append(verificationLabel, '0 处翻译可能不准确，建议人工校验。如修改原文，系统将自动重新翻译。', document.createElement('br'), '暂无可校验的翻译内容')
   // 正文大标题与顶栏 `titleInput` 同源：飞书里这行标题可以直接点进去改。
   // `plaintext-only` 与 docModes 的可编辑区判定同口径，粘贴只进纯文本。
   paperTitle.setAttribute('data-placeholder', DEFAULT_TITLE_PLACEHOLDER)
@@ -87,11 +101,31 @@ export function createTopBar(options = {}) {
     }
     call('updateTitle', value)
   })
-  paperTitle.addEventListener('blur', () => {
-    // 失焦按 state 归一（截断/异常输入后两处显示必须一致）。
-    const title = latestState.title == null ? '' : String(latestState.title)
-    if (paperTitle.textContent !== title) paperTitle.textContent = title
-  })
+  let titleSearch = { text: '', matches: [], index: -1 }
+  let paintedTitleSearch = false
+  const paperTitleFocused = () => paperTitle.getRootNode().activeElement === paperTitle
+  function paintPaperTitle(title) {
+    const { text, matches, index } = titleSearch
+    const highlighted = text === title && matches.length > 0
+    if (!highlighted) {
+      if (paintedTitleSearch || paperTitle.textContent !== title) paperTitle.textContent = title
+      paintedTitleSearch = false
+      return
+    }
+    const parts = []
+    let offset = 0
+    matches.forEach(({ from, to }, at) => {
+      parts.push(title.slice(offset, from))
+      const hit = paperTitle.ownerDocument.createElement('span')
+      hit.className = at === index ? 'lark-doc-search-hit lark-doc-search-active' : 'lark-doc-search-hit'
+      hit.textContent = title.slice(from, to)
+      parts.push(hit)
+      offset = to
+    })
+    paperTitle.replaceChildren(...parts, title.slice(offset))
+    paintedTitleSearch = true
+  }
+  paperTitle.addEventListener('blur', () => paintPaperTitle(String(latestState.title ?? '')))
   const paperHeader = document.createElement('section'), paperHeading = document.createElement('div'), paperMeta = document.createElement('div')
   const paperMetaRow = document.createElement('div')
   paperHeader.className = 'lark-doc-mobile-document-header'; paperHeading.className = 'lark-doc-mobile-document-heading'; paperMeta.className = 'lark-doc-mobile-document-meta'
@@ -122,40 +156,69 @@ export function createTopBar(options = {}) {
   floatOutlineSheet.append(floatOutlineHead, floatOutlineList); floatOutlineLayer.append(floatOutlineMask, floatOutlineSheet)
   floatOutlineMask.addEventListener('click', event => { if (!floatOutlineLayer.isConnected) return; event.preventDefault(); event.stopPropagation(); dismissFloatOutline(true) })
   floatOutlineClose.addEventListener('click', () => { if (floatOutlineLayer.isConnected && floatOutlineCurrent()) dismissFloatOutline(true) })
-  outlinePin.appendChild(documentOutline); paperHeading.append(outlinePin, paperTitle); paperHeader.append(paperHeading, paperMetaRow)
+  outlinePin.appendChild(documentOutline); paperHeading.append(outlinePin, paperTitle, translationTitleEn); paperHeader.append(paperHeading, paperMetaRow)
   // 顶栏分享按钮文字：手机与参考壳恒「分享」；桌面按权限态取「分享」或「分享只读链接」
   // （需求 05 §128：无管理权限时降级为只复制链接，而不是置灰）。
   const membersText = () => (window.innerWidth <= 760 || latestState.referenceMobileMenu === true)
     ? '分享' : (latestState.membersText || latestState.membersLabel || '分享只读链接')
   const syncMobileTitle = () => {
     const mobile = window.innerWidth <= 760
+    const showBreadcrumbEntry = latestState.referenceMobileMenu || latestState.outlineVisible !== false
+    if (!showBreadcrumbEntry) { outlineButton.remove(); breadcrumbArrow.remove() }
     if (mobile) {
-      if (outlineButton.parentNode !== breadcrumb) breadcrumb.prepend(outlineButton, breadcrumbArrow)
-      if (titleInput.parentNode !== breadcrumb) breadcrumb.appendChild(titleInput)
+      if (showBreadcrumbEntry && outlineButton.parentNode !== breadcrumb) breadcrumb.prepend(outlineButton, breadcrumbArrow)
+      if (titleLine.parentNode !== breadcrumb) breadcrumb.appendChild(titleLine)
       if (breadcrumb.parentNode !== titleWrap) titleWrap.prepend(breadcrumb)
       if (modifiedLine.parentNode !== titleWrap) titleWrap.appendChild(modifiedLine)
     } else {
-      if (outlineButton.parentNode !== el) el.insertBefore(outlineButton, brand)
-      if (titleInput.parentNode !== titleWrap) titleWrap.prepend(titleInput)
+      if (showBreadcrumbEntry && outlineButton.parentNode !== el) el.insertBefore(outlineButton, brand)
+      if (titleLine.parentNode !== titleWrap) titleWrap.prepend(titleLine)
       breadcrumb.remove(); modifiedLine.remove()
     }
     const shareLabel = membersText()
     setText(membersLabel, shareLabel)
     mountNode(membersButton, membersIcon, !mobile && latestState.compactHeader)
     if (membersIcon.parentNode === membersButton && membersButton.firstChild !== membersIcon) membersButton.prepend(membersIcon)
-    if (options.paperHost && (mobile || latestState.compactHeader)) {
+    if (options.paperHost && !latestState.versionPreview?.open && (mobile || latestState.compactHeader)) {
       const body = options.paperHost.querySelector('.lark-doc-editor-content')
       if (paperHeader.parentNode !== options.paperHost || paperHeader.nextSibling !== body) options.paperHost.insertBefore(paperHeader, body)
       options.paperHost.classList.toggle('has-mobile-title', mobile)
     } else { paperHeader.remove(); options.paperHost?.classList.remove('has-mobile-title') }
     syncDocumentOutline()
   }
+  let translationHeader = null
+  // 翻译态回调名 → `state.translationMode.actions` 的方法名（动作通道零改 nativeEditorHost）。
+  const TRANSLATION_ACTION_CALLS = {
+    translationInsertAll: 'insertAll',
+    translationToggleLanguageMenu: 'toggleLanguageMenu',
+    translationCloseLanguageMenu: 'closeLanguageMenu',
+    translationSelectLanguage: 'selectLanguage',
+    translationExit: 'close',
+    translationOpenPreferences: 'openPreferences',
+  }
+  // 打开其它顶栏弹层时先把翻译语言下拉收掉（互斥）。
+  const TRANSLATION_MENU_DISMISS_CALLS = new Set([
+    'closeOtherTopbarPopups', 'toggleCreateMenu', 'toggleNotify', 'toggleTopbarMore',
+    'toggleVersionIndicator', 'toggleSharePopover', 'toggleOutline', 'openSearch',
+  ])
   const call = (name, ...args) => {
     if (disposed) return
     if (name === 'toggleTopbarMore') {
       moreDismissed = false
       allowMoreFocus = true
       moreTrigger = args[0]?.currentTarget || moreTrigger
+    }
+    if (translationHeader) {
+      const actionName = TRANSLATION_ACTION_CALLS[name]
+      if (actionName) {
+        if (name === 'translationToggleLanguageMenu') handlers.closeOtherTopbarPopups?.('translation')
+        const action = latestState.translationMode?.actions?.[actionName]
+        if (typeof action === 'function') return action(...args)
+      } else if (TRANSLATION_MENU_DISMISS_CALLS.has(name)) {
+        translationHeader.closeMenu()
+        const closeLanguageMenu = latestState.translationMode?.actions?.closeLanguageMenu
+        if (typeof closeLanguageMenu === 'function') closeLanguageMenu()
+      }
     }
     const fn = handlers[name]
     return typeof fn === 'function' ? fn(...args) : undefined
@@ -179,15 +242,77 @@ export function createTopBar(options = {}) {
   const titleWrap = document.createElement('div')
   titleWrap.className = 'lark-doc-title-wrap'
   const titleInput = document.createElement('input')
+  let renameHint = false
+  const renameTip = createTooltip({ host: host || el })
+  for (const node of [paperTitle, titleInput]) {
+    renameTip.bind(node, () => renameHint && document.activeElement !== node ? { title: '单击此处重命名' } : false)
+    node.addEventListener('focus', renameTip.hide)
+  }
   titleInput.setAttribute('aria-label', '文档标题')
   titleInput.setAttribute('placeholder', DEFAULT_TITLE_PLACEHOLDER)
-  // 模板里 input 与 span 之间**没有空白**（`></span` 紧贴），这里同样不留。
   titleInput.addEventListener('input', (event) => call('updateTitle', event.target.value))
+  function bindTitleCommit(field, read) {
+    let edit
+    field.addEventListener('focus', () => { edit = { title: read(), revision: call('titleMetadataRevision'), dirty: false } })
+    field.addEventListener('input', () => { if (edit) edit.dirty = true })
+    field.addEventListener('blur', () => {
+      const previous = edit
+      edit = undefined
+      const title = read()
+      if (previous?.dirty && title !== previous.title) call('commitTitle', { title, expectedMetadataRevision: previous.revision })
+    })
+  }
+  bindTitleCommit(paperTitle, () => paperTitle.textContent)
+  bindTitleCommit(titleInput, () => titleInput.value)
   const titleSub = document.createElement('span')
   titleSub.className = 'lark-doc-title-sub'
   titleSub.textContent = SUB_EDITABLE
-  titleWrap.appendChild(titleInput)
-  titleWrap.appendChild(titleSub)
+  const titleLine = document.createElement('div')
+  titleLine.className = 'lark-doc-title-line'
+  const titlePin = document.createElement('button')
+  titlePin.type = 'button'
+  titlePin.className = 'lark-doc-title-pin'
+  const pinTip = createTooltip({ host: host || el, delay: 500, placement: 'bottom' })
+  let pinHint = ''
+  pinTip.bind(titlePin, () => ({ title: pinHint }), () => !!pinHint)
+  const pinOutline = iconNode('menu-pin', 14)
+  const pinSolid = iconNode('pin-solid', 14)
+  titlePin.append(pinOutline, pinSolid)
+  titlePin.addEventListener('click', event => {
+    const pin = latestState.titlePin
+    if (disposed || !titlePin.isConnected || !pin || pin.disabled || latestState.topbarMoreBusy) return
+    call('toggleTitlePin', pin.preferenceIntent, event)
+  })
+  const templateBadge = document.createElement('span')
+  templateBadge.className = 'lark-doc-template-badge'
+  templateBadge.textContent = '模板'
+  const templateBanner = document.createElement('div')
+  templateBanner.className = 'lark-doc-template-banner'
+  const templateBannerText = document.createElement('div')
+  templateBannerText.className = 'lark-doc-template-banner-text'
+  const templateDescription = document.createElement('span')
+  const templateAuthor = document.createElement('span')
+  templateAuthor.className = 'lark-doc-template-author'
+  const templateBefore = document.createTextNode(''), templateAfter = document.createTextNode('')
+  templateDescription.append(templateBefore, templateAuthor, templateAfter)
+  templateBannerText.append(iconNode('menu-template', 16), templateDescription)
+  const templateActions = document.createElement('div')
+  templateActions.className = 'lark-doc-template-actions'
+  const useTemplate = document.createElement('button')
+  useTemplate.type = 'button'
+  const openTemplateResult = document.createElement('a')
+  openTemplateResult.target = '_blank'
+  openTemplateResult.rel = 'noopener noreferrer'
+  openTemplateResult.textContent = '打开新文档'
+  templateActions.append(useTemplate)
+  templateBanner.append(templateBannerText, templateActions)
+  useTemplate.addEventListener('click', () => {
+    if (!disposed && useTemplate.isConnected && !useTemplate.disabled && latestState.templateBanner) {
+      call('useDocumentTemplate', latestState.templateBanner)
+    }
+  })
+  titleLine.appendChild(titleInput)
+  titleWrap.append(titleLine, titleSub)
 
   // ——————————————————— ③ 右侧动作区 ———————————————————
   const headerActions = document.createElement('div')
@@ -200,6 +325,12 @@ export function createTopBar(options = {}) {
     ariaLabel: '文档模式',
     className: 'lark-doc-mode-select',
     menuMinWidth: MODE_MENU_MIN_WIDTH,
+    menuClassName: 'lark-doc-mode-menu',
+    caret: 'mode-caret',
+    checkIcon: 'mode-check',
+    checkSize: 16,
+    menuHost: () => window.innerWidth > 760 ? options.overlayHost : null,
+    onOpen: () => call('closeOtherTopbarPopups', 'mode'),
     onChange: (id) => call('setMode', id),
   })
   // 触发按钮本体：`update()` 只负责往里推选项，`aria-haspopup` 这类语义按「能否切换」摘挂，
@@ -217,161 +348,69 @@ export function createTopBar(options = {}) {
     return button
   }
   const createButton = actionButton('lark-doc-create-btn', '新建', 'plus', 'menu', 'toggleCreateMenu')
-  const searchButton = actionButton('lark-doc-topbar-search', '查找', 'search', 'dialog', 'openSearch', 18)
+  const searchButton = actionButton('lark-doc-topbar-search', '查找', 'search', 'dialog', null, 18)
+  let searchRequest = null, visitedContext = null, lastVisit = null
+  const searchHost = options.overlayHost || host || el
+  const searchUi = createLazyView(() => import('./workspaceSearch'), 'createWorkspaceSearch', {
+    host: searchHost, trigger: searchButton, directory: () => call('libraryDirectory'),
+    openDocument: (id, options) => call('openLibraryDocument', id, options), onClose: closeWorkspaceSearch,
+  }, { onError() { closeWorkspaceSearch(); call('showPopupLoadError', '搜索'); searchButton.focus() } })
+  function closeWorkspaceSearch() {
+    searchRequest = null; searchUi.update({ open: false }); searchButton.setAttribute('aria-expanded', 'false')
+  }
+  function workspaceSearchScope() {
+    if (disposed || !latestState.searchEnabled || !latestState.libraryEnabled || latestState.headerVisible === false) return null
+    const scope = call('libraryScope')
+    return scope?.current() ? scope : null
+  }
+  function canOpenWorkspaceSearch() { return !!workspaceSearchScope() }
+  function openWorkspaceSearch(advanced = false, opener = searchButton, query = '') {
+    const scope = workspaceSearchScope()
+    if (!scope) return false
+    recentVisits.close()
+    call('closeOtherTopbarPopups', 'search')
+    searchRequest = { open: true, scope, opener, advanced, query: String(query || '') }
+    searchButton.setAttribute('aria-expanded', 'true'); searchUi.update(searchRequest)
+    return true
+  }
+  searchButton.addEventListener('click', event => {
+    if (!openWorkspaceSearch()) call('openSearch', event)
+  })
   // 铃铛 18px：飞书顶栏这枚图标的字形实测 12×13.5 CSS，比同排的 16px 图标大一号。
   const notifyButton = actionButton('lark-doc-notify-btn', '当前文档通知', 'bell', 'dialog', 'toggleNotify', 18)
+  const notifyTip = createTooltip({ host: host || el, placement: 'bottom', variant: 'notification' })
+  const canHintNotify = () => latestState.compactHeader && window.innerWidth > 760 && !notifyButton.disabled &&
+    !latestState.notifyOpen && !!notifyButton.closest('.lark-doc[data-theme-preset="feishu"]')
+  notifyTip.bind(notifyButton, () => ({ title: '当前文档通知' }), canHintNotify)
   const notifyDot = document.createElement('span')
   notifyDot.className = 'lark-doc-notify-dot'
   const moreButton = actionButton('lark-doc-more-btn', '更多', 'more', 'menu', 'toggleTopbarMore')
+  const backToSourceButton = actionButton('lark-doc-version-preview-back', '回到源文档', 'version-preview-exit', null, 'exitVersionPreview', 14)
+  backToSourceButton.appendChild(document.createTextNode('回到源文档'))
   // 模式切换是标题栏动作区的第一项；宿主动作紧随其后，创建/通知/更多再按
   // 飞书文档的常用操作顺序排列。这样宿主按钮不会被新增原生入口挤到模式之后。
   headerActions.append(modeSelect.el, createButton, notifyButton, moreButton)
-
-  // ——————————————————— 版本预览态（已存版本整页预览） ———————————————————
-  // 飞书真身：`当前版本：<名> ⌄` 顶掉标题输入框；右侧多出「回到源文档」「复制版本链接」
-  // 两枚胶囊（前者黑字灰描边、后者蓝字蓝描边 + 链条图标），`···` 仍在。
-  // 模式切换 / 新建 / 通知整块不出现；竖线后的搜索与头像照旧。
-  const versionIndicator = document.createElement('button')
-  versionIndicator.type = 'button'
-  versionIndicator.className = 'lark-doc-version-indicator'
-  versionIndicator.setAttribute('aria-label', '当前版本')
-  versionIndicator.setAttribute('aria-haspopup', 'listbox')
-  versionIndicator.setAttribute('aria-expanded', 'false')
-  versionIndicator.addEventListener('click', () => call('toggleVersionIndicator'))
-  const versionIndicatorPrefix = document.createElement('span')
-  versionIndicatorPrefix.className = 'lark-doc-version-indicator-prefix'
-  versionIndicatorPrefix.textContent = '当前版本：'
-  // 只有「版本名 + 箭头」吃浅灰底：实测 `当前版本：` 是胶囊外的纯文字。
-  const versionIndicatorPill = document.createElement('span')
-  versionIndicatorPill.className = 'lark-doc-version-indicator-pill'
-  const versionIndicatorName = document.createElement('span')
-  versionIndicatorName.className = 'lark-doc-version-indicator-name'
-  const versionIndicatorCaret = document.createElement('span')
-  versionIndicatorCaret.className = 'lark-doc-version-indicator-caret'
-  versionIndicatorCaret.appendChild(iconNode('chevronDown', 12))
-  versionIndicatorPill.append(versionIndicatorName, versionIndicatorCaret)
-  versionIndicator.append(versionIndicatorPrefix, versionIndicatorPill)
-
-  /** 预览态胶囊按钮：图标 + 文本，无 `aria-haspopup`（都是动作，不展开）。 */
-  function previewPill(className, label, icon, handler) {
-    const node = document.createElement('button')
-    node.type = 'button'
-    node.className = className
-    node.setAttribute('aria-label', label)
-    node.appendChild(iconNode(icon, 14))
-    node.appendChild(document.createTextNode(label))
-    node.addEventListener('click', () => call(handler))
-    return node
-  }
-  const backToSourceButton = previewPill('lark-doc-version-preview-back', '回到源文档', 'version-preview-exit', 'exitVersionPreview')
-  const copyVersionLinkButton = previewPill('lark-doc-version-preview-copy', '复制版本链接', 'version-preview-link', 'copyVersionLink')
-  /** 进预览时是否真摘掉了「新建」—— 退出预览只补自己摘过的东西。 */
-  let previewStashedCreate = false
-
-  // ——— 版本指示下拉 + 深色提示条 ———
-  // 飞书真身（`_pv4_dd.png`）：白底圆角卡，行内 `文档名 第 N 版<版本名>`，当前行右侧蓝勾；
-  // **没有分隔线、没有底部按钮**。提示条是独立深色气泡，带下指小三角，
-  // 展开时叠在面板上方（它比面板更靠左，别照着面板左边距去对齐）。
-  const versionMenu = document.createElement('div')
-  versionMenu.className = 'lark-doc-version-menu'
-  versionMenu.setAttribute('role', 'listbox')
-  versionMenu.setAttribute('aria-label', '版本列表')
-  const versionTip = document.createElement('div')
-  versionTip.className = 'lark-doc-version-tip'
-  versionTip.setAttribute('role', 'tooltip')
-
-  function hideVersionTip() { if (versionTip.parentNode) versionTip.remove() }
-  /**
-   * 气泡挂在锚点正下方并水平居中，小三角由 CSS `::before` 画在上缘。
-   * 位置用 `position: fixed`：`.lark-doc-header-actions` 是 `overflow-x: auto`，
-   * 放进去的 absolute 浮层会被裁掉（同模式下拉那条教训）。
-   */
-  function showVersionTip(anchor, text) {
-    if (disposed || !text || !anchor.isConnected) return
-    versionTip.textContent = text
-    const hostNode = options.overlayHost || host || el
-    if (versionTip.parentNode !== hostNode) hostNode.appendChild(versionTip)
-    const rect = anchor.getBoundingClientRect(), box = versionTip.getBoundingClientRect()
-    versionTip.style.left = `${Math.max(8, Math.min(rect.left + rect.width / 2 - box.width / 2, window.innerWidth - box.width - 8))}px`
-    versionTip.style.top = `${rect.bottom + 6}px`
-  }
-
-  /** 下拉每行：文本 + （当前版本才有的）蓝勾。 */
-  let versionMenuSignature = ''
-  function renderVersionMenu(preview) {
-    const list = Array.isArray(preview.options) ? preview.options : []
-    versionMenu.replaceChildren()
-    for (const option of list) {
-      const row = document.createElement('button')
-      row.type = 'button'
-      row.className = 'lark-doc-version-menu-item'
-      row.dataset.versionId = option.id
-      row.setAttribute('role', 'option')
-      row.setAttribute('aria-selected', String(option.current === true))
-      row.classList.toggle('is-current', option.current === true)
-      const text = document.createElement('span')
-      text.className = 'lark-doc-version-menu-text'
-      text.textContent = option.name == null ? '' : String(option.name)
-      row.appendChild(text)
-      if (option.current === true) {
-        const tick = document.createElement('span')
-        tick.className = 'lark-doc-version-menu-check'
-        tick.setAttribute('aria-hidden', 'true')
-        tick.appendChild(iconNode('check', 16))
-        row.appendChild(tick)
-      }
-      row.addEventListener('click', () => call('selectVersionPreview', option.id))
-      versionMenu.appendChild(row)
-    }
-    versionMenuSignature = JSON.stringify(list.map(option => [option.id, option.name, option.current]))
-  }
-
-  /** 面板左缘对齐**胶囊**左缘（`当前版本：` 是胶囊外的纯文字，不能拿整枚按钮算）。 */
-  function placeVersionMenu() {
-    if (!versionMenu.parentNode) return
-    const rect = versionIndicatorPill.getBoundingClientRect()
-    versionMenu.style.left = `${Math.max(8, rect.left)}px`
-    versionMenu.style.top = `${rect.bottom + 6}px`
-    versionMenu.style.minWidth = `${Math.round(rect.width)}px`
-  }
-  const repositionVersionMenu = () => { if (versionMenu.parentNode) placeVersionMenu() }
-  // fixed 坐标不跟滚动：开着的时候滚一下就得重算，否则面板会"留在原地"。
-  window.addEventListener('scroll', repositionVersionMenu, true)
-  window.addEventListener('resize', repositionVersionMenu)
-  const topBarDocument = el.ownerDocument
-  const closeVersionMenuOutside = event => {
-    if (!versionMenu.parentNode) return
-    if (versionMenu.contains(event.target) || versionIndicator.contains(event.target)) return
-    hideVersionTip()
-    call('closeVersionIndicator')
-  }
-  const closeVersionMenuEscape = event => {
-    if (event.key !== 'Escape' || !versionMenu.parentNode) return
-    hideVersionTip()
-    call('closeVersionIndicator')
-  }
-  topBarDocument.addEventListener('pointerdown', closeVersionMenuOutside, true)
-  topBarDocument.addEventListener('keydown', closeVersionMenuEscape, true)
-
-  versionIndicator.addEventListener('mouseenter', () => {
-    const preview = latestState.versionPreview
-    if (!preview || preview.open !== true) return
-    showVersionTip(versionIndicatorPill, [preview.author, preview.savedAt ? `保存于 ${preview.savedAt}` : ''].filter(Boolean).join(' '))
-  })
-  versionIndicator.addEventListener('mouseleave', hideVersionTip)
-  // 复制链接的说明气泡：飞书原文「有文档阅读权限的用户可通过链接阅读此版本」。
-  copyVersionLinkButton.addEventListener('mouseenter', () => {
-    showVersionTip(copyVersionLinkButton, '有文档阅读权限的用户可通过链接阅读此版本')
-  })
-  copyVersionLinkButton.addEventListener('mouseleave', hideVersionTip)
 
   // Mobile keeps a single header row. Reuse the actual action nodes in an
   // overflow popover, so modes, host actions and notification state stay live.
   let mobileOpen = false, mobileRelease = null, disposed = false
   const homeButton = actionButton('lark-doc-mobile-home', '我的文档库', 'mobile-home', null, 'openHome', 16)
+  const recentVisits = createRecentVisits({
+    host: searchHost, trigger: homeButton, scope: workspaceSearchScope,
+    directory: () => call('libraryDirectory'), openDocument: (id, opts) => call('openLibraryDocument', id, opts),
+    more: () => openWorkspaceSearch(true, homeButton),
+  })
+  const versionHeader = createTopBarVersion({
+    el, host: host || el, overlayHost: options.overlayHost || host || el, call, actionButton,
+    headerActions, searchButton, moreButton, homeButton,
+  })
   let latestState = {}, moreTrigger = null, moreDismissed = false, allowMoreFocus = true
+  translationHeader = createTopBarTranslation({
+    el, host: host || el, overlayHost: options.overlayHost || host || el, call, actionButton,
+    headerActions, searchButton, moreButton,
+  })
   const outlineButton = actionButton('lark-doc-mobile-outline', '文档库', 'more', 'dialog', null, 20)
-  outlineButton.addEventListener('click', () => { if (!outlineButton.disabled) { if (latestState.referenceMobileMenu) library.open(); else call('toggleOutline') } })
+  outlineButton.addEventListener('click', () => { if (!outlineButton.disabled) { if (latestState.referenceMobileMenu) void openLibrary(); else call('toggleOutline') } })
   const headingButton = actionButton('lark-doc-mobile-heading-action', '文档大纲', 'outline', 'dialog', 'toggleOutline')
   const phoneOutline = () => window.innerWidth <= 760 && window.matchMedia?.('(max-width: 760px) and (pointer: coarse)').matches === true
   function floatOutlineCurrent() {
@@ -426,6 +465,14 @@ export function createTopBar(options = {}) {
     if (opening) floatOutlineClose.focus({ preventScroll: true })
   }
   function syncDocumentOutline() {
+    if (latestState.outlineVisible === false) {
+      dismissFloatOutline(false, false)
+      outlineDismissed = false
+      outlinePin.remove()
+      outlinePopup.remove()
+      outlineSignature = ''
+      return
+    }
     if (outlineSource === 'float' && latestState.outlineOpen && floatOutlineCurrent()) {
       setAttr(documentOutline, 'aria-expanded', 'false')
       if (outlinePin.parentNode !== paperHeading) paperHeading.prepend(outlinePin)
@@ -433,8 +480,7 @@ export function createTopBar(options = {}) {
     }
     releaseFloatOutline()
     if (!latestState.outlineOpen) { outlineSource = 'paper'; floatOutlineScope = null; outlineDismissed = false }
-    const open = !disposed && window.innerWidth <= 760 && !outlineDismissed && paperHeader.isConnected && latestState.outlineOpen && latestState.outlineVisible !== false
-    documentOutline.disabled = latestState.outlineVisible === false
+    const open = !disposed && window.innerWidth <= 760 && !outlineDismissed && paperHeader.isConnected && latestState.outlineOpen
     setAttr(documentOutline, 'aria-expanded', String(!!open))
     if (!open) { if (outlinePin.parentNode !== paperHeading) paperHeading.prepend(outlinePin); outlinePopup.remove(); outlineSignature = ''; return }
     const items = latestState.outlineItems || []
@@ -462,7 +508,226 @@ export function createTopBar(options = {}) {
     }
     if (outlinePopup.parentNode !== paperHeader) paperHeader.appendChild(outlinePopup)
   }
-  const avatarButton = actionButton('lark-doc-mobile-avatar', '未登录', '', null, 'openProfile')
+  const ask = document.createElement('button')
+  ask.type = 'button'
+  ask.className = 'lark-doc-document-chat'
+  ask.setAttribute('data-tooltip-none', '')
+  const askIcon = iconNode('selection-ask-doubao', 18)
+  const askCount = document.createElement('span')
+  askCount.className = 'lark-doc-document-chat-count'
+  ask.append(askIcon, '问问豆包')
+  ask.onclick = () => { if (ask.isConnected) latestState.openDocumentChat?.() }
+  const avatarButton = actionButton('lark-doc-mobile-avatar', '未登录', '', null)
+  let accountMenu, editDialog
+  const editRequests = new Map()
+  const pendingLanguages = new Set()
+  const requestKey = () => JSON.stringify([latestState.tenantId, latestState.currentDocumentId, latestState.currentUser?.id])
+  function refreshLanguages() {
+    if (!accountMenu) return
+    const disabled = pendingLanguages.has(requestKey()) || !latestState.headerAction?.('set-language')
+    for (const row of accountMenu.querySelectorAll('[data-language]')) {
+      row.setAttribute('aria-pressed', String(row.dataset.language === latestState.mobileHostHandler?.language))
+      row.disabled = disabled
+    }
+  }
+  function closeAccount(focus = false) {
+    if (!accountMenu) return
+    accountMenu.remove()
+    accountMenu = null
+    avatarButton.setAttribute('aria-expanded', 'false')
+    document.removeEventListener('pointerdown', outsideAccount, true)
+    document.removeEventListener('focusin', outsideAccount, true)
+    if (focus) avatarButton.focus()
+  }
+  function outsideAccount(event) {
+    const path = event.composedPath()
+    if (!path.includes(avatarButton) && !path.includes(accountMenu)) closeAccount()
+  }
+  avatarButton.onclick = event => {
+    if (!avatarButton.classList.contains('has-account')) return call('openProfile', event)
+    if (accountMenu) return closeAccount(true)
+    const menu = accountMenu = document.createElement('div')
+    menu.className = 'lark-doc-account-menu'
+    menu.setAttribute('role', 'dialog')
+    menu.setAttribute('aria-label', '个人菜单')
+    const theme = (el.closest('.lark-doc') || host)?._larkDocTheme
+    const action = latestState.headerAction
+    const main = document.createElement('div'), sub = document.createElement('div')
+    menu.append(main, sub)
+    const themes = { light: '浅色', dark: '深色', system: '跟随系统' }
+    const currentTheme = () => {
+      const current = theme?.getTheme?.()
+      return current?.theme === 'host' ? current.resolved?.theme : current?.theme
+    }
+    const languageKey = requestKey()
+    let target = main, submenuTrigger
+    const add = (label, run, checked) => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.disabled = !run
+      if (checked != null) button.setAttribute('aria-pressed', String(checked))
+      button.onclick = async () => {
+        if (menu !== accountMenu || !button.isConnected || !run || menu.hasAttribute('aria-busy')) return
+        menu.querySelector('[role="status"]')?.remove()
+        menu.setAttribute('aria-busy', 'true')
+        let ok
+        try {
+          const result = run()
+          ok = result?.then ? await result : result
+        } catch { ok = false }
+        menu.removeAttribute('aria-busy')
+        if (menu !== accountMenu) return
+        if (ok === true) closeAccount(true)
+        else if (ok !== 'submenu' && (ok !== undefined || button.isConnected)) {
+          let error = menu.querySelector('[role="status"]')
+          if (!error) { error = document.createElement('span'); error.setAttribute('role', 'status'); main.append(error) }
+          error.textContent = '操作未确认'
+          if (button.dataset.language && button.isConnected && document.activeElement === submenuTrigger) button.focus()
+        }
+      }
+      target.append(button)
+      return button
+    }
+    function collapse(focus) {
+      const previous = submenuTrigger
+      previous?.setAttribute('aria-expanded', 'false')
+      submenuTrigger = null
+      sub.hidden = true
+      sub.replaceChildren()
+      if (focus) previous?.focus()
+    }
+    function render(page, focus = true, trigger) {
+      if (trigger) {
+        if (menu !== accountMenu || !trigger.isConnected) return
+        if (trigger === submenuTrigger && !focus) return
+        collapse(false)
+        submenuTrigger = trigger
+        trigger.setAttribute('aria-expanded', 'true')
+      }
+      target = page ? sub : main
+      sub.hidden = !page
+      sub.replaceChildren()
+      if (!page) main.replaceChildren()
+      if (page === 'appearance') {
+        const current = currentTheme()
+        for (const [value, label] of Object.entries(themes))
+          add(label, theme?.setTheme && (() => { theme.setTheme(value); return true }), current === value)
+      } else if (page === 'language') {
+        const languages = { 'zh-CN': '简体中文', 'zh-HK': '繁體中文（中國香港）', 'zh-TW': '繁體中文（中國台灣）', en: 'English', ja: '日本語', id: 'Bahasa Indonesia', ms: 'Bahasa Melayu', de: 'Deutsch', es: 'Español', fr: 'Français', it: 'Italiano', 'pt-BR': 'Português (Brasil)', vi: 'Tiếng Việt', ru: 'Русский', th: 'ไทย', ko: '한국어' }
+        for (const [language, label] of Object.entries(languages)) {
+          const choose = async () => {
+            const run = latestState.headerAction?.('set-language')
+            if (!run || pendingLanguages.has(languageKey)) return false
+            if (sub.contains(document.activeElement)) submenuTrigger.focus()
+            pendingLanguages.add(languageKey)
+            refreshLanguages()
+            try { return await run({ language }) }
+            finally {
+              pendingLanguages.delete(languageKey)
+              if (languageKey === requestKey()) refreshLanguages()
+            }
+          }
+          add(label, choose).dataset.language = language
+        }
+        refreshLanguages()
+      } else {
+        const user = latestState.currentUser
+        const profile = add(user.name, latestState.profileEnabled && (() => { closeAccount(); call('openProfile', event) }))
+        profile.className = 'lark-doc-account-profile'
+        for (const text of [user.organization, user.verified === true && '已认证']) {
+          if (typeof text !== 'string' || !text.trim()) continue
+          const detail = document.createElement('span')
+          detail.textContent = text
+          profile.append(detail)
+        }
+        for (const [label, key] of [['外观', 'appearance'], ['语言', 'language']]) {
+          const button = add(label, () => { render(key, true, button); return 'submenu' })
+          button.setAttribute('aria-haspopup', 'true')
+          button.setAttribute('aria-expanded', 'false')
+          const current = key === 'appearance' && themes[currentTheme()]
+          if (current) {
+            button.dataset.current = current
+            button.setAttribute('aria-label', label + '，' + current)
+          }
+          button.onmouseenter = () => { if (!menu.hasAttribute('aria-busy')) render(key, false, button) }
+        }
+        for (const [key, name] of [['admin', '飞书管理后台'], ['settings', '设置'], ['help', '帮助中心'], ['logout', '退出登录']])
+          add(name, action?.(key))
+      }
+      if (focus) (target.querySelector('[aria-pressed=true]:enabled') || target.querySelector('button:enabled'))?.focus()
+    }
+    menu.onkeydown = e => {
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key === 'Escape' || (e.key === 'ArrowRight' && submenuTrigger)) {
+        if (submenuTrigger) collapse(true)
+        else closeAccount(true)
+      } else if (e.key === 'ArrowLeft' && e.target.hasAttribute('aria-haspopup')) {
+        e.target.click()
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        const rows = [...(sub.contains(e.target) ? sub : main).querySelectorAll('button:enabled')]
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 :
+          (rows.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+        rows[next]?.focus()
+      } else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    avatarButton.setAttribute('aria-expanded', 'true')
+    el.append(menu)
+    document.addEventListener('pointerdown', outsideAccount, true)
+    document.addEventListener('focusin', outsideAccount, true)
+    render()
+  }
+
+  function closeEditRequest() {
+    if (!editDialog) return
+    editDialog.close?.()
+    editDialog.remove()
+    editDialog = null
+  }
+  const requestRecipient = state => JSON.stringify([state.requestOwnerId, state.requestOwner])
+  function openEditRequest() {
+    if (disposed || !latestState.requestEdit || window.innerWidth <= 760 || editDialog) return
+    const dialog = editDialog = document.createElement('dialog')
+    dialog.className = 'lark-doc-edit-request'
+    dialog.setAttribute('aria-label', '申请权限')
+    dialog.innerHTML = '<header><strong>申请权限</strong><button type="button" aria-label="关闭"></button></header><p></p><textarea aria-label="备注" placeholder="备注（选填）" maxlength="500"></textarea><div role="status"></div><footer><button type="button">取消</button><button type="button">申请</button></footer>'
+    const [exit, cancel, send] = dialog.querySelectorAll('button')
+    const note = dialog.querySelector('textarea'), status = dialog.querySelector('[role=status]')
+    exit.append(iconNode('close', 20))
+    dialog.querySelector('p').textContent = '你将向 ' + (latestState.requestOwner || '文档管理员') + ' 申请 编辑权限'
+    const run = latestState.headerAction?.('request-edit')
+    const key = requestKey(), editPending = editRequests.get(key)
+    const recipient = requestRecipient(latestState)
+    const previousRequest = '负责人已变更，请先确认此前申请的状态'
+    status.textContent = editPending ? (editPending.recipient === recipient ? editPending.status : previousRequest)
+      : (run ? '' : '当前未接入权限申请服务')
+    note.disabled = !!editPending
+    send.disabled = !run || !!editPending
+    exit.onclick = cancel.onclick = dialog.oncancel = () => { closeEditRequest(); moreButton.focus() }
+    send.onclick = async () => {
+      if (!run || send.disabled || editRequests.has(key) || key !== requestKey() || editDialog !== dialog) return
+      const request = { recipient, status: '申请中…' }
+      editRequests.set(key, request)
+      send.disabled = note.disabled = true
+      status.textContent = request.status
+      let result
+      try { result = await run({ message: note.value.trim() }) } catch { /* 结果未知时不重发 */ }
+      if (result === false) editRequests.delete(key)
+      request.status = result === true ? '已提交申请' : result === false ? '申请失败，请重试' : '申请结果待确认，请勿重复提交'
+      if (editDialog && key === requestKey()) {
+        editDialog.querySelector('[role=status]').textContent = requestRecipient(latestState) === recipient
+          ? request.status : editRequests.has(key) ? previousRequest : ''
+        editDialog.querySelector('footer button:last-child').disabled = editRequests.has(key) || !latestState.headerAction?.('request-edit')
+        editDialog.querySelector('textarea').disabled = editRequests.has(key)
+      }
+    }
+    searchHost.append(dialog)
+    if (dialog.showModal) dialog.showModal()
+    else dialog.setAttribute('open', '')
+    note.focus()
+  }
   const avatarBadge = document.createElement('span')
   avatarBadge.className = 'lark-doc-mobile-avatar-badge'
   avatarButton.replaceChildren(avatarBadge)
@@ -472,7 +737,7 @@ export function createTopBar(options = {}) {
   membersTip.className = 'lark-doc-header-tip'
   membersTip.setAttribute('aria-hidden', 'true')
   membersButton.append(membersLabel, membersTip)
-  const desktopDetails = createDesktopHeaderDetails({ el, paperMetaRow, paperMeta, membersButton })
+  const desktopDetails = createDesktopHeaderDetails({ el, paperHost: options.paperHost, titleInput, paperHeader, paperHeading, paperTitle, paperMetaRow, paperMeta, membersButton })
   const breadcrumb = document.createElement('div'), modifiedLine = document.createElement('span'), headerDivider = document.createElement('span')
   breadcrumb.className = 'lark-doc-mobile-breadcrumb'; modifiedLine.className = 'lark-doc-mobile-modified'; headerDivider.className = 'lark-doc-mobile-header-divider'
   const breadcrumbArrow = iconNode('chevron-right', 14, 'lark-doc-mobile-breadcrumb-arrow')
@@ -529,7 +794,7 @@ export function createTopBar(options = {}) {
     referenceGeneration++
     referenceBusy = null; referenceItems.querySelectorAll('button').forEach(button => { button.disabled = false })
     if (open && !disposed) {
-      library.close(false); setMobileOpen(false); setText(referenceStatus, '')
+      closeLibrary(); setMobileOpen(false); setText(referenceStatus, '')
       ;(options.overlayHost || host || el).append(referenceLayer)
       const locks = [...new Set([document.body, host?.querySelector('.lark-doc-main')].filter(Boolean))].map(lockPageScroll)
       referenceRelease?.(); referenceRelease = () => locks.reverse().forEach(fn => fn())
@@ -561,9 +826,41 @@ export function createTopBar(options = {}) {
       if (event.shiftKey ? index <= 0 : index === buttons.length - 1) { event.preventDefault(); buttons[event.shiftKey ? buttons.length - 1 : 0]?.focus() }
     }
   })
-  const library = createMobileLibrary({ host: options.overlayHost || host || el, trigger: outlineButton,
-    scope: () => call('libraryScope'), directory: () => call('libraryDirectory'), openDocument: id => call('openLibraryDocument', id),
-    onOpen: open => outlineButton.setAttribute('aria-expanded', String(open)), openSdk: () => { setReferenceOpen(false); setMobileOpen(true) } })
+  let library, libraryOpening
+  function closeLibrary() {
+    libraryOpening = null
+    outlineButton.removeAttribute('aria-busy')
+    library?.close(false)
+  }
+  async function openLibrary() {
+    if (disposed || libraryOpening || window.innerWidth > 760) return
+    const scope = call('libraryScope')
+    if (!scope?.current()) return
+    if (library) return library.open(scope)
+    const opening = libraryOpening = { scope, owner: latestState.mobileHostHandler }
+    outlineButton.setAttribute('aria-busy', 'true')
+    const current = () => libraryOpening === opening && !disposed && scope.current() && opening.owner === latestState.mobileHostHandler &&
+      latestState.referenceMobileMenu && latestState.headerVisible !== false && !outlineButton.disabled && window.innerWidth <= 760
+    try {
+      const { createMobileLibrary } = await import('./mobileLibrary')
+      if (!current()) return
+      library = createMobileLibrary({ host: options.overlayHost || host || el, trigger: outlineButton,
+        directory: () => call('libraryDirectory'), openDocument: id => call('openLibraryDocument', id),
+        onOpen: open => outlineButton.setAttribute('aria-expanded', String(open)), openSdk: () => { setReferenceOpen(false); setMobileOpen(true) } })
+      library.update(latestState)
+      library.open(scope)
+    } catch (error) {
+      if (current()) call('showPopupLoadError', '文档库', 'warning')
+    } finally {
+      if (libraryOpening === opening) {
+        libraryOpening = null
+        outlineButton.removeAttribute('aria-busy')
+      }
+    }
+  }
+  outlineButton.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && libraryOpening) { event.preventDefault(); event.stopPropagation(); closeLibrary() }
+  })
   mobileButton.addEventListener('click', event => { if (disposed) return; if (latestState.referenceMobileMenu) { if (typeof handlers.toggleTopbarMore === 'function') call('toggleTopbarMore', event); else setReferenceOpen(!referenceLayer.isConnected) } else setMobileOpen(!mobileOpen) })
   mobileButton.addEventListener('keydown', event => { if (latestState.referenceMobileMenu && event.shiftKey && event.key === 'Enter') { event.preventDefault(); setReferenceOpen(false); setMobileOpen(true) } })
   headerActions.addEventListener('click', event => {
@@ -616,29 +913,33 @@ export function createTopBar(options = {}) {
   el.addEventListener('keydown', closeMobileEscape, true)
   let desktopViewport = window.innerWidth > 760
   const resizeMobile = () => {
+    recentVisits.close()
     if (disposed) return
     const desktop = window.innerWidth > 760
     if (floatOutlineScope && !phoneOutline()) dismissFloatOutline(false, false)
     if (desktop) {
       if (mobileOpen) setMobileOpen(false, true)
       setReferenceOpen(false)
+      if (libraryOpening) closeLibrary()
     }
     if (desktop !== desktopViewport) {
       desktopViewport = desktop
+      modeSelect.close()
       update(latestState)
-      return
+    } else {
+      syncMobileTitle()
+      library?.update(latestState)
     }
-    syncMobileTitle()
-    library.update(latestState)
+    if (latestState.createMenuOpen || latestState.topbarMoreOpen || latestState.notifyOpen) options.onMenusReady?.()
   }
   window.addEventListener('resize', resizeMobile)
 
   const menuDocument = el.ownerDocument
   const moreTriggerNode = () => moreTrigger || (window.innerWidth <= 760 ? mobileButton : moreButton)
-  const menusVisible = state => state.headerVisible !== false && ((state.createMenuOpen && !state.readonly) || (state.topbarMoreOpen && !moreDismissed))
+  const menusVisible = state => state.headerVisible !== false && (state.createMenuOpen || (state.topbarMoreOpen && !moreDismissed))
   const menusUi = createTopBarMenus({ host: options.overlayHost || null, el, refs: options.refs || {},
     mobileButton, moreButton, createButton, call, activeMoreMenus, moreTriggerNode, capabilities: TOPBAR_MORE_CAPABILITY,
-    readState: () => latestState, isDisposed: () => disposed, getMobileOpen: () => mobileOpen,
+    openEditRequest, readState: () => latestState, isDisposed: () => disposed, getMobileOpen: () => mobileOpen,
     getMoreDismissed: () => moreDismissed, setMoreDismissed: value => { moreDismissed = value },
     canFocusOnOpen: () => allowMoreFocus,
     onReady: () => { if (!disposed && menusVisible(latestState)) options.onMenusReady?.() },
@@ -658,14 +959,19 @@ export function createTopBar(options = {}) {
     if (restoreFocus && moreTriggerNode().isConnected) moreTriggerNode().focus({ preventScroll: true })
   }
   const closePendingOutside = event => {
+    recentVisits.outside(event)
+    if (searchRequest && !searchUi.el?.open && !searchButton.contains(event.target)) closeWorkspaceSearch()
     if (disposed || menusUi.el) return
     if (!moreTriggerNode().contains(event.target)) dismissPendingMore()
   }
   const closePendingEscape = event => {
-    if (disposed || menusUi.el || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    if (disposed || event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     const owner = el.closest('.lark-doc'), targetOwner = event.target.closest?.('.lark-doc')
     if (targetOwner && targetOwner !== owner) return
-    if (event.target.closest?.('[role="dialog"], [role="listbox"]')) return
+    if (recentVisits.escape()) { event.preventDefault(); return }
+    if (event.target.closest?.('dialog[open], [role="dialog"], [role="listbox"]')) return
+    if (searchRequest && !searchUi.el?.open) { event.preventDefault(); event.stopPropagation(); closeWorkspaceSearch(); return }
+    if (menusUi.el) return
     if (pendingMoreOpen && activeMoreMenus.get(menuDocument) === pendingMoreToken) {
       event.preventDefault(); event.stopPropagation(); dismissPendingMore(true)
     } else if (pendingCreateOpen && el.contains(event.target)) {
@@ -720,8 +1026,20 @@ export function createTopBar(options = {}) {
     if (state.topbarMoreOpen && !latestState.topbarMoreOpen) allowMoreFocus = true
     if (state.topbarMoreOpen === false) moreDismissed = false
     setText(referenceItems.querySelector('button'), state.mobileOpenInAppLabel || '用飞书打开')
+    const changedAccount = state.mobileContextKey !== latestState.mobileContextKey ||
+      state.mobileHostHandler !== latestState.mobileHostHandler || state.mobileAuthority !== latestState.mobileAuthority
+    if (accountMenu && (['id', 'name', 'organization', 'verified'].some(key => state.currentUser?.[key] !== latestState.currentUser?.[key]) ||
+      state.tenantId !== latestState.tenantId || state.currentDocumentId !== latestState.currentDocumentId)) closeAccount()
+    if (changedAccount || state.headerVisible === false || window.innerWidth <= 760 || state.versionPreview?.open || state.translationMode?.open) {
+      closeAccount(); closeEditRequest()
+    }
+    if (editDialog && (!state.requestEdit || requestRecipient(state) !== requestRecipient(latestState) ||
+      state.currentDocumentId !== latestState.currentDocumentId || state.tenantId !== latestState.tenantId ||
+      state.currentUser?.id !== latestState.currentUser?.id)) closeEditRequest()
     if (referenceLayer.isConnected && (state.headerVisible === false || state.referenceMobileMenu !== latestState.referenceMobileMenu || state.mobileContextKey !== latestState.mobileContextKey || state.mobileHostHandler !== latestState.mobileHostHandler || state.mobileAuthority !== latestState.mobileAuthority)) setReferenceOpen(false)
     if (floatOutlineScope && (state.mobileContextKey !== floatOutlineScope.context || state.documentContent !== floatOutlineScope.content || state.mobileAuthority !== floatOutlineScope.authority || state.mobileHostHandler !== floatOutlineScope.handler || state.headerVisible === false || state.outlineVisible === false || state.outlinePending)) dismissFloatOutline(false, false)
+    if (libraryOpening && (!libraryOpening.scope.current() || libraryOpening.owner !== state.mobileHostHandler ||
+      state.headerVisible === false || !state.referenceMobileMenu || !state.libraryEnabled)) closeLibrary()
     latestState = state
     scrollNavigator?.update({ content: state.documentContent, contextKey: state.mobileContextKey,
       enabled: state.headerVisible !== false && state.outlineVisible !== false && !state.outlinePending,
@@ -733,8 +1051,8 @@ export function createTopBar(options = {}) {
     if (state.referenceMobileMenu) el.insertBefore(headerDivider, outlineButton.parentNode === el ? outlineButton : titleWrap)
     else headerDivider.remove()
     host?.classList.toggle('has-reference-mobile-menu', state.referenceMobileMenu === true)
-    library.update(state)
-    mountNode(headerActions, headingButton, state.referenceMobileMenu === true)
+    library?.update(state)
+    mountNode(headerActions, headingButton, state.referenceMobileMenu === true && state.outlineVisible !== false)
     setAttr(headingButton, 'aria-expanded', String(!!state.outlineOpen)); headingButton.disabled = state.outlineVisible === false
     const focusedAction = mobileOpen && headerActions.contains(document.activeElement) ? document.activeElement : null
     // ① 整行 v-if：挂/摘都按锚点定位，插在锚点之前（锚点始终留在原地）
@@ -743,21 +1061,63 @@ export function createTopBar(options = {}) {
     // 编辑类入口（模式切换 / 新建 / 通知 / 宿主动作区）全部不出现。
     const preview = state.versionPreview || {}
     const previewOpen = preview.open === true
-    if (!visible) setMobileOpen(false)
+    const translation = state.translationMode || {}
+    const translationOpen = translation.open === true && visible && !previewOpen
+    el.classList.toggle('is-translation-mode', translationOpen)
+    const compactDesktop = state.compactHeader && window.innerWidth > 760
+    const desktopVersion = previewOpen && compactDesktop
+    el.classList.toggle('is-desktop-version', desktopVersion)
+    if (!visible) {
+      setMobileOpen(false)
+      modeSelect.close()
+    }
     homeButton.disabled = state.homeEnabled !== true
     membersButton.disabled = state.membersEnabled !== true
     setText(membersTip, state.membersHint || '')
     host?.classList.toggle('has-mobile-members-entry', visible && !membersButton.disabled && typeof handlers.openMembers === 'function')
     membersButton.setAttribute('aria-label', window.innerWidth <= 760 && state.referenceMobileMenu ? '分享文档' : state.membersLabel || '分享只读链接')
-    mountNode(headerActions, searchButton, state.compactHeader && state.searchEnabled)
+    mountNode(headerActions, searchButton, state.compactHeader && state.searchEnabled && !translationOpen && (!previewOpen || preview.ready))
+    const workspaceSearch = state.libraryEnabled && !previewOpen && !translationOpen
+    const feishu = !!el.closest('.lark-doc[data-theme-preset="feishu"]') || !!host?.matches('.lark-doc[data-theme-preset="feishu"]')
+    recentVisits.update(!!(feishu && visible && compactDesktop && workspaceSearch && state.searchEnabled && state.homeEnabled))
+    setAttr(searchButton, 'title', feishu && workspaceSearch ? '搜索 （⌘ + J）' : null)
+    searchButton.classList.toggle('is-workspace-search', !!workspaceSearch)
+    setIcon(searchButton.firstElementChild, workspaceSearch ? 'workspace-search-entry' : 'search', 18)
+    searchButton.setAttribute('aria-label', state.libraryEnabled ? '搜索' : '查找')
+    setAttr(searchButton, 'aria-expanded', state.libraryEnabled ? String(!!searchRequest) : null)
+    if (searchRequest && (!visible || !state.searchEnabled || !state.libraryEnabled || !searchRequest.scope.current())) closeWorkspaceSearch()
+    if (state.libraryEnabled && state.currentDocumentId && !previewOpen && !translationOpen && visible && state.mobileContextKey !== visitedContext) {
+      const scope = call('libraryScope')
+      if (scope?.current()) {
+        const actor = scope.session.user?.id
+        if (lastVisit?.session !== scope.session || lastVisit?.actor !== actor || lastVisit?.id !== state.currentDocumentId) {
+          workspaceSearchHistory(searchHost.ownerDocument.defaultView, scope).recordVisit(state.currentDocumentId,
+            state.documentMetadata?.documentId === state.currentDocumentId ? state.documentMetadata.modifiedAt : undefined)
+          lastVisit = { session: scope.session, actor, id: state.currentDocumentId }
+        }
+        visitedContext = state.mobileContextKey
+      }
+    }
     setAttr(membersButton, 'aria-haspopup', state.membersHasPopup === true ? 'dialog' : null)
     setAttr(membersButton, 'aria-expanded', state.membersHasPopup === true ? String(state.membersExpanded === true) : null)
     const currentUser = state.currentUser?.id ? state.currentUser : null
     const userName = currentUser ? String(currentUser.name || '我') : ''
     setText(avatarBadge, Array.from(userName)[0] || '')
     avatarButton.setAttribute('aria-label', userName ? `当前用户：${userName}` : '未登录')
-    avatarButton.disabled = !currentUser || state.profileEnabled !== true
-    setAttr(outlineButton, 'aria-expanded', String(state.referenceMobileMenu ? library.el.isConnected : !!state.outlineOpen))
+    const account = !!(window.innerWidth > 760 && feishu && currentUser && !previewOpen && !translationOpen)
+    if (!account) closeAccount()
+    else refreshLanguages()
+    const chatCount = state.currentUser?.documentChatCount
+    const hasCount = Number.isSafeInteger(chatCount) && chatCount >= 0
+    setText(askCount, hasCount ? String(chatCount) : '')
+    const prefix = hasCount ? askCount : askIcon
+    if (ask.firstChild !== prefix) ask.firstChild.replaceWith(prefix)
+    mountNode(headerActions, ask, !!(visible && window.innerWidth > 760 && feishu && !previewOpen && !translationOpen && state.openDocumentChat))
+    avatarButton.classList.toggle('has-account', account)
+    avatarButton.disabled = !currentUser || (!account && state.profileEnabled !== true)
+    setAttr(avatarButton, 'aria-haspopup', account ? 'dialog' : null)
+    setAttr(avatarButton, 'aria-expanded', account ? String(!!accountMenu) : null)
+    setAttr(outlineButton, 'aria-expanded', String(state.referenceMobileMenu ? !!library?.el.isConnected : !!state.outlineOpen))
     setAttr(outlineButton, 'aria-label', state.referenceMobileMenu ? '文档库' : '文档目录')
     outlineButton.disabled = state.referenceMobileMenu ? state.libraryEnabled !== true : state.outlineVisible === false
     if (host) {
@@ -768,15 +1128,24 @@ export function createTopBar(options = {}) {
     // 顶栏隐藏期间调用方会把宿主搬回停泊位（否则 DOM 更新会落进游离子树），
     // 重新显示时必须搬回来，否则宿主控件整块消失。
     el.classList.toggle('is-compact-header', state.compactHeader === true)
-    if (visible && actionsHost && !state.compactHeader && !previewOpen) {
+    if (visible && actionsHost && !state.compactHeader && !previewOpen && !translationOpen) {
       const hostAnchor = modeSelect.el.parentNode === headerActions ? modeSelect.el.nextSibling : headerActions.firstChild
       if (actionsHost.parentNode !== headerActions || actionsHost.previousSibling !== modeSelect.el) headerActions.insertBefore(actionsHost, hostAnchor || null)
     }
-    const compactDesktop = state.compactHeader && window.innerWidth > 760
-    if (compactDesktop) createButton.remove()
-    else if (createButton.parentNode !== headerActions) headerActions.insertBefore(createButton, notifyButton)
-    setAttr(createButton, 'aria-expanded', String(!!state.createMenuOpen))
-    createButton.disabled = !!state.readonly || state.hostCreateEnabled === false
+    const desktopSource = compactDesktop && !previewOpen
+    setIcon(moreButton.firstElementChild, desktopSource ? 'menu-more' : 'more', desktopSource ? 18 : 16)
+    const hideCreate = desktopSource && !(feishu && state.headerCreate && !state.readonly && !translationOpen)
+    const createMenuOpen = !hideCreate && !!state.createMenuOpen
+    if (hideCreate && state.createMenuOpen) {
+      latestState = { ...state, createMenuOpen: false }
+      call('closeCreateMenu')
+    }
+    setAttr(createButton, 'aria-expanded', String(createMenuOpen))
+    createButton.disabled = state.hostCreateEnabled === false || (!desktopVersion && !!state.readonly)
+    if (desktopVersion && !createButton.disabled) {
+      if (createButton.parentNode !== headerActions) headerActions.appendChild(createButton)
+    } else if (previewOpen || hideCreate || translationOpen) createButton.remove()
+    else if (createButton.parentNode !== headerActions) headerActions.insertBefore(createButton, notifyButton.parentNode === headerActions ? notifyButton : moreButton)
     notifyButton.disabled = !!state.notifyDisabled
     setAttr(notifyButton, 'aria-disabled', String(notifyButton.disabled))
     setAttr(notifyButton, 'data-capability', 'canView')
@@ -785,17 +1154,27 @@ export function createTopBar(options = {}) {
     setText(notifyDot, unread > 99 ? '99+' : unread)
     mountNode(notifyButton, notifyDot, unread > 0)
     setAttr(moreButton, 'aria-expanded', String(!!state.topbarMoreOpen && !moreDismissed))
-    menusUi.update({ ...state, moreDismissed })
+    moreButton.style.display = translationOpen ? 'none' : ''
+    menusUi.update({ ...latestState, moreDismissed })
     const nextPendingMore = !menusUi.el && visible && !!state.topbarMoreOpen && !moreDismissed
     if (nextPendingMore && !pendingMoreOpen) activeMoreMenus.set(menuDocument, pendingMoreToken)
     if (!nextPendingMore && activeMoreMenus.get(menuDocument) === pendingMoreToken) activeMoreMenus.delete(menuDocument)
     pendingMoreOpen = nextPendingMore
-    pendingCreateOpen = !compactDesktop && !menusUi.el && visible && !!state.createMenuOpen && !state.readonly
+    pendingCreateOpen = !menusUi.el && visible && createMenuOpen && (!state.readonly || (desktopVersion && state.hostCreateEnabled === true))
 
     // ② 标题：只在真变了才写 value，否则用户输入时光标会被重置到末尾
     const title = state.title == null ? '' : String(state.title)
     // 空标题交给 CSS 的 `:empty::before` 画占位符；正在输入时不回写，否则光标跳尾。
-    if (document.activeElement !== paperTitle && paperTitle.textContent !== title) paperTitle.textContent = title
+    if (!paperTitleFocused() && paperTitle.textContent !== title) paintPaperTitle(title)
+    mountNode(paperHeader, verification, translationOpen && translation.verify)
+    if (!translationOpen) verification.open = false
+    const translationTitle = translationOpen
+      ? String(translation.titleEnglish ?? '') : ''
+    if (translationTitleEn.textContent !== translationTitle) translationTitleEn.textContent = translationTitle
+    translationTitleEn.hidden = translationTitle === ''
+    const onlyTitle = translation.display === 'only' && !!translationTitle
+    paperTitle.hidden = onlyTitle
+    translationTitleEn.title = onlyTitle ? title : ''
     const metadata = state.documentMetadata || {}, author = typeof metadata.author?.name === 'string' ? metadata.author.name.trim() : ''
     const modifiedAt = metadata.modifiedAt
     const stamp = typeof modifiedAt === 'number' ? modifiedAt : Date.parse(modifiedAt)
@@ -813,25 +1192,64 @@ export function createTopBar(options = {}) {
       authorLabel.className = 'lark-doc-document-author-name'; authorLabel.textContent = author || '作者未提供'; metaDivider.className = 'lark-doc-document-meta-divider'; metaDivider.setAttribute('aria-hidden', 'true'); modifiedLabel.className = 'lark-doc-document-modified'; modifiedLabel.textContent = bodyTime
       paperMeta.replaceChildren(authorBadge, authorLabel, metaDivider, modifiedLabel)
     }
-    desktopDetails.update({ ...state, open: visible && compactDesktop })
+    const showSummary = state.summaryEnabled && window.innerWidth > 760 && !translationOpen
+    desktopDetails.update({ ...state, peerLimit: feishu && window.innerWidth > 760 && state.titlePin ? (state.titlePin.checked ? 3 : 2) : 4, open: visible && !previewOpen && (compactDesktop || showSummary) })
     syncMobileTitle()
+    const pin = state.titlePin
+    const nextHint = visible && compactDesktop && feishu && !previewOpen && !translationOpen && pin && !pin.disabled && !state.topbarMoreBusy
+      && !pin.checked ? '添加到"置顶"' : ''
+    if (nextHint !== pinHint) pinTip.hide()
+    pinHint = nextHint
+    const template = visible && !previewOpen ? state.templateBanner : null
+    const restorePinFocus = !pin && titlePin.getRootNode().activeElement === titlePin
+    titleLine.classList.toggle('has-affordance', !!pin || !!template?.active)
+    mountNode(titleLine, templateBadge, template?.active === true)
+    mountNode(titleLine, titlePin, !!pin)
+    if (templateBadge.isConnected && templateBadge.nextSibling !== titlePin && titlePin.parentNode === titleLine) {
+      titleLine.insertBefore(templateBadge, titlePin)
+    }
+    if (anchor) mountNode(anchor, templateBanner, !!template)
+    if (template) {
+      const ownerName = template.active && template.ownerName
+      setText(templateBefore, ownerName ? '该模板归 ' : template.active ? '这是一份文档模板，可用于创建新文档' : template.retryOpen ? '新文档已创建' : '此模板有待确认的创建操作')
+      setText(templateAuthor, ownerName ? '@' + ownerName : '')
+      setText(templateAfter, ownerName ? ' 所有，可一键使用或分享' : '')
+      setText(useTemplate, template.retry ? '查询上次创建' : template.retryOpen ? '重试打开新文档' : '使用该模板')
+      useTemplate.disabled = state.topbarMoreBusy === true || !template.enabled
+      setAttr(openTemplateResult, 'href', template.newDocumentUrl || null)
+      mountNode(templateActions, openTemplateResult, !!template.newDocumentUrl)
+    }
+    if (pin) {
+      const label = pin.checked && pin.label === '从“置顶”移除' ? '取消置顶' : pin.label
+      setAttr(titlePin, 'title', feishu && window.innerWidth > 760 ? null : label)
+      setAttr(titlePin, 'aria-label', label)
+      setAttr(titlePin, 'aria-pressed', String(pin.checked))
+      setAttr(titlePin, 'aria-disabled', String(pin.disabled || state.topbarMoreBusy === true))
+      mountNode(titlePin, pinOutline, !pin.checked)
+      mountNode(titlePin, pinSolid, pin.checked)
+    }
     if (titleInput.value !== title) titleInput.value = title
     setAttr(titleInput, 'maxlength', state.titleLength == null ? null : state.titleLength)
     const readonly = Boolean(state.readonly)
-    setAttr(titleInput, 'readonly', readonly ? '' : null)
+    const titleReadonly = readonly || state.titleReadonly === true
+    renameHint = !!(visible && window.innerWidth > 760 && feishu && !titleReadonly && !translationOpen && !previewOpen)
+    if (!renameHint) renameTip.hide()
+    setAttr(titleInput, 'readonly', titleReadonly ? '' : null)
+    if (restorePinFocus && visible && !previewOpen && titleInput.isConnected) titleInput.focus({ preventScroll: true })
     // 正文大标题同源可编辑：只读时摘掉 contenteditable 并收回焦点，
     // 可编辑时用 `plaintext-only`（粘贴只进纯文本，与顶栏 input 同口径）。
-    const editable = readonly ? 'false' : 'plaintext-only'
-    setAttr(paperTitle, 'aria-readonly', readonly ? 'true' : null)
+    const editable = titleReadonly ? 'false' : 'plaintext-only'
+    setAttr(paperTitle, 'aria-readonly', titleReadonly ? 'true' : null)
+    setAttr(paperTitle, 'tabindex', titleReadonly && compactDesktop && showSummary ? '-1' : null)
     if (paperTitle.getAttribute('contenteditable') !== editable) {
       paperTitle.setAttribute('contenteditable', editable)
-      if (readonly && document.activeElement === paperTitle) paperTitle.blur()
+      if (titleReadonly && paperTitleFocused()) paperTitle.blur()
     }
     const sub = readonly ? SUB_READONLY : SUB_EDITABLE
     if (titleSub.textContent !== sub) titleSub.textContent = sub
 
     // 隐藏时摘掉整个控件，不留按钮或间距占位；重新显示仍排在宿主动作之前。
-    if (state.modeVisible !== false && !previewOpen) {
+    if (state.modeVisible !== false && !previewOpen && !translationOpen) {
       if (modeSelect.el.parentNode !== headerActions) headerActions.insertBefore(modeSelect.el, headerActions.firstChild)
     } else {
       modeSelect.close()
@@ -841,46 +1259,25 @@ export function createTopBar(options = {}) {
     // ②' 版本预览态落地：标题位换成 `当前版本：<名> ⌄`，右侧补两枚胶囊。
     // titleWrap 用内联 display 收起（不动 DOM 位置，`referenceMobileMenu` 的插锚点还靠它）。
     el.classList.toggle('is-version-preview', previewOpen)
-    titleWrap.style.display = previewOpen ? 'none' : ''
+    titleWrap.style.display = previewOpen || translationOpen ? 'none' : ''
     if (previewOpen) {
-      setText(versionIndicatorName, preview.name == null ? '' : String(preview.name))
-      setAttr(versionIndicator, 'aria-expanded', String(preview.menuOpen === true))
-      // 展开时箭头翻上去（实测 `_pv4_top.png` 是 ^ 而不是 ⌄）。
-      versionIndicatorPill.classList.toggle('is-open', preview.menuOpen === true)
-      if (versionIndicator.parentNode !== el) el.insertBefore(versionIndicator, headerActions)
-      // 只在「本来挂着」时摘并记账：紧凑标题栏等状态自己摘过 createButton，
-      // 退出预览时不能替它擅自装回去（否则「+」在紧凑态复活）。
-      if (createButton.parentNode === headerActions) { createButton.remove(); previewStashedCreate = true }
       notifyButton.remove()
       if (actionsHost?.parentNode === headerActions) actionsHost.remove()
-      if (copyVersionLinkButton.parentNode !== headerActions) headerActions.insertBefore(copyVersionLinkButton, moreButton)
-      if (backToSourceButton.parentNode !== headerActions) headerActions.insertBefore(backToSourceButton, copyVersionLinkButton)
-    } else {
-      versionIndicator.remove()
-      backToSourceButton.remove()
-      copyVersionLinkButton.remove()
-      // 退出预览把「新建」装回去：上面是按 previewStashedCreate 真摘的节点，
-      // 只补通知不补新建，回源文档后「+」就永久消失了。原始顺序是 mode → create → notify → more。
-      if (previewStashedCreate) {
-        previewStashedCreate = false
-        if (createButton.parentNode !== headerActions) headerActions.insertBefore(createButton, notifyButton.parentNode === headerActions ? notifyButton : moreButton)
-      }
-      if (notifyButton.parentNode !== headerActions) headerActions.insertBefore(notifyButton, moreButton)
-    }
-
-    // ②'' 版本指示下拉：开合与坐标都跟着指示器走；收起时连节点一起摘。
-    if (previewOpen && preview.menuOpen === true) {
-      const list = Array.isArray(preview.options) ? preview.options : []
-      const signature = JSON.stringify(list.map(option => [option.id, option.name, option.current]))
-      if (signature !== versionMenuSignature) renderVersionMenu(preview)
-      const hostNode = options.overlayHost || host || el
-      if (versionMenu.parentNode !== hostNode) hostNode.appendChild(versionMenu)
-      placeVersionMenu()
-    } else if (versionMenu.parentNode) {
-      versionMenu.remove()
-    }
-    // 退出预览态时提示条必须一起收：它锚的是预览态才有的节点。
-    if (!previewOpen) hideVersionTip()
+      if (backToSourceButton.parentNode !== headerActions) headerActions.insertBefore(backToSourceButton, moreButton)
+    } else if (translationOpen) {
+      notifyButton.remove()
+      if (actionsHost?.parentNode === headerActions) actionsHost.remove()
+    } else if (notifyButton.parentNode !== headerActions) headerActions.insertBefore(notifyButton, moreButton)
+    if (!visible || !notifyButton.isConnected || !canHintNotify()) notifyTip.hide()
+    if (!previewOpen) backToSourceButton.remove()
+    versionHeader.update({ preview, desktopVersion, open: previewOpen && visible && !translationOpen })
+    translationHeader.update({
+      open: translationOpen,
+      language: translation.language,
+      more: feishu && compactDesktop && translationOpen ? translation.more || translation.actions : null,
+      menuOpen: translation.menuOpen === true,
+      display: translation.display,
+    })
 
     // ③ 模式下拉：选项表 / 当前值 / 前导图标 / 禁用态一次推完，开合与坐标不归这里管。
     const label = state.modeLabel == null ? '' : String(state.modeLabel)
@@ -906,14 +1303,19 @@ export function createTopBar(options = {}) {
     if (disposed) return
     trackToolbarOffset(false)
     dismissFloatOutline(false, false)
+    recentVisits.close()
     scrollNavigator?.destroy()
-    library.destroy(); setReferenceOpen(false)
+    closeLibrary(); library?.destroy(); setReferenceOpen(false); searchUi.destroy()
     setMobileOpen(false)
     disposed = true
+    closeAccount(); closeEditRequest()
+    pinTip.destroy()
+    notifyTip.destroy()
+    renameTip.destroy()
     desktopDetails.destroy()
     host?.classList.remove('has-mobile-members-entry')
     host?.classList.remove('has-reference-mobile-menu')
-    paperHeader.remove(); outlinePopup.remove(); options.paperHost?.classList.remove('has-mobile-title')
+    paperHeader.remove(); translationTitleEn.remove(); outlinePopup.remove(); options.paperHost?.classList.remove('has-mobile-title')
     mobileCancel.removeEventListener('click', cancelMobile)
     mobileBackdrop.removeEventListener('click', closeBackdrop)
     window.removeEventListener('resize', resizeMobile)
@@ -928,14 +1330,26 @@ export function createTopBar(options = {}) {
     if (actionsHost && actionsHost.parentNode === headerActions) headerActions.removeChild(actionsHost)
     modeSelect.destroy()
     menusUi.destroy()
-    window.removeEventListener('scroll', repositionVersionMenu, true)
-    window.removeEventListener('resize', repositionVersionMenu)
-    topBarDocument.removeEventListener('pointerdown', closeVersionMenuOutside, true)
-    topBarDocument.removeEventListener('keydown', closeVersionMenuEscape, true)
-    hideVersionTip()
-    if (versionMenu.parentNode) versionMenu.remove()
+    templateBanner.remove()
+    versionHeader.destroy()
+    translationHeader.destroy()
     if (el.parentNode) el.parentNode.removeChild(el)
   }
 
-  return { el, update, destroy }
+  return {
+    closeModeMenu: () => modeSelect.close(),
+    closeWorkspaceSearch: () => { if (searchRequest) closeWorkspaceSearch() },
+    canOpenWorkspaceSearch,
+    openWorkspaceSearch,
+    hasPaperTitle: () => paperTitle.isConnected && !paperTitle.closest('[hidden]'),
+    showTitleSearch(text, matches, index) {
+      if (!matches.length && !titleSearch.matches.length) return
+      const active = index < matches.length ? index : -1
+      if (titleSearch.text === text && titleSearch.matches === matches && titleSearch.index === active) return
+      titleSearch = { text, matches, index: active }
+      if (!paperTitleFocused()) paintPaperTitle(String(latestState.title ?? ''))
+    },
+    scrollToPaperTitle: () => paperTitle.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }),
+    el, update, destroy, togglePersonCard: desktopDetails.togglePersonCard,
+  }
 }

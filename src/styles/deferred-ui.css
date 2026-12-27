@@ -1,15 +1,69 @@
+.lark-doc .lark-doc-block-type-actions .lark-doc-block-type-icon { min-width: 0; min-height: 0; }
+/* 块菜单行（AI/操作列表/子菜单触发）：32px 行 + 图标 + 文字 */
+.lark-doc .lark-doc-block-menu-ai, .lark-doc .lark-doc-block-menu-row, .lark-doc .lark-doc-block-submenu-trigger { display: flex; align-items: center; gap: 19px; width: 100%; min-height: 32px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text-menu); font-size: 14px; line-height: 22px; }
+.lark-doc .lark-doc-block-menu-ai:hover, .lark-doc .lark-doc-block-menu-ai:focus-visible, .lark-doc .lark-doc-block-menu-row:hover, .lark-doc .lark-doc-block-menu-row:focus-visible, .lark-doc .lark-doc-block-submenu-trigger:hover, .lark-doc .lark-doc-block-submenu-trigger:focus-visible { background: var(--ld-bg-hover-chrome); color: var(--ld-text-accent-hover); outline: 0; }
+.lark-doc .lark-doc-block-menu-icon { flex: 0 0 auto; color: var(--ld-text-menu-icon); }
+.lark-doc .lark-doc-block-menu-ai:hover .lark-doc-block-menu-icon, .lark-doc .lark-doc-block-menu-row:hover .lark-doc-block-menu-icon, .lark-doc .lark-doc-block-submenu-trigger:hover .lark-doc-block-menu-icon { color: var(--ld-text-accent-hover); }
+.lark-doc .lark-doc-block-menu-arrow { width: 14px; height: 14px; margin-left: auto; color: var(--ld-text-icon-tertiary); transform: rotate(-90deg); }
+.lark-doc .lark-doc-block-submenu-trigger .lark-doc-block-menu-arrow { margin-left: auto; }
+.lark-doc .lark-doc-block-menu-duplicate { display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text-menu-icon); }
+.lark-doc .lark-doc-block-menu-duplicate:hover, .lark-doc .lark-doc-block-menu-duplicate:focus-visible { background: var(--ld-bg-hover-chrome); color: var(--ld-text-accent-hover); outline: 0; }
+/* 表格设置区 + 飞书式开关 */
+.lark-doc .lark-doc-block-menu-table { display: grid; gap: 1px; }
+.lark-doc .lark-doc-menu-switch { position: relative; flex: 0 0 auto; width: 28px; height: 16px; margin-left: auto; border-radius: 8px; background: var(--ld-bg-switch-off); transition: background .15s; }
+.lark-doc .lark-doc-menu-switch .lark-doc-menu-switch-dot { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ld-bg-switch-thumb); box-shadow: var(--ld-shadow-thumb); transition: left .15s; }
+.lark-doc .lark-doc-menu-switch.on { background: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-menu-switch.on .lark-doc-menu-switch-dot { left: 14px; }
+.lark-doc .lark-doc-callout-tools { position: absolute; z-index: 24; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }.lark-doc .lark-doc-callout-tools label { display: grid; place-items: center; width: 30px; height: 30px; color: var(--ld-text-menu-icon); cursor: pointer; }.lark-doc .lark-doc-callout-tools label span { grid-area: 1 / 1; pointer-events: none; }.lark-doc .lark-doc-callout-tools input[type="color"] { grid-area: 1 / 1; width: 30px; height: 30px; padding: 0; border: 0; opacity: 0; cursor: pointer; }.lark-doc .lark-doc-callout-tools > button { min-width: 30px; height: 30px; padding: 3px; }
+.lark-doc .lark-doc-block-submenu-trigger { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lark-doc .lark-doc-block-submenu-trigger > span:last-child { color: var(--ld-text-submenu-arrow); font-size: 18px; }
+.lark-doc .lark-doc-block-submenu { position: fixed; z-index: 61; display: grid; width: 230px; gap: 1px; max-height: min(620px, calc(100vh - 16px)); overflow-y: auto; padding: 7px; border: 1px solid var(--ld-border-chrome); border-radius: 7px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-menu-sm); }
+.lark-doc .lark-doc-block-submenu button { position: relative; display: flex; width: 100%; align-items: center; gap: 11px; min-height: 34px; padding: 6px 9px; text-align: left; }
+.lark-doc .lark-doc-block-submenu button:hover, .lark-doc .lark-doc-block-submenu button:focus-visible { background: var(--ld-bg-hover-menu); outline: 0; }
+.lark-doc .lark-doc-block-submenu button.active { background: transparent; color: var(--ld-text-menu-active); }
+.lark-doc .lark-doc-block-submenu button.active:hover, .lark-doc .lark-doc-block-submenu button.active:focus-visible { background: var(--ld-bg-hover-menu); }
+.lark-doc .lark-doc-block-submenu button:disabled:hover { background: var(--ld-bg-hover-menu); }
+.lark-doc .lark-doc-block-align-glyph { display: inline-grid; width: 20px; height: 20px; flex: 0 0 20px; place-items: center; color: var(--ld-text-align-glyph); line-height: 1; }
+.lark-doc .lark-doc-block-align-glyph .lark-doc-block-align-icon { width: 18px; height: 18px; }
+.lark-doc .lark-doc-block-align-check { display: inline-flex; width: 16px; height: 16px; margin-left: auto; align-items: center; color: var(--ld-text-menu-active); }
+.lark-doc .lark-doc-block-align-check-icon { width: 16px; height: 16px; flex: 0 0 16px; }
+.lark-doc .lark-doc-block-align-help { display: inline-grid; width: 16px; height: 16px; margin-left: auto; place-items: center; border: 1px solid var(--ld-border-help); border-radius: 50%; color: var(--ld-text-help); font-size: 11px; line-height: 1; }
+.lark-doc .lark-doc-block-submenu-divider { height: 1px; margin: 5px -7px; background: var(--ld-border-chrome); }
+/* 高亮块表情面板（P4-03，02 §16 ④ 实测 456×392）：顶部搜索 + 随机钮、9 组分类 tab、
+   7 列图标网格。网格按列宽均分而不是按 24px 平铺 —— 24×24 是格子**内部**图标位的尺寸
+   （§16 ④ 原值），格子本身留白才是飞书的疏密；456 宽减去 32 内边距后每格约 60px。 */
+.lark-doc .lark-doc-callout-emoji-picker { position: absolute; top: calc(100% + 4px); right: 4px; z-index: 1030; display: flex; flex-direction: column; box-sizing: border-box; width: 456px; max-width: calc(100vw - 32px); height: 392px; padding: 8px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-tools); }
+/* 工具条下方放不下时翻到上方（mixin 的 toggleCalloutEmoji 判位），避免顶出可视区。 */
+.lark-doc .lark-doc-callout-emoji-picker.is-above { top: auto; bottom: calc(100% + 4px); }
+.lark-doc .lark-doc-callout-emoji-head { display: flex; flex: none; align-items: center; gap: 8px; padding-bottom: 8px; }
+/* 搜索框复用工具条 <label> 的格子样式会变成 30×30，这里按三元素选择器盖回来（不用 !important）。 */
+.lark-doc .lark-doc-callout-tools label.lark-doc-callout-emoji-search { display: block; flex: 1; width: auto; height: auto; min-width: 0; cursor: text; }
+.lark-doc .lark-doc-callout-emoji-search input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: transparent; color: var(--ld-text); font-size: 13px; }
+.lark-doc .lark-doc-callout-emoji-random { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--ld-border-chrome); border-radius: 6px; background: transparent; color: var(--ld-text-menu-icon); font-size: 18px; line-height: 1; cursor: pointer; }
+.lark-doc .lark-doc-callout-emoji-random:hover { background: var(--ld-bg-hover); }
+.lark-doc .lark-doc-callout-emoji-tabs { display: flex; flex: none; gap: 2px; margin: 0 0 8px; border-bottom: 1px solid var(--ld-border-chrome); }
+.lark-doc .lark-doc-callout-emoji-tabs button { min-width: 0; flex: 1; padding: 4px 0; border: 0; border-radius: 4px 4px 0 0; background: transparent; color: var(--ld-text-tertiary); font-size: 11px; line-height: 16px; white-space: nowrap; cursor: pointer; }
+.lark-doc .lark-doc-callout-emoji-tabs button[aria-selected="true"] { color: var(--ld-text-accent); background: var(--ld-bg-accent); }
+.lark-doc .lark-doc-callout-emoji-grid { display: grid; flex: 1; min-height: 0; overflow-y: auto; grid-template-columns: repeat(7, minmax(0, 1fr)); align-content: start; overscroll-behavior: contain; }
+.lark-doc .lark-doc-callout-emoji-grid > button { display: grid; height: 36px; padding: 0; border: 0; background: transparent; place-items: center; cursor: pointer; }
+.lark-doc .lark-doc-callout-emoji-item { display: grid; width: 24px; height: 24px; border-radius: 4px; font-size: 20px; line-height: 1; place-items: center; }
+.lark-doc .lark-doc-callout-emoji-grid > button:hover .lark-doc-callout-emoji-item, .lark-doc .lark-doc-callout-emoji-grid > button:focus-visible .lark-doc-callout-emoji-item { background: var(--ld-emoji-item-bg); }
+.lark-doc .lark-doc-callout-emoji-empty { grid-column: 1 / -1; margin: 12px 0; color: var(--ld-text-tertiary); font-size: 12px; text-align: center; }
 /* Low-frequency UI only. Element loads this before publishing ui.ready.
  * Body nodes, first-frame chrome, access masks and shared tokens stay eager. */
 /*  src/components/lark-doc/lark-doc.css — original declarations, loaded with the UI feature.  */
 .lark-doc .lark-doc-table-tools { position: fixed; z-index: 40; box-sizing: border-box; display: block; width: max-content; max-width: calc(100% - 16px); padding: 8px; border: 1px solid var(--ld-table-float-border); border-radius: 6px; background: var(--ld-table-float-bg); box-shadow: var(--ld-shadow-tooltip); color: var(--ld-table-float-text); white-space: nowrap; user-select: none; -webkit-user-select: none; pointer-events: auto; }
 .lark-doc .lark-doc-table-tools-bar { display: flex; flex-wrap: wrap; align-items: center; min-height: 24px; row-gap: 4px; }
-.lark-doc .lark-doc-fr { position: fixed; z-index: 100; right: 16px; top: 72px; box-sizing: border-box; display: flex; flex-direction: column; width: 406px; max-width: calc(100vw - 32px); padding: 0 24px; border: 1px solid var(--ld-fr-border); border-radius: 8px; background: var(--ld-bg-surface-chrome); color: var(--ld-fr-text); font-size: 14px; box-shadow: var(--ld-fr-shadow); }
-/* 主按钮禁用档：飞书不是「主色降透明」，而是浅蓝底 + 灰字（实测合成值 157/183/249 与灰字 #8F959E）。
-   声明挂在 .lark-doc 而不是 .lark-doc-fr 上——深档由 .lark-doc[data-theme="dark"]（0,2,0）覆盖，
-   若挂在子元素上，子元素自身声明会压住继承来的深档值。
-   深档值也写在这里（选择器与本档一致，特异性不变）：等价于「品牌蓝 42% 压在面板底上」+ 同档灰字。
-   两者都不进 lark-doc.css / theme-dark.css，是因为面板样式随 ui 特性包到，
-   写进首屏样式会顶爆 Element 首屏预算。⚠️ 改浅档时同看深档，反之亦然。 */
+.lark-doc .lark-doc-fr { position: fixed; z-index: 100; right: 8px; top: 72px; box-sizing: border-box; display: flex; flex-direction: column; width: 406px; max-width: calc(100vw - 32px); padding: 0 24px; border: 1px solid var(--ld-fr-border); border-radius: 6px; background: var(--ld-bg-surface-chrome); color: var(--ld-fr-text); font-size: 14px; box-shadow: var(--ld-fr-shadow); }
+.lark-doc:has(.lark-doc-comment-layer.is-desktop-sidebar) .lark-doc-fr {
+  --ld-search-right: calc(316px + var(--ld-comment-rail-right, 0px));
+  right: var(--ld-search-right);
+  max-width: max(160px, calc(100vw - var(--ld-search-right) - 16px));
+  overflow-y: auto;
+  --ld-search-max-left: max(0px, calc(100vw - var(--ld-search-right) - 406px));
+}
+.lark-doc:has(.lark-doc-comment-layer.is-desktop-sidebar) .lark-doc-fr-actions { flex-wrap: wrap; }
+/* 查找替换面板的默认禁用配色随 UI 特性加载。 */
 .lark-doc { --ld-fr-primary-disabled-bg: #9db7f9; --ld-fr-primary-disabled-text: #8f959e; }
 .lark-doc[data-theme="dark"] { --ld-fr-primary-disabled-bg: #27417a; --ld-fr-primary-disabled-text: #8c8c8c; }
 .lark-doc .lark-doc-fr .lark-doc-fr-bar { position: relative; display: flex; align-items: flex-start; gap: 30px; box-sizing: border-box; width: 100%; height: 48px; border-bottom: 1px solid var(--ld-divider); cursor: move; user-select: none; }
@@ -25,13 +79,11 @@
 .lark-doc .lark-doc-fr .lark-doc-fr-label { padding-top: 3px; margin-bottom: 10px; color: var(--ld-fr-text); font-size: 14px; line-height: 17px; }
 .lark-doc .lark-doc-fr .lark-doc-fr-input { box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 5px 9px 5px 12px; border: 1px solid var(--ld-fr-border-control); border-radius: 6px; background: var(--ld-bg-surface-chrome); }
 .lark-doc .lark-doc-fr .lark-doc-fr-input input { flex: 1 1 auto; min-width: 0; height: 22px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ld-fr-text); font-size: 14px; line-height: 22px; }
-/* 输入元素自身不再画 UA 焦点框：聚焦态由外壳的 2px 内环表达，否则计数器左侧会多一条竖线。 */
 .lark-doc .lark-doc-fr .lark-doc-fr-input input:focus,
 .lark-doc .lark-doc-fr .lark-doc-fr-input input:focus-visible { outline: 0; }
 .lark-doc .lark-doc-fr .lark-doc-fr-input input::placeholder { color: var(--ld-text-tertiary); }
-/* 聚焦态照飞书放大 4 倍的逐像素结构：描边仍是 1px 常态灰，内侧 1px 白间隔 + 2px 品牌蓝，
-   不是「描边换色加粗」（那样在 2 倍屏上会显成一整圈粗蓝边）。 */
-.lark-doc .lark-doc-fr .lark-doc-fr-input:focus-within { border-color: var(--ld-fr-border-control); box-shadow: inset 0 0 0 1px var(--ld-bg-surface-chrome), inset 0 0 0 3px var(--ld-brand-content); }
+.lark-doc .lark-doc-fr .lark-doc-fr-input:focus-within { border-color: var(--ld-brand-content); }
+.lark-doc .lark-doc-fr-status { margin-top: 4px; color: var(--ld-fr-text-muted); font-size: 12px; line-height: 16px; }
 .lark-doc .lark-doc-fr .lark-doc-fr-counter { flex: 0 0 auto; color: var(--ld-fr-text-muted); font-size: 14px; line-height: 22px; white-space: nowrap; }
 .lark-doc .lark-doc-fr .lark-doc-fr-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 24px; }
 .lark-doc .lark-doc-fr.is-replace .lark-doc-fr-actions { justify-content: flex-start; }
@@ -41,23 +93,49 @@
 @media (max-width: 438px) {
   .lark-doc .lark-doc-fr { padding-inline: 16px; }
   .lark-doc .lark-doc-fr .lark-doc-fr-actions { gap: 6px; }
-  .lark-doc .lark-doc-fr .lark-doc-fr-btn { min-width: max-content; padding-inline: 2px; white-space: nowrap; }
+  .lark-doc .lark-doc-fr .lark-doc-fr-btn { flex: 0 0 min(80px, calc((100% - 18px) / 4)); min-width: 0; padding-inline: 2px; white-space: nowrap; }
 }
 .lark-doc .lark-doc-fr .lark-doc-fr-btn:hover:not(:disabled) { background: var(--ld-bg-hover-chrome); border-color: var(--ld-fr-border-control); color: var(--ld-fr-text); }
 .lark-doc .lark-doc-fr .lark-doc-fr-btn:disabled { opacity: 1; border-color: var(--ld-fr-border-disabled); background: var(--ld-bg-surface-chrome); color: var(--ld-fr-text-disabled); cursor: not-allowed; }
 .lark-doc .lark-doc-fr .lark-doc-fr-btn.is-primary { border-color: transparent; background: var(--ld-fr-primary-bg); color: var(--ld-code-bg); }
 .lark-doc .lark-doc-fr .lark-doc-fr-btn.is-primary:hover:not(:disabled) { background: var(--ld-fr-primary-bg); border-color: transparent; color: var(--ld-code-bg); }
 .lark-doc .lark-doc-fr .lark-doc-fr-btn.is-primary:disabled { border-color: transparent; background: var(--ld-fr-primary-disabled-bg); color: var(--ld-fr-primary-disabled-text); cursor: not-allowed; }
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-fr .lark-doc-fr-btn.is-primary:enabled {
+  border-color: var(--ld-fr-primary-bg);
+  color: var(--ld-text-on-brand);
+}
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-fr .lark-doc-fr-btn.is-primary:disabled {
+  border-color: var(--ld-fr-text-disabled);
+  background: var(--ld-fr-text-disabled);
+  color: var(--ld-text-on-brand);
+}
 .lark-doc .lark-doc-fr .lark-doc-fr-close { position: absolute; z-index: 10; top: 10px; right: 21px; display: grid; place-items: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ld-fr-text-muted); }
 .lark-doc .lark-doc-fr .lark-doc-fr-close:hover:not(:disabled) { background: var(--ld-bg-hover-chrome); border-color: transparent; color: var(--ld-fr-text-muted); }
 .lark-doc .lark-doc-table-tools label { display: flex; align-items: center; gap: 4px; }
 .lark-doc .lark-doc-table-tools input[type="color"] { width: 31px; height: 27px; padding: 1px; }
-.lark-doc .lark-doc-bubble { position: fixed; z-index: 70; display: flex; flex-wrap: wrap; align-items: center; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); gap: 2px; padding: 4px; border: 1px solid var(--ld-border-chrome); border-radius: 7px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-bubble); }.lark-doc .lark-doc-bubble > button { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text-bubble); }
-.lark-doc .lark-doc-bubble > button:hover,
-.lark-doc .lark-doc-bubble > button:focus-visible { background: var(--ld-bg-hover-chrome); color: var(--ld-text-accent-hover); outline: 0; }
-.lark-doc .lark-doc-bubble > button[aria-pressed="true"] { background: var(--ld-bg-accent-active); color: var(--ld-text-accent-hover); }
-.lark-doc .lark-doc-bubble > button.lark-doc-bubble-ai { width: auto; min-width: auto; gap: 6px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
-.lark-doc .lark-doc-bubble-divider { width: 1px; height: 18px; margin: 0 4px; background: var(--ld-border-bubble-divider); }
+.lark-doc {
+  --ld-bubble-border: #dee0e3;
+  --ld-bubble-surface: #fff;
+  --ld-bubble-ink: #2b2f36;
+  --ld-bubble-hover: #f5f6f7;
+  --ld-bubble-selected-surface: #e8f0ff;
+  --ld-bubble-selected-ink: #1456f0;
+  --ld-bubble-disabled-ink: #bbbfc4;
+  --ld-bubble-arrow-ink: #8f959e;
+}
+.lark-doc .lark-doc-bubble { position: fixed; z-index: 70; display: flex; flex-wrap: wrap; align-items: center; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); gap: 8px; padding: 8px; border: 1px solid var(--ld-bubble-border); border-radius: 6px; background: var(--ld-bubble-surface); color: var(--ld-bubble-ink); box-shadow: 0 4px 8px rgba(31, 35, 41, .1); }
+.lark-doc .lark-doc-bubble > button { display: inline-flex; flex: 0 0 24px; align-items: center; justify-content: center; box-sizing: border-box; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ld-bubble-ink); }
+.lark-doc .lark-doc-bubble > button:hover:not(:disabled),
+.lark-doc .lark-doc-bubble > button:focus-visible { background: var(--ld-bubble-hover); border-color: transparent; color: var(--ld-bubble-ink); outline: 0; }
+.lark-doc .lark-doc-bubble > button[aria-pressed="true"] { background: var(--ld-bubble-selected-surface); color: var(--ld-bubble-selected-ink); }
+.lark-doc .lark-doc-bubble > button:disabled { opacity: 1; color: var(--ld-bubble-disabled-ink); cursor: not-allowed; }
+.lark-doc .lark-doc-bubble > button.lark-doc-bubble-ai { flex: 0 0 auto; width: auto; min-width: auto; gap: 8px; padding: 0 4px; font-size: 14px; line-height: 20px; white-space: nowrap; }
+.lark-doc .lark-doc-bubble-doubao-icon { color: var(--ld-bubble-ink); }
+.lark-doc .lark-doc-bubble-divider { flex: 0 0 1px; width: 1px; height: auto; align-self: stretch; margin: -8px 4px; background: var(--ld-bubble-border); }
+@media (min-width: 761px) {
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-bubble > button.lark-doc-bubble-ai { padding-inline: 3px; }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-bubble > :is(.lark-doc-bubble-ai, .lark-doc-bubble-heading, .lark-doc-bubble-align) + .lark-doc-bubble-divider { margin-inline: 0; }
+}
 .lark-doc .lark-doc-bubble-caret { flex: 0 0 12px; width: 12px; height: 12px; color: var(--ld-text-icon-tertiary); }
 .lark-doc .lark-doc-bubble-caret-button { width: 20px !important; min-width: 20px !important; margin-left: -3px; }
 .lark-doc .lark-doc-bubble > .lark-doc-bubble-caret-button[aria-expanded="true"],
@@ -65,11 +143,20 @@
 .lark-doc .lark-doc-bubble-heading,
 .lark-doc .lark-doc-bubble-align { display: flex; align-items: center; }
 .lark-doc .lark-doc-bubble-heading-trigger,
-.lark-doc .lark-doc-bubble-align-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 42px !important; height: 32px; min-height: 32px; padding: 0 5px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text-bubble); font-size: 13px; }
-.lark-doc .lark-doc-bubble-heading-trigger:hover,
-.lark-doc .lark-doc-bubble-heading-trigger:focus-visible,
-.lark-doc .lark-doc-bubble-align-trigger:hover,
-.lark-doc .lark-doc-bubble-align-trigger:focus-visible { background: var(--ld-bg-hover-chrome); color: var(--ld-text-accent-hover); outline: 0; }
+.lark-doc .lark-doc-bubble-align-trigger { display: inline-flex; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box; width: 44px; min-width: 44px !important; height: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ld-bubble-ink); font-size: 14px; }
+.lark-doc .lark-doc-bubble .lark-doc-bubble-heading-trigger:hover:not(:disabled),
+.lark-doc .lark-doc-bubble .lark-doc-bubble-heading-trigger:focus-visible,
+.lark-doc .lark-doc-bubble .lark-doc-bubble-align-trigger:hover:not(:disabled),
+.lark-doc .lark-doc-bubble .lark-doc-bubble-align-trigger:focus-visible { background: var(--ld-bubble-hover); border-color: transparent; color: var(--ld-bubble-ink); outline: 0; }
+.lark-doc .lark-doc-bubble .lark-doc-bubble-caret-button.lark-doc-color { flex: 0 0 44px; width: 44px !important; min-width: 44px !important; margin-left: 0; gap: 4px; }
+.lark-doc .lark-doc-bubble .lark-doc-color-icon { color: var(--ld-bubble-ink); }
+.lark-doc .lark-doc-bubble .lark-doc-color-arrow { color: var(--ld-bubble-arrow-ink); }
+.lark-doc .lark-doc-bubble .lark-doc-bubble-more-trigger[aria-expanded="true"] { background: var(--ld-bubble-hover); }
+.lark-doc .lark-doc-bubble-more-menu { position: fixed; z-index: 72; display: grid; width: 190px; max-height: min(320px, calc(100vh - 16px)); overflow: auto; gap: 1px; padding: 4px; border: 1px solid var(--ld-bubble-border); border-radius: 6px; background: var(--ld-bubble-surface); color: var(--ld-bubble-ink); box-shadow: 0 4px 8px rgba(31, 35, 41, .1); }
+.lark-doc .lark-doc-bubble-more-menu button { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 34px; padding: 5px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-bubble-ink); text-align: left; font-size: 14px; }
+.lark-doc .lark-doc-bubble-more-menu button:hover:not(:disabled),
+.lark-doc .lark-doc-bubble-more-menu button:focus-visible { background: var(--ld-bubble-hover); border-color: transparent; color: var(--ld-bubble-ink); outline: 0; }
+.lark-doc .lark-doc-bubble-more-menu button:disabled { opacity: 1; color: var(--ld-bubble-disabled-ink); cursor: not-allowed; }
 .lark-doc .lark-doc-bubble-align-menu { position: fixed; z-index: 72; display: grid; width: 230px; gap: 1px; padding: 7px; border: 1px solid var(--ld-border-chrome); border-radius: 7px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-menu-sm); }
 .lark-doc .lark-doc-bubble-align-menu button { position: relative; display: flex; width: 100%; align-items: center; gap: 11px; min-height: 34px; padding: 6px 9px; text-align: left; }
 .lark-doc .lark-doc-bubble-align-menu button:hover,
@@ -79,6 +166,14 @@
 .lark-doc .lark-doc-bubble-align-menu button.active:focus-visible { background: var(--ld-bg-hover-menu); }
 .lark-doc .lark-doc-bubble-align-menu button:disabled:hover { background: var(--ld-bg-hover-menu); }
 .lark-doc .lark-doc-bubble-align-menu button[data-tooltip]:hover::after { content: attr(data-tooltip); position: absolute; z-index: 3; top: 50%; left: calc(100% + 8px); min-width: max-content; max-width: 250px; padding: 7px 10px; border-radius: 8px; background: var(--ld-bg-tooltip); color: var(--ld-text-inverse); box-shadow: var(--ld-shadow-tooltip); font-size: 12px; line-height: 1.35; transform: translateY(-50%); white-space: nowrap; pointer-events: none; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-bubble-align-menu { width: 232px; padding-inline: 8px; }
+  .lark-doc .lark-doc-bubble-align-menu button { min-height: 32px; padding-block: 5px; }
+  .lark-doc:has(.lark-doc-topbar.is-compact-header) .lark-doc-block-handle-main:not([data-block-scope]) + .lark-doc-block-menu {
+    width: 232px;
+    padding-inline: 8px;
+  }
+}
 .lark-doc .lark-doc-command-menu { position: fixed; z-index: 80; width: min(280px, calc(100vw - 16px)); max-height: min(410px, calc(100vh - 20px)); overflow-y: auto; padding: 7px; border: 1px solid var(--ld-border-chrome); border-radius: 9px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-float); }.lark-doc .lark-doc-command-head { display: grid; gap: 6px; padding: 6px; }.lark-doc .lark-doc-command-head strong { font-size: 12px; }.lark-doc .lark-doc-command-head input { width: 100%; }.lark-doc .lark-doc-command-section { display: grid; gap: 1px; }.lark-doc .lark-doc-command-section small { padding: 9px 7px 3px; color: var(--lark-doc-muted); }.lark-doc .lark-doc-command-section button { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 38px; text-align: left; }.lark-doc .lark-doc-command-section button:hover,
 .lark-doc .lark-doc-command-section button:focus-visible { background: var(--ld-bg-hover-menu); outline: 0; }.lark-doc .lark-doc-command-section button.active { background: var(--ld-bg-accent); color: var(--ld-text-accent); }.lark-doc .lark-doc-command-icon { display: inline-grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; color: var(--ld-cat-blue); font-size: 17px; font-weight: 650; line-height: 1; }.lark-doc .lark-doc-command-icon.is-indigo { color: var(--ld-cat-indigo); }.lark-doc .lark-doc-command-icon.is-green { color: var(--ld-cat-green); }.lark-doc .lark-doc-command-icon.is-orange { color: var(--ld-cat-orange); }.lark-doc .lark-doc-command-icon.is-teal { color: var(--ld-cat-teal); }.lark-doc .lark-doc-command-icon.is-yellow { color: var(--ld-cat-yellow); }.lark-doc .lark-doc-command-icon.is-gray { color: var(--ld-cat-gray); }.lark-doc .lark-doc-command-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }.lark-doc .lark-doc-command-menu.is-plus { width: min(470px, calc(100vw - 16px)); }.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] { grid-template-columns: repeat(6, minmax(0, 1fr)); display: grid; gap: 3px; }.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] small,
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="其他标题"] small { grid-column: 1 / -1; }.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] button { display: grid; min-height: 58px; justify-items: center; gap: 3px; padding: 5px 2px; text-align: center; }.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] .lark-doc-command-label { font-size: 12px; }.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="常用"] button { min-height: 42px; }.lark-doc .lark-doc-command-empty,
@@ -137,7 +232,272 @@
 .lark-doc .lark-doc-command-section button.is-skip:focus-visible { background: transparent; color: var(--ld-text-disabled); cursor: not-allowed; }
 .lark-doc .lark-doc-command-section button.is-skip .lark-doc-command-icon { opacity: .6; }
 
-.lark-doc .lark-doc-dialog-backdrop { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: 16px; background: var(--ld-mask); }.lark-doc .lark-doc-dialog { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 24px; border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-dialog); }
+.lark-doc .lark-doc-dialog-backdrop { position: fixed; z-index: var(--ld-layer-modal, 1100); inset: 0; display: grid; place-items: center; padding: 16px; background: var(--ld-mask); }.lark-doc .lark-doc-dialog { width: min(480px, 100%); max-height: 90vh; overflow: auto; padding: 24px; border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-dialog); }
+.lark-doc .lark-doc-workspace-search {
+  position: fixed; inset: 76px 0 auto; margin: 0 auto; padding: 0;
+  width: min(548px, calc(100% - 32px)); max-width: none;
+  max-height: min(630px, calc(100vh - 100px)); max-height: min(630px, calc(100dvh - 100px));
+  overflow: hidden; border: 1px solid var(--ld-border-control); border-radius: 12px;
+  color: var(--ld-text); background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-dialog);
+}
+.lark-doc .lark-doc-workspace-search[open] { display: flex; flex-direction: column; }
+.lark-doc .lark-doc-workspace-search::backdrop { background: var(--ld-mask); }
+.lark-doc .lark-doc-workspace-search-head { display: flex; gap: 8px; align-items: center; flex: none; min-height: 50px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--ld-divider); }
+.lark-doc .lark-doc-workspace-search-head > .lark-doc-icon { color: var(--ld-text-secondary); flex-shrink: 0; }
+.lark-doc .lark-doc-workspace-search-head input { width: 0; flex: 1; min-height: 40px; padding: 6px 0; border: 0; outline: 0; background: transparent; color: var(--ld-text); }
+.lark-doc .lark-doc-workspace-search-head input::-webkit-search-cancel-button { appearance: none; }
+.lark-doc .lark-doc-workspace-search-head input::placeholder { color: var(--ld-text-tertiary); }
+.lark-doc .lark-doc-workspace-search-head button { padding: 4px 6px; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-workspace-search-action > .lark-doc-icon { display: none; }
+.lark-doc .lark-doc-workspace-search-close > .lark-doc-icon { display: none; }
+.lark-doc .lark-doc-workspace-search > .lark-doc-workspace-search-close { align-self: flex-end; margin: 0 12px 8px; }
+.lark-doc .lark-doc-workspace-search-filters { flex: none; padding: 10px 16px; border-bottom: 1px solid var(--ld-divider); }
+.lark-doc .lark-doc-workspace-search-filters:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lark-doc .lark-doc-workspace-search-filters.has-facets { flex-wrap: wrap; }
+.lark-doc .lark-doc-workspace-search-facet { min-width: 0; max-width: 100%; }
+.lark-doc .lark-doc-workspace-search-facet select { max-width: 100%; }
+.lark-doc .lark-doc-workspace-search-body { min-height: 88px; overflow: auto; overscroll-behavior: contain; padding: 8px 12px 12px; }
+.lark-doc .lark-doc-workspace-search h3 { display: flex; align-items: center; justify-content: space-between; margin: 12px 6px 4px; color: var(--ld-text-secondary); font-size: 12px; font-weight: 500; }
+.lark-doc .lark-doc-workspace-search :is(.lark-doc-workspace-search-quick > button, .lark-doc-workspace-search-list > button, .lark-doc-workspace-search-list button.is-recent) { display: flex; gap: 10px; align-items: center; width: 100%; min-height: 40px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-workspace-search-list > button { min-height: 52px; }
+.lark-doc .lark-doc-workspace-search-list button[aria-selected="true"] { background: var(--ld-bg-selected); }
+.lark-doc .lark-doc-workspace-search :is(.lark-doc-workspace-search-list, .lark-doc-workspace-search-quick) .lark-doc-icon { color: var(--ld-brand-content); flex-shrink: 0; }
+.lark-doc .lark-doc-workspace-search-list small { display: block; margin-top: 2px; color: var(--ld-text-secondary); }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-search-citations { padding: 8px 10px; color: var(--ld-text-secondary); overflow-wrap: anywhere; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-search-citations p { white-space: pre-wrap; color: var(--ld-text-menu); }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-search-citations :is(button, a) { display: inline-block; text-align: center; min-width: 28px; margin: 4px 4px 0 0; color: var(--ld-brand-content); background: var(--ld-bg-selected); }
+.lark-doc .lark-doc-workspace-search-list mark { background: transparent; color: var(--ld-brand-content); font-weight: 600; }
+.lark-doc .lark-doc-workspace-search-status { margin: 6px; color: var(--ld-text-secondary); }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list[aria-busy="true"] + .lark-doc-workspace-search-status::before {
+  content: ''; display: inline-block; vertical-align: -2px; margin-right: 8px;
+  width: 14px; height: 14px; border: 2px solid var(--ld-brand-chrome);
+  border-right-color: transparent; border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list[aria-busy="true"] + .lark-doc-workspace-search-status::before {
+    animation: lark-doc-upload-spin .8s linear infinite;
+  }
+}
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list button > span:not(.lark-doc-icon) { min-width: 0; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list > .lark-doc-history-row { margin: 0; padding: 0; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list button.is-recent { height: 60px; padding-block: 4px; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list button.is-recent strong {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 22px;
+}
+.lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search-list button > span > small:last-child:not(:has(mark)) {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lark-doc:not([data-theme-preset="feishu"]) div.lark-doc-workspace-search-foot { display: none; }
+.lark-doc[data-theme-preset="feishu"] div.lark-doc-workspace-search-foot { padding: 8px 16px; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-workspace-search-status:empty { display: none; }
+.lark-doc button.lark-doc-workspace-search-foot { gap: 8px; align-items: center; flex: none; padding: 9px 16px; border-top: 1px solid var(--ld-divider); border-radius: 0; color: var(--ld-text-secondary); text-align: left; white-space: normal; }
+.lark-doc button.lark-doc-workspace-search-foot:not([hidden]) { display: flex; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) {
+    box-sizing: border-box;
+    top: 60px;
+    width: 66vw;
+    height: calc(100vh - 120px);
+    height: calc(100dvh - 120px);
+    max-height: none;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-head {
+    min-height: 52px;
+    gap: 0;
+    padding: 0 19px 0 27px;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-head input {
+    height: 22px;
+    min-height: 22px;
+    margin: 0 24px 0 23px;
+    padding: 0;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-head input:has(+ .lark-doc-workspace-search-clear[hidden]) {
+    margin-right: 29px;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-body {
+    flex: 1;
+    min-height: 0;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) :is(.lark-doc-workspace-search-clear, .lark-doc-workspace-search-close):not([hidden]) {
+    display: grid;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-clear {
+    width: 28px; height: 18px; min-height: 18px; font-size: 14px; line-height: 18px;
+    margin-right: 37px;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-close {
+    width: 24px; height: 24px; min-height: 24px;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-close > .lark-doc-icon { display: flex; }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-close > span:not(.lark-doc-icon) { display: none; }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) :is(.lark-doc-workspace-search-clear, .lark-doc-workspace-search-close):hover {
+    background: color-mix(in srgb, var(--ld-text) 10%, transparent);
+    color: var(--ld-text);
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick { width: 540px; border: 0; border-radius: 8px; }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-head {
+    min-height: 46px;
+    gap: 0;
+    padding: 0 8px 0 16px;
+    border: 0;
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-head input {
+    height: 26px;
+    min-height: 26px;
+    margin-left: 10px;
+    padding: 0;
+    border-radius: 0;
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-action:not([hidden]) {
+    display: grid;
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-action > .lark-doc-icon { display: flex; }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-action > span:not(.lark-doc-icon) { display: none; }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-advanced { margin-left: 8px; }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-quick-advanced {
+    width: calc(100% + 10px);
+    min-height: 36px;
+    margin-inline: -5px;
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-action:hover {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--ld-text) 10%, transparent);
+    color: var(--ld-text);
+  }
+  .lark-doc .lark-doc-workspace-search.is-quick .lark-doc-workspace-search-quick-advanced:hover {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--ld-text) 8%, transparent);
+    color: var(--ld-text);
+  }
+}
+/* 第 63 / 122 版快速搜索，保留高级筛选与窄屏布局。 */
+@media (min-width: 761px) and (min-height: 400px) {
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-workspace-search.is-quick {
+    height: 630px;
+  }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-head { position: relative; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-head::after {
+    content: ''; position: absolute; inset: 100% 12px auto; border-bottom: 1px solid var(--ld-divider);
+  }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-head > .lark-doc-icon { color: var(--ld-text-tertiary); }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-quick-advanced { margin-inline: -8px -2px; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-body { flex: 1; min-height: 0; padding-top: 5px; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-list > button { min-height: 60px; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-foot {
+    display: flex; align-items: center; flex: none; height: 36px; padding: 0 16px; font-size: 13px;
+  }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-foot[hidden] { display: none; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick > .lark-doc-workspace-search-close {
+    position: absolute; top: 7px; right: 36px; margin: 0; width: 32px; height: 32px;
+    display: grid; place-items: center; padding: 0;
+  }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-advanced { margin-left: 44px; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-close > .lark-doc-icon { display: flex; }
+  .lark-doc[data-theme-preset="feishu"] .is-quick .lark-doc-workspace-search-close > span:not(.lark-doc-icon) { display: none; }
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-workspace-search.is-quick::backdrop { background: rgb(0 0 0 / 54.9%); }
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .is-quick .lark-doc-workspace-search-foot { background: rgb(245, 246, 247); }
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .is-quick .lark-doc-workspace-search-quick-advanced {
+    background: transparent; border-color: transparent; border-radius: 4px; color: var(--ld-text);
+  }
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .is-quick.is-initial .lark-doc-workspace-search-quick-advanced,
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .is-quick .lark-doc-workspace-search-list button:is(:hover,[aria-selected="true"]) {
+    background: rgb(237, 238, 238); border-color: transparent;
+  }
+  .lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .is-quick .lark-doc-workspace-search-quick-advanced .lark-doc-icon {
+    box-sizing: content-box; padding: 6px; border-radius: 50%; background: rgb(225, 232, 252);
+  }
+}
+/* 高级搜索共用快速搜索的结果列表与打开行为。 */
+.lark-doc .lark-doc-workspace-search.is-advanced-search[open] {
+  display: grid;
+  grid-template: "head head" 52px "tabs tabs" 48px "results filters" minmax(0, 1fr) / minmax(0, 1fr) 302px;
+}
+.lark-doc .is-advanced-search .lark-doc-workspace-search-head { grid-area: head; }
+.lark-doc .is-advanced-search .lark-doc-workspace-search-body { grid-area: results; min-width: 0; padding: 21px 23px; }
+.lark-doc .lark-doc-advanced-bar {
+  grid-area: tabs; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px 0 24px; border-bottom: 1px solid var(--ld-divider); min-width: 0;
+}
+.lark-doc .lark-doc-advanced-bar > button { flex: none; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-advanced-tabs:not([hidden]) { display: flex; overflow: auto; gap: 20px; }
+.lark-doc .lark-doc-advanced-tabs button {
+  padding: 0 4px; height: 48px; flex: none; border-radius: 0; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--ld-text-secondary); outline-offset: -3px;
+}
+.lark-doc .lark-doc-advanced-tabs button[aria-pressed="true"] {
+  background: transparent; color: var(--ld-text-accent); border-bottom-color: currentColor; font-weight: 500;
+}
+.lark-doc .lark-doc-workspace-search-body .lark-doc-advanced-tabs { gap: 0; margin-bottom: 12px; }
+.lark-doc .lark-doc-workspace-search-body .lark-doc-advanced-tabs button { width: 88px; height: 42px; border-radius: 6px; border: 0; }
+.lark-doc .lark-doc-workspace-search-body .lark-doc-advanced-tabs button[aria-pressed="true"] { background: var(--ld-bg-selected); }
+.lark-doc .lark-doc-advanced-filters {
+  grid-area: filters; position: relative; min-width: 0; padding: 18px 20px 24px;
+  overflow: auto; overscroll-behavior: contain; border-left: 1px solid var(--ld-divider);
+}
+.lark-doc .lark-doc-advanced-filters summary { display: none; }
+.lark-doc .lark-doc-advanced-filters > button { position: absolute; top: 14px; right: 16px; z-index: 1; color: var(--ld-text-accent); font-size: 13px; }
+.lark-doc .lark-doc-advanced-filters fieldset { position: relative; min-width: 0; padding: 0; margin: 0 0 20px; border: 0; }
+.lark-doc .lark-doc-advanced-filters legend { padding: 0; margin-bottom: 8px; line-height: 24px; font-weight: 500; }
+.lark-doc .lark-doc-advanced-filters label { display: flex; align-items: center; gap: 12px; min-height: 30px; overflow-wrap: anywhere; cursor: pointer; }
+.lark-doc .lark-doc-advanced-filters label input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-advanced-filters input[role="combobox"] {
+  box-sizing: border-box; width: 100%; height: 32px; border: 1px solid var(--ld-border-control);
+  padding: 0 11px; background: var(--ld-bg-surface-chrome); border-radius: 6px; color: inherit;
+}
+.lark-doc .lark-doc-advanced-chip { max-width: 100%; overflow-wrap: anywhere; color: var(--ld-text-accent); background: var(--ld-bg-selected); }
+.lark-doc .lark-doc-advanced-options {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 2; overflow: auto; max-height: 164px;
+  background: var(--ld-bg-surface-chrome); padding: 8px; border-radius: 6px; box-shadow: var(--ld-shadow-menu);
+  text-align: center; line-height: 34px; color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-advanced-options button { width: 100%; text-align: left; min-height: 42px; padding: 0 12px; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-advanced-options button[aria-selected="true"] { background: var(--ld-bg-hover-menu); }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-workspace-search.is-advanced-search[open] { width: min(1014px, calc(100% - 48px)); }
+}
+@media (max-width: 760px), (max-height: 480px) {
+  .lark-doc .lark-doc-workspace-search.is-advanced-search[open] {
+    height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); top: 12px;
+    grid-template: "head" auto "tabs" 48px "filters" auto "results" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .lark-doc .lark-doc-advanced-bar { padding: 0 6px; gap: 6px; }
+  .lark-doc .lark-doc-advanced-tabs:not([hidden]) { gap: 8px; }
+  .lark-doc .lark-doc-advanced-filters { border: 0; border-bottom: 1px solid var(--ld-divider); padding: 0 12px; max-height: 42dvh; }
+  .lark-doc .lark-doc-advanced-filters summary { display: list-item; padding: 10px 0; cursor: pointer; }
+  .lark-doc .lark-doc-advanced-filters > button { top: 4px; }
+  .lark-doc .lark-doc-advanced-filters label { min-height: 40px; }
+  .lark-doc .is-advanced-search .lark-doc-workspace-search-body { padding: 8px 12px; }
+}
+@media (min-width: 761px) and (max-height: 320px) {
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) {
+    top: 12px;
+    height: calc(100vh - 24px);
+    height: calc(100dvh - 24px);
+    overflow: auto;
+  }
+  .lark-doc .lark-doc-workspace-search:not(.is-quick) .lark-doc-workspace-search-body { min-height: 88px; }
+}
+@media (max-width: 760px) {
+  .lark-doc .lark-doc-workspace-search { top: 12px; width: calc(100% - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+  .lark-doc .lark-doc-workspace-search-head { gap: 4px; }
+  .lark-doc .lark-doc-workspace-search-head button { min-height: 44px; }
+  .lark-doc .lark-doc-workspace-search-filters > button { min-height: 44px; }
+  .lark-doc .lark-doc-workspace-search > .lark-doc-workspace-search-close { min-width: 44px; min-height: 44px; }
+}
 /* 版式照飞书 UD Modal（`.ud__modal__*` 注入样式）：内容 480 宽、内边距 24、圆角 8、标题 16/24 500。
    6 个居中弹窗（翻译 / 导入替换 / 存模板 / 小组件 / 公式 / 表格选择器）共用这套外壳。 */
 .lark-doc .lark-doc-dialog header strong { color: var(--ld-text); font-size: 16px; font-weight: 500; line-height: 24px; }.lark-doc .lark-doc-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }.lark-doc .lark-doc-dialog input { width: 100%; }.lark-doc .lark-doc-dialog p { color: var(--lark-doc-muted); }.lark-doc .lark-doc-dialog button { border-color: var(--ld-border-chrome); }
@@ -180,6 +540,11 @@
 /* 斜杠/plus 菜单飞书实测覆盖段（0facf05 930-949，403442a 拆分时丢失） */
 .lark-doc .lark-doc-command-menu.is-slash { box-sizing: border-box; width: min(232px, calc(100vw - 16px)); padding: 8px; border-radius: 6px; }
 .lark-doc .lark-doc-command-menu.is-slash .lark-doc-command-hint { display: none; }
+.lark-doc .lark-doc-command-menu.is-block-insert { box-sizing: border-box; width: 232px; padding: 8px; }
+.lark-doc .lark-doc-command-menu.is-block-insert .lark-doc-command-section[data-category="基础"] { grid-template-columns: minmax(0, 1fr); }
+.lark-doc .lark-doc-command-menu.is-block-insert .lark-doc-command-section button,
+.lark-doc .lark-doc-command-menu.is-block-insert .lark-doc-command-section[data-category="基础"] button,
+.lark-doc .lark-doc-command-menu.is-block-insert .lark-doc-command-section[data-category="常用"] button { display: flex; min-height: 32px; padding: 0 4px; text-align: start; }
 .lark-doc .lark-doc-command-menu.is-slash .lark-doc-command-section { gap: 0; }
 .lark-doc .lark-doc-command-menu.is-slash .lark-doc-command-section small { padding: 8px 4px 4px; font-size: 12px; line-height: 20px; }
 .lark-doc .lark-doc-command-menu.is-slash .lark-doc-command-section button { box-sizing: border-box; display: flex; height: 32px; min-height: 32px; padding: 0 4px; gap: 14px; border-radius: 4px; font-size: 14px; }
@@ -190,13 +555,14 @@
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-hint { display: none; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section { gap: 0; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section small { padding: 8px 4px 4px; font-size: 12px; line-height: 20px; }
-.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section button { height: 32px; min-height: 32px; padding: 0 4px; gap: 14px; border-radius: 4px; font-size: 14px; }
+.lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section button { height: 32px; min-height: 32px; padding: 0 4px; gap: 14px; border-radius: 4px; font-size: 14px; transition: none; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-icon { width: 18px; height: 18px; flex-basis: 18px; font-size: 16px; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] { gap: 0; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] button { display: grid; height: 36px; min-height: 36px; padding: 0; gap: 0; place-items: center; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] .lark-doc-command-icon { color: var(--lark-doc-ink); }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section[data-category="基础"] .lark-doc-command-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-section button.active { background: var(--ld-bg-hover-menu); color: inherit; }
+.lark-doc:has(.lark-doc-empty-block-insert:hover) .lark-doc-command-menu.is-plus .lark-doc-command-section button:not(:focus-visible):not(.active) { background: transparent; border-color: transparent; }
 .lark-doc .lark-doc-command-menu.is-plus .lark-doc-command-submenu-arrow { width: 16px; min-width: 16px; height: 24px; flex-basis: 16px; }
 /* 模板/表格子菜单飞书实测覆盖段（0facf05 893-896、950-958，403442a 拆分时丢失） */
 .lark-doc .lark-doc-command-submenu.is-templates { gap: 0; padding: 5px; box-shadow: var(--ld-shadow-chrome); }
@@ -211,6 +577,8 @@
 .lark-doc .lark-doc-command-submenu.is-table .lark-doc-submenu-picker-head output { color: var(--ld-text-secondary); }
 .lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); grid-template-rows: repeat(9, 24px); gap: 6px; width: 288px; height: 290px; margin: 0 12px 12px; padding: 12px; border: 1px solid var(--ld-border-control); border-radius: 2px; }
 .lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid button { width: 100%; height: 24px; min-height: 0; padding: 0; border: 1px solid var(--ld-border-chrome); border-radius: 0; background: var(--ld-bg-hover); }
+.lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid.is-ten { grid-template: repeat(10, 1fr) / repeat(10, minmax(0, 1fr)); gap: 4px; }
+.lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid.is-ten button { height: 100%; }
 .lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid button.is-preview { border-color: var(--ld-text-accent); background: var(--ld-bg-accent); }
 .lark-doc .lark-doc-command-submenu .lark-doc-table-submenu-grid button:focus-visible { outline: 2px solid var(--ld-focus-ring); outline-offset: 1px; }
 .lark-doc .lark-doc-color-palette { position: fixed; z-index: 95; display: grid; width: 232px; gap: 8px; padding: 10px; border: 1px solid var(--ld-border-chrome); border-radius: 9px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-colorpanel); }
@@ -235,6 +603,102 @@
 .lark-doc .lark-doc-color-palette button.is-active { outline: 2px solid var(--ld-text-accent-hover); outline-offset: 1px; }
 .lark-doc .lark-doc-color-palette-text .lark-doc-color-palette-section { margin-top: 6px; }
 .lark-doc .lark-doc-color-palette-text .lark-doc-color-palette-reset { margin-top: 6px; padding: 5px 0; font-size: 12px; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-color-palette-text {
+    width: 256px;
+    row-gap: 9px;
+    padding-block: 13px 12px;
+  }
+  .lark-doc .lark-doc-color-palette-text-section small {
+    margin-bottom: 7px;
+    margin-inline: 2px;
+    line-height: 14px;
+  }
+  .lark-doc .lark-doc-color-letters,
+  .lark-doc .lark-doc-color-grid {
+    gap: 0;
+    min-height: 30px;
+    align-items: start;
+  }
+  .lark-doc .lark-doc-color-grid { grid-template-columns: repeat(9, 26px); }
+  .lark-doc .lark-doc-color-palette-text.is-compact-selection { width: 230px; }
+  .lark-doc .is-compact-selection .lark-doc-color-background { position: relative; }
+  .lark-doc .is-compact-selection .lark-doc-color-grid { grid-template-columns: repeat(8, 26px); }
+  .lark-doc .lark-doc-color-background details:not([open]) { height: 0; }
+  .lark-doc .lark-doc-color-background summary { position: absolute; inset-block-start: 0; inset-inline-end: 2px; color: var(--ld-text-accent); font-size: 11px; line-height: 14px; cursor: pointer; }
+  .lark-doc .lark-doc-color-background summary:focus-visible { outline: 2px solid var(--ld-focus-ring); outline-offset: 1px; }
+  .lark-doc .lark-doc-color-grid + .lark-doc-color-grid {
+    margin-top: 0;
+  }
+  .lark-doc .lark-doc-color-grid button {
+    width: 26px;
+    height: 26px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--ld-border-color-grid);
+  }
+  .lark-doc .lark-doc-color-grid button:hover {
+    transform: none;
+    border-color: var(--ld-bg-accent);
+    background-clip: padding-box;
+  }
+  .lark-doc .lark-doc-color-grid button.is-active {
+    outline: none;
+    border-color: var(--ld-focus-ring);
+  }
+  .lark-doc .lark-doc-color-grid button:focus-visible {
+    z-index: 1;
+    outline: 2px solid var(--ld-focus-ring);
+    outline-offset: 1px;
+  }
+  .lark-doc .lark-doc-color-palette-text .lark-doc-color-letters button {
+    min-height: 26px;
+  }
+  .lark-doc .lark-doc-color-palette-text .lark-doc-color-palette-reset {
+    width: min(204px, 100%);
+    min-height: 24px;
+    height: 24px;
+    margin-top: 1px;
+    margin-inline-start: 2px;
+    padding-block: 0;
+    justify-self: start;
+  }
+}
+@media (min-width: 761px) and (forced-colors: none) {
+  .lark-doc[data-theme="dark"] .lark-doc-color-palette.is-compact-selection {
+    --ld-border-selection-swatch-hover: #194294;
+    border-color: var(--ld-border-control);
+    border-radius: 6px;
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection .lark-doc-color-letters button {
+    background-color: transparent;
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection :is(.lark-doc-color-letters, .lark-doc-color-grid) button {
+    border: 2px solid var(--ld-bg-surface-chrome);
+    box-shadow: none;
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection :is(.lark-doc-color-letters, .lark-doc-color-grid) button:hover {
+    border-color: var(--ld-border-selection-swatch-hover);
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection :is(.lark-doc-color-letters, .lark-doc-color-grid) button.is-active {
+    border-color: var(--ld-text-link);
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection .lark-doc-color-letters button.is-active:not(:focus-visible) {
+    outline: none;
+  }
+  .lark-doc[data-theme="dark"] .is-compact-selection .lark-doc-color-letters button:focus-visible {
+    outline: 2px solid var(--ld-focus-ring);
+    outline-offset: 1px;
+  }
+}
+@media (min-width: 761px) and (forced-colors: active) {
+  .lark-doc .lark-doc-color-grid button {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+  }
+  .lark-doc .lark-doc-color-grid button:is(:hover, .is-active) { border-color: Highlight; }
+  .lark-doc .lark-doc-color-grid button:focus-visible { outline-color: Highlight; }
+}
 .lark-doc .lark-doc-command-menu,
 .lark-doc .lark-doc-command-submenu,
 .lark-doc .lark-doc-bubble-align-menu,
@@ -632,7 +1096,10 @@
   .lark-doc .lark-doc-isv-overlay .lark-doc-isv-button-panel,
 .lark-doc .lark-doc-isv-overlay .lark-doc-isv-select-menu { border: 1px solid CanvasText; background: Canvas; }
 }
-.lark-doc .lark-doc-drawer-mask { position: fixed; z-index: 100; inset: 0; display: flex; justify-content: flex-end; }
+.lark-doc .lark-doc-drawer-mask { position: fixed; z-index: var(--ld-layer-modal, 1100); inset: 0; display: flex; justify-content: flex-end; }
+.lark-doc .lark-doc-drawer-mask.is-docked { z-index: var(--ld-layer-context-panel); pointer-events: none; }
+.lark-doc .lark-doc-drawer-mask.is-docked > .lark-doc-drawer { pointer-events: auto; border-inline-start: 1px solid var(--ld-border-chrome); }
+.lark-doc:has(> .lark-doc-topbar.is-mobile-actions-open) .lark-doc-drawer-mask.is-docked { z-index: auto; }
 .lark-doc .lark-doc-drawer { display: flex; flex-direction: column; box-sizing: border-box; width: 314px; max-width: 92vw; height: 100%; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-drawer); }
 .lark-doc .lark-doc-drawer-head { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 12px 6px 16px; }
 .lark-doc .lark-doc-drawer-head strong { font-size: 16px; font-weight: 600; }
@@ -641,6 +1108,12 @@
 .lark-doc .lark-doc-drawer-close:focus-visible:not(:disabled) { background: var(--ld-bg-hover-menu); outline: 0; }
 .lark-doc .lark-doc-drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 16px 24px; scrollbar-width: none; -ms-overflow-style: none; }
 .lark-doc .lark-doc-drawer-body::-webkit-scrollbar { width: 0; height: 0; display: none; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-drawer-mask.is-docked .lark-doc-drawer-head { box-sizing: border-box; height: 49px; padding: 0 13px 0 17px; }
+  .lark-doc .lark-doc-drawer-mask.is-docked .lark-doc-drawer-head strong { line-height: 24px; }
+  .lark-doc .lark-doc-drawer-mask.is-docked .lark-doc-drawer-close { width: 28px; min-width: 28px; height: 28px; }
+  .lark-doc .lark-doc-drawer-mask.is-docked .lark-doc-drawer-body { padding-top: 24px; }
+}
 .lark-doc .lark-doc-kbd-group { padding-top: 14px; }
 .lark-doc .lark-doc-kbd-group:first-child { padding-top: 4px; }
 .lark-doc .lark-doc-kbd-title { margin: 0 0 2px; color: var(--lark-doc-muted); font-size: 12px; font-weight: 500; line-height: 1.7; }
@@ -648,7 +1121,7 @@
 .lark-doc .lark-doc-kbd-name { min-width: 0; }
 .lark-doc .lark-doc-kbd-key { flex: 0 0 auto; color: var(--lark-doc-muted); font-family: inherit; font-size: 12px; line-height: 1.87; white-space: nowrap; }
 .lark-doc .lark-doc-revision-layer { display: contents; }
-.lark-doc .lark-doc-revision-panel { position: fixed; z-index: 1040; display: flex; flex-direction: column; box-sizing: border-box; width: 270px; border-radius: 6px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-float); overflow: hidden; }
+.lark-doc .lark-doc-revision-panel { position: fixed; z-index: var(--ld-layer-context-panel); display: flex; flex-direction: column; box-sizing: border-box; width: 270px; border-radius: 6px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-float); overflow: hidden; }
 .lark-doc .lark-doc-revision-head { display: flex; box-sizing: border-box; height: 32px; min-height: 32px; align-items: center; justify-content: space-between; padding: 8px 12px 0; }
 .lark-doc .lark-doc-revision-label { display: inline-flex; box-sizing: border-box; max-width: 244px; height: 21px; align-items: center; color: var(--ld-text-secondary); font-size: 12px; line-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lark-doc .lark-doc-revision-controls { display: flex; box-sizing: border-box; width: 115px; height: 26px; align-items: center; padding: 3px 5px; gap: 4px; }
@@ -667,6 +1140,11 @@
 .lark-doc .lark-doc-revision-avatar { display: grid; width: 32px; min-width: 32px; height: 32px; place-items: center; border-radius: 50%; background: var(--ld-text-disabled); color: var(--ld-bg-surface-chrome); font-size: 12px; line-height: 1; overflow: hidden; }
 .lark-doc .lark-doc-revision-main { display: flex; flex-direction: column; width: 200px; min-width: 0; }
 .lark-doc .lark-doc-revision-meta { display: flex; height: 17px; align-items: center; gap: 6px; font-size: 12px; line-height: 17px; }
+.lark-doc .lark-doc-revision-panel.has-discussion .lark-doc-revision-reply { overflow: auto; min-height: 0; }
+.lark-doc .lark-doc-revision-replies > div { margin-block: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-revision-replies img { display: block; max-width: 100%; max-height: 120px; }
+.lark-doc .lark-doc-revision-panel.has-discussion .lark-doc-revision-input button:last-child { padding: 0; color: var(--ld-brand-chrome); background: transparent; border: 0; cursor: pointer; }
+.lark-doc .lark-doc-revision-panel.has-discussion .lark-doc-revision-input button:disabled { opacity: .5; cursor: default; }
 .lark-doc .lark-doc-revision-author { color: var(--ld-text); font-size: 12px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lark-doc .lark-doc-revision-time { color: var(--ld-text-tertiary); font-size: 12px; line-height: 17px; white-space: nowrap; }
 .lark-doc .lark-doc-revision-body { min-height: 50px; margin-top: 4px; color: var(--ld-text); font-size: 14px; line-height: 22px; word-break: break-word; }
@@ -710,38 +1188,25 @@
 .lark-doc .lark-doc-code-lang-item.is-cursor { background: var(--ld-bg-hover-menu); color: var(--ld-text-menu); }
 .lark-doc .lark-doc-code-lang-item.is-active { background: transparent; color: var(--ld-brand-content); }
 .lark-doc .lark-doc-code-lang-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-/* 通知面板：几何与取色都来自飞书源码 + 截图的逐像素实测（截图 970×1264，面板 801 device
-   ⇒ 2× DPR、正好 400×550 CSS；描边内第一行在 y111）。
-   外壳 400×550；头部 47（46 内容 + 1 描边，标题 ink 落在 16.5..29.5、居中于 46）；
-   标题 14/22 700；标题后 16 铃铛 ink 102.5..112；右侧「关闭通知」纯文字 ink 255.5..309；
-   「全部已读」0 未读时转 #BBBFC4 且不渲染图标；列表 padding 4；
-   条目 9px 8px + 32 圆头像 + 11 红点 + 标题 14/500 + 时间 12/20 + 灰卡（344 宽 / padding 8 / radius 8）。
-   系统通知走 `.is-line`（无头像单行灰字，行距 50）。
-   两枚局部色（顶栏铃铛灰、未读红点）与系统通知灰字只服务这块面板，就近声明在作用域里。 */
-.lark-doc { --ld-notify-icon: #646a73; --ld-notify-status: #8f959e; --ld-notify-item-read: #9fa0a2; --ld-notify-badge: #f54a45; }
-.lark-doc[data-theme="dark"] { --ld-notify-icon: #a6a6a6; --ld-notify-status: #8c8c8c; --ld-notify-item-read: #8c8c8c; --ld-notify-badge: #f54a45; }
+/* 通知面板的顶栏图标、单行系统通知和未读标记沿用局部配色。 */
+.lark-doc { --ld-notify-icon: #646a73; --ld-notify-item-read: #9fa0a2; --ld-notify-badge: #f54a45; }
+.lark-doc[data-theme="dark"] { --ld-notify-icon: #a6a6a6; --ld-notify-item-read: #8c8c8c; --ld-notify-badge: #f54a45; }
 /* 顶栏铃铛：常态与 hover 都是 #646A73（飞书那张就是灰底 + 灰铃铛），改色随本特性包到。 */
 .lark-doc .lark-doc-notify-btn { color: var(--ld-notify-icon); }
 .lark-doc .lark-doc-notify-btn:hover:not(:disabled),
 .lark-doc .lark-doc-notify-btn:focus-visible,
 .lark-doc .lark-doc-notify-btn[aria-expanded="true"] { color: var(--ld-notify-icon); }
-.lark-doc .lark-doc-notify-popover { position: fixed; z-index: 999; display: flex; flex-direction: column; box-sizing: border-box; width: 400px; max-width: calc(100vw - 16px); height: 550px; max-height: calc(100vh - 16px); overflow-y: auto; }
+.lark-doc .lark-doc-notify-popover { position: fixed; z-index: var(--ld-layer-header-popup); display: flex; flex-direction: column; box-sizing: border-box; width: 400px; max-width: calc(100vw - 16px); height: 550px; max-height: calc(100vh - 16px); }
 .lark-doc .lark-doc-notify-loading-nested { display: flex; flex: 1 1 auto; min-height: 0; }
 .lark-doc .lark-doc-notify-loading-container { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; border: 1px solid var(--ld-border-chrome); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-menu); overflow: hidden; }
 .lark-doc .lark-doc-notify-content { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
-/* 内衬左右不等是实测结果：标题 ink 从 14 起（对应左侧 12），而「全部已读」ink 右缘落在 388
-   （面板右侧只留 11 = 8 内衬 + 按钮 2 内衬 + 1 字形边距）。源码写的是 `padding:0 12px`，
-   但真身截图右侧那颗明显更靠边，按截图取 8。 */
-.lark-doc .lark-doc-notify-header { display: flex; align-items: center; flex: 0 0 auto; box-sizing: border-box; min-height: 47px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--ld-border-chrome); color: var(--ld-text); font-size: 14px; font-weight: 700; }
-.lark-doc .lark-doc-notify-header-desc { flex: 0 0 auto; max-width: 215px; margin: 0; overflow: hidden; font-size: 14px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
-/* 静音态铃铛紧贴标题右侧：飞书 ink 落 102.5..112，标题 ink 收在 95，间隔 7.5。 */
-.lark-doc .lark-doc-notify-status { display: inline-flex; align-items: center; flex: 0 0 auto; margin-left: 3px; color: var(--ld-notify-status); }
-/* 头部两颗按钮都是纯文字 + 14/22/400。源码 `_header_mutebtn_wrapper` 给的是
-   `margin-left:auto; margin-right:18px` —— 18 是「关闭通知」与「全部已读」之间的外距，
-   实测 ink 间隙 24.5（= 18 + 两侧 2px 内衬 + 字形边距），所以外距写在左侧那颗上。 */
+.lark-doc .lark-doc-notify-header { display: flex; align-items: center; flex: 0 0 auto; gap: clamp(6px, 2vw, 14px); box-sizing: border-box; min-height: 42px; padding: 0 12px; border-bottom: 1px solid var(--ld-border-chrome); color: var(--ld-text); font-size: 14px; font-weight: 700; }
+.lark-doc .lark-doc-notify-header-desc { min-width: 0; margin: 0; overflow: hidden; font-size: 14px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
 .lark-doc .lark-doc-notify-mute,
-.lark-doc .lark-doc-notify-readall { display: inline-flex; align-items: center; flex: 0 0 auto; height: 28px; padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text); font-size: 14px; font-weight: 400; line-height: 22px; white-space: nowrap; cursor: pointer; }
-.lark-doc .lark-doc-notify-mute { margin-left: auto; margin-right: 18px; }
+.lark-doc .lark-doc-notify-readall { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 5px; height: 28px; padding: 0 3px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text); font-size: 14px; font-weight: 400; line-height: 22px; white-space: nowrap; cursor: pointer; }
+.lark-doc .lark-doc-notify-mute { margin-left: auto; }
+.lark-doc .lark-doc-notify-action-icon { display: inline-flex; align-items: center; flex: none; }
+.lark-doc .lark-doc-notify-readall:not(:disabled) { color: var(--ld-brand-chrome); }
 .lark-doc .lark-doc-notify-mute:hover:not(:disabled),
 .lark-doc .lark-doc-notify-mute:focus-visible,
 .lark-doc .lark-doc-notify-readall:hover:not(:disabled),
@@ -749,17 +1214,35 @@
 /* 0 条未读时「全部已读」整颗转灰 #BBBFC4 且**不带图标**（源码 disabled 分支只渲染 span.disable-text）。 */
 .lark-doc .lark-doc-notify-readall:disabled,
 .lark-doc .lark-doc-notify-readall.is-disabled { background: transparent; color: var(--ld-text-disabled); cursor: default; }
+@media (min-width: 761px) {
+  .lark-doc:has(.lark-doc-topbar.is-compact-header) .lark-doc-notify-popover { width: 402px; height: 552px; }
+  .lark-doc:has(.lark-doc-topbar.is-compact-header) .lark-doc-notify-header { min-height: 40px; gap: 18px; }
+  .lark-doc:has(.lark-doc-topbar.is-compact-header) .lark-doc-notify-header :is(.lark-doc-notify-mute, .lark-doc-notify-readall) {
+    gap: 4px; height: 26px; min-height: 26px; padding: 2px 4px; border-radius: 6px;
+  }
+  .lark-doc:has(.lark-doc-topbar.is-compact-header) .lark-doc-notify-header .lark-doc-notify-readall:disabled {
+    height: 17px; min-height: 17px; padding: 0; line-height: 17px; opacity: 1;
+  }
+  .lark-doc:not([data-theme="dark"]):has(.lark-doc-topbar.is-compact-header) .lark-doc-notify-header .lark-doc-notify-mute:hover:not(:disabled) {
+    background: rgba(31, 35, 41, 0.1);
+  }
+}
 .lark-doc .lark-doc-notify-empty { display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; min-height: 0; padding: 4px 24px 0; text-align: center; }
 .lark-doc .lark-doc-notify-empty-img { display: flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 120px; height: 120px; margin-top: 115px; }
 .lark-doc .lark-doc-notify-empty-title { margin: 16px 0 0; color: var(--ld-text); font-size: 16px; font-weight: 500; line-height: 24px; }
 .lark-doc .lark-doc-notify-empty-sub { width: 250px; margin: 4px 0 0; color: var(--ld-text-secondary); font-size: 14px; line-height: 22px; text-align: center; white-space: break-spaces; }
-.lark-doc .lark-doc-notify-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 4px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+.lark-doc .lark-doc-notify-feed { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.lark-doc .lark-doc-notify-list { margin: 0; padding: 4px; list-style: none; }
+.lark-doc .lark-doc-notify-feed-end { height: 1px; }
+.lark-doc .lark-doc-notify-page-status { margin: 8px; color: var(--ld-text-secondary); font-size: 13px; text-align: center; }
 .lark-doc .lark-doc-notify-item { border-radius: 6px; }
 /* 条目几何照源码 `.nc-feed-message_wrapper`：9px 8px 内衬、横排、6 圆角、hover 灰底。
    未读**不靠底色**区分（飞书只画右上角那颗 11 的红点）。 */
 .lark-doc .lark-doc-notify-item-action { display: flex; align-items: flex-start; box-sizing: border-box; width: 100%; padding: 9px 8px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; }
 .lark-doc .lark-doc-notify-item-action:hover:not(:disabled),
 .lark-doc .lark-doc-notify-item-action:focus-visible { background: var(--ld-bg-hover-chrome); outline: 0; }
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) { --ld-notify-item-hover: #eff0f1; }
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-notify-item-action:hover:not(:disabled) { background: var(--ld-notify-item-hover); }
 /* 条目是 `button`，但「不可跳转」不等于「灰掉」：飞书里这类系统通知就是正常灰字。
    通用 `button:disabled{opacity:.43}` 会把 14px 字洗成 #D5D6D7，这里按行恢复原色。 */
 .lark-doc .lark-doc-notify-item-action:disabled { opacity: 1; cursor: default; }
@@ -777,6 +1260,7 @@
 .lark-doc .lark-doc-notify-item-badge { display: none; position: absolute; top: -3px; right: -1px; box-sizing: border-box; width: 11px; height: 11px; border: 1px solid var(--ld-bg-surface-chrome); border-radius: 50%; background: var(--ld-notify-badge); }
 .lark-doc .lark-doc-notify-item.is-unread .lark-doc-notify-item-badge { display: block; }
 .lark-doc .lark-doc-notify-item-content { display: flex; flex: 1; flex-direction: column; align-items: flex-start; min-width: 0; max-width: calc(100% - 40px); margin-left: 8px; white-space: normal; }
+.lark-doc .lark-doc-notify-item.is-resolution-preview .lark-doc-notify-item-content { align-items: stretch; }
 .lark-doc .lark-doc-notify-item-title { color: var(--ld-text); font-size: 14px; font-weight: 500; line-height: 22px; word-break: break-word; }
 .lark-doc .lark-doc-notify-item-suffix { margin-left: 2px; color: var(--ld-text-tertiary); font-size: 14px; font-weight: 400; line-height: 22px; }
 .lark-doc .lark-doc-notify-item-time { color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; }
@@ -785,18 +1269,29 @@
    全部失效，长引用会顶出卡片；块级 + `align-self:stretch` 才能在「卡片内」和「标题下」两处都按宽度截断。 */
 .lark-doc .lark-doc-notify-item-quote { display: block; align-self: stretch; position: relative; box-sizing: border-box; max-width: 100%; height: 20px; margin: 4px 0; padding: 0 6px; overflow: hidden; color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .lark-doc .lark-doc-notify-item-quote::after { content: ""; position: absolute; top: 3px; left: 0; width: 2px; height: 14px; border-radius: 1px; background: var(--ld-border-chrome); }
+.lark-doc .lark-doc-notify-item.is-flat-reply .lark-doc-notify-item-content { gap: 3px; }
+.lark-doc .lark-doc-notify-item.is-flat-reply .lark-doc-notify-item-avatar { background: var(--ld-brand-chrome); color: var(--ld-text-inverse); font-size: 12px; }
+.lark-doc .lark-doc-notify-item.is-flat-reply .lark-doc-notify-item-title { font-weight: 600; }
+.lark-doc .lark-doc-notify-item.is-flat-reply .lark-doc-notify-item-quote { margin: 0; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-notify-item-reply { max-width: 100%; color: var(--ld-text); font-size: 14px; line-height: 22px; white-space: pre-line; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-notify-item-avatar.is-ai { color: var(--ld-brand-chrome); background: var(--ld-bg-hover-chrome); }
+.lark-doc .lark-doc-notify-item-reactions { display: flex; flex-wrap: wrap; gap: 4px; }
+.lark-doc .lark-doc-notify-item-reaction { padding: 2px 6px; border-radius: 6px; background: var(--ld-bg-soft); }
+.lark-doc .lark-doc-notify-item-suggestion { display: block; max-width: 100%; padding: 2px 7px; border-inline-start: 2px solid var(--ld-brand-chrome); background: var(--ld-bg-soft); color: var(--ld-text); overflow-wrap: anywhere; }
 /* 灰卡：源码写死 344 宽（`_summary-wrapper{width:344px;margin-left:-8px}`、padding 8、radius 8）。
    它的父级内容列只有 334 宽（`_content{max-width:calc(100% - 40px)}`），所以卡片在飞书里
    本来就比内容列宽 10px —— 左溢 8 进头像栏、右溢 2 进 wrapper 的 8px 内衬，不会出横向滚动条。
    因此这里不能用 `max-width: 100%`（会把它钳成 334、右边多留 10px 空白）。 */
 .lark-doc .lark-doc-notify-item-card { box-sizing: border-box; width: 344px; max-width: calc(100% + 10px); margin: 8px 0 8px -8px; padding: 8px; border-radius: 8px; background: var(--ld-bg-soft); word-break: break-word; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-notify-item.is-resolution .lark-doc-notify-item-card { width: 100%; margin-inline-start: 0; padding-block: 5px; }
+}
 .lark-doc .lark-doc-notify-item-block { display: flex; }
 .lark-doc .lark-doc-notify-item-card-avatar { display: inline-flex; flex: 0 0 16px; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 4px 0; overflow: hidden; border-radius: 50%; background: var(--ld-bg-surface-chrome); color: var(--ld-text-tertiary); font-size: 10px; line-height: 1; }
 .lark-doc .lark-doc-notify-item-card-avatar img { width: 16px; height: 16px; }
 .lark-doc .lark-doc-notify-item-card-message { min-width: 0; margin-left: 6px; color: var(--ld-text); font-size: 14px; line-height: 22px; white-space: pre-line; }
 .lark-doc .lark-doc-notify-item-card-name { margin-right: 4px; font-weight: 500; white-space: nowrap; }
-/* 「查看剩余 N 条评论」：源码 `margin-left:18px; padding:2px 8px 2px 4px`，右侧 12 的箭头。 */
-.lark-doc .lark-doc-notify-item-rest-node { display: inline-flex; align-items: center; margin-top: 8px; margin-left: 18px; padding: 2px 8px 2px 4px; border-radius: 6px; color: var(--ld-text-tertiary); font-size: 14px; line-height: 20px; cursor: pointer; }
+.lark-doc .lark-doc-notify-item-rest-node { display: inline-flex; align-items: center; margin: 0 8px 8px 45px; padding: 4px 7px; border: 0; border-radius: 6px; color: var(--ld-text-secondary); font-size: 13px; line-height: 20px; cursor: pointer; }
 .lark-doc .lark-doc-notify-item-rest-node:hover { background: var(--ld-bg-surface-chrome); }
 .lark-doc .lark-doc-notify-item-rest-caret { display: inline-flex; margin-bottom: -2px; margin-left: 2px; color: var(--ld-text-tertiary); }
 .lark-doc .lark-doc-notify-more,
@@ -826,9 +1321,18 @@
    多条上下堆叠、每条独立 3s 自收；不是右下角气泡，也不是文档流里的黄横幅。 */
 .lark-doc .lark-doc-toast-stack { position: fixed; z-index: 9999; top: 32px; left: 50%; display: flex; flex-direction: column; align-items: center; gap: 24px; box-sizing: border-box; width: max-content; max-width: min(600px, calc(100vw - 32px)); padding: 8px 16px 16px; transform: translateX(-50%); pointer-events: none; }
 .lark-doc .lark-doc-doc-toast { --toast-bg: var(--ld-share-toast-success-bg); --toast-border: var(--ld-share-success); display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 54px; max-width: 100%; padding: 15px 19px; border: 1px solid var(--toast-border); border-radius: 6px; background: var(--toast-bg); color: var(--ld-text); box-shadow: rgba(31,35,41,.04) 0 8px 24px 8px, rgba(31,35,41,.04) 0 6px 12px 0, rgba(31,35,41,.06) 0 4px 8px -8px; font-size: 14px; line-height: 22px; }
+.lark-doc .lark-doc-doc-toast[data-tone="info"] { --toast-bg: var(--ld-bg-surface-chrome); --toast-border: var(--ld-border-chrome); }
+.lark-doc[data-theme="dark"] .lark-doc-doc-toast:is([data-tone="success"], [data-tone="pin"]) { --toast-bg: color-mix(in srgb, var(--ld-share-success) 16%, var(--ld-bg-surface-chrome)); }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-doc-toast[data-tone="pin"] {
+  margin-top: 4px; min-height: 49px; padding: 12px 18px;
+}
+.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-doc-toast[data-tone="pin"] {
+  --toast-bg: var(--ld-pin-toast-bg); --toast-border: var(--ld-pin-toast-check); color: var(--ld-list-ink);
+}
+.lark-doc[data-theme-preset="feishu"] .lark-doc-doc-toast[data-tone="pin"] circle { fill: var(--toast-border); }
 .lark-doc .lark-doc-doc-toast-icon { display: inline-flex; flex: 0 0 16px; width: 16px; height: 16px; }
 .lark-doc .lark-doc-doc-toast-text { min-width: 0; overflow-wrap: anywhere; }
-.lark-doc .lark-doc-relation-layer { position: fixed; z-index: 1000; inset: 0; display: flex; align-items: center; justify-content: center; }
+.lark-doc .lark-doc-relation-layer { position: fixed; z-index: var(--ld-layer-modal, 1100); inset: 0; display: flex; align-items: center; justify-content: center; }
 .lark-doc .lark-doc-relation-mask { position: absolute; inset: 0; background-color: var(--ld-mask-solid); }
 .lark-doc .lark-doc-relation-content { position: relative; z-index: 1; display: flex; flex-direction: column; box-sizing: border-box; width: 1080px; max-width: calc(100vw - 32px); height: 676px; max-height: calc(100vh - 32px); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-float); overflow: hidden; }
 .lark-doc .lark-doc-relation-header { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; box-sizing: border-box; height: 72px; padding: 0 24px; }
@@ -857,7 +1361,7 @@
 .lark-doc .lark-doc-relation-btn.is-primary:hover:not(:disabled),
 .lark-doc .lark-doc-relation-btn.is-primary:focus-visible { border-color: var(--ld-brand-content); background: var(--ld-brand-content); color: var(--ld-text-inverse); filter: brightness(.94); }
 .lark-doc .lark-doc-relation-btn:disabled { border-color: var(--ld-border-control); background: var(--ld-bg-soft); color: var(--ld-text-disabled); cursor: not-allowed; }
-.lark-doc .lark-doc-confirm-layer { position: fixed; z-index: 1000; inset: 0; display: flex; align-items: center; justify-content: center; }
+.lark-doc .lark-doc-confirm-layer { position: fixed; z-index: var(--ld-layer-modal, 1100); inset: 0; display: flex; align-items: center; justify-content: center; }
 .lark-doc .lark-doc-confirm-mask { position: absolute; inset: 0; background-color: var(--ld-mask-solid); }
 .lark-doc .lark-doc-confirm { position: relative; z-index: 1; box-sizing: border-box; width: 420px; max-width: calc(100vw - 32px); border-radius: 8px; background: var(--ld-bg-surface-chrome); }
 .lark-doc .lark-doc-confirm-content { display: flex; flex-direction: column; }
@@ -884,8 +1388,12 @@
 .lark-doc .lark-doc-table-boundary-tip.is-row { left: -9px; top: var(--lark-doc-row-line-top, 0px); }
 .lark-doc .lark-doc-table-boundary-tip::after { content: ''; position: absolute; bottom: 0; left: 50%; border: 5px solid transparent; border-bottom-width: 0; border-top-color: var(--ld-bg-tooltip); transform: translate(-50%, 100%); }
 .lark-doc .lark-doc-table-boundary-tip.is-visible { opacity: 1; visibility: inherit; }
-.lark-doc .lark-doc-table-overlay { position: fixed; z-index: 20; pointer-events: none; }
+.lark-doc .lark-doc-table-overlay { --ld-table-selector-size: 12px; position: fixed; z-index: 20; pointer-events: none; }
 .lark-doc .lark-doc-table-overlay > * { position: absolute; }
+@media (min-width: 761px) {
+  .lark-doc:has(> .lark-doc-topbar.is-compact-header) > div > .lark-doc-table-overlay { --ld-table-selector-size: 10px; }
+  .lark-doc:has(> div > .lark-doc-table-tools.is-docked-to-table) > div > .lark-doc-table-overlay { z-index: 41; }
+}
 
 .lark-doc .lark-doc-table-edge { top: 0; bottom: 0; width: 14px; opacity: 0; transition: opacity .15s; }
 .lark-doc .lark-doc-table-edge.is-left { left: 0; background: linear-gradient(to right, var(--ld-table-edge), transparent); }
@@ -901,13 +1409,13 @@
 .lark-doc .lark-doc-table-selector { position: absolute; pointer-events: auto; background: var(--ld-table-selector-bg); transition: background .12s; touch-action: none; user-select: none; -webkit-user-select: none; }
 .lark-doc .lark-doc-table-selector:hover { background: var(--ld-table-accent); }
 .lark-doc .lark-doc-table-selector.is-selected { background: var(--ld-table-accent); }
-.lark-doc .lark-doc-table-selector.is-column { top: -12px; height: 12px; border-radius: 3px 3px 0 0; cursor: pointer; }
-.lark-doc .lark-doc-table-selector.is-row { left: -12px; width: 12px; border-radius: 3px 0 0 3px; cursor: pointer; }
+.lark-doc .lark-doc-table-selector.is-column { top: calc(-1 * var(--ld-table-selector-size)); height: var(--ld-table-selector-size); border-radius: 3px 3px 0 0; cursor: pointer; }
+.lark-doc .lark-doc-table-selector.is-row { left: calc(-1 * var(--ld-table-selector-size)); width: var(--ld-table-selector-size); border-radius: 3px 0 0 3px; cursor: pointer; }
 .lark-doc .lark-doc-table-selector:focus-visible,
 .lark-doc .lark-doc-table-scrollbar:focus-visible { outline: 2px solid var(--ld-table-accent); outline-offset: 1px; }
 .lark-doc .lark-doc-table-drop-line { display: none; z-index: 4; background: var(--ld-table-accent); }
-.lark-doc .lark-doc-table-overlay.is-reordering .lark-doc-table-drop-line.is-column { display: block; top: -12px; bottom: -14px; width: 2px; }
-.lark-doc .lark-doc-table-overlay.is-reordering .lark-doc-table-drop-line.is-row { display: block; left: -12px; right: 0; height: 2px; }
+.lark-doc .lark-doc-table-overlay.is-reordering .lark-doc-table-drop-line.is-column { display: block; top: calc(-1 * var(--ld-table-selector-size)); bottom: -14px; width: 2px; }
+.lark-doc .lark-doc-table-overlay.is-reordering .lark-doc-table-drop-line.is-row { display: block; left: calc(-1 * var(--ld-table-selector-size)); right: 0; height: 2px; }
 .lark-doc .lark-doc-table-snap { display: none; z-index: 5; width: 3px; height: 10px; border-radius: 2px; background: var(--ld-table-snap); }
 .lark-doc .lark-doc-table-overlay.is-snapped .lark-doc-table-snap { display: block; }
 .lark-doc .lark-doc-table-drag-card { display: none; z-index: 6; min-width: 108px; padding: 6px 9px; border: 1px solid var(--ld-table-float-border); border-radius: 8px; background: var(--ld-table-card-bg); box-shadow: var(--ld-shadow-tooltip); color: var(--ld-table-card-text); font-size: 12px; line-height: 1.5; pointer-events: none; }
@@ -938,6 +1446,33 @@
 .lark-doc .lark-doc-table-tools-text { font-size: 13px; font-weight: 500; }
 .lark-doc .lark-doc-table-tools-sep { flex: none; width: 1px; height: 20px; margin: 2px 0 2px 8px; background: var(--ld-table-float-border); }
 .lark-doc .lark-doc-table-tools-sep.is-full { height: 40px; margin: -8px 4px -8px 12px; }
+.lark-doc .lark-doc-table-tools-sep.is-row-divider,
+.lark-doc .lark-doc-table-tools-btn > .lark-doc-table-tools-row-icon { display: none; }
+@media (min-width: 761px) {
+  .lark-doc.lark-doc-compact-header .lark-doc-table-tools.is-header-row .is-row-divider { display: block; }
+  .lark-doc.lark-doc-compact-header .lark-doc-table-tools.is-header-row [data-cmd="ask-ai"] { min-width: 88px; }
+  .lark-doc.lark-doc-compact-header .lark-doc-table-tools.is-header-row .lark-doc-table-tools-row-icon { display: inline-flex; }
+  .lark-doc.lark-doc-compact-header .lark-doc-table-tools.is-header-row .lark-doc-table-tools-btn.has-row-icon
+    > .lark-doc-table-tools-icon:first-child { display: none; }
+  .lark-doc.lark-doc-compact-header[data-theme-preset="feishu"][data-theme="light"]
+    .lark-doc-table-tools.is-header-row {
+    --ld-bg-table-remove-hover: rgb(254 240 240);
+    --ld-table-float-text: var(--ld-text-topbar-action);
+  }
+  .lark-doc.lark-doc-compact-header[data-theme-preset="feishu"][data-theme="light"]
+    .lark-doc-table-tools.is-header-row .lark-doc-table-tools-btn:hover:not(:disabled, .is-active) {
+    background: var(--ld-bg-active);
+    color: var(--ld-table-float-text);
+  }
+  .lark-doc.lark-doc-compact-header[data-theme-preset="feishu"][data-theme="light"]
+    .lark-doc-table-tools.is-header-row .lark-doc-table-tools-btn[data-cmd="remove"]:hover:not(:disabled) {
+    background: var(--ld-bg-table-remove-hover);
+  }
+  .lark-doc.lark-doc-compact-header[data-theme-preset="feishu"][data-theme="light"]
+    .lark-doc-table-tools.is-header-row .lark-doc-table-tools-btn.is-active {
+    color: var(--ld-table-float-text);
+  }
+}
 .lark-doc .lark-doc-table-tools-menu { position: absolute; top: calc(100% + 4px); z-index: 41; box-sizing: border-box; min-width: 200px; max-height: min(60vh, 420px); overflow-y: auto; padding: 6px; border: 1px solid var(--ld-table-float-border); border-radius: 8px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-menu-sm); color: var(--ld-table-float-text); white-space: nowrap; }
 .lark-doc .lark-doc-table-tools-menu[data-menu="turninto"], .lark-doc .lark-doc-table-tools-menu[data-menu="align"], .lark-doc .lark-doc-table-tools-menu.is-heading-submenu { width: 232px; padding: 8px; border-radius: 6px; }
 .lark-doc .lark-doc-table-tools-menu[data-menu="turninto"] .lark-doc-table-tools-menu-item, .lark-doc .lark-doc-table-tools-menu[data-menu="align"] .lark-doc-table-tools-menu-item { height: 32px; min-height: 32px; padding: 4px; font-size: 14px; }
@@ -1001,1200 +1536,10 @@
 }
 .lark-doc-export-panel > [hidden] { display: none !important; }
 @media (max-width: 760px) and (pointer: coarse) {
+  .lark-doc .lark-doc-fr.is-replace { height: auto !important; max-height: calc(100dvh - 80px); padding-bottom: 16px; overflow-y: auto; }
   .lark-doc .lark-doc-fr .lark-doc-fr-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lark-doc .lark-doc-fr .lark-doc-fr-btn { width: 100%; min-width: 0; }
 }
-/*  src/styles/share.css — original declarations, loaded with the UI feature.  */
-.lark-doc .lark-doc-image-share-layer { position: fixed; z-index: 1052; inset: 0; display: grid; place-items: center; background: var(--ld-mask); }
-.lark-doc .lark-doc-image-share-layer[hidden] { display: none; }
-.lark-doc .lark-doc-image-share-dialog { position: relative; box-sizing: border-box; width: 500px; max-width: calc(100vw - 32px); height: 518px; max-height: calc(100vh - 64px); overflow: auto; border-radius: 8px; background: var(--ld-bg-surface); color: var(--ld-text); box-shadow: var(--ld-shadow-dialog); font-size: 14px; }
-.lark-doc .lark-doc-image-share-header { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; height: 68px; padding: 24px 24px 20px; }
-.lark-doc .lark-doc-image-share-header strong { font-size: 16px; font-weight: 600; line-height: 24px; }
-.lark-doc .lark-doc-image-share-header button { display: grid; place-items: center; width: 24px; min-width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--ld-text-tertiary); cursor: pointer; }
-.lark-doc .lark-doc-image-share-body { padding: 0 24px; }
-.lark-doc .lark-doc-image-share-selector { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; box-sizing: border-box; min-height: 32px; margin-top: 4px; border: 1px solid var(--ld-border-control); border-radius: 6px; }
-.lark-doc .lark-doc-image-share-selector:focus-within { border-color: var(--ld-brand-chrome); }
-.lark-doc .lark-doc-image-share-selector input { flex: 1; box-sizing: border-box; width: 50px; min-width: 6px; height: 30px; min-height: 30px; padding: 0 12px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
-.lark-doc .lark-doc-image-share-recipients { display: flex; flex-wrap: wrap; gap: 4px; max-width: 75%; }
-.lark-doc .lark-doc-image-share-recipients button { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 2px 6px 2px 2px; border: 0; border-radius: 12px; background: var(--ld-bg-hover-menu); color: var(--ld-text); font: inherit; cursor: pointer; }
-.lark-doc .lark-doc-image-share-recipients .lark-doc-image-share-avatar { flex-basis: 20px; width: 20px; height: 20px; font-size: 10px; }
-.lark-doc .lark-doc-image-share-results { position: absolute; z-index: 2; box-sizing: border-box; top: calc(100% + 4px); left: -1px; width: calc(100% + 2px); max-height: 448px; overflow-y: auto; padding: 4px; border: 1px solid var(--ld-border-control); border-radius: 6px; background: var(--ld-bg-surface); box-shadow: var(--ld-shadow-menu); }
-.lark-doc .lark-doc-image-share-results-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 8px; color: var(--ld-text-tertiary); font-size: 12px; }
-.lark-doc .lark-doc-image-share-results-head[hidden] { display: none; }
-.lark-doc .lark-doc-image-share-results-head button { min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--ld-brand-chrome); font: inherit; cursor: pointer; }
-.lark-doc .lark-doc-image-share-result { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--ld-text); text-align: left; font: inherit; cursor: pointer; }
-.lark-doc .lark-doc-image-share-result:hover,
-.lark-doc .lark-doc-image-share-result.is-active { background: var(--ld-bg-hover-menu); }
-.lark-doc .lark-doc-image-share-avatar { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; overflow: hidden; border-radius: 50%; background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); font-size: 12px; }
-.lark-doc .lark-doc-image-share-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.lark-doc .lark-doc-image-share-result-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lark-doc .lark-doc-image-share-result-name small { display: block; color: var(--ld-text-tertiary); font-size: 12px; line-height: 20px; }
-.lark-doc .lark-doc-image-share-context { pointer-events: none; }
-.lark-doc .lark-doc-image-share-selected { color: var(--ld-brand-chrome); }
-.lark-doc .lark-doc-image-share-check { display: grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid var(--ld-border-control); border-radius: 3px; color: var(--ld-text-on-brand); font-size: 12px; }
-.lark-doc .lark-doc-image-share-check.is-checked { border-color: var(--ld-brand-chrome); background: var(--ld-brand-chrome); }
-.lark-doc .lark-doc-image-share-empty { padding: 16px 8px; color: var(--ld-text-tertiary); }
-.lark-doc .lark-doc-image-share-preview { display: grid; place-items: center; box-sizing: border-box; height: 256px; margin-top: 24px; }
-.lark-doc .lark-doc-image-share-preview-frame { position: relative; box-sizing: border-box; max-width: 100%; height: 254px; margin: 0; overflow: hidden; border: 1px solid var(--ld-border-control); border-radius: 6px; background: var(--ld-bg-surface); }
-.lark-doc .lark-doc-image-share-excerpt { position: relative; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; width: 400px; padding: 60px 30px; transform-origin: top left; }
-.lark-doc .lark-doc-image-share-excerpt::after { position: absolute; inset: 0; pointer-events: none; content: ''; background: linear-gradient(to bottom, var(--ld-bg-surface) 0%, transparent 18%, transparent 82%, var(--ld-bg-surface) 100%); }
-.lark-doc .lark-doc-image-share-excerpt.is-unsupported { padding: 60px 28px 28px; }
-.lark-doc .lark-doc-image-share-excerpt.is-unsupported::after { display: none; }
-.lark-doc .lark-doc-image-share-excerpt.is-unsupported .lark-doc-image-share-context { right: 28px; left: 28px; }
-.lark-doc .lark-doc-image-share-excerpt.is-unsupported .lark-doc-image-share-context.is-after { bottom: 0; }
-.lark-doc .lark-doc-image-share-preview-frame img { display: block; object-fit: contain; }
-.lark-doc .lark-doc-image-share-preview-frame figcaption { flex-shrink: 0; box-sizing: border-box; height: 28px; padding-top: 8px; color: var(--ld-text-tertiary); font-size: 14px; line-height: 20px; text-align: center; }
-.lark-doc .lark-doc-image-share-preview-frame figcaption:empty { display: none; }
-.lark-doc .lark-doc-image-share-context { position: absolute; right: 30px; left: 30px; height: 26px; overflow: hidden; color: var(--ld-text); font-size: 16px; line-height: 26px; opacity: .15; white-space: nowrap; }
-.lark-doc .lark-doc-image-share-context.is-before { top: 25px; }
-.lark-doc .lark-doc-image-share-context.is-after { bottom: 16px; }
-.lark-doc .lark-doc-image-share-context > * { margin: 0; }
-.lark-doc .lark-doc-selection-share-content { min-height: 0; padding: 0; pointer-events: none; }
-.lark-doc .lark-doc-selection-share-content table { margin: 0; }
-.lark-doc .lark-doc-selection-share-unsupported { position: relative; box-sizing: border-box; height: 198px; overflow: hidden; border: 1px solid var(--ld-border-control); border-radius: 6px; background: var(--ld-bg-surface); }
-.lark-doc .lark-doc-selection-share-unsupported > header { position: absolute; top: 6px; left: 11px; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0; border: 0; color: var(--ld-text); font-size: 14px; font-weight: 400; line-height: 22px; }
-.lark-doc .lark-doc-selection-share-unsupported > header .lark-doc-icon { flex-shrink: 0; color: var(--ld-brand-chrome); }
-.lark-doc .lark-doc-selection-share-unsupported .lark-doc-selection-share-illustration { position: absolute; top: 51.5px; left: 50%; transform: translateX(-50%); }
-.lark-doc .lark-doc-selection-share-unsupported > div > p { position: absolute; top: 147px; right: 0; left: 0; height: 22px; margin: 0; padding: 0; color: var(--ld-share-text-secondary); font-size: 14px; font-weight: 400; line-height: 22px; text-align: center; }
-.lark-doc .lark-doc-image-share-message { display: block; box-sizing: border-box; width: 100%; height: 30px; min-height: 30px; margin-top: 24px; padding: 3px 8px 3px 11px; resize: none; border: 1px solid var(--ld-border-control); border-radius: 6px; background: transparent; color: var(--ld-text); font: inherit; line-height: 22px; }
-.lark-doc .lark-doc-image-share-footer { display: flex; justify-content: flex-end; gap: 12px; box-sizing: border-box; height: 80px; padding: 24px; }
-.lark-doc .lark-doc-image-share-footer button { box-sizing: border-box; width: 80px; height: 32px; min-height: 32px; padding: 0 12px; border: 1px solid var(--ld-border-control); border-radius: 6px; background: var(--ld-bg-surface); color: var(--ld-text); font: inherit; cursor: pointer; }
-.lark-doc .lark-doc-image-share-footer button.is-primary { width: 122px; min-width: 122px; padding: 4px 11px; white-space: nowrap; border-color: var(--ld-brand-chrome); background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
-.lark-doc .lark-doc-image-share-footer button:disabled { opacity: .45; cursor: not-allowed; }
-.lark-doc .lark-doc-image-share-footer button.is-primary:disabled { opacity: 1; border-color: var(--ld-text-disabled); background: var(--ld-text-disabled); }
-.lark-doc .lark-doc-image-share-error { position: absolute; right: 24px; bottom: 68px; left: 24px; color: var(--ld-text-error); font-size: 12px; }
-@media (max-width: 760px) and (pointer: coarse) {
-  .lark-doc .lark-doc-image-share-layer:has(.is-mobile) { background: var(--ld-bg-surface); }
-  .lark-doc .lark-doc-image-share-dialog.is-mobile { display: flex; flex-direction: column; width: 100%; max-width: none; height: 100%; height: 100dvh; max-height: none; overflow: hidden; border-radius: 0; box-shadow: none; font-size: 16px; }
-  .lark-doc .is-mobile .lark-doc-image-share-header { display: grid; grid-template-columns: 80px 1fr 80px; flex: 0 0 auto; height: 64px; padding: 8px 4px; }
-  .lark-doc .is-mobile .lark-doc-image-share-header strong { grid-column: 2; grid-row: 1; font-size: 20px; font-weight: 500; text-align: center; }
-  .lark-doc .is-mobile .lark-doc-image-share-close { grid-column: 1; grid-row: 1; width: 44px; height: 44px; color: var(--ld-text); }
-  .lark-doc .is-mobile.is-confirming .lark-doc-image-share-close > .lark-doc-icon { transform: rotate(90deg); }
-  .lark-doc .is-mobile .lark-doc-image-share-header .lark-doc-image-share-mode { grid-column: 3; grid-row: 1; justify-self: end; width: auto; min-width: 56px; height: 44px; color: var(--ld-text); font: inherit; }
-  .lark-doc .is-mobile .lark-doc-image-share-body { flex: 1; min-height: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .lark-doc .is-mobile .lark-doc-image-share-selector { display: block; margin: 0; border: 0; border-radius: 0; }
-  .lark-doc .is-mobile .lark-doc-image-share-search { display: flex; align-items: center; gap: 8px; height: 40px; margin: 8px 16px 12px; padding: 0 12px; border-radius: 8px; background: var(--ld-bg-hover-menu); color: var(--ld-text-tertiary); }
-  .lark-doc .is-mobile .lark-doc-image-share-search > .lark-doc-icon { flex: 0 0 20px; }
-  .lark-doc .is-mobile .lark-doc-image-share-search input { width: 100%; height: 40px; min-height: 40px; padding: 0; color: var(--ld-text); font-size: 16px; }
-  .lark-doc .is-mobile .lark-doc-image-share-recipients { max-width: none; padding: 0 16px 8px; }
-  .lark-doc .is-mobile .lark-doc-image-share-create-group { display: flex; align-items: center; justify-content: space-between; box-sizing: border-box; width: 100%; min-height: 64px; padding: 12px 16px; border: 0; border-radius: 0; background: transparent; color: var(--ld-text-disabled); font: inherit; text-align: left; opacity: 1; cursor: not-allowed; }
-  .lark-doc .is-mobile .lark-doc-image-share-results { position: static; width: 100%; max-height: none; padding: 0; border: 0; border-top: 8px solid var(--ld-bg-hover-menu); border-radius: 0; box-shadow: none; }
-  .lark-doc .is-mobile .lark-doc-image-share-results[hidden] { display: none; }
-  .lark-doc .is-mobile .lark-doc-image-share-results-head { height: 48px; padding: 0 16px; font-size: 14px; }
-  .lark-doc .is-mobile .lark-doc-image-share-result { min-height: 72px; gap: 16px; padding: 12px 16px; border-radius: 0; font-size: 18px; }
-  .lark-doc .is-mobile .lark-doc-image-share-result > .lark-doc-image-share-avatar { flex-basis: 48px; width: 48px; height: 48px; font-size: 22px; }
-  .lark-doc .is-mobile .lark-doc-image-share-check { flex: 0 0 20px; width: 20px; height: 20px; border-radius: 50%; }
-  .lark-doc .is-mobile .lark-doc-image-share-summary { padding: 16px; border-bottom: 1px solid var(--ld-border-chrome); overflow-wrap: anywhere; }
-  .lark-doc .is-mobile .lark-doc-image-share-preview { margin: 20px 16px 0; }
-  .lark-doc .is-mobile .lark-doc-image-share-message { width: calc(100% - 32px); min-height: 44px; margin: 20px 16px; }
-  .lark-doc .is-mobile .lark-doc-image-share-footer { flex: 0 0 auto; height: auto; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ld-border-chrome); }
-  .lark-doc .is-mobile .lark-doc-image-share-footer button { height: 44px; min-height: 44px; }
-  .lark-doc .is-mobile .lark-doc-image-share-error { position: static; padding: 0 16px 8px; }
-}
-.lark-doc-share-member-toggle { border: 0; background: transparent; color: var(--ld-share-brand); cursor: pointer; font: inherit; }
-.lark-doc-share-remote-members { padding: 0 16px; color: var(--ld-share-text); font-size: 14px; }
-.lark-doc-share-candidates { max-height: 180px; overflow-y: auto; border: 1px solid var(--ld-share-border); border-radius: 6px; }
-.lark-doc-share-candidates > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; background: var(--ld-share-surface); color: inherit; text-align: left; cursor: pointer; }
-.lark-doc-share-candidates > button:hover { background: var(--ld-share-bg-subtle); }
-.lark-doc-share-candidates small,
-.lark-doc-share-member-name small { color: var(--ld-share-text-secondary); font-size: 12px; }
-.lark-doc-share-invite-actions,
-.lark-doc-share-member-item { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
-.lark-doc-share-invite-actions > span,
-.lark-doc-share-member-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.lark-doc-share-member-name small { display: block; }
-.lark-doc-share-member-list { margin-top: 8px; border-top: 1px solid var(--ld-share-border); }
-.lark-doc-share-remote-members select { max-width: 100px; padding: 5px; border: 1px solid var(--ld-share-border-control); border-radius: 6px; color: var(--ld-share-text); background: var(--ld-share-surface); }
-.lark-doc-share-source-note { color: var(--ld-share-text-secondary); font-size: 12px; line-height: 20px; }
-.lark-doc-share-org-label { font-size: 14px; color: var(--ld-share-text); }
-@media (max-width: 760px) {
-  .lark-doc-share-popover.is-mobile-reference { box-sizing: border-box; width: calc(100dvw - 24px); height: auto; min-height: min(329px, calc(100dvh - 68px)); max-height: calc(100dvh - 68px); padding: 0; overflow-y: auto; border: 0; border-radius: 8px; background: var(--ld-share-surface); box-shadow: var(--ld-shadow-menu); overscroll-behavior: contain; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-popover-inner { box-sizing: border-box; width: 100%; height: auto; padding: 0; box-shadow: none; }
-  .lark-doc-share-popover.is-mobile-reference > [hidden] { display: none !important; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-header { height: 45px; padding: 13px 16px 8px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-header-title { font-size: 16px; line-height: 22px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-perm-btn { box-sizing: border-box; width: 84px; height: 24px; min-height: 24px; margin-right: -4px; padding: 0 4px; border: 0; font-size: 14px; line-height: 24px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-perm-btn svg { flex: 0 0 16px; width: 16px; height: 16px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-member-row { box-sizing: border-box; height: 54px; padding: 0 16px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-member-text { font-weight: 500; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-invite { box-sizing: border-box; width: calc(100% - 32px); height: 36px; margin: 0 16px 16px; padding-left: 13px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-invite input { min-width: 0; height: 26px; margin-right: 14px; font-size: 14px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-org-entry { display: grid; flex: 0 0 36px; place-items: center; width: 36px; height: 34px; padding: 0; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-lower { box-sizing: border-box; height: 112px; padding: 0 16px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-link-card { box-sizing: border-box; width: 100%; height: auto; min-height: 108px; padding: 0; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-link-head { height: 32px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-link-tag { display: none; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-link-body { gap: 12px; min-height: 55px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-link-main { min-width: 0; flex: 1; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-org-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; font-size: 14px; line-height: 22px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-scope-text { font-size: 12px; line-height: 18px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-perm-select { flex: 0 0 66px; width: 66px; height: 26px; max-width: 84px; padding: 2px 4px; font-size: 14px; line-height: 22px; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-copy-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; box-sizing: border-box; width: 100%; min-height: 66px; height: auto; padding: 14px 16px; overflow-x: auto; background: var(--ld-bg-code); }
-  .lark-doc .lark-doc-share-popover.is-mobile-reference .lark-doc-share-copy-link { display: inline-flex; box-sizing: border-box; flex: 0 0 99px; align-items: center; justify-content: center; width: 99px; height: 32px; min-height: 32px; gap: 4px; padding: 0 11px; border: 1px solid var(--ld-share-border-control); border-radius: 29px; background: transparent; color: var(--ld-share-text); font-size: 14px; font-weight: 400; line-height: 32px; }
-  .lark-doc .lark-doc-share-popover.is-mobile-reference .lark-doc-share-copy-link > .lark-doc-icon { flex: 0 0 14px; }
-  .lark-doc .lark-doc-share-popover.is-mobile-reference .lark-doc-share-channel { display: grid; box-sizing: border-box; flex: 0 0 32px; width: 32px; min-width: 32px; height: 32px; min-height: 32px; place-items: center; padding: 0; border: 1px solid var(--ld-share-border-control); border-radius: 50%; background: transparent; color: var(--ld-share-text); opacity: 1; }
-  .lark-doc-share-popover.is-mobile-reference .lark-doc-share-mobile { min-height: 0; }
-}
-.lark-doc-share-popover {
-  position: fixed;
-  z-index: 99;
-  width: min(480px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  min-height: 331px;
-  height: auto;
-  padding: 2px 0 0;
-  border-radius: 0;
-  background: transparent;
-}
-.lark-doc-share-popover-inner {
-  width: 100%;
-  height: auto;
-  min-height: 329px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--ld-share-surface);
-  /* 飞书面板是「480 内容 + 外面一圈 1px #DEE0E3」：描边画成外环，
-     用 border 会把内容压到 478，实测内容正好 480（截图 108..1067 device）。 */
-  box-shadow: 0 0 0 1px var(--ld-share-border), 0 6px 24px rgba(31, 35, 41, 0.12);
-}
-@media (max-width: 496px) {
-  .lark-doc .lark-doc-share-header,
-.lark-doc .lark-doc-share-member-row,
-.lark-doc .lark-doc-share-lower { width: 100%; }
-  .lark-doc .lark-doc-share-invite,
-.lark-doc .lark-doc-share-link-card { width: calc(100% - 32px); }
-  .lark-doc .lark-doc-share-invite input { width: 0; min-width: 0; flex: 1; }
-}
-.lark-doc-share-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  width: 480px;
-  height: 45px;
-  padding: 13px 16px 8px;
-}
-.lark-doc-share-header-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  /* h3 默认粗体比飞书重一档（同框同字号下墨量多 21%），飞书是 500。 */
-  font-weight: 500;
-  color: var(--ld-share-text);
-  font-size: 16px;
-  line-height: 22px;
-}
-.lark-doc-share-header-help { display: inline-flex; flex: 0 0 14px; width: 14px; height: 14px; color: var(--ld-share-text-secondary); }
-.lark-doc-share-header-actions {
-  display: flex;
-  align-items: center;
-}
-/* 必须带 `.lark-doc` 前缀：通用兜底 `.lark-doc button`（0,1,1）会把 height/padding
-   顶回 30 / 4px 8px，裸类名（0,1,0）压不住，齿轮前面就多出 8px。 */
-.lark-doc .lark-doc-share-perm-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  /* 飞书是自动宽、右贴 16 内衬（文字墨迹止于 463/480），不是定宽左对齐的 84。 */
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  cursor: pointer;
-}
-.lark-doc-share-perm-btn svg {
-  /* 齿轮在飞书实测墨迹 14×15，20×16 会把 16 的方图横拉成扁的。 */
-  width: 16px;
-  height: 16px;
-}
-.lark-doc-share-member-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  width: 480px;
-  height: 54px;
-  padding: 0 16px;
-}
-.lark-doc-share-member-text {
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 20px;
-}
-/* 带 `.lark-doc` 前缀：通用兜底 `.lark-doc button`（0,1,1）的 `padding: 4px 8px`
-   会把头像整体右推 8，和右侧三角只剩 1.5 的缝（飞书是 10.5）。 */
-/* 真身是一颗**整块浅蓝胶囊**：50×30、圆角 5、底 rgb(224,233,255)；里面左贴边一颗
-   26 的品牌蓝圆（白字「我」），右侧是三级灰右向实心三角（ink 4.5×7）。
-   胶囊左 x936 / 右 x1035 / 圆 936..987 / 三角 ink 1008..1016（device，×0.5 = CSS）。 */
-.lark-doc .lark-doc-share-avatars {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  width: 50px;
-  height: 30px;
-  /* 三角 ink 右缘距胶囊右边 9.5：14 的框里 ink 只到 6.125，补 1 的右边距刚好。 */
-  padding: 0 1px 0 0;
-  border: 0;
-  border-radius: 5px;
-  background: rgb(224, 233, 255);
-}
-/* 三角在 14 的框里 ink 4.4×7（caretRight 的 d="M2 4 7 8l-5 4z" / viewBox 16），
-   与真身量到的 4.5×7 同形。 */
-.lark-doc-share-members-chevron {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 14px;
-  color: var(--ld-share-text-tertiary);
-}
-.lark-doc-share-avatar {
-  display: block;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--ld-share-brand);
-  color: var(--ld-share-surface);
-  font-size: 12px;
-  line-height: 26px;
-  text-align: center;
-}
-.lark-doc-share-invite {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 448px;
-  height: 36px;
-  margin: 0 16px;
-  /* 占位符 ink 起点 x=173 device ⇒ 距输入框左边 16 CSS（原来是 12）。 */
-  padding: 0 0 0 16px;
-  border: 1px solid var(--ld-share-brand);
-  border-radius: 6px;
-}
-.lark-doc-share-invite input {
-  box-sizing: border-box;
-  width: 393px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  outline: none;
-  color: var(--ld-share-text);
-  font-size: 14px;
-}
-.lark-doc-share-org-entry {
-  box-sizing: border-box;
-  width: 36px;
-  height: 34px;
-  padding: 0;
-  border: none;
-  border-left: 1px solid var(--ld-share-border-control);
-  border-radius: 0 4px 4px 0;
-  background: transparent;
-  color: var(--ld-share-text-secondary);
-  font-size: 14px;
-  cursor: pointer;
-}
-.lark-doc-share-lower {
-  box-sizing: border-box;
-  width: 480px;
-  height: auto;
-  /* 128 = 12 上距 + 链接卡 116（灰条已挪到面板内层，不再算在这块里）。 */
-  min-height: 128px;
-  padding: 12px 0 0;
-}
-.lark-doc-share-link-card {
-  box-sizing: border-box;
-  width: 480px;
-  height: auto;
-  min-height: 116px;
-  padding: 16px;
-}
-.lark-doc-share-link-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-/* 「链接分享」到「仅当前页面」标签实测 4（标签底 76 起）；8 会把它右推 4。 */
-.lark-doc-share-link-head-main { display: flex; align-items: center; gap: 4px; }
-/* 「启用密码」实测 ink 高 23 device ⇒ 12px（不是 14）。 */
-/* 必须带 `.lark-doc` 前缀：全局 `.lark-doc button`（0,1,1）压得住裸类名（0,1,0），
-   否则 font-size 会被那条通用规则顶回 14。 */
-.lark-doc .lark-doc-share-pwd-link { height: 22px; min-height: 22px; padding: 0; border: 0; background: transparent; color: var(--ld-share-brand); font-size: 12px; line-height: 22px; cursor: pointer; }
-.lark-doc-share-link-title {
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-}
-.lark-doc-share-link-tag {
-  box-sizing: border-box;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--ld-share-tag-bg);
-  color: var(--ld-share-brand);
-  font-size: 10px;
-  line-height: 16px;
-}
-/* 标签整体实测宽 58 CSS（116 device）= 5 字 × 10 + 左右各 4 内衬，
-   所以内容 span 也是 10px，不是 12（12 会撑到 68）。 */
-.lark-doc-share-link-tag span {
-  font-size: 10px;
-}
-.lark-doc-share-link-body {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  /* 飞书实测（截图面板顶起算）：head 墨迹 168.5..181，地球顶 209.5 ⇒ 间距 19。
-     26 是早前按「灰条在链接卡内」的旧箱子量出来的，会整体压下去 7。 */
-  margin-top: 19px;
-}
-.lark-doc-share-link-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  /* 这枚地球在飞书里恒为蓝色圆底（截图 rgb(51,109,244)），不跟随宿主品牌色。 */
-  background: var(--ld-share-globe);
-  color: var(--ld-share-surface);
-  font-size: 14px;
-}
-.lark-doc-share-link-main {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-/* 链接范围 / 权限这两颗下拉在飞书里是**无框纯文字 + 实心三角**（截图三角 ink 487..504 device），
-   不是带描边的 select。共享下拉原语自带 trigger 的 28 高与边框，这里整块抹平。 */
-.lark-doc .lark-doc-share-scope-select,
-.lark-doc .lark-doc-share-perm-select { display: inline-flex; flex: 0 0 auto; }
-.lark-doc .lark-doc-share-scope-select .lark-doc-select-trigger,
-.lark-doc .lark-doc-share-perm-select .lark-doc-select-trigger {
-  min-width: 0;
-  min-height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-  /* 文字到三角 ink 的缝实测 6.5（三角在 16 框里左偏 3.5），8 会把它推右 6。 */
-  gap: 3px;
-}
-.lark-doc .lark-doc-share-scope-select .lark-doc-select-trigger:hover:not(:disabled),
-.lark-doc .lark-doc-share-perm-select .lark-doc-select-trigger:hover:not(:disabled) { background: var(--ld-bg-hover-select); }
-.lark-doc .lark-doc-share-scope-select .lark-doc-select-caret,
-.lark-doc .lark-doc-share-perm-select .lark-doc-select-caret { flex: 0 0 16px; width: 16px; height: 16px; color: var(--ld-share-text); }
-.lark-doc-share-scope-text {
-  color: var(--ld-share-text-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.lark-doc-share-copy-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  box-sizing: border-box;
-  width: 480px;
-  min-height: 66px;
-  /* 飞书实测：灰条 66 高、按钮 32，上下各 17 才居中（截图 y722..785 / 688..819）。 */
-  padding: 17px 16px;
-  background: var(--ld-bg-code);
-}
-.lark-doc .lark-doc-share-copy-link {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--ld-share-border-control);
-  border-radius: 29px;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  cursor: pointer;
-}
-.lark-doc .lark-doc-share-channel {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid var(--ld-share-border-control);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 18px;
-  cursor: pointer;
-}
-.lark-doc .lark-doc-share-channel:hover { background: var(--ld-bg-hover-select); }
-.lark-doc-share-qr-layer { position: fixed; z-index: 1001; inset: 0; display: grid; place-items: center; }
-.lark-doc-share-qr-mask { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); }
-.lark-doc-share-qr-dialog { position: relative; box-sizing: border-box; width: 320px; padding: 16px 24px 24px; border-radius: 8px; background: var(--ld-share-surface); box-shadow: var(--ld-shadow-menu); text-align: center; }
-.lark-doc-share-qr-head { display: flex; align-items: center; height: 24px; }
-.lark-doc-share-qr-back { width: 24px; padding: 0; border: 0; background: transparent; color: var(--ld-share-text-secondary); font-size: 20px; cursor: pointer; }
-.lark-doc-share-qr-title { flex: 1; color: var(--ld-share-text); font-size: 16px; font-weight: 400; line-height: 24px; }
-.lark-doc-share-qr-dialog canvas { display: block; margin: 16px auto 8px; image-rendering: pixelated; }
-.lark-doc-share-qr-desc { margin: 0; color: var(--ld-share-text); font-size: 14px; line-height: 22px; }
-.lark-doc-share-qr-tip { margin: 12px 0 0; padding: 8px; border-radius: 6px; background: var(--ld-bg-code); color: var(--ld-share-text-secondary); font-size: 12px; line-height: 18px; }
-/* ============================================================
- * 权限设置 Dialog —— 飞书 `suite-config-modal` 1:1（2026-11-22 重写）
- *
- * 几何/色值全部取自真身 CDP 实测，不再有 B20/B22 第二套层叠：
- *   外框 500×662 r8 无阴影；header 72 高 `padding:24px 56px 24px 24px`
- *   **无下边框**（那条线是 body 的 border-top）；body 566 高、下留 24；
- *   每组标题 14/600/22，首组 mt20、其余 mt32，组内 ruleset mt8；
- *   复选 16×16 r4（白底描边 / 蓝底白勾 / 灰底禁用），勾是 12×12 svg；
- *   值是下划线式下拉 104×32（只有下边框，focus/展开转品牌蓝）；
- *   折叠区容器只有上边框，header 距线 32、图标 18×18 内 10×10 实心三角。
- * ============================================================ */
-
-.lark-doc-permission-layer { position: fixed; z-index: 1000; inset: 0; }
-.lark-doc-permission-mask { position: fixed; z-index: 1000; inset: 0; background: rgba(0, 0, 0, 0.55); }
-.lark-doc-permission-dialog {
-  position: fixed;
-  z-index: 1000;
-  top: 60px;
-  left: 50%;
-  box-sizing: border-box;
-  width: 500px;
-  height: 662px;
-  margin-left: -250px;
-  border-radius: 8px;
-  background: var(--ld-share-surface);
-  box-shadow: none;
-}
-
-/* header：右侧 56 = 关闭按钮 28 + 两侧留白，关闭按钮绝对定位到 24 边距。 */
-.lark-doc-permission-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  height: 72px;
-  padding: 24px 56px 24px 24px;
-}
-.lark-doc-permission-title-wrap { display: flex; align-items: baseline; min-width: 0; }
-.lark-doc-permission-title {
-  margin: 0;
-  color: var(--ld-share-text);
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
-}
-/* 帮助问号：真身 20×20 容器内 15×15 `MaybeOutlined`，色值跟随标题（实测 #1F2329）。 */
-.lark-doc-permission-help {
-  display: inline-flex;
-  align-self: center;
-  align-items: center;
-  justify-content: center;
-  margin-left: 2px;
-  color: var(--ld-share-text);
-  font-size: 16px;
-  cursor: pointer;
-}
-.lark-doc-permission-help svg { display: block; width: 15px; height: 15px; }
-/* 关闭按钮：真身 `top/right:24` + `margin:-2px -4px`（把 20×20 图标视觉拉回 24 边距）。
-   基础规则 `.lark-doc button[aria-label^="关闭"]`（0,2,1）会给出 26×26，必须靠三层选择器压过。 */
-.lark-doc .lark-doc-permission-header .lark-doc-share-close {
-  position: absolute;
-  top: 24px;
-  right: 24px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  margin: -2px -4px;
-  padding: 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text-secondary);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-.lark-doc-permission-header .lark-doc-share-close svg { display: block; width: 20px; height: 20px; }
-
-/* body：566 高（72+566+24=662），只有上边框，左右 24。 */
-.lark-doc-permission-body {
-  box-sizing: border-box;
-  width: 100%;
-  height: 566px;
-  margin: 0 0 24px;
-  padding: 0 24px;
-  border-top: 1px solid var(--ld-share-divider);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-}
-/* 真身 body 有 6px 自绘滚动条（内容列实测 446 = 500-48-6），
-   这里只复刻占位宽度与配色，不引入额外包装。 */
-.lark-doc .lark-doc-permission-body::-webkit-scrollbar { width: 6px; }
-.lark-doc .lark-doc-permission-body::-webkit-scrollbar-track { background: transparent; }
-.lark-doc .lark-doc-permission-body::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: var(--ld-share-border);
-}
-.lark-doc-permission-column { box-sizing: border-box; width: 100%; }
-
-/* —— 组：标题 14/600/22 + content —— */
-.lark-doc-permission-item { box-sizing: border-box; width: 100%; margin-top: 32px; }
-.lark-doc-permission-item.is-first { margin-top: 20px; }
-.lark-doc-permission-item-title {
-  display: block;
-  margin: 0;
-  padding: 0;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 22px;
-}
-.lark-doc-permission-item-tip {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 5px;
-  color: var(--ld-share-text-tertiary);
-  vertical-align: -2px;
-  cursor: help;
-}
-.lark-doc-permission-item-tip svg,
-.lark-doc-permission-item-tip .lark-doc-icon { display: block; width: 14px; height: 14px; }
-.lark-doc-permission-content { margin: 0; padding: 0; }
-
-/* 组内规则行：真身 `_ruleset`（space-between + margin-top:8）。 */
-.lark-doc-permission-ruleset {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  width: 100%;
-  margin-top: 8px;
-  padding: 0;
-}
-
-/* —— 复选行：真身 `label.ud__checkbox__wrapper`，整行 22 高、文案 margin-left:8 —— */
-.lark-doc-permission-row {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  height: 22px;
-}
-/* 复选按钮同样是 `<button>`，必须带 `.lark-doc` 前缀压过基础 `button` 样式。 */
-.lark-doc .lark-doc-permission-switch,
-.lark-doc .lark-doc-permission-check-box {
-  display: flex;
-  flex: 0 0 16px;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  min-height: 0;
-  padding: 0;
-  border: 1px solid var(--ld-share-text-tertiary);
-  border-radius: 4px;
-  background: var(--ld-share-surface);
-  color: var(--ld-share-surface);
-  cursor: pointer;
-  transition: background-color 0.12s linear, border-color 0.12s linear;
-}
-.lark-doc-permission-switch svg,
-.lark-doc-permission-check-box svg {
-  display: block;
-  width: 12px;
-  height: 12px;
-  opacity: 0;
-  transition: opacity 0.12s linear;
-}
-/* 选中：真身 `background rgb(20,86,240)`（= --ld-brand-content）+ 透明描边。 */
-.lark-doc .lark-doc-permission-switch.is-on,
-.lark-doc .lark-doc-permission-check-box.is-on {
-  border-color: transparent;
-  background: var(--ld-brand-content);
-}
-.lark-doc-permission-switch.is-on svg,
-.lark-doc-permission-check-box.is-on svg { opacity: 1; }
-/* 禁用：真身 `bg rgb(239,240,241)` + `border rgb(187,191,196)` + 灰字。 */
-.lark-doc .lark-doc-permission-switch:disabled,
-.lark-doc .lark-doc-permission-check-box:disabled {
-  border-color: var(--ld-share-text-disabled);
-  background: var(--ld-share-fill-disabled);
-  cursor: not-allowed;
-}
-.lark-doc-permission-check-label {
-  margin-left: 8px;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-  cursor: pointer;
-}
-.lark-doc-permission-ruleset.is-disabled .lark-doc-permission-check-label {
-  color: var(--ld-share-text-disabled);
-  cursor: not-allowed;
-}
-/* 规则说明文字：真身灰字 helper，缩进 24 = 复选 16 + gap 8，与文案左对齐。 */
-.lark-doc-permission-rule-tip {
-  margin: 4px 0 0 24px;
-  color: var(--ld-share-text-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-/* —— 值：真身 `ud__select__selector-border-underlined` ——
-   只有下边框、`padding:1px 0`、32 高；下边框静止 #D0D3D6，聚焦/展开转 #336DF4。 */
-.lark-doc-permission-value { display: flex; align-items: center; box-sizing: border-box; width: 100%; }
-/* 注意：必须带 `.lark-doc` 前缀，否则被基础规则 `.lark-doc button`
-   （0,1,1 > 0,1,0）的 `padding:4px 8px / border-radius:5px / border:1px` 压过。 */
-.lark-doc .lark-doc-permission-select {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  max-width: 100%;
-  height: 32px;
-  padding: 1px 0;
-  border: 0;
-  border-bottom: 1px solid var(--ld-share-border-control);
-  border-radius: 0;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-  text-align: left;
-  cursor: pointer;
-}
-.lark-doc .lark-doc-permission-select.is-open,
-.lark-doc .lark-doc-permission-select:focus-visible {
-  border-bottom-color: var(--ld-share-globe);
-  outline: none;
-}
-.lark-doc .lark-doc-permission-select:disabled {
-  border-bottom-color: var(--ld-share-border);
-  color: var(--ld-share-text-disabled);
-  cursor: not-allowed;
-}
-.lark-doc-permission-select-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lark-doc-permission-select-arrow {
-  display: flex;
-  flex: 0 0 12px;
-  align-items: center;
-  height: 28px;
-  margin-left: 8px;
-  color: var(--ld-share-text-secondary);
-  font-size: 12px;
-}
-.lark-doc-permission-select-arrow svg { display: block; width: 12px; height: 12px; }
-
-/* —— 弹出菜单：真身 `ud__select__list`（128 宽、r6、三重阴影）—— */
-.lark-doc-select-list {
-  position: fixed;
-  z-index: 1002;
-  box-sizing: border-box;
-  min-width: 128px;
-  padding: 2px 1px;
-  border-radius: 6px;
-  background: var(--ld-share-surface);
-  box-shadow: var(--ld-share-shadow-menu);
-}
-.lark-doc-select-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  box-sizing: border-box;
-  height: 30px;
-  margin: 1px 3px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.lark-doc-select-option:hover { background: var(--ld-share-fill-hover); }
-/* 选中（也是 active）：真身 `rgba(31,35,41,.08)` 底 + `rgb(20,86,240)` 字 + 12×12 蓝勾。 */
-.lark-doc-select-option.is-selected { background: var(--ld-share-fill-active); color: var(--ld-brand-content); }
-.lark-doc-select-option-check {
-  display: flex;
-  flex: 0 0 12px;
-  align-items: center;
-  margin-left: 8px;
-  color: var(--ld-brand-content);
-  visibility: hidden;
-}
-.lark-doc-select-option.is-selected .lark-doc-select-option-check { visibility: visible; }
-.lark-doc-select-option-check svg { display: block; width: 12px; height: 12px; }
-
-/* —— 更多高级设置：真身 `ud__collapse`，容器只有上边框 —— */
-.lark-doc-permission-collapse {
-  box-sizing: border-box;
-  width: 100%;
-  margin-top: 32px;
-  border-top: 1px solid var(--ld-share-divider);
-}
-.lark-doc-permission-collapse-head {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  height: 22px;
-  margin: 32px 0 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-  text-align: left;
-  cursor: pointer;
-}
-/* 展开图标：真身 18×18 按钮（padding 4）+ `margin:0 4px 0 -4px`，内 10×10 实心三角。 */
-.lark-doc-permission-caret {
-  display: flex;
-  flex: 0 0 18px;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  margin: 0 4px 0 -4px;
-  padding: 4px;
-  border-radius: 4px;
-  color: var(--ld-share-text-secondary);
-  font-size: 10px;
-}
-.lark-doc-permission-caret svg { display: block; width: 10px; height: 10px; transition: transform 0.16s linear; }
-.lark-doc-permission-caret.is-open svg { transform: rotate(90deg); }
-.lark-doc-permission-collapse-text { font-size: 14px; font-weight: 600; line-height: 22px; }
-.lark-doc-permission-collapse-content { margin: 0; padding: 0; }
-
-/* —— 加密链接区：紧跟「对外分享」组（mt8），无灰底、无 gap（真身 gap:normal）—— */
-.lark-doc-secure-link { display: block; box-sizing: border-box; width: 100%; margin-top: 8px; padding: 0; }
-.lark-doc-secure-link-operation { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; height: 22px; }
-/* 加密链接复选框：原生 input 重画成同款 16×16 r4，勾用真身 12×12 tick（背景图不占 DOM）。 */
-.lark-doc .lark-doc-secure-link-checkbox {
-  appearance: none;
-  -webkit-appearance: none;
-  flex: 0 0 16px;
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  /* 基础 `.lark-doc input` 的 padding:5px 8px 会把 min-content 撑到 18，必须归零。 */
-  min-width: 16px;
-  padding: 0;
-  margin: 0;
-  border: 1px solid var(--ld-share-text-tertiary);
-  border-radius: 4px;
-  background: var(--ld-share-surface);
-  cursor: pointer;
-}
-.lark-doc .lark-doc-secure-link-checkbox:checked {
-  border-color: transparent;
-  background-color: var(--ld-brand-content);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='rgb(255,255,255)' d='M9.589 2.903l.808.809a.35.35 0 010 .495L5.18 9.425a.35.35 0 01-.495 0l-2.981-2.98a.35.35 0 010-.496l.808-.808a.35.35 0 01.495 0l1.925 1.925 4.163-4.163a.35.35 0 01.495 0z'/%3E%3C/svg%3E");
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 12px 12px;
-}
-.lark-doc .lark-doc-secure-link-checkbox:disabled {
-  border-color: var(--ld-share-text-disabled);
-  background-color: var(--ld-share-fill-disabled);
-  cursor: not-allowed;
-}
-.lark-doc-secure-link-info,
-.lark-doc-secure-link-desc { color: var(--ld-share-text); font-size: 14px; line-height: 20px; }
-.lark-doc-secure-link-desc { cursor: pointer; }
-
-.lark-doc-secure-link-password-area {
-  box-sizing: border-box;
-  width: 100%;
-  height: 24px;
-  margin-top: 8px;
-  padding: 0;
-  border-radius: 6px;
-  background: transparent;
-}
-.lark-doc-secure-link-password-row { display: flex; align-items: center; box-sizing: border-box; width: 100%; height: 24px; }
-.lark-doc-secure-link-password-label {
-  flex: 0 0 42px;
-  height: 18px;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 18px;
-}
-/* 下面两个也是 `<button>`，`min-height` 同样要显式归零，否则被基础 button 撑到 30。 */
-.lark-doc .lark-doc-secure-link-password-val {
-  height: 20px;
-  min-height: 20px;
-  margin: 0 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  cursor: pointer;
-}
-.lark-doc .lark-doc-secure-link-edit {
-  display: flex;
-  flex: 0 0 24px;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text-strong);
-  font-size: 16px;
-  cursor: pointer;
-}
-.lark-doc-secure-link-edit svg,
-.lark-doc .lark-doc-secure-link-edit > .lark-doc-icon { display: block; flex: 0 0 16px; width: 16px; height: 16px; }
-.lark-doc .lark-doc-secure-link-copy-btn {
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-brand-content);
-  font-size: 12px;
-  line-height: 20px;
-  cursor: pointer;
-}
-.lark-doc-secure-link-tip {
-  width: 100%;
-  margin: 6px 0 0;
-  color: var(--ld-share-text-tertiary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.lark-doc-share-confirm {
-  position: fixed;
-  z-index: 1001;
-  top: 344px;
-  left: 50%;
-  width: 500px;
-  height: 262px;
-  margin-left: -250px;
-  border-radius: 8px;
-  background: var(--ld-share-surface);
-  box-shadow: none;
-}
-.lark-doc-share-confirm-header {
-  box-sizing: border-box;
-  width: 500px;
-  height: 72px;
-  padding: 16px 24px;
-}
-.lark-doc-share-confirm-title {
-  width: 420px;
-  margin: 0;
-  color: var(--ld-share-text);
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
-}
-.lark-doc-share-confirm-body {
-  box-sizing: border-box;
-  width: 500px;
-  height: 110px;
-  padding: 0 24px;
-}
-.lark-doc-share-confirm-text {
-  width: 452px;
-  margin: 0 0 0;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-}
-.lark-doc-share-confirm-link {
-  color: var(--ld-share-link);
-  font-size: 14px;
-}
-.lark-doc-share-confirm-footer {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  width: 500px;
-  height: 56px;
-  padding: 0 24px;
-}
-.lark-doc-share-password {
-  position: fixed;
-  z-index: 1001;
-  top: 319px;
-  left: 50%;
-  width: 420px;
-  height: 312px;
-  margin-left: -210px;
-  border-radius: 8px;
-  background: var(--ld-share-surface);
-  box-shadow: none;
-}
-.lark-doc-share-password-header {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 420px;
-  height: 72px;
-  padding: 16px 24px;
-}
-.lark-doc-share-password-title {
-  width: 340px;
-  margin: 0;
-  color: var(--ld-share-text);
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
-}
-.lark-doc-share-password-body {
-  box-sizing: border-box;
-  width: 420px;
-  height: 160px;
-  padding: 0 24px;
-}
-.lark-doc-share-password-content {
-  width: 372px;
-}
-.lark-doc-share-password-input-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.lark-doc-share-password-input {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  width: 262px;
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--ld-share-brand);
-  border-radius: 6px;
-  background: var(--ld-share-surface);
-}
-.lark-doc-share-password-input input {
-  width: 221px;
-  height: 22px;
-  border: none;
-  outline: none;
-  color: var(--ld-share-text);
-  font-size: 14px;
-}
-.lark-doc-share-password-random {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  box-sizing: border-box;
-  width: 98px;
-  padding: 4px 11px;
-}
-.lark-doc-share-password-random svg {
-  width: 14px;
-  height: 14px;
-}
-.lark-doc-share-password-clear {
-  width: 12px;
-  height: 12px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--ld-share-text-secondary);
-  font-size: 12px;
-  line-height: 12px;
-  cursor: pointer;
-}
-.lark-doc-share-password-rules {
-  box-sizing: border-box;
-  width: 372px;
-  padding: 6px 8px;
-  margin-top: 10px;
-  border-radius: 4px;
-  background: var(--ld-share-bg-subtle);
-}
-.lark-doc-share-password-rule {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 356px;
-  height: 26px;
-}
-.lark-doc-share-password-rule.is-error {
-  height: 20px;
-}
-.lark-doc-share-password-rule-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 21px;
-  height: 20px;
-  color: var(--ld-share-text-disabled);
-}
-.lark-doc-share-password-rule-icon svg {
-  width: 14px;
-  height: 14px;
-}
-.lark-doc-share-password-rule.is-normal .lark-doc-share-password-rule-icon {
-  color: var(--ld-share-text-disabled);
-}
-.lark-doc-share-password-rule.is-success .lark-doc-share-password-rule-icon {
-  color: var(--ld-share-success);
-}
-.lark-doc-share-password-rule.is-error .lark-doc-share-password-rule-icon {
-  color: var(--ld-share-danger);
-}
-.lark-doc-share-password-rule-text {
-  font-size: 12px;
-  line-height: 18px;
-}
-.lark-doc-share-password-rule.is-normal .lark-doc-share-password-rule-text,
-.lark-doc-share-password-rule.is-success .lark-doc-share-password-rule-text {
-  color: var(--ld-share-text);
-}
-.lark-doc-share-password-rule.is-error .lark-doc-share-password-rule-text {
-  color: var(--ld-share-danger);
-}
-.lark-doc-share-password-hints {
-  width: 372px;
-  height: 28px;
-  margin-top: 8px;
-  color: var(--ld-share-text-secondary);
-  font-size: 12px;
-  line-height: 14px;
-}
-.lark-doc-share-password-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  width: 372px;
-  height: 32px;
-  margin-top: 24px;
-}
-.lark-doc-share-toast-text {
-  padding: 0 32px 0 0;
-}
-@media (max-width: 760px) {
-  .lark-doc-share-mobile-mask { position: fixed; z-index: 98; inset: 0; background: var(--ld-mobile-actions-mask, var(--ld-mask)); touch-action: none; }
-  .lark-doc-share-popover.is-mobile { box-sizing: border-box; width: 100%; height: 249px; max-height: calc(100dvh - 16px); padding: 0; border-radius: 8px 8px 0 0; background: var(--ld-share-surface); overflow-y: auto; overscroll-behavior: contain; }
-  .lark-doc-share-popover.is-mobile.is-mobile-detail { height: 78.592dvh; }
-  .lark-doc-share-popover.is-mobile > [hidden],
-.lark-doc-share-mobile [hidden] { display: none !important; }
-  .lark-doc-share-mobile { display: flex; flex-direction: column; min-height: 100%; color: var(--ld-share-text); font-size: 16px; }
-  .lark-doc-share-mobile-head { position: relative; flex: 0 0 48px; display: flex; align-items: center; justify-content: center; height: 48px; }
-  .lark-doc-share-mobile-head h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
-  .lark-doc-share-mobile-head button { position: absolute; top: 2px; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 24px; }
-  .lark-doc-share-mobile-head button:first-child { left: 4px; }
-  .lark-doc-share-mobile-head button:last-child { right: 4px; }
-  .lark-doc-share-mobile-index { padding: 16px 16px max(28px, env(safe-area-inset-bottom)); }
-  .lark-doc-share-mobile-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; height: 52px; padding: 0 16px; border: 0; background: var(--ld-bg-surface-chrome); color: inherit; font-size: 16px; line-height: 20px; text-align: left; }
-  .lark-doc-share-mobile-row:first-child { border-radius: 8px 8px 0 0; }
-  .lark-doc-share-mobile-row:last-child { border-radius: 0 0 8px 8px; }
-  .lark-doc-share-mobile-divider { height: .5px; margin: 0 16px; background: var(--ld-border); }
-  .lark-doc-share-mobile-chevron { margin-left: auto; color: var(--ld-text-secondary); }
-  .lark-doc-share-mobile-avatar { display: grid; flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; place-items: center; background: var(--ld-accent-control); color: var(--ld-text-inverse); font-size: 14px; }
-  .lark-doc-share-mobile-row > .lark-doc-share-mobile-avatar { margin-left: auto; }
-  .lark-doc-share-mobile-search,
-.lark-doc-share-mobile-members { box-sizing: border-box; padding: 8px 16px 28px; }
-  .lark-doc-share-mobile-search input { box-sizing: border-box; width: 100%; height: 40px; padding: 8px 12px; border: 1px solid var(--ld-border); border-radius: 6px; background: var(--ld-bg-surface-chrome); color: inherit; font-size: 16px; }
-  .lark-doc-share-mobile-member { display: flex; align-items: center; gap: 12px; min-height: 52px; overflow-wrap: anywhere; }
-  .lark-doc-share-mobile-scope { margin-left: auto; color: var(--ld-text-secondary); white-space: nowrap; font-size: 14px; }
-  .lark-doc-share-mobile-status { margin: 16px 0; font-size: 14px; color: var(--ld-text-secondary); }
-  button.lark-doc-share-mobile-member { width: 100%; padding: 8px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
-  .lark-doc-share-mobile-role { display: flex; min-height: 48px; align-items: center; justify-content: space-between; }
-  .lark-doc-share-mobile-role select { min-height: 44px; max-width: 65%; padding: 8px; border: 0; background: var(--ld-share-surface); color: inherit; font: inherit; }
-  .lark-doc-share-mobile-send { width: 100%; min-height: 44px; border: 0; border-radius: 6px; background: var(--ld-share-brand); color: var(--ld-share-surface); font: inherit; }
-  .lark-doc-share-mobile-send:disabled { opacity: .5; }
-  .lark-doc-share-mobile-retry,
-.lark-doc-share-mobile-settings { min-height: 44px; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--ld-border); border-radius: 6px; color: var(--ld-text-accent); background: var(--ld-share-surface); font-size: 16px; }
-  .lark-doc-share-popover.is-mobile .lark-doc-share-popover-inner { box-shadow: none; height: auto; border-radius: 0; }
-  .lark-doc-share-popover-inner { max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
-  .lark-doc-permission-dialog { left: 12px; right: 12px; top: 12px; width: auto; height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); margin-left: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .lark-doc-permission-header { flex: 0 0 auto; width: 100%; }
-  .lark-doc-permission-title,
-.lark-doc-share-confirm-title,
-.lark-doc-share-password-title { width: auto; flex: 1; min-width: 0; }
-  .lark-doc-share-close { flex: 0 0 28px; }
-  /* 窄屏把定高交给 flex，body 自己滚（桌面是 566 + 下留 24）。 */
-  .lark-doc-permission-body { flex: 1 1 auto; width: 100%; height: auto; min-height: 0; margin: 0; overscroll-behavior: contain; }
-  .lark-doc-permission-item-title { white-space: normal; }
-  .lark-doc-secure-link-operation { height: auto; min-height: 22px; }
-  .lark-doc-secure-link-tip { height: auto; }
-  .lark-doc-permission-search input { width: 100%; min-width: 0; box-sizing: border-box; font-size: 16px; }
-  .lark-doc-secure-link-info,
-.lark-doc-secure-link-desc { width: auto; flex: 1; min-width: 0; height: auto; }
-  .lark-doc-share-confirm,
-.lark-doc-share-password { left: 12px; right: 12px; width: auto; height: auto; max-height: calc(100dvh - 24px); margin-left: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .lark-doc-share-confirm { top: max(12px, calc((100dvh - 262px) / 2)); min-height: min(262px, calc(100dvh - 24px)); }
-  .lark-doc-share-password { top: max(12px, calc((100dvh - 312px) / 2)); min-height: min(312px, calc(100dvh - 24px)); }
-  .lark-doc-share-confirm-header,
-.lark-doc-share-confirm-body,
-.lark-doc-share-confirm-footer,
-.lark-doc-share-password-header,
-.lark-doc-share-password-body { width: 100%; box-sizing: border-box; }
-  .lark-doc-share-confirm-body,
-.lark-doc-share-password-body { height: auto; }
-  .lark-doc-share-confirm-body { min-height: 110px; }
-  .lark-doc-share-confirm-text,
-.lark-doc-share-password-content,
-.lark-doc-share-password-rules,
-.lark-doc-share-password-rule,
-.lark-doc-share-password-hints,
-.lark-doc-share-password-footer { width: 100%; max-width: 100%; box-sizing: border-box; }
-  .lark-doc-share-password-body { min-height: 160px; padding-bottom: 24px; }
-  .lark-doc-share-password-input { flex: 1; min-width: 0; width: auto; }
-  .lark-doc-share-password-input input { flex: 1; min-width: 0; width: 100%; font-size: 16px; }
-  .lark-doc-share-password-random { flex: 0 0 98px; }
-  .lark-doc-share-password-rule,
-.lark-doc-share-password-hints { height: auto; min-height: 26px; }
-}
-.lark-doc-share-status {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-  color: var(--ld-share-text-secondary);
-  font-size: 12px;
-  line-height: 20px;
-}
-.lark-doc-share-status[hidden] { display: none; }
-.lark-doc .lark-doc-share-status button {
-  width: auto; min-width: 0; height: auto; min-height: 24px; padding: 0 6px; font-size: 12px;
-}
-.lark-doc-share-org-btn { max-width: 100%; }
-.lark-doc .lark-doc-secure-link-password-val { min-width: 0; min-height: 20px; padding: 0; border: 0; background: transparent; }
 /*  src/styles/print.css — original declarations, loaded with the UI feature.  */
 .lark-doc .lark-doc-export-layer { display: contents; }
 .lark-doc .lark-doc-export-toast {
@@ -2431,16 +1776,35 @@
   .lark-doc .lark-doc-link-view-check { margin-left: auto; visibility: hidden; color: var(--ld-text-accent); }
   .lark-doc .lark-doc-link-view-menu [aria-checked="true"] .lark-doc-link-view-check { visibility: visible; }
 }
+.lark-doc .lark-doc-link-tools.has-app-preview { width: min(440px, calc(100vw - 16px)); height: auto; flex-wrap: wrap; }
+.lark-doc .lark-doc-app-link-preview { order: -1; box-sizing: border-box; flex: 0 0 100%; min-width: 0; border: 1px solid var(--ld-border-chrome); border-radius: 6px; overflow: hidden; }
+.lark-doc .lark-doc-app-link-preview > a { display: block; overflow: hidden; padding: 8px 10px; color: var(--ld-text-link); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.lark-doc .lark-doc-app-link-preview-content { max-height: 260px; overflow: auto; overscroll-behavior: contain; font-size: 12px; border-top: 1px solid var(--ld-border-chrome); }
+.lark-doc .lark-doc-app-link-preview-content > p, .lark-doc .lark-doc-app-link-preview > footer { margin: 0; padding: 8px 10px; color: var(--ld-text-tertiary); font-size: 12px; }
+.lark-doc .lark-doc-app-link-preview > footer { border-top: 1px solid var(--ld-border-chrome); text-align: right; }
+.lark-doc .lark-doc-app-link-preview-content table { width: 100%; border-collapse: collapse; }
+.lark-doc .lark-doc-app-link-preview-content :is(th, td) { max-width: 160px; padding: 4px 8px; border-bottom: 1px solid var(--ld-border-chrome); text-align: left; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-app-link-preview-board { display: flex; gap: 8px; padding: 8px; }
+.lark-doc .lark-doc-app-link-preview-board section { flex: 0 0 140px; padding: 8px; border-radius: 6px; background: var(--ld-bg-hover-chrome); overflow-wrap: anywhere; }
+.lark-doc .lark-doc-app-link-preview-board ul { display: grid; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
+.lark-doc .lark-doc-app-link-preview-board li { padding: 4px 6px; border-radius: 4px; background: var(--ld-bg-surface); }
 .lark-doc .lark-doc-link-dialog { position: fixed; z-index: 600; display: grid; box-sizing: border-box; grid-template-columns: 316px 80px; grid-template-rows: 32px 32px; gap: 12px 24px; width: 470px; max-width: calc(100vw - 16px); overflow: auto; padding: 24px; border: 1px solid var(--ld-border-cell); border-radius: 4px; background: var(--ld-bg-surface); box-shadow: var(--ld-shadow-colorpanel); font-size: 14px; line-height: 22px; color: var(--ld-text); }
 .lark-doc .lark-doc-link-dialog label { grid-column: 1; display: grid; grid-template-columns: 28px 280px; gap: 8px; align-items: center; margin: 0; }
 .lark-doc .lark-doc-link-dialog input { box-sizing: border-box; width: 280px; height: 32px; padding: 6px 12px; border: 1px solid var(--ld-border-cell); border-radius: 4px; background: var(--ld-bg-surface); color: var(--ld-text); font-size: 14px; line-height: 18px; outline: none; }
+@media (min-width: 761px) {
+  .lark-doc .lark-doc-link-dialog input { min-height: 32px; }
+}
 .lark-doc .lark-doc-link-dialog input:focus { border-color: var(--ld-brand-chrome); }
 .lark-doc .lark-doc-link-dialog button { grid-column: 2; grid-row: 2; width: 80px; height: 32px; padding: 0 12px; border: 0; border-radius: 4px; background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); font-size: 14px; line-height: 32px; cursor: pointer; }
 .lark-doc .lark-doc-link-dialog button:disabled { background: var(--ld-text-disabled); cursor: default; }
-.lark-doc .lark-doc-link-dialog.is-only-link { display: grid; width: 434px; grid-template-columns: minmax(0, 1fr) 80px; grid-template-rows: 32px; }
-.lark-doc .lark-doc-link-dialog.is-only-link label { display: block; }
-.lark-doc .lark-doc-link-dialog.is-only-link input { display: block; width: 100%; }
-.lark-doc .lark-doc-link-dialog.is-only-link button { grid-row: 1; }
+@media (min-width: 761px) and (pointer: fine) {
+  .lark-doc .lark-doc-link-dialog.is-only-link { width: 434px; grid-template-columns: minmax(0, 1fr) 80px; grid-template-rows: 32px; }
+  .lark-doc .lark-doc-link-dialog.is-only-link > label:first-of-type,
+  .lark-doc .lark-doc-link-dialog.is-only-link > label > span,
+  .lark-doc .lark-doc-link-dialog.is-only-link .lark-doc-link-dialog-actions > button:not(.lark-doc-link-dialog-apply) { display: none; }
+  .lark-doc .lark-doc-link-dialog.is-only-link > label { display: block; }
+  .lark-doc .lark-doc-link-dialog.is-only-link input { display: block; width: 100%; }
+}
 .lark-doc .lark-doc-link-embed { margin: 8px 0; border-radius: 6px; }
 .lark-doc .lark-doc-link-embed.is-selected { outline: 2px solid var(--ld-brand-chrome); }
 .lark-doc .lark-doc-link-embed a { color: var(--ld-text-link); text-decoration: none; overflow-wrap: anywhere; }
@@ -2485,204 +1849,187 @@
 .lark-doc .lark-doc-tooltip { position: fixed; z-index: 10000; box-sizing: border-box; max-width: min(420px, calc(100vw - 16px)); padding: 8px 12px; border-radius: 8px; background: var(--ld-bg-tooltip); color: var(--ld-text-inverse); box-shadow: 0 8px 24px 8px rgba(31, 35, 41, 0.04), 0 6px 12px rgba(31, 35, 41, 0.04), 0 4px 8px -8px rgba(31, 35, 41, 0.06); font: 12px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
 .lark-doc .lark-doc-tooltip::after { content: ''; position: absolute; top: 100%; left: var(--ld-tip-arrow, 50%); transform: translateX(-50%); width: 0; height: 0; border: 8px solid transparent; border-top-color: var(--ld-bg-tooltip); border-bottom: 0; }
 .lark-doc .lark-doc-tooltip.is-below::after { top: -8px; border: 8px solid transparent; border-top: 0; border-bottom-color: var(--ld-bg-tooltip); }
+.lark-doc .lark-doc-tooltip.is-right::after { top: var(--ld-tip-arrow, 50%); left: auto; right: 100%; transform: translateY(-50%); border: 6px solid transparent; border-left: 0; border-right-color: var(--ld-bg-tooltip); }
+.lark-doc .lark-doc-recent-preview, .lark-doc .lark-doc-template-hint {
+  position: fixed; z-index: var(--ld-layer-modal, 1100); pointer-events: none; box-sizing: border-box;
+  background: var(--ld-bg-surface-chrome); border: 1px solid var(--ld-border); border-radius: 8px; box-shadow: var(--ld-shadow-menu);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes ld-recent-appear { from { opacity: .3; } to { opacity: 1; } }
+  .lark-doc .lark-doc-recent-preview { animation: ld-recent-appear 160ms ease-out; }
+}
+.lark-doc .lark-doc-recent-preview { width: 300px; height: 169px; object-fit: cover; }
+.lark-doc .lark-doc-template-hint { width: 330px; height: 270px; padding: 20px; font-size: 13px; line-height: 22px; color: var(--ld-text); }
+.lark-doc .lark-doc-template-hint > div { height: 162px; margin-bottom: 16px; display: flex; align-items: center; justify-content: center; gap: 18px; background: var(--ld-bg-hover-menu); color: var(--ld-text-accent); }
+.lark-doc .lark-doc-tooltip.is-left::after { top: var(--ld-tip-arrow, 50%); left: 100%; transform: translateY(-50%); border: 6px solid transparent; border-right: 0; border-left-color: var(--ld-bg-tooltip); }
 
-/* ============================================================
- * B23 · 协作者二级弹窗（04 §4.2.3 / 真身 2× 截图）
- * 管理协作者 → 添加协作者：替换分享 popover 位置，无暗遮罩、无 ×，
- * 头部是「返回箭头 + 标题」；定位沿用 sharePopoverStyle 注入的 top/right。
- * ============================================================ */
-.lark-doc .lark-doc-collab-manage,
-.lark-doc .lark-doc-collab-add {
-  position: fixed;
-  z-index: 101;
-  box-sizing: border-box;
-  width: min(480px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  overflow: auto;
-  padding: 0;
-  border-radius: 8px;
-  background: var(--ld-share-surface);
-  box-shadow: 0 0 0 1px var(--ld-share-border), 0 6px 24px rgba(31, 35, 41, 0.12);
-  color: var(--ld-share-text);
-  font-size: 14px;
-  line-height: 22px;
-}
-.lark-doc .lark-doc-collab-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 56px;
-  padding: 0 20px;
-}
-.lark-doc .lark-doc-collab-title { margin: 0; font-size: 16px; font-weight: 600; }
-.lark-doc .lark-doc-collab-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text-secondary);
-  cursor: pointer;
-}
-/* chevron-right 旋转 180° = 返回左箭头 */
-.lark-doc .lark-doc-collab-back svg { transform: rotate(180deg); }
-.lark-doc .lark-doc-collab-subtitle {
-  margin: 0;
-  padding: 8px 24px 4px;
-  color: var(--ld-share-text-secondary);
-  font-size: 13px;
-}
-.lark-doc .lark-doc-collab-list { min-height: 120px; padding: 4px 24px 16px; }
-.lark-doc .lark-doc-collab-member {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 0;
-}
-.lark-doc .lark-doc-collab-avatar {
-  display: inline-flex;
-  flex: 0 0 32px;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  /* 真身成员头像是蓝底 #1556F0，不是外壳绿 --ld-share-avatar-bg（B20 同坑）。 */
-  background: var(--ld-brand-content);
-  color: var(--ld-share-surface);
-  font-size: 13px;
-}
-.lark-doc .lark-doc-collab-member-name {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-.lark-doc .lark-doc-collab-name { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.lark-doc .lark-doc-collab-role { flex: none; color: var(--ld-share-text-secondary); }
-.lark-doc .lark-doc-collab-footer { border-top: 1px solid var(--ld-share-border); padding: 12px 24px; }
-.lark-doc .lark-doc-collab-add-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
-  cursor: pointer;
-}
-.lark-doc .lark-doc-collab-add-btn svg { color: var(--ld-share-text-secondary); }
+.lark-doc .lark-doc-block-color-submenu button { align-items: center; }
+.lark-doc .lark-doc-block-color-label { padding: 5px 6px; font-size: 12px; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-block-color-options { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+.lark-doc .lark-doc-block-color-options button { justify-content: center; padding: 3px; }
+.lark-doc .lark-doc-block-color-swatch { display: inline-block; width: 20px; height: 20px; flex: 0 0 20px; border: 1px solid var(--ld-border-swatch); border-radius: 4px; }
+.lark-doc .lark-doc-block-color-swatch.is-transparent { background: linear-gradient(135deg, transparent 46%, var(--ld-stroke-swatch-empty) 47%, var(--ld-stroke-swatch-empty) 53%, transparent 54%); }
 
-/* 添加协作者 */
-.lark-doc .lark-doc-collab-search {
-  display: flex;
-  align-items: center;
-  margin: 0 24px 16px;
-  border: 1px solid var(--ld-brand-content);
-  border-radius: 6px;
-  height: 36px;
-  overflow: hidden;
+/* Heading numbering menu */
+.lark-doc .lark-doc-heading-number-menu { position: fixed; z-index: 80; display: grid; width: 192px; padding: 2px 0; border-radius: 6px; background: var(--ld-bg-surface-chrome); box-shadow: var(--ld-shadow-megamenu); box-sizing: border-box; }
+.lark-doc .lark-doc-heading-number-item { display: flex; width: 100%; height: 32px; align-items: center; gap: 10px; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: var(--ld-text-number-menu); font-size: 14px; line-height: 1; text-align: left; white-space: nowrap; cursor: pointer; box-sizing: border-box; }
+/* 注意：必须显式声明 color —— 通用规则 `.lark-doc button:hover:not(:disabled)`（165 行，权重 0,3,1）
+   会把菜单项文字刷成强调色；本条权重 0,4,1 才能压住。同块菜单 362/368 行的写法。 */
+.lark-doc .lark-doc-heading-number-item:hover:not(:disabled), .lark-doc .lark-doc-heading-number-item:focus-visible:not(:disabled) { background: var(--ld-bg-number-item-hover); color: var(--ld-text-number-menu); outline: 0; }
+.lark-doc .lark-doc-heading-number-item.is-disabled, .lark-doc .lark-doc-heading-number-item:disabled { color: var(--ld-text-disabled); cursor: default; }
+.lark-doc .lark-doc-heading-number-icon { display: inline-flex; width: 18px; min-width: 18px; height: 18px; align-items: center; justify-content: center; color: currentColor; }
+.lark-doc .lark-doc-heading-number-icon svg { width: 18px; height: 18px; }
+.lark-doc .lark-doc-heading-number-text { flex: 1; }
+.lark-doc .lark-doc-heading-number-menu.is-editing { width: auto; padding: 6px; }
+.lark-doc .lark-doc-heading-number-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: min(420px, calc(100vw - 28px)); }
+.lark-doc .lark-doc-heading-number-caption { flex-basis: 100%; font-size: 12px; }
+.lark-doc .lark-doc-heading-number-prefix { overflow-wrap: anywhere; }
+.lark-doc .lark-doc-heading-number-input { width: 11ch; min-width: 56px; height: 28px; padding: 0 7px; border: 1px solid var(--ld-border-number-focus); border-radius: 4px; background: var(--ld-bg-surface-chrome); color: var(--ld-text-number-menu); font-size: 14px; line-height: 1; text-align: left; box-sizing: border-box; }
+.lark-doc .lark-doc-heading-number-input:focus { outline: 0; box-shadow: 0 0 0 3px var(--ld-focus-ring-number); }
+.lark-doc .lark-doc-heading-number-spinner { display: inline-grid; width: 16px; height: 28px; grid-template-rows: 14px 14px; }
+.lark-doc .lark-doc-heading-number-spinner button { display: grid; width: 16px; height: 14px; min-height: 0; padding: 0; place-items: center; border: 1px solid var(--ld-border-control); background: var(--ld-bg-surface-chrome); color: var(--ld-text-number-spinner); line-height: 1; cursor: pointer; }
+.lark-doc .lark-doc-heading-number-spinner button .lark-doc-icon { display: inline-flex; width: 10px; height: 10px; }
+.lark-doc .lark-doc-heading-number-spinner button:first-child { border-radius: 3px 3px 0 0; border-bottom: 0; }
+.lark-doc .lark-doc-heading-number-spinner button:last-child { border-radius: 0 0 3px 3px; }
+.lark-doc .lark-doc-heading-number-spinner button:hover { background: var(--ld-bg-hover-chrome); color: var(--ld-text-accent-hover); }
+
+/* FR-201 / 229：单条操作独立于搜索按钮，可用键盘和触屏。 */
+.lark-doc .lark-doc-history-row, .lark-doc .lark-doc-recent-row {
+  display: flex; align-items: center; min-width: 0; border-radius: 4px; padding: 0 6px;
 }
-.lark-doc .lark-doc-collab-search input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0 12px;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--ld-share-text);
-  font-size: 14px;
+.lark-doc .lark-doc-history-row { margin-inline: -8px -2px; min-height: 36px; }
+.lark-doc :is(.lark-doc-history-row,.lark-doc-recent-row):is(:hover,:focus-within) { background: var(--ld-bg-hover-menu); }
+.lark-doc:not([data-theme="dark"]) :is(.lark-doc-history-row,.lark-doc-recent-row):is(:hover,:focus-within) { background: rgb(237, 238, 238); }
+.lark-doc :is(.lark-doc-history-row,.lark-doc-recent-row) button:first-of-type {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left;
 }
-.lark-doc .lark-doc-collab-search input::placeholder { color: var(--ld-share-text-tertiary); }
-.lark-doc .lark-doc-collab-search-add {
-  display: inline-flex;
-  flex: 0 0 40px;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  border: none;
-  border-left: 1px solid var(--ld-share-border);
-  background: transparent;
-  color: var(--ld-share-text-secondary);
-  cursor: pointer;
+.lark-doc .lark-doc-history-row .lark-doc-query .lark-doc-icon { margin-right: 10px; vertical-align: middle; color: var(--ld-text-tertiary); }
+.lark-doc :is(.lark-doc-history-row,.lark-doc-recent-row) button:last-of-type {
+  display: grid; place-items: center; flex: none; width: 32px; padding: 0; color: var(--ld-text-secondary);
 }
-.lark-doc .lark-doc-collab-results { padding: 0 24px; }
-.lark-doc .lark-doc-collab-candidate {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ld-share-text);
-  text-align: left;
-  cursor: pointer;
+@media (hover: hover) and (pointer: fine) {
+  .lark-doc :is(.lark-doc-history-row,.lark-doc-recent-row):not(:hover,:focus-within) button:last-of-type { opacity: 0; }
 }
-.lark-doc .lark-doc-collab-candidate:hover { background: var(--ld-share-bg-subtle); }
-.lark-doc .lark-doc-collab-status { margin: 4px 24px; color: var(--ld-share-text-secondary); font-size: 13px; }
-.lark-doc .lark-doc-collab-check-row {
-  display: grid;
-  grid-template-columns: 16px auto;
-  column-gap: 8px;
-  align-items: center;
-  margin: 0 24px 12px;
-  cursor: pointer;
+@media (min-width: 761px) {
+  .lark-doc .is-compact-header .lark-doc-mobile-home.has-recent-visits { display: inline-grid; place-items: center; width: 30px; flex: none; padding: 0; }
 }
-.lark-doc .lark-doc-collab-checkbox {
-  grid-column: 1;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--ld-brand-content);
+.lark-doc .lark-doc-recent-visits {
+  position: fixed; z-index: var(--ld-layer-modal, 1100); box-sizing: border-box;
+  width: 302px; max-height: min(530px, calc(100dvh - 80px)); padding: 4px 5px;
+  overflow: auto; overscroll-behavior: contain; color: var(--ld-text); background: var(--ld-bg-surface-chrome);
+  border: 1px solid var(--ld-border); border-radius: 8px; box-shadow: var(--ld-shadow-menu);
 }
-.lark-doc .lark-doc-collab-check-label { grid-column: 2; font-size: 14px; }
-.lark-doc .lark-doc-collab-check-desc { grid-column: 2; color: var(--ld-share-text-secondary); font-size: 12px; }
-.lark-doc .lark-doc-collab-add textarea {
-  display: block;
-  box-sizing: border-box;
-  width: calc(100% - 48px);
-  height: 180px;
-  margin: 4px 24px 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--ld-share-border-control);
-  border-radius: 6px;
-  color: var(--ld-share-text);
-  font: 14px/22px inherit;
-  resize: vertical;
+.lark-doc .lark-doc-recent-visits > strong, .lark-doc .lark-doc-recent-visits > [role=status] { display: block; padding: 8px 12px; color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-recent-visits > [role=status]:empty { display: none; }
+.lark-doc .lark-doc-recent-visits[aria-busy] > [role=status]::before {
+  content: ''; display: inline-block; margin-right: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--ld-brand-chrome);
 }
-.lark-doc .lark-doc-collab-add textarea::placeholder { color: var(--ld-share-text-tertiary); }
-.lark-doc .lark-doc-collab-add-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 24px;
+.lark-doc .lark-doc-recent-row { height: 32px; gap: 4px; }
+.lark-doc .lark-doc-recent-row > .lark-doc-icon { flex: none; color: var(--ld-brand-content); }
+.lark-doc .lark-doc-recent-visits > button { color: var(--ld-text-accent); margin-left: 4px; }
+
+.lark-doc .lark-doc-recent-row { position: relative; }
+.lark-doc .lark-doc-recent-fullname {
+  position: fixed; z-index: 10000; box-sizing: border-box; max-width: calc(100vw - 16px); padding: 0 8px;
+  pointer-events: none; border-radius: 12px; line-height: 18px; font-size: 12px; overflow-wrap: anywhere;
+  color: var(--ld-text-inverse); background: var(--ld-recent-title, var(--ld-bg-tooltip));
 }
-.lark-doc .lark-doc-collab-btn-outlined,
-.lark-doc .lark-doc-collab-btn-filled {
-  min-width: 72px;
-  height: 32px;
-  padding: 4px 16px;
-  border-radius: 6px;
-  font-size: 14px;
-  cursor: pointer;
+.lark-doc .lark-doc-tooltip[data-variant="notification"] {
+  --ld-bg-tooltip: var(--ld-notify-tip); width: 84px; padding: 0; text-align: center;
+  line-height: 31px; border-radius: 5px;
 }
-.lark-doc .lark-doc-collab-btn-outlined {
-  border: 1px solid var(--ld-share-border-control);
-  background: var(--ld-share-surface);
-  color: var(--ld-share-text);
+@media (min-width: 761px) {
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header .lark-doc-notify-btn:hover:not(:focus-visible):not([aria-expanded="true"]) { background: transparent; }
 }
-.lark-doc .lark-doc-collab-btn-filled {
-  border: none;
-  background: var(--ld-share-brand);
-  color: var(--ld-share-surface);
+.lark-doc[data-theme-preset="feishu"] .lark-doc-help-fab[aria-expanded="true"] {
+  width: 36px; height: 36px; border-radius: 50%;
+  background: var(--ld-bg-hover-menu); color: var(--ld-brand-chrome);
 }
-/* 未选收件人时「发送」灰底禁用（04 §4.2.3）。 */
-.lark-doc .lark-doc-collab-btn-filled:disabled { background: var(--ld-share-border-control); color: var(--ld-share-text-disabled); cursor: not-allowed; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-help-drawer .lark-doc-kbd-row {
+  min-height: 38px; box-sizing: border-box; border-bottom: 1px solid var(--ld-divider); align-items: center; gap: 8px;
+}
+.lark-doc[data-theme-preset="feishu"] .lark-doc-kbd-row .lark-doc-icon { flex: none; color: var(--ld-text-secondary); }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-kbd-key { max-width: 64%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+.lark-doc[data-theme-preset="feishu"] .lark-doc-kbd-name { flex: 1; overflow-wrap: anywhere; }
+
+.lark-doc .lark-doc-block-color-submenu.is-paragraph { padding: 9px 13px; gap: 4px; }
+.lark-doc .is-paragraph .lark-doc-block-color-label { line-height: 20px; padding: 2px 0; }
+.lark-doc .is-paragraph .lark-doc-block-color-options { grid-template-columns: repeat(8,20px); gap: 10px 6px; }
+.lark-doc .is-paragraph .lark-doc-block-color-options button { min-height: 20px; padding: 0; background: transparent; }
+.lark-doc .is-paragraph .lark-doc-block-color-swatch { box-sizing: border-box; text-align: center; line-height: 18px; font-size: 15px; }
+.lark-doc .is-paragraph button:hover .lark-doc-block-color-swatch { border-color: var(--ld-paragraph-selected); }
+.lark-doc .is-paragraph button:is([aria-checked="true"],:focus-visible) .lark-doc-block-color-swatch { outline: 2px solid var(--ld-feishu-active-border); }
+.lark-doc .is-paragraph button[data-color-name]:is(:hover,:focus-visible)::after {
+  content: attr(data-color-name); position: absolute; bottom: calc(100% + 3px); z-index: 1;
+  background: var(--ld-bg-tooltip); color: var(--ld-text-inverse); padding: 0 4px; border-radius: 4px;
+  font-size: 12px; line-height: 20px; white-space: nowrap; pointer-events: none; animation: lark-doc-color-tip 1s step-end;
+}
+@keyframes lark-doc-color-tip { from { opacity: 0; } to { opacity: 1; } }
+.lark-doc .lark-doc-block-color-submenu.is-paragraph > button { justify-content: center; margin-top: 8px; border: 1px solid var(--ld-border-chrome); }
+.lark-doc .lark-doc-block-color-submenu.is-paragraph > button .is-transparent { display: none; }
+
+.lark-doc .lark-doc-bubble-count {
+  position: absolute; right: 0; top: 100%; padding: 0 5px; border-radius: 4px; pointer-events: none;
+  font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--ld-text-secondary); background: var(--ld-bubble-surface);
+}
+
+.lark-doc .lark-doc-block-menu.is-paragraph-menu { width: 232px; padding-inline: 8px; }
+.lark-doc .is-paragraph-menu .lark-doc-block-menu-divider { margin: 4px -8px; }
+.lark-doc .is-paragraph-menu .lark-doc-block-type-actions { grid-auto-rows: 36px; align-items: center; justify-items: center; }
+.lark-doc .is-paragraph-menu .lark-doc-block-type-actions button { min-width: 24px; min-height: 24px; width: 24px; height: 24px; padding: 0; }
+.lark-doc[data-content-theme="light"] .is-paragraph-menu .lark-doc-block-type-actions button.active { background: var(--ld-paragraph-selected); color: var(--ld-feishu-active-border); }
+.lark-doc[data-content-theme="light"]:has(.is-paragraph-menu) .lark-doc-block-hover-segment { background: var(--ld-paragraph-hover); }
+.lark-doc .lark-doc-block-submenu.is-paragraph-align { width: 232px; gap: 0; padding: 7px; }
+.lark-doc .lark-doc-block-submenu.is-paragraph-align > button { min-height: 32px; padding-block: 4px; }
+.lark-doc .lark-doc-block-submenu.is-paragraph-align > button[hidden] { display: none; }
+.lark-doc .is-paragraph-align .lark-doc-block-submenu-divider { margin-block: 4px 5px; }
+
+.lark-doc .lark-doc-tooltip[data-variant="comment-jump"]::after { display: none; }
+.lark-doc .lark-doc-tooltip[data-variant="comment"]::after { border-width: 5px 5px 0; }
+.lark-doc .lark-doc-tooltip[data-variant="comment"].is-below::after { border-width: 0 5px 5px; top: -5px; }
+
+.lark-doc .lark-doc-table-picker { position: fixed; z-index: 65; top: 0; left: 0; display: grid; gap: 10px; width: 288px; max-width: calc(100vw - 16px); box-sizing: border-box; max-height: 70vh; overflow-y: auto; margin-top: 0; padding: 12px 14px 14px; background: var(--ld-bg-surface-chrome); border: 1px solid var(--ld-border-chrome); border-radius: 10px; box-shadow: var(--ld-shadow-chrome); }
+.lark-doc .lark-doc-table-picker-title { margin: 0; color: var(--ld-text); font-size: 13px; line-height: 20px; }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid button:hover:not(:disabled) { border-color: var(--ld-border-grid-table-active); background: var(--ld-bg-grid-table-active); color: transparent; }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid-size { justify-self: end; color: var(--lark-doc-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid button { width: 100%; height: 25px; min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--ld-border-grid-table); border-radius: 4px; background: var(--ld-bg-grid-table); color: transparent; }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid button.is-preview { border-color: var(--ld-border-grid-table-active); background: var(--ld-bg-grid-table-active); }
+.lark-doc .lark-doc-table-picker .lark-doc-table-grid button:focus-visible { outline: 2px solid var(--ld-border-grid-table-active); outline-offset: 1px; }
+.lark-doc .lark-doc-submenu-picker-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 3px 9px; color: var(--lark-doc-muted); font-size: 12px; }.lark-doc .lark-doc-submenu-picker-head output { color: var(--lark-doc-ink); font-variant-numeric: tabular-nums; }
+.lark-doc .lark-doc-columns-picker { position: relative; height: 104px; padding: 11px 12px; border: 1px solid var(--ld-border-columns-picker); border-radius: 2px; background: var(--ld-bg-surface-chrome); }.lark-doc .lark-doc-columns-preview { display: flex; align-items: stretch; gap: 6px; height: 80px; pointer-events: none; }.lark-doc .lark-doc-columns-preview span { min-width: 0; flex: 1; border-radius: 1px; background: var(--ld-bg-columns-preview); }.lark-doc .lark-doc-columns-preview span.is-primary { background: var(--ld-bg-columns-picker); }.lark-doc .lark-doc-columns-choice:focus-visible::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--ld-focus-ring-picker); border-radius: 2px; }
+.lark-doc .lark-doc-table-submenu-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; padding: 8px; background: var(--ld-bg-grid-submenu); }.lark-doc .lark-doc-table-submenu-grid button { min-width: 0; min-height: 19px; padding: 0; border: 1px solid var(--ld-bg-columns-cell); border-radius: 2px; background: var(--ld-bg-columns-cell-active); }.lark-doc .lark-doc-table-submenu-grid button.is-preview, .lark-doc .lark-doc-table-submenu-grid button:hover, .lark-doc .lark-doc-table-submenu-grid button:focus-visible { border-color: var(--ld-focus-ring-picker); background: var(--ld-bg-columns-cell-preview); outline: 0; }
+/* 模板库编辑器插入态（0facf05 897-928，403442a 拆分时整段丢失）：
+   限定弹窗宽度 1229 口径并切 chrome 主题。特异性高于 template-library.css 基础规则。 */
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-library-modal { width: calc(100% - var(--tpl-width-inset)); max-width: var(--tpl-max-width); background: var(--ld-bg-surface-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-library-header { background: var(--ld-bg-surface-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-target { color: var(--ld-text); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-categories button { color: var(--ld-text); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-categories button.is-active { color: var(--ld-text-accent); background: var(--ld-bg-accent); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-search input { color: var(--ld-text); background: var(--ld-bg-surface-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-search input:focus { border-color: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-grid { grid-template-columns: repeat(auto-fill, minmax(min(226px, 100%), 226px)); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card { max-width: 100%; background: var(--ld-bg-surface-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-name { color: var(--ld-text); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-meta { color: var(--ld-text-secondary); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-icon { color: var(--ld-text-accent); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-actions { background: linear-gradient(360deg, var(--ld-bg-surface-chrome) 76.56%, transparent 100%); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-thumb { position: relative; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-thumb > .lark-doc-template-document { width: 820px; min-height: 740px; padding: 20px; transform: scale(.2463); transform-origin: top left; pointer-events: none; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document { box-sizing: border-box; color: var(--ld-text); background: var(--ld-bg-surface-chrome); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document-preview { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document-preview > header { display: flex; min-height: 62px; align-items: center; justify-content: space-between; gap: 16px; padding: 0 16px; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document-preview > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document-preview > footer { display: flex; min-height: 64px; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 16px; border-top: 1px solid var(--ld-border-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document-preview > footer button { min-width: 80px; padding: 4px 12px; border-radius: 6px; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-preview-body { min-height: 0; flex: 1 1 auto; overflow: auto; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-preview-body > .lark-doc-template-document { width: min(820px, 100%); min-height: 100%; margin: 0 auto; padding: 32px; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document img { max-width: 100%; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document ol { padding-left: 24px; list-style: decimal; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document ul:not([data-type="taskList"]) { padding-left: 24px; list-style: disc; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-document ul ul:not([data-type="taskList"]) { list-style: circle; }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-preview { color: var(--ld-text-accent); border-color: var(--ld-text-accent); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-preview:hover { background: var(--ld-bg-accent); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-use { color: var(--ld-text-inverse); border-color: var(--ld-brand-chrome); background: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-use:hover { border-color: var(--ld-brand-chrome); background: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-template-library.is-editor-insert .lark-doc-template-card-actions button:disabled { opacity: .5; cursor: not-allowed; }

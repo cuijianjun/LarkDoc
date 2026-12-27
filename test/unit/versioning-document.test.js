@@ -31,6 +31,80 @@ function mount(provider = createMemoryVersioningProvider(), extra = {}) {
 }
 
 describe('version document lifecycle through the real facade and provider', () => {
+  it('keeps named versions available to a reader without requesting edit history', async () => {
+    const { doc, session, provider } = mount()
+    const saved = await session.createVersion({ label: '只读可见的版本' })
+    const list = vi.spyOn(provider, 'list')
+    const host = doc._handle.nativeHost.host
+    session._capabilities.canEdit = false
+    expect(await host.openVersionPanel()).toBe(false)
+    expect(list).not.toHaveBeenCalled()
+    expect(host.versionPanelOpen).toBe(false)
+    await host.openVersionPanel({ kind: 'saved' })
+    expect(host.versionPreview.id).toBe(saved.id)
+  })
+
+  it('retires a pending history list when returning to the document', async () => {
+    const { doc, session, provider } = mount()
+    const saved = await session.createVersion({ label: '待返回的记录' })
+    let resolveList
+    vi.spyOn(provider, 'list').mockImplementation(() => new Promise(resolve => { resolveList = resolve }))
+    const get = vi.spyOn(provider, 'get')
+    const host = doc._handle.nativeHost.host
+    const opening = host.openVersionPanel()
+    expect(host.versionLoading).toBe(true)
+    host.closeVersionPanel()
+    resolveList([saved])
+    await opening
+    expect(host.versionLoading).toBe(false)
+    expect(host.versionList).toEqual([])
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('clears an open history view after edit access is lost without forgetting a pending saved-version request', async () => {
+    const { doc, session } = mount()
+    await session.createVersion({ label: '当前账号版本' })
+    const host = doc._handle.nativeHost.host
+    await host.openVersionPanel()
+    expect(host.versionPreview).not.toBeNull()
+    const pending = { operationId: 'pending-save' }
+    host._namedVersionPending = pending
+    session._capabilities.canEdit = false
+    session.emit('capabilities', session.getCapabilities())
+    await vi.waitFor(() => expect(host.versionPanelOpen).toBe(false))
+    expect(host.versionPreview).toBeNull()
+    expect(host.versionList).toEqual([])
+    expect(host._namedVersionPending).toBe(pending)
+  })
+
+  it('dispatches only configured workspace actions from a read-only saved version', async () => {
+    const action = Object.assign(vi.fn(async () => true), { supportedActions: ['home', 'profile', 'create'], supportedCreateTypes: ['doc'] })
+    const { doc, session, element } = mount(undefined, {
+      config: { layout: { compactHeader: true }, features: { versionHistory: true } }, onDocumentAction: action,
+    })
+    const saved = await session.createVersion({ label: '工作台导航' })
+    const host = doc._handle.nativeHost.host
+    try {
+      expect(await host.enterVersionPreview(saved.id)).toBe(true)
+      doc.setReadonly(true)
+      element.querySelector('.lark-doc-mobile-home').click()
+      element.querySelector('.lark-doc-mobile-avatar').click()
+      element.querySelector('.lark-doc-create-btn').click()
+      const row = await vi.waitFor(() => {
+        const item = element.querySelector('[data-create-menu-id="doc"]')
+        expect(item?.disabled).toBe(false)
+        return item
+      })
+      expect(element.querySelector('[data-create-menu-id="sheet"]').disabled).toBe(true)
+      expect(element.querySelector('[data-create-menu-id="import"]')).toBeNull()
+      row.click()
+      await vi.waitFor(() => expect(action.mock.calls.map(([event]) => [event.action, event.type])).toEqual([
+        ['home', undefined], ['profile', undefined], ['create', 'doc'],
+      ]))
+      expect(host.versionPreviewPageId).toBe(saved.id)
+    } finally { host.exitVersionPreview() }
+  })
+
   it('reads an authorized tagged snapshot without trusting a supplied record or changing the live body', async () => {
     const { doc, session, provider } = mount()
     const before = doc.getJSON()
@@ -44,28 +118,176 @@ describe('version document lifecycle through the real facade and provider', () =
   })
 
   it('renders decoded history in the native panel and navigates real changes without selecting another version', async () => {
-    const { doc, session, provider, element } = mount()
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
     const original = session.getDocumentRecord()
-    const older = await provider.createSnapshot({ documentId: session.documentId, author: 'version-owner', kind: 'manual', payload: encodeVersionDocument(original), createdAt: 1000 })
-    const frozen = { ...original, content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'frozen' }, content: [{ type: 'text', text: '冻结版本正文' }] }] } }
-    const newer = await provider.createSnapshot({ documentId: session.documentId, author: 'version-owner', kind: 'manual', payload: encodeVersionDocument(frozen), createdAt: 2000 })
-    provider.diff = vi.fn(async () => ({ algorithm: 'json-pointer-v1', from: { versionId: older.id }, to: { versionId: newer.id }, changes: [
-      { kind: 'replace', path: '/content/0/content/0/text', before: '历史正文中文😀', after: '冻结版本正文' },
-      { kind: 'replace', path: '/content/0/attrs/blockId', before: 'version_p', after: 'frozen' },
-    ] }))
+    const paragraph = (blockId, text) => ({ type: 'paragraph', attrs: { blockId }, content: [{ type: 'text', text }] })
+    const previous = { ...original, title: '历史正文标题', content: { type: 'doc', content: [
+      paragraph('frozen', '历史正文中文😀'), paragraph('removed', '已经删除的历史文本'), paragraph('retained', '保留段落'),
+    ] } }
+    await provider.createSnapshot({ documentId: session.documentId, author: 'version-owner', kind: 'auto', payload: encodeVersionDocument(previous), createdAt: 1000 })
+    const frozen = { ...previous, content: { type: 'doc', content: [
+      paragraph('frozen', '冻结版本正文'), paragraph('retained', '保留段落'),
+    ] } }
+    const newer = await provider.createSnapshot({ documentId: session.documentId, author: 'version-owner', kind: 'auto', payload: encodeVersionDocument(frozen), createdAt: 2000 })
     const host = doc._handle.nativeHost.host, before = doc.getJSON()
     await host.openVersionPanel()
-    await vi.waitFor(() => expect(element.querySelector('[aria-label="历史版本正文"]')?.textContent).toBe('冻结版本正文'))
+    await vi.waitFor(() => expect(element.querySelector('[aria-label="历史版本正文"]')?.textContent).toBe('冻结版本正文保留段落'))
     expect(element.querySelector('[aria-label="历史版本正文"]').getAttribute('contenteditable')).toBe('false')
-    const next = element.querySelector('[aria-label="下一项编辑"]')
-    next.click(); next.click()
+    const heading = element.querySelector('[role="heading"][aria-level="1"]')
+    expect(heading?.textContent).toBe('历史正文标题')
+    await vi.waitFor(() => expect(element.querySelector('.is-version-change')?.getAttribute('data-block-id')).toBe('frozen'))
+    const toolbar = element.querySelector('.lark-doc-version-left-header')
+    expect(toolbar.querySelector('.lark-doc-version-change-cursor').textContent).toBe('编辑记录 1/2')
+    expect(element.querySelector('[data-block-id="retained"]').classList.contains('has-version-change')).toBe(false)
+    expect(toolbar.querySelector('[aria-label="上一项编辑"]').disabled).toBe(true)
+    expect(toolbar.querySelector('.lark-doc-version-pager').hidden).toBe(true)
+    const next = toolbar.querySelector('[aria-label="下一项编辑"]')
+    next.click()
     await vi.waitFor(() => expect(host.versionChangeIndex).toBe(2))
+    await vi.waitFor(() => expect(next.disabled).toBe(true))
     expect(host.versionSelectedId).toBe(newer.id)
     expect(doc.getJSON()).toEqual(before)
-    expect(provider.diff).toHaveBeenCalledWith(older.id, newer.id)
+    const removedText = element.querySelector('.lark-doc-version-change.is-active p')
+    expect(removedText.textContent).toContain('已经删除的历史文本')
+    session._capabilities.canCopy = false
+    for (const node of [heading, removedText]) {
+      const copy = new Event('copy', { bubbles: true, cancelable: true })
+      expect(node.dispatchEvent(copy)).toBe(false)
+    }
+    element.querySelector('[role="switch"][aria-label="显示更改"]').click()
+    await vi.waitFor(() => expect(toolbar.querySelector('[aria-label="下一项编辑"]')).toBeNull())
+    expect(element.querySelector('[aria-label="历史版本正文"]').textContent).toBe('冻结版本正文保留段落')
+    expect(element.querySelector('.is-version-change')).toBeNull()
+    element.querySelector('[role="switch"][aria-label="显示更改"]').click()
+    await vi.waitFor(() => expect(toolbar.querySelector('.lark-doc-version-change-cursor')?.textContent).toBe('编辑记录 1/2'))
     host.closeVersionPanel(); host.refreshPanels()
     expect(element.querySelector('[aria-label="历史版本正文"]')).toBeNull()
     expect(session.getEditor()).toBe(doc.getEditor())
+  })
+
+  it('keeps named saves out of the edit timeline and hides the change navigator for formatting-only history', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const original = session.getDocumentRecord()
+    const save = (type, marks, createdAt, label) => provider.createSnapshot({
+      documentId: session.documentId, author: 'version-owner', kind: label ? 'manual' : 'auto', label, createdAt,
+      payload: encodeVersionDocument({ ...original, content: { type: 'doc', content: [
+        { type, attrs: { blockId: 'same', ...(type === 'heading' ? { level: 2 } : {}) }, content: [{ type: 'text', text: '正文不变', marks }] },
+      ] } }),
+    })
+    await save('paragraph', [], 1000)
+    const formatted = await save('heading', [{ type: 'bold' }], 2000)
+    const named = await save('heading', [{ type: 'bold' }], 3000, '已存版本')
+    const host = doc._handle.nativeHost.host
+    await host.openVersionPanel()
+    expect(host.versionSelectedId).toBe(formatted.id)
+    expect(host.versionList).toHaveLength(2)
+    await vi.waitFor(() => expect(element.querySelector('[aria-label="历史版本正文"] h2')?.textContent).toBe('正文不变'))
+    expect(element.querySelector('.lark-doc-version-change-pager')).toBeNull()
+    expect(element.querySelector('.lark-doc-version-changes-message')).toBeNull()
+    host.closeVersionPanel()
+    await host.openVersionPanel({ kind: 'saved' })
+    expect(host.versionSelectedId).toBe(named.id)
+  })
+
+  it('highlights only inserted text within a stable block and removes the mark when changes are hidden', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const original = session.getDocumentRecord()
+    const save = (content, createdAt) => provider.createSnapshot({
+      documentId: session.documentId, author: 'version-owner', kind: 'auto', createdAt,
+      payload: encodeVersionDocument({ ...original, content: { type: 'doc', content: [
+        { type: 'paragraph', attrs: { blockId: 'edited' }, content },
+      ] } }),
+    })
+    const leading = { type: 'text', text: '原文', marks: [{ type: 'bold' }] }
+    const added = '🧪3444444444444444444444444'
+    await save([leading, { type: 'text', text: '结尾' }], 1000)
+    await save([leading, { type: 'text', text: `${added}结尾` }], 2000)
+    const host = doc._handle.nativeHost.host
+    await host.openVersionPanel()
+    await vi.waitFor(() => {
+      const marker = element.querySelector('[data-history-range].is-version-change')
+      expect(marker?.textContent).toBe(added)
+      expect(marker?.closest('[data-history-change-label]')?.dataset.historyChangeLabel).toBe('添加')
+    })
+    expect(element.querySelector('[data-block-id="edited"]').classList.contains('has-version-change')).toBe(false)
+    expect(element.querySelector('[data-block-id="edited"] strong').textContent).toBe('原文')
+    expect(element.querySelector('.lark-doc-version-change-cursor').textContent).toBe('编辑记录 1/1')
+    element.querySelector('[role="switch"][aria-label="显示更改"]').click()
+    await vi.waitFor(() => expect(element.querySelector('[data-history-range]')).toBeNull())
+    expect(element.querySelector('[data-history-change-label]')).toBeNull()
+    expect(element.querySelector('[data-block-id="edited"]').textContent).toBe(`原文${added}结尾`)
+  })
+
+  it('shows the recorded actor of the chosen block, a different hovered block, and a deletion', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const original = session.getDocumentRecord()
+    const paragraph = (blockId, text) => ({ type: 'paragraph', attrs: { blockId }, content: [{ type: 'text', text }] })
+    const save = (content, createdAt) => provider.createSnapshot({
+      documentId: session.documentId, author: 'version-owner', kind: 'auto', createdAt,
+      payload: encodeVersionDocument({ ...original, content: { type: 'doc', content } }),
+    })
+    const earlier = await save([paragraph('removed', '已删除的正文')], 1000)
+    const later = await save([paragraph('first', '第一段'), paragraph('second', '第二段')], 2000)
+    provider.getHistoryAuthors = vi.fn().mockResolvedValue(new Map([['first', 'alice'], ['second', 'bob'], ['removed', 'carol']]))
+    await doc._handle.nativeHost.host.openVersionPanel()
+    await vi.waitFor(() => expect(element.querySelector('[data-block-id="second"]')?.dataset.historyChangeLabel).toBe('bob 添加'))
+    expect(provider.getHistoryAuthors).toHaveBeenCalledWith(earlier.id, later.id)
+    const first = element.querySelector('[data-block-id="first"]')
+    const second = element.querySelector('[data-block-id="second"]')
+    expect(first.classList.contains('is-history-label-anchor')).toBe(true)
+    expect(first.dataset.historyChangeLabel).toBe('alice 添加')
+    expect(second.classList.contains('is-history-label-anchor')).toBe(false)
+    expect(second.getAttribute('aria-description')).toBe('bob 添加')
+    expect(element.querySelector('.lark-doc-version-change:last-child strong').textContent).toBe('carol 删除')
+    element.querySelector('[role="switch"][aria-label="显示更改"]').click()
+    await vi.waitFor(() => expect(element.querySelector('[data-history-change-label]')).toBeNull())
+    expect(second.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it.each([
+    [undefined, '新标题', 0],
+    ['原始标题', undefined, 0],
+    ['', '新标题', 1],
+  ])('compares authoritative titles only when both snapshots stored one (%s → %s)', async (previousTitle, currentTitle, expected) => {
+    const { doc, session, provider } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const record = session.getDocumentRecord()
+    const previous = await session.createVersion({ purpose: 'auto' })
+    const current = await session.createVersion({ purpose: 'auto' })
+    const withTitle = version => ({ ...version, title: version.id === previous.id ? previousTitle : currentTitle })
+    const get = provider.get.bind(provider)
+    vi.spyOn(provider, 'list').mockResolvedValue([current, previous].map(withTitle))
+    vi.spyOn(provider, 'get').mockImplementation(async id => ({ ...withTitle(await get(id)), contentJson: record.content }))
+
+    const host = doc._handle.nativeHost.host
+    await host.openVersionPanel()
+    expect(host.versionPreviewError).toBe('')
+    expect(host.versionChangesError).toBe('')
+    expect(host.versionChanges.filter(change => change.title)).toHaveLength(expected)
+  })
+
+  it('keeps keyed and legacy paragraphs stable across insertions and clears the prior title marker on selection', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const original = session.getDocumentRecord()
+    const paragraph = (text, blockId) => ({ type: 'paragraph', ...(blockId ? { attrs: { blockId } } : {}), content: [{ type: 'text', text }] })
+    const first = paragraph('第一段', 'first'), legacy = paragraph('旧快照段落'), second = paragraph('第二段', 'second')
+    const save = (title, content, createdAt) => provider.createSnapshot({
+      documentId: session.documentId, author: 'version-owner', kind: 'auto', createdAt,
+      payload: encodeVersionDocument({ ...original, title, content: { type: 'doc', content } }),
+    })
+    const older = await save('旧标题', [first, legacy, second], 1000)
+    await save('新标题', [paragraph('插入的段落', 'added'), paragraph('重写的段落', 'second'), legacy, first], 2000)
+    const host = doc._handle.nativeHost.host
+    await host.openVersionPanel()
+    expect(host.versionChanges.map(change => change.kind)).toEqual(['replace', 'add', 'replace', 'move'])
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-version-preview-title')?.dataset.historyChangeLabel).toBe('修改'))
+    host.stepVersionChange(2)
+    await vi.waitFor(() => expect(element.querySelector('[data-block-id="second"].is-history-label-anchor')?.dataset.historyChangeLabel).toBe('修改'))
+    host.stepVersionChange(1)
+    await vi.waitFor(() => expect(element.querySelector('[data-block-id="second"]')?.getAttribute('aria-description')).toBe('顺序调整'))
+    await host.selectVersion(older.id)
+    expect(host.versionChanges).toEqual([])
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-version-preview-title')?.textContent).toBe('旧标题'))
+    await vi.waitFor(() => expect(element.querySelector('.has-version-change, [data-history-change-label]')).toBeNull())
   })
 
   it('opens a phone history list, shows the whole month and returns through the readonly preview to its source', async () => {
@@ -94,6 +316,23 @@ describe('version document lifecycle through the real facade and provider', () =
       await vi.waitFor(() => expect(element.querySelector('.lark-doc-version-layer')).toBeNull())
       expect(doc.getJSON()).toEqual(before)
     } finally { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }) }
+  })
+
+  it('keeps the history copy guard when the readonly renderer rejects the snapshot', () => {
+    const { doc, session, element } = mount()
+    session._capabilities.canCopy = false
+    const boundary = element.appendChild(document.createElement('section'))
+    const title = boundary.appendChild(document.createElement('h1'))
+    const body = boundary.appendChild(document.createElement('div'))
+    title.textContent = '旧标题'
+    const host = doc._handle.nativeHost.host
+    const release = host.mountVersionDocumentPreview(body, { content: null }, boundary)
+    const copy = () => title.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))
+    try {
+      expect(body.textContent).toContain('无法预览此版本')
+      expect(copy()).toBe(false)
+    } finally { release() }
+    expect(copy()).toBe(true)
   })
 
   it.each(['permission', 'document', 'provider', 'dispose'])('rejects a late decoded snapshot after %s changes', async change => {
@@ -146,10 +385,11 @@ describe('version document lifecycle through the real facade and provider', () =
     open(); expect(restore).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(element.querySelector('[aria-label="还原此记录确认"]')).not.toBeNull())
     expect(element.querySelector('[aria-label="还原此记录确认"]').textContent).toContain('将当前文档还原至')
-    element.querySelector('[aria-label="取消还原"]').click()
+    expect(document.activeElement).toBe(element.querySelector('[aria-label="取消还原"]'))
+    document.activeElement.click()
     expect(restore).not.toHaveBeenCalled()
     open(); await vi.waitFor(() => expect(element.querySelector('[aria-label="还原此记录确认"]')).not.toBeNull())
-    element.querySelector('[aria-label="还原此记录确认"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     expect(restore).not.toHaveBeenCalled()
     open(); await vi.waitFor(() => expect(element.querySelector('[aria-label="确认还原"]')).not.toBeNull())
     const confirm = element.querySelector('[aria-label="确认还原"]'); confirm.click(); confirm.click()
@@ -384,6 +624,199 @@ describe('version document lifecycle through the real facade and provider', () =
     await host.$nextTick()
     items = host.topbarMoreItems
     expect(items.find(item => item.label === '另存为版本').enabled).toBe(true)
+  })
+
+  it('makes a historical outline from the version headings even when the source has none', async () => {
+    const { doc, session, element } = mount(undefined, {
+      content: '<h2>历史章节</h2><p>历史段落</p>',
+      config: { layout: { compactHeader: true }, features: { versionHistory: true } },
+    })
+    const host = doc._handle.nativeHost.host
+    const saved = await session.createVersion({ label: '有目录的版本' })
+    doc.setContent('<p>当前正文</p>')
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-outline')).toBeNull())
+    expect(await host.enterVersionPreview(saved.id)).toBe(true)
+    const toggle = element.querySelector('.lark-doc-version-outline-button')
+    const outline = element.querySelector('.is-version-outline')
+    expect(outline?.textContent).toContain('历史章节')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    toggle.click()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    doc.patchProps({ config: { layout: { outlineVisible: false } } })
+    await vi.waitFor(() => expect(element.querySelector('.is-version-outline')).toBeNull())
+    expect(element.querySelector('.lark-doc-version-outline-button')).toBeNull()
+    doc.patchProps({ config: { layout: { outlineVisible: true } } })
+    await vi.waitFor(() => expect(element.querySelector('.is-version-outline')).toBe(outline))
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    host.exitVersionPreview()
+    expect(element.querySelector('.lark-doc-outline')).toBeNull()
+  })
+
+  it('selects the whole default save name and enters a named readonly version from the compact menu', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const host = doc._handle.nativeHost.host
+    await session.createVersion({ label: '已存版本 A' })
+    await provider.createSnapshot({ documentId: session.documentId, kind: 'auto', author: 'version-owner', payload: encodeVersionDocument(session.getDocumentRecord()) })
+    await session.createVersion()
+    expect(await host.openSaveVersion()).toBe(true)
+    const input = element.querySelector('input[aria-label="版本名称"]')
+    expect(input.value).toMatch(/第 2 版$/)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+    host.closeSaveVersion()
+    doc.setContent('<p>现在的源正文</p>')
+    element.querySelector('.lark-doc-more-btn').click()
+    await vi.waitFor(() => expect(host.topbarMoreItems.some(item => item.id === 'saved-versions')).toBe(true))
+    const entry = host.topbarMoreItems.find(item => item.id === 'saved-versions')
+    await host.onTopbarMoreItem(entry)
+    expect(host.topbarMoreSubmenuItems.filter(item => item.id === 'saved-versions').map(item => item.label)).toEqual(['已存版本 A'])
+    const saved = host.topbarMoreSubmenuItems.find(item => item.id === 'saved-versions')
+    await host.onTopbarMoreSubmenuItem(saved)
+    expect(host.versionPanelOpen).toBe(false)
+    expect(element.querySelector('.lark-doc-version-preview-body [contenteditable="false"]')?.textContent).toBe('历史正文中文😀')
+    expect(host.versionPreviewTopBar.options.map(item => item.name)).toEqual(['已存版本 A'])
+    expect(doc.getEditor().state.doc.textContent).toBe('现在的源正文')
+    expect(element.querySelector('.lark-doc-mobile-document-header')).toBeNull()
+    expect(element.querySelector('.lark-doc-version-outline-button')).toBeNull()
+    expect(element.querySelector('.is-version-outline')).toBeNull()
+    host.openSearch('replace')
+    expect(host.searchTab).toBe('find')
+    host.setSearchQuery('历史正文')
+    await host.updateSearch()
+    expect(host.searchMatches).toHaveLength(1)
+    host.setSearchQuery('现在的源正文')
+    await host.updateSearch()
+    expect(host.searchMatches).toHaveLength(0)
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const policy = { canPrint: false }
+    const getProvider = session.getProvider.bind(session)
+    const providers = vi.spyOn(session, 'getProvider').mockImplementation(name => name === 'security' ? { policy } : getProvider(name))
+    try {
+      host.printDocument()
+      expect(print).not.toHaveBeenCalled()
+      policy.canPrint = true
+      host.printDocument()
+      expect(print).toHaveBeenCalledOnce()
+    } finally { print.mockRestore(); providers.mockRestore() }
+    host.exitVersionPreview()
+    expect(host.searchOpen).toBe(false)
+    expect(element.querySelector('.lark-doc-mobile-document-header')).not.toBeNull()
+  })
+
+  it('separates the recycle-bin entry from saved versions and opens the existing provider flow', async () => {
+    const { doc, session, provider, element } = mount(undefined, { config: { layout: { compactHeader: true }, features: { versionHistory: true } } })
+    const active = await session.createVersion({ label: '活动版本' })
+    const deleted = await session.createVersion({ label: '已删除版本' })
+    await provider.remove(deleted.id)
+    const host = doc._handle.nativeHost.host
+    element.querySelector('.lark-doc-more-btn').click()
+    const entry = await vi.waitFor(() => {
+      const button = element.querySelector('[data-topbar-more-id="saved-versions"]')
+      expect(button).not.toBeNull()
+      return button
+    })
+    entry.click()
+    const recycle = await vi.waitFor(() => {
+      const menu = element.querySelector('.is-saved-versions-menu')
+      expect(menu?.querySelector('.lark-doc-saved-versions-list').textContent).toBe('活动版本')
+      expect(menu.querySelector(':scope > [role="separator"]')).not.toBeNull()
+      return menu.querySelector('.lark-doc-saved-versions-footer button')
+    })
+    expect(recycle.disabled).toBe(false)
+    recycle.click()
+    await vi.waitFor(() => expect(element.querySelector('.lark-doc-version-trash')?.textContent).toContain('已删除版本'))
+    expect(host.versionTrashOpen).toBe(true)
+    expect(await host.restoreDeletedVersion(deleted.id)).toBe(true)
+    expect((await provider.list({ documentId: session.documentId })).map(version => version.id)).toEqual(expect.arrayContaining([active.id, deleted.id]))
+    expect(host.versionDeletedList).toEqual([])
+  })
+
+  it('opens a saved link on mount, switches the immutable body and returns to the source URL', async () => {
+    const provider = createMemoryVersioningProvider()
+    const configuration = { layout: { compactHeader: true }, features: { versionHistory: true } }
+    const start = window.location.href
+    try {
+      const source = mount(provider, { config: configuration })
+      const first = await source.session.createVersion({ label: '版本一' })
+      source.doc.setContent('<p>第二版正文</p>')
+      const second = await source.session.createVersion({ label: '版本二' })
+      source.doc.destroy()
+      const link = new URL(start)
+      link.searchParams.set('edition_id', first.id)
+      window.history.replaceState(null, '', link.href)
+      const { doc, element } = mount(provider, { config: configuration, content: '<p>源文档新正文</p>' })
+      const host = doc._handle.nativeHost.host
+      const preview = () => element.querySelector('.lark-doc-version-preview-body [contenteditable="false"]')?.textContent
+      await vi.waitFor(() => expect(preview()).toBe('历史正文中文😀'))
+      doc.getSession()._authorizationGeneration++
+      host.$forceUpdate()
+      await host.$nextTick()
+      expect(preview()).toBe('历史正文中文😀')
+      const trigger = element.querySelector('.lark-doc-version-indicator')
+      const options = () => element.querySelector('.lark-doc-version-menu')
+      const key = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      element.querySelector('.lark-doc-version-indicator-prefix').click()
+      expect(options()).toBeNull()
+      trigger.focus()
+      key(trigger, 'ArrowDown')
+      expect(trigger.getAttribute('aria-controls')).toBe(options().id)
+      expect(document.activeElement).toBe(options().querySelector('[aria-selected="true"]'))
+      key(document.activeElement, 'Escape')
+      expect(options()).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+      trigger.click()
+      const rows = Array.from(options().children)
+      const otherVersion = rows.find(row => row.dataset.versionId === second.id)
+      key(document.activeElement, otherVersion === rows[0] ? 'Home' : 'End')
+      expect(document.activeElement).toBe(otherVersion)
+      otherVersion.click()
+      expect(options()).toBeNull()
+      await vi.waitFor(() => expect(preview()).toBe('第二版正文'))
+      expect(new URL(window.location.href).searchParams.get('edition_id')).toBe(second.id)
+      const copy = vi.spyOn(host, 'copyShareText').mockResolvedValue(true)
+      expect(await host.copyVersionPreviewLink()).toBe(true)
+      expect(new URL(copy.mock.calls[0][0]).searchParams.get('edition_id')).toBe(second.id)
+      expect(host.exitVersionPreview()).toBe(true)
+      expect(new URL(window.location.href).searchParams.has('edition_id')).toBe(false)
+      expect(preview()).toBeUndefined()
+      expect(doc.getEditor().state.doc.textContent).toBe('源文档新正文')
+    } finally { window.history.replaceState(null, '', start) }
+  })
+
+  it('applies document copy permissions to the readonly title and the code copy action', async () => {
+    const { doc, session, element } = mount(undefined, {
+      title: '不可复制的标题',
+      content: '<pre><code>不可复制的代码</code></pre>',
+      config: { layout: { compactHeader: true }, features: { versionHistory: true } },
+    })
+    const saved = await session.createVersion({ label: '受限版本' })
+    session._capabilities.canCopy = false
+    const host = doc._handle.nativeHost.host
+    expect(await host.enterVersionPreview(saved.id)).toBe(true)
+    const preview = element.querySelector('.lark-doc-version-preview-body')
+    const heading = preview.querySelector('h1')
+    expect(heading.textContent).toBe('不可复制的标题')
+    const copy = new Event('copy', { bubbles: true, cancelable: true })
+    expect(heading.dispatchEvent(copy)).toBe(false)
+    const selection = document.getSelection()
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    expect(element.dispatchEvent(new Event('copy', { bubbles: true, cancelable: true }))).toBe(false)
+    selection.removeAllRanges()
+    await vi.waitFor(() => expect(preview.querySelector('.lark-doc-code-copy')).not.toBeNull())
+    const copyButton = preview.querySelector('.lark-doc-code-copy')
+    const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      copyButton.click()
+      expect(writeText).not.toHaveBeenCalled()
+    } finally {
+      if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard)
+      else delete navigator.clipboard
+    }
+    host.exitVersionPreview()
   })
 
   it.each(['offline', 'allowlist'])('rechecks current %s resource policy after an awaited provider restore', async mode => {

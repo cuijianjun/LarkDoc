@@ -7,7 +7,7 @@ const BASE = process.argv[2] || 'http://127.0.0.1:58742/lark-doc?verify=1'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined })
   const page = await browser.newPage({ viewport: { width: 1680, height: 900 } })
   page.setDefaultTimeout(10000)
   const errors = []

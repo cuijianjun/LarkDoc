@@ -41,14 +41,31 @@ export default {
     tablePickerHover: { deep: true, handler() { this.refreshDialogs() } },
     tablePickerStyle: { deep: true, handler() { this.refreshDialogs() } },
     // 链接：插入 / 编辑两形态差两段（v-if），两个按钮的 disabled 也得跟着算。
-    linkDialog(value) { this.refreshDialogs(); if (value) this._dialogsUi?.link.focusFirstField() },
+    linkDialog(value) {
+      if (!value) this._linkBlockInsert = null
+      this.refreshDialogs()
+      if (value) this._dialogsUi?.link.focusFirstField()
+    },
     linkDialogAnchor: { deep: true, handler() { this.refreshDialogs() } },
     linkEditing() { this.refreshDialogs() },
+    linkOnlyAddress() { this.refreshDialogs() },
     linkInsertMode() { this.refreshDialogs() },
     linkValue() { this.refreshDialogs() },
     linkText() { this.refreshDialogs() },
-    // 快捷键抽屉：静态内容，只开关 + 关闭即聚焦关闭钮（`Esc` 之后焦点不丢）。
-    helpOpen(value) { this.refreshDialogs(); if (value) this._dialogsUi?.help.focusClose() },
+    // 关闭后仅在焦点还在抽屉里时回正文，避免覆盖随后打开的顶栏浮层的焦点。
+    helpOpen(value) {
+      const panel = this._dialogsUi?.help.el
+      const root = this.$refs.root
+      const active = root?.getRootNode().activeElement || root?.ownerDocument.activeElement
+      if (!value && this.compactHeader && panel?.contains(active)) this.focus()
+      this.refreshDialogs()
+      if (value) this._dialogsUi?.help.focusClose(this.compactHeader ? active : undefined)
+    },
+    compactHeader(value) {
+      if (!this.helpOpen) return
+      this.refreshDialogs()
+      if (!value) this._dialogsUi?.help.focusClose()
+    },
     // 内嵌浮层：标题/placeholder 由菜单项现查，拒绝态只改「确认」按钮底色。
     embedDialog(value) { this.refreshDialogs(); if (value) this._dialogsUi?.embed.focusInput() },
     embedValue() { this.refreshDialogs() },
@@ -68,7 +85,7 @@ export default {
           { host, handlers: handlers.table, onReady: positionTable },
           { onReady: positionTable, onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
         link: createLazyView(() => import('../../../ui/dialogs'), 'createLinkDialog', { host, handlers: handlers.link }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
-        help: createLazyView(() => import('../../../ui/dialogs'), 'createHelpDrawer', { host, handlers: handlers.help }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
+        help: createLazyView(() => import('../../../ui/dialogs'), 'createHelpDrawer', { host, getHeader: () => this._topBarUi?.el, handlers: handlers.help }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
         embed: createLazyView(() => import('../../../ui/dialogs'), 'createEmbedDialog', { host, handlers: handlers.embed }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
       }
       this.refreshDialogs()
@@ -86,7 +103,7 @@ export default {
      * 关闭一律走 `closeOverlay()` —— 与 SFC 的 `@click.self="ed.closeOverlay"` /
      * `@click="ed.closeOverlay"` 同一个入口（`closeOverlay` 的单行互斥链自己会算
      * 「这次该收哪一层」）。唯一例外是内嵌浮层：它刻意不在那条链里，
-     * 关自己只认 `closeEmbedDialog()`。
+     * 关自己只认 `closeEmbedDialog()`。紧凑顶栏的快捷键抽屉可以与其他浮层共存，单独关闭。
      */
     dialogsHandlers() {
       return {
@@ -104,7 +121,7 @@ export default {
           onRemove: () => this.removeLink(),
           onClose: () => { this.linkDialog = false; this.editor.view.focus() },
         },
-        help: { onClose: () => this.closeOverlay() },
+        help: { onClose: () => { if (this.compactHeader) this.helpOpen = false; else this.closeOverlay() } },
         embed: {
           onInput: (value) => this.setEmbedValue(value),
           onApply: () => this.applyEmbedDialog(),
@@ -124,12 +141,13 @@ export default {
           value: this.linkValue,
           text: this.linkText,
           editText: !!this.linkEditing,
+          onlyAddress: this.linkOnlyAddress && !this.linkEditing,
           anchor: this.linkDialogAnchor,
           // `:disabled="ed.linkInsertMode || !ed.isActive('link')"` 的那一半：
           // 弹窗打开期间编辑器的选区是冻结的，算一次就够，不必挂进热路径。
           linkActive: this.isActive('link') || !!this.linkEditing,
         },
-        help: { open: !!this.helpOpen },
+        help: { open: !!this.helpOpen, docked: !!this.compactHeader },
         embed: {
           open: !!this.embedDialog,
           title: this.embedDialogTitle,

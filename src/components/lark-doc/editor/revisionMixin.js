@@ -221,6 +221,10 @@ export default {
       const left = Math.max(REVISION_VIEWPORT_MARGIN, Math.min(maxLeft, bound.right + REVISION_ANCHOR_GUTTER))
       const bottomLimit = window.innerHeight - REVISION_VIEWPORT_MARGIN
       let floor = REVISION_VIEWPORT_MARGIN
+      const launcher = this.$refs?.root?.querySelector('.lark-doc-comment-launcher')?.getBoundingClientRect()
+      if (launcher?.height && launcher.left < left + REVISION_PANEL.width && launcher.right > left) {
+        floor = Math.max(floor, launcher.bottom + REVISION_PANEL.gap)
+      }
       this.revisionPanels = this.revisionPanels.map((item) => {
         let anchorTop = bound.top
         try {

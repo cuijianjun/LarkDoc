@@ -58,7 +58,11 @@ export function* iterateHeadingNumbers(headings) {
   const scopes = new Map(), numbers = new Map(), items = []
   for (let index = 0; index < headings.length; index++) {
     const entry = headings[index], attrs = entry.attrs
-    if (attrs.numbering) {
+    if (attrs.numbering && attrs.numberingStandalone && attrs.numberingStart) {
+      const item = { entry }
+      items.push(item)
+      numbers.set(item, [attrs.numberingStart])
+    } else if (attrs.numbering) {
       let context = scopes.get(entry.scope)
       if (!context) { context = { queues: [], active: 0 }; scopes.set(entry.scope, context) }
       const { queues } = context

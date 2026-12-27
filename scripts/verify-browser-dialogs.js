@@ -47,6 +47,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -413,7 +414,9 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
   record('[链接] 链接视图只替换行内显示URL，保留同一段落', await page.locator('.ProseMirror a').first().innerText() === href && await page.locator('.ProseMirror > p').count() === 1)
   record('[链接] URL视图单击打开新标签页', await openPage(page.locator('.ProseMirror a').first()))
   await chooseView('card')
-  record('[链接] 卡片复用真实bookmark节点与既有渲染/抓取通道', await page.locator('.ProseMirror [data-type="bookmark"] .lark-doc-bookmark-card').count() === 1)
+  const bookmarkCard = page.locator('.ProseMirror [data-type="bookmark"] .lark-doc-bookmark-card')
+  await bookmarkCard.waitFor({ state: 'visible' })
+  record('[链接] 卡片复用真实bookmark节点与既有渲染/抓取通道', await bookmarkCard.count() === 1)
   record('[链接] 整张卡片单击打开新标签页', await openPage(page.locator('.ProseMirror .lark-doc-bookmark-card').first()))
   await page.locator('.ProseMirror .lark-doc-bookmark-card').first().focus()
   await page.keyboard.press('Meta+k')
@@ -675,6 +678,7 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
       document.body.appendChild(element)
       window.__linkPolicyDoc = new Facade({ element, config: { network: { mode: nextMode, allowlist: ['example.com'] } }, content: '<div data-type="bookmark" data-url="https://example.com" data-title="Policy card" data-favicon="https://tracker.invalid/pixel.png"></div>' })
     }, mode)
+    await page.locator('#link-policy-fixture .lark-doc-bookmark-card').waitFor({ state: 'attached' })
     await page.waitForTimeout(150)
     record(`[链接] ${mode}模式HTML卡片图标不生成外部资源请求`, await page.locator('#link-policy-fixture .lark-doc-bookmark-icon').count() === 0 && unexpectedMedia.length === 0)
     await page.evaluate(() => { window.__linkPolicyDoc.destroy(); document.getElementById('link-policy-fixture').remove(); delete window.__linkPolicyDoc })

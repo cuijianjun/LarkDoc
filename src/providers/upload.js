@@ -117,16 +117,20 @@ export function createHttpAssetProvider(options = {}) {
   }
   function reset() { generation++; controllers.forEach((_, controller) => controller.abort()); controllers.clear(); operations.forEach((record, id) => uploadIds.add(id)); operations.clear() }
   async function execute(kind, assetId, body, record, querying, input) {
-    const write = Boolean(body && !querying), epoch = generation, binary = input.bytes instanceof Uint8Array
+    const renditions = kind === 'renditions'
+    const write = Boolean(body && !querying || renditions && input.prepare), epoch = generation, binary = input.bytes instanceof Uint8Array
     const purpose = record?.purpose || body?.purpose || input.purpose
     permitted(write, purpose)
     const csrf = write ? (typeof options.csrfToken === 'function' ? options.csrfToken() : options.csrfToken) : null
     if (write && !assetText(csrf)) throw assetError('CSRF_REQUIRED')
     const requestedRange = kind === 'content' ? assetRange(input.range) : undefined
     const headers = { Accept: kind === 'content' ? 'application/octet-stream, application/json' : 'application/json' }
-    if (write) Object.assign(headers, { 'Content-Type': binary ? 'application/octet-stream' : 'application/json', 'X-CSRF-Token': csrf, 'Idempotency-Key': record.operationId })
+    if (write) headers['X-CSRF-Token'] = csrf
+    if (record && write) Object.assign(headers, { 'Content-Type': binary ? 'application/octet-stream' : 'application/json', 'Idempotency-Key': record.operationId })
     if (requestedRange) headers.Range = input.range
     let url = kind === 'begin' ? root : `${root}/${encodeURIComponent(assetId)}${kind === 'complete' ? binary ? '/upload-operations' : '/completion-operations' : kind === 'content' ? '/content' : ''}`
+    const originalVideo = renditions ? `${url}/content` : null
+    if (renditions) url += '/renditions'
     if (kind === 'content' && input.comment) {
       const c = input.comment
       if (!c || Object.keys(c).length !== 3 || !identifier(c.threadId) || !identifier(c.replyId) || !assetInteger(c.replyRevision)) throw assetError('ASSET_INPUT_INVALID', 400)
@@ -141,7 +145,7 @@ export function createHttpAssetProvider(options = {}) {
     const cancelled = new Promise((resolve, reject) => {
       abortListener = () => reject(assetError(reason))
       controller.signal.addEventListener('abort', abortListener, { once: true })
-      timer = setTimeout(() => { reason = 'ASSET_REQUEST_TIMEOUT'; controller.abort() }, 15000)
+      timer = setTimeout(() => { reason = 'ASSET_REQUEST_TIMEOUT'; controller.abort() }, renditions && write ? 95000 : 15000)
     })
     cancelled.catch(() => {}) // 已取消signal会在stage进入race前拒绝；guard仍报告取消。
     if (input.signal) { input.signal.addEventListener('abort', abort, { once: true }); if (input.signal.aborted) controller.abort() }
@@ -178,6 +182,10 @@ export function createHttpAssetProvider(options = {}) {
           ...(record ? { operationId: record.operationId } : {}), assetId, persisted: false, taskId: null, ready: false, objectVerified: false,
           ...(requestedRange ? { requestedRange: Object.freeze(requestedRange) } : {}) })
       } else if (record) result = operationResult(record, data, response.status)
+      else if (renditions && response.status === 200 && data?.assetId === assetId && Array.isArray(data.tiers) &&
+        data.tiers.every(tier => ['360p', '480p'].includes(tier)) && new Set(data.tiers).size === data.tiers.length) {
+        result = Object.freeze({ url: originalVideo, videoSources: Object.freeze(Object.fromEntries(data.tiers.map(tier => [tier, `${originalVideo}?rendition=${tier}`]))) })
+      }
       else if (kind === 'status' && response.status === 200 && data && data.status === 'available' && data.operation === 'status' && data.assetId === assetId && data.persisted === true) {
         const asset = metadata(data.asset, assetId)
         if (data.ready !== asset.ready || data.objectVerified !== asset.objectVerified) throw assetError('ASSET_RESULT_UNKNOWN')
@@ -210,7 +218,7 @@ export function createHttpAssetProvider(options = {}) {
     permitted(kind === 'begin' || kind === 'complete', input.purpose)
     const assetId = kind === 'begin' ? null : input.assetId
     if (kind !== 'begin' && (!assetText(assetId) || assetId.length > 256)) throw assetError('ASSET_ID_REQUIRED', 400)
-    if (!['begin', 'complete'].includes(kind)) return execute(kind, assetId, undefined, null, false, { range: input.range, signal: input.signal, onChunk: input.onChunk, comment: input.comment })
+    if (!['begin', 'complete'].includes(kind)) return execute(kind, assetId, undefined, null, false, { range: input.range, signal: input.signal, onChunk: input.onChunk, comment: input.comment, prepare: input.prepare })
     const operationId = input.operationId === undefined ? 'asset-' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') : input.operationId
     if (!identifier(operationId) || !assetInteger(input.sizeBytes) || !assetText(input.mimeType)) throw assetError('ASSET_INPUT_INVALID', 400)
     const body = kind === 'begin' ? { operationId, fileName: input.fileName, mimeType: input.mimeType, sizeBytes: input.sizeBytes, ...(input.purpose === undefined ? {} : { purpose: input.purpose }) }
@@ -329,6 +337,16 @@ export function createHttpAssetProvider(options = {}) {
   }
   return { isRemote: true, requiresDurableConfirmation: true, upload, uploadCommentImage: input => upload({ ...input, purpose: 'comment' }), begin: input => run('begin', input), complete: input => run('complete', input),
     getStatus: assetId => run('status', { assetId }), getContent: input => run('content', input),
+    prepareVideo: input => run('renditions', { ...input, prepare: true }),
+    async resolveVideo(assetId) {
+      try { return await run('renditions', { assetId }) } catch (error) {
+        // A preceding backend or unavailable transcode still gets the original through its admitted asset route.
+        if (![404, undefined].includes(error.httpStatus)) throw error
+        const status = await run('status', { assetId })
+        if (!status.ready || !status.objectVerified || status.asset.mimeType !== 'video/mp4') throw error
+        return `${root}/${encodeURIComponent(assetId)}/content`
+      }
+    },
     queryOperation(input) {
       permitted(false)
       const args = typeof input === 'string' ? { operationId: input } : { ...input }

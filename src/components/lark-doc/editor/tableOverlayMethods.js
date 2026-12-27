@@ -5,7 +5,8 @@
  * offset 会随滚动漂移。列的宽度优先读 `colgroup > col`；WebKit 上 col 可能没有布局盒，
  * 那时用真实单元格边界还原逻辑列（colspan 不能当成一列）。
  */
-import { CellSelection, TableMap, selectedRect } from '@tiptap/pm/tables'
+import { CellSelection, TableMap } from '@tiptap/pm/tables'
+import { selectedTableRect as selectedRect } from './tableLineMethods'
 
 const MIN_THUMB = 28
 

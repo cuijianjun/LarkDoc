@@ -177,6 +177,12 @@
   padding: 20px 24px;
 }
 
+.lark-doc .lark-doc-version-preview-cover {
+  height: clamp(120px, 19vw, 260px);
+  margin-bottom: 20px;
+  border-radius: 8px;
+}
+
 .lark-doc .lark-doc-version-preview-head {
   display: flex;
   align-items: center;
@@ -569,8 +575,9 @@
   display: flex;
   flex-direction: column;
   overflow: visible;
-  border-radius: 8px;
-  background-color: rgb(255, 255, 255);
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  background: var(--ld-bg-surface-chrome);
 }
 
 /* 右侧 22 而非 24：飞书关闭钮右缘离弹窗右缘正好 22（`[880,352,28,28]` 对 `[510,…,420]`），
@@ -587,14 +594,13 @@
 .lark-doc .lark-doc-save-version-title {
   flex: 1 1 auto;
   min-width: 0;
-  color: rgb(31, 35, 41);
+  color: var(--ld-text);
   font-size: 16px;
   font-weight: 500;
   line-height: 24px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+.lark-doc .lark-doc-version-page-title { margin: 0 0 20px; color: var(--ld-text); font-size: clamp(24px, 4vw, 34px); line-height: 1.3; overflow-wrap: anywhere; }
 
 /* 关闭钮 28 × 28（图标 20 × 20，path 14 × 14）：主样式 `button` 兜底会把它撑到 30 高，必须压回。
    `margin: -2px 0` 是飞书 `margin:-2px -4px` 的纵轴部分——上下各 -2 把外层高从 28 压到 24，
@@ -647,6 +653,7 @@
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
+  min-height: 0;
   height: 22px;
   padding: 0;
   border: 0 none;
@@ -679,7 +686,7 @@
   align-items: center;
   box-sizing: border-box;
   height: 20px;
-  margin-left: 8px;
+  margin-left: 6px;
   padding: 0 6px;
   border-radius: 4px;
   background-color: rgb(239, 240, 241);
@@ -828,6 +835,161 @@
 .lark-doc .lark-doc-version-change code { display: block; overflow-wrap: anywhere; }
 .lark-doc .lark-doc-version-change pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .lark-doc .lark-doc-version-change.is-active, .lark-doc .lark-doc-version-document .is-version-change { background: var(--ld-bg-selected); outline: 2px solid var(--ld-brand-chrome); outline-offset: 2px; }
+
+.lark-doc .lark-doc-version-layer.is-history-workspace {
+  z-index: var(--ld-layer-modal);
+  background: var(--ld-bg-surface-chrome);
+}
+.lark-doc:has(.is-history-workspace) .lark-doc-document-comment-jump { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-pager[hidden] { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager {
+  position: absolute;
+  inset: 0 24px 0 auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: auto;
+}
+.lark-doc .is-history-workspace .lark-doc-version-change-cursor { color: var(--ld-text); font-size: 14px; white-space: nowrap; }
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button {
+  min-height: 28px;
+  min-width: 66px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+}
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button:hover:enabled { background: var(--ld-brand-hover, var(--ld-brand-chrome)); }
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button:disabled {
+  background: var(--ld-text-disabled);
+  color: var(--ld-text-on-brand);
+}
+.lark-doc .is-history-workspace .lark-doc-version-right,
+.lark-doc .is-history-workspace .lark-doc-version-right-header { border-color: var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-header { border-bottom: 1px solid var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-footer { border-top: 1px solid var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-title { font-weight: 600; color: var(--ld-text); }
+.lark-doc .is-history-workspace .lark-doc-version-left-content { overscroll-behavior: contain; }
+.lark-doc .is-history-workspace .lark-doc-version-timeline { background: inherit; overscroll-behavior: contain; }
+@media (min-width: 761px) {
+  .lark-doc .is-history-workspace .lark-doc-version-timeline { overflow-x: hidden; }
+  .lark-doc .is-history-workspace .lark-doc-version-timeline::-webkit-scrollbar { width: 15px; }
+  .lark-doc .is-history-workspace .lark-doc-version-timeline::-webkit-scrollbar-thumb {
+    border: 4px solid transparent; border-radius: 8px;
+    background: var(--ld-scrollbar-thumb); background-clip: padding-box;
+  }
+  .lark-doc .is-history-workspace .lark-doc-version-change-pager button { line-height: 20px; }
+}
+@media (min-width: 1171px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager { gap: 16px; }
+  .lark-doc .is-history-workspace .lark-doc-version-back { gap: 6px; }
+}
+.lark-doc .is-history-workspace .lark-doc-version-item { width: 100%; overflow-wrap: anywhere; color: var(--ld-text); }
+.lark-doc .is-history-workspace .lark-doc-version-item:hover { background: var(--ld-bg-hover-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item.selected { background: var(--ld-bg-selected); }
+.lark-doc .is-history-workspace .lark-doc-version-item.selected::before { background: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item-name { color: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item-user::before { background-color: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-back svg { transform: scaleX(-1); }
+.lark-doc .is-history-workspace .lark-doc-version-item-desc:empty { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-item:focus-visible { outline-offset: -4px; }
+.lark-doc .is-history-workspace .lark-doc-version-info {
+  margin-top: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ld-border-chrome);
+  background: var(--ld-bg-soft);
+  color: var(--ld-text-secondary);
+  font-size: 13px;
+}
+.lark-doc .lark-doc-version-info summary { padding: 8px 12px; cursor: pointer; }
+.lark-doc .lark-doc-version-info summary svg { vertical-align: middle; margin-inline: 4px 7px; }
+.lark-doc .lark-doc-version-info p { margin: 0; padding: 0 12px 8px 32px; overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .lark-doc-version-preview-title { overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .has-version-change {
+  position: relative;
+  border-radius: 5px;
+  background: var(--ld-bg-selected);
+}
+.lark-doc .is-history-workspace .has-version-change.is-version-change {
+  outline: none;
+  box-shadow: inset 3px 0 var(--ld-brand-chrome);
+}
+.lark-doc .is-history-workspace .has-version-change.is-inline-version-change {
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+}
+.lark-doc .is-history-workspace .is-inline-version-change.is-version-change {
+  box-shadow: none;
+  border-bottom: 2px solid var(--ld-brand-chrome);
+}
+.lark-doc .is-history-workspace .lark-doc-version-preview-title.has-version-change { padding-inline: 6px; }
+.lark-doc .is-history-workspace [data-history-change-label]:is(:hover, :focus-visible, .is-history-label-anchor)::after {
+  content: attr(data-history-change-label);
+  position: absolute;
+  z-index: 2;
+  inset-block-end: calc(100% + 3px);
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand, var(--ld-bg-surface-chrome));
+  font: 500 12px/18px system-ui, sans-serif;
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lark-doc .is-history-workspace .has-inline-history-label { position: relative; }
+.lark-doc .is-history-workspace [data-history-change-focus]:focus-visible { outline: 2px solid var(--ld-brand-chrome); outline-offset: 2px; }
+.lark-doc .is-history-workspace .lark-doc-version-changes { padding: 0; list-style: none; }
+.lark-doc .is-history-workspace .lark-doc-version-change p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .lark-doc-version-item.has-padding:not(:last-child)::after { left: 56px; width: calc(100% - 56px); }
+.lark-doc .is-history-workspace .lark-doc-version-changes-message:empty,
+.lark-doc .is-history-workspace .lark-doc-version-change:not(.is-active),
+.lark-doc .is-history-workspace .has-change-anchor .lark-doc-version-changes { display: none; }
+.lark-doc .is-history-workspace .has-document .lark-doc-version-body { border: 0; padding-top: 0; }
+
+@media (min-width: 1025px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-content:has(.has-document) { padding-inline: clamp(32px, 5.5vw, 104px); }
+}
+@media (min-width: 1025px) and (max-width: 1170px) {
+  .lark-doc .is-history-workspace .lark-doc-version-change-pager { gap: 8px; }
+}
+@media (max-width: 1024px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-header { display: block; height: 104px; }
+  .lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager { inset: 54px 16px 0; justify-content: flex-end; }
+  .lark-doc .is-history-workspace .lark-doc-version-back { position: absolute; left: 16px; top: 16px; }
+  .lark-doc .is-history-workspace .lark-doc-version-restore { position: absolute; top: 16px; right: 16px; transform: none; }
+}
+@media (min-width: 761px) and (max-width: 1024px) {
+  .lark-doc .is-history-workspace { flex-direction: row; }
+  .lark-doc .is-history-workspace .lark-doc-version-left { display: block; flex: 1 1 auto; height: 100%; }
+  .lark-doc .is-history-workspace .lark-doc-version-left-content { height: calc(100% - 104px); }
+  .lark-doc .is-history-workspace .lark-doc-version-right { flex: 0 0 clamp(240px, 31vw, 294px); height: 100%; }
+}
+@media (max-width: 760px) {
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left { flex: 0 0 64px; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left-header { height: 64px; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left-content,
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-restore,
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-change-pager,
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-right { display: none; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-right { flex: 1; width: 100%; max-width: none; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left { flex: 1; height: 100%; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left-header { height: 104px; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left-content { height: calc(100% - 104px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lark-doc .is-history-workspace .lark-doc-version-item-toggle svg { transition: none; }
+}
 @media (max-width: 760px) and (pointer: coarse) {
   .lark-doc .lark-doc-version-source { display: block; }
   .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-left { flex: 0 0 64px; }
@@ -844,6 +1006,10 @@
   .lark-doc .lark-doc-version-layer.is-phone-list.is-saved-versions { top: auto; max-height: 65dvh; border-radius: 12px 12px 0 0; box-shadow: var(--ld-shadow-float); }
   .lark-doc .lark-doc-version-layer.is-phone-list.is-saved-versions .lark-doc-version-right { min-height: 200px; max-height: calc(65dvh - 64px); }
 }
+@media (max-width: 760px) and (pointer: coarse) {
+  .lark-doc .lark-doc-version-layer.is-history-workspace.is-phone-preview .lark-doc-version-left-header { height: 104px; }
+  .lark-doc .lark-doc-version-layer.is-history-workspace.is-phone-preview .lark-doc-version-left-content { height: calc(100% - 104px); }
+}
 
 .lark-doc .lark-doc-version-restore-mask { position: fixed; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--ld-mask); }
 /* 飞书真身 2× 截图量取：外框 840×356 → 420×178，标题 16/600、正文 14、
@@ -853,3 +1019,583 @@
 .lark-doc .lark-doc-version-restore-dialog h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; text-align: left; }
 .lark-doc .lark-doc-version-restore-dialog p { margin: 24px 0 0; font-size: 14px; line-height: 22px; text-align: left; overflow-wrap: anywhere; }
 .lark-doc .lark-doc-version-restore-dialog button { min-width: 80px; height: 32px; margin: 28px 0 0 12px; padding: 0 16px; font-size: 14px; }
+
+/* ── C. 打印选项 Dialog（FR-642）：与另存为版本同族几何（420 宽、radius 12、按钮 80×32）。
+   单选 `仅打印正文`（默认）/ `打印正文及评论`，确认才进入打印；取消/关闭/Escape/遮罩不打印。 */
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog {
+  box-sizing: border-box;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border-radius: 12px;
+  background: var(--ld-bg-surface-chrome);
+}
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 24px 22px 12px 24px;
+  box-sizing: border-box;
+}
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog > header strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ld-text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: -2px 0;
+  padding: 4px;
+  border: 0 none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: rgb(100, 106, 115);
+  cursor: pointer;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-close:hover { background-color: rgba(31, 35, 41, 0.1); color: rgb(43, 47, 54); }
+.lark-doc .lark-doc-print-options-group { display: flex; flex-direction: column; gap: 12px; padding: 0 24px 24px; }
+.lark-doc .lark-doc-print-options-option { display: flex; align-items: center; gap: 8px; color: rgb(31, 35, 41); font-size: 14px; line-height: 22px; cursor: pointer; }
+.lark-doc .lark-doc-print-options-option input { margin: 0; accent-color: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-print-options-footer { padding: 0 24px 24px; }
+.lark-doc .lark-doc-print-options-actions { display: flex; flex-direction: row-reverse; gap: 12px; }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-actions button {
+  min-width: 80px;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-cancel { border: 1px solid rgb(208, 211, 214); background-color: rgb(255, 255, 255); color: rgb(31, 35, 41); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-cancel:hover { background-color: rgb(242, 243, 245); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-confirm { border: 1px solid var(--ld-brand-chrome); background-color: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-confirm:hover:enabled { border-color: rgb(51, 109, 244); background-color: rgb(51, 109, 244); }
+
+/* ==== 批次二：翻译态 ==== */
+/* FR-616 顶栏四控件：插入全部译文（蓝边白底）/ 语言 ▾ / 退出 / ⚙。
+   `.lark-doc-header-actions button` 是 (0,2,1)，四控件写到 (0,3,0) 才压得住其边框色。 */
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ld-border-chrome);
+  border-radius: 6px;
+  background: rgb(255, 255, 255);
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all {
+  border-color: rgb(40, 88, 231);
+  color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all:hover {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language {
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language:is(:hover, [aria-expanded="true"]) {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language-caret {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language[aria-expanded="true"] .lark-doc-translation-language-caret {
+  transform: rotate(180deg);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit {
+  border-color: transparent;
+  background: transparent;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit:hover {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings:hover {
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+}
+
+/* FR-617 语言下拉：白底圆角卡、hover 灰、滚动条/分隔灰、当前项蓝字 + ✓。 */
+.lark-doc .lark-doc-translation-menu {
+  position: fixed;
+  z-index: var(--ld-layer-header-popup);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgb(222, 224, 227);
+  border-radius: 8px;
+  background: rgb(255, 255, 255);
+  box-shadow: var(--ld-shadow-menu);
+  scrollbar-color: rgb(222, 224, 227) transparent;
+  scrollbar-width: thin;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar {
+  width: 6px;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(222, 224, 227);
+}
+.lark-doc .lark-doc-translation-menu-item {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-menu-item:is(:hover, :focus-visible) {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-translation-menu-item.is-current {
+  color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-translation-menu-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lark-doc .lark-doc-translation-menu-check {
+  display: flex;
+  flex: 0 0 auto;
+  color: rgb(40, 88, 231);
+}
+
+/* —— 批 B（FR-618/619/625）：翻译偏好模态 + 双语并列显示 —— */
+.lark-doc .lark-doc-translation-preferences-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ld-layer-modal, 1100);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--ld-mask);
+}
+.lark-doc .lark-doc-translation-preferences-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 0 0 20px;
+  border-radius: 8px;
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+  box-shadow: var(--ld-shadow-dialog);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-preferences-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 12px;
+}
+.lark-doc .lark-doc-translation-preferences-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.lark-doc .lark-doc-translation-preferences-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ld-text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-close:hover {
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-section-title {
+  padding: 0 24px;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-preferences-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 24px 0;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-radio {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-translation-preferences-option-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lark-doc .lark-doc-translation-preferences-option-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-sample {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgb(242, 243, 245);
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-preferences-sample-line + .lark-doc-translation-preferences-sample-line {
+  margin-top: 2px;
+}
+.lark-doc .lark-doc-translation-preferences-sample-en {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-language-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 16px 24px 0;
+}
+.lark-doc .lark-doc-translation-preferences-language-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-info {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+}
+.lark-doc .lark-doc-translation-preferences-language-value {
+  margin-left: auto;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-translation-preferences-divider {
+  height: 1px;
+  margin: 16px 24px;
+  background: rgb(222, 224, 227);
+}
+.lark-doc .lark-doc-translation-preferences-auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 24px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-dialog button.lark-doc-translation-preferences-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: rgb(209, 211, 214);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.lark-doc .lark-doc-translation-preferences-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgb(255, 255, 255);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transition: left 0.15s ease;
+}
+.lark-doc .lark-doc-translation-preferences-dialog button.lark-doc-translation-preferences-toggle[aria-checked="true"] {
+  background: var(--ld-brand-chrome);
+}
+.lark-doc .lark-doc-translation-preferences-toggle[aria-checked="true"]::after {
+  left: 16px;
+}
+
+/* 双语并列：正文中文块在上、英译灰底块在下；标题第二行同灰底。 */
+.lark-doc .ProseMirror:not(:focus-within) .lark-doc-translation-source,
+.lark-doc .ProseMirror:focus-within .lark-doc-translation-only,
+.lark-doc .lark-doc-mobile-document-title[hidden] { display: none; }
+.lark-doc .lark-doc-translation-check { color: var(--ld-text-secondary); font-size: 13px; margin-block: 6px; }
+.lark-doc .lark-doc-translation-check summary { cursor: pointer; }
+.lark-doc .lark-doc-translation-pair-en {
+  display: block;
+  box-sizing: border-box;
+  margin: 2px 0 10px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lark-doc .lark-doc-translation-title-en {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-title-en[hidden] {
+  display: none;
+}
+
+/* ==== 批次三：插入译文（批 C，FR-622/623/624） ==== */
+.lark-doc .lark-doc-translation-confirm {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: var(--ld-layer-modal, 1100);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+  box-shadow: var(--ld-shadow-dialog);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lark-doc .lark-doc-translation-confirm-info {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--ld-brand-chrome);
+  font-size: 16px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-confirm-title {
+  min-width: 0;
+  color: var(--ld-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-confirm-layout {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid rgb(222, 224, 227);
+  border-radius: 6px;
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: default;
+}
+.lark-doc .lark-doc-translation-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.lark-doc .lark-doc-translation-confirm-cancel,
+.lark-doc .lark-doc-translation-confirm-insert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 64px;
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-confirm-cancel {
+  border: 1px solid rgb(222, 224, 227);
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-confirm-insert {
+  border: 1px solid var(--ld-brand-chrome);
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+}
+.lark-doc .lark-doc-translation-original {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-english {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-ai-note {
+  display: block;
+  margin: 0 0 4px;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.lark-doc .lark-doc-doc-toast[data-tone="brand"] {
+  --toast-bg: var(--ld-brand-chrome);
+  --toast-border: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+}
+
+/* 自动翻译偏好与语言列表（FR-626–628） */
+.lark-doc .lark-doc-translation-preferences-language-row,
+.lark-doc .lark-doc-translation-preferences-auto-entry,
+.lark-doc .lark-doc-translation-preferences-back {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ld-text);
+  font: inherit;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-language-row,
+.lark-doc .lark-doc-translation-preferences-auto-entry {
+  width: calc(100% - 48px);
+  min-height: 32px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-entry {
+  margin: 12px 24px 0;
+  text-align: left;
+  color: var(--ld-brand-chrome);
+}
+.lark-doc .lark-doc-translation-preferences-languages {
+  max-height: min(440px, calc(100vh - 116px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lark-doc .lark-doc-translation-preferences-languages .lark-doc-translation-preferences-auto-row {
+  margin: 0 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-row.is-off {
+  background: rgb(247, 248, 250);
+}
+.lark-doc[data-theme="dark"] .lark-doc-translation-preferences-auto-row.is-off {
+  background: var(--ld-bg-hover);
+}
+
+@media (min-width: 761px) {
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode > .lark-doc-header-actions { display: contents; }
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode :is(.lark-doc-translation-insert-all, .lark-doc-mobile-members) { margin-inline-start: auto; }
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode .lark-doc-translation-more-trigger { order: 1; }
+}
+.lark-doc .lark-doc-translation-more-trigger { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--ld-text); }
+.lark-doc .lark-doc-translation-more {
+  position: fixed; z-index: var(--ld-layer-header-popup); width: 160px; max-height: calc(100vh - 70px); overflow: auto;
+  box-sizing: border-box; padding: 7px 4px; background: var(--ld-bg-surface-chrome); border: 1px solid var(--ld-border);
+  border-radius: 8px; box-shadow: var(--ld-shadow-menu);
+}
+.lark-doc .lark-doc-translation-more button {
+  display: block; width: 100%; height: 35px; text-align: start; padding-inline: 12px; border: 0;
+  background: transparent; color: var(--ld-text); font-size: 14px; cursor: pointer;
+}
+.lark-doc .lark-doc-translation-more button:disabled { color: var(--ld-text-disabled); cursor: default; }
+.lark-doc .lark-doc-translation-more button:enabled:is(:hover,:focus-visible),
+.lark-doc .lark-doc-translation-more-trigger:is(:hover,[aria-expanded="true"]) { background: var(--ld-bg-hover-menu); }
+
+.lark-doc dialog.lark-doc-translation-locations {
+  box-sizing: border-box; width: min(828px, 95vw); height: min(680px, 90vh); padding: 18px 24px;
+  border: 0; border-radius: 12px; box-shadow: var(--ld-shadow-float);
+  background: var(--ld-bg-surface-chrome); color: var(--ld-text); font-size: 14px;
+}
+.lark-doc .lark-doc-translation-locations[open] { display: flex; flex-direction: column; gap: 16px; }
+.lark-doc .lark-doc-translation-locations::backdrop { background: var(--ld-mask); }
+.lark-doc .lark-doc-translation-locations :is(header,section,footer) { display: flex; gap: 12px; align-items: center; }
+.lark-doc .lark-doc-translation-locations header { justify-content: space-between; font-size: 18px; font-weight: 600; }
+.lark-doc .lark-doc-translation-locations section { flex: 1; align-items: stretch; min-height: 0; }
+.lark-doc .lark-doc-translation-locations nav { flex: none; width: min(172px, 25%); }
+.lark-doc .lark-doc-translation-locations section > div { flex: 1; min-width: 0; overflow: auto; }
+.lark-doc .lark-doc-translation-locations button { min-height: 32px; border: 0; padding: 4px 10px; color: inherit; background: transparent; cursor: pointer; }
+.lark-doc .lark-doc-translation-locations :is(nav,section > div > div:last-child) button { display: block; width: 100%; text-align: start; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-translation-locations button.is-child { padding-inline-start: 28px; }
+.lark-doc .lark-doc-translation-locations button:is(:hover,[aria-pressed="true"]) { background: var(--ld-bg-hover-menu); }
+.lark-doc .lark-doc-translation-locations footer button { min-width: 80px; border: 1px solid var(--ld-border); }
+.lark-doc .lark-doc-translation-locations footer button:last-child { background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-translation-locations header button { width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.lark-doc .lark-doc-translation-locations footer { justify-content: flex-end; }
+.lark-doc .lark-doc-translation-locations [role="alert"]:empty { display: none; }
+.lark-doc .lark-doc-translation-locations input { box-sizing: border-box; width: 119px; height: 32px; max-width: 100%; padding: 6px; margin-block-end: 8px; }

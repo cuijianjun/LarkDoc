@@ -73,8 +73,14 @@ export default {
         onChooseDiagram: (typeId) => this.chooseCommand({ id: 'diagram', diagramType: typeId }),
         onClose: () => this.closeCommandMenu(true),
         onViewportResize: () => this.positionCommandMenu(),
-        onMenuEnter: () => this.cancelPopupHoverClose('command'),
-        onMenuLeave: () => this.scheduleCommandMenuClose(),
+        onMenuEnter: () => {
+          this.cancelPopupHoverClose('command')
+          if (this._blockInsertContext) this.onBlockMenuEnter()
+        },
+        onMenuLeave: () => {
+          this.scheduleCommandMenuClose()
+          if (this._blockInsertContext) this.onBlockMenuLeave()
+        },
       }
     },
 
@@ -84,6 +90,7 @@ export default {
         // 原 `v-if="menuOpen && !effectiveReadonly"`
         open: !!(this.menuOpen && !this.effectiveReadonly),
         kind: this.menuKind,
+        blockInsert: !!this._blockInsertContext,
         items: this.filteredCommands,
         templates: this.templates,
         query: this.menuQuery,

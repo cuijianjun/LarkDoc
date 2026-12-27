@@ -41,11 +41,107 @@ import {
 import { adjacentRevision, buildRevisionDecisionTr, revisionAnchor, revisionJumps, revisionTarget } from '../../src/core/revision/commands'
 import { ICONS } from '../../src/ui/icons'
 import { createRevisionPanels } from '../../src/ui/revision'
+import revisionUiMixin from '../../src/components/lark-doc/editor/revisionUiMixin'
 import revisionBehavior from '../../src/components/lark-doc/editor/revisionMixin'
 import { LarkDoc } from '../../src/LarkDoc'
 import { revisionActiveKey } from '../../src/core/revision/decorations'
 
 describe('native revision controls', () => {
+  it('025 修订回执只解锁同一操作，迟到的失败不能覆盖新的提交', async () => {
+    const editor = new Editor({ extensions: createLarkDocExtensions(), content: '<p><span data-revision-id="r-one" data-revision-author="qa" data-revision-kind="insert">待审</span></p>' })
+    const thread = { documentId: 'd', revisionId: 'r-one', threadId: 't', replies: [] }
+    let finish
+    const action = vi.fn(async request => ({ ...thread, operationId: request.operationId, operationStatus: 'rejected' }))
+    action.supportedActions = ['read-revision-thread', 'reply-revision']
+    const host = { editor, onDocumentAction: action, session: { user: { id: 'alice' }, documentId: 'd', can: () => true },
+      $refs: { root: { dataset: { themePreset: 'feishu' } } }, featureEnabled: () => true, commentCan: () => true,
+      revisionPanels: [thread], revisionButtons: [], revisionAuthorName: String, revisionPanelStyle: vi.fn(),
+      revisionSummaryOf: vi.fn(), revisionPanelBoxHeight: vi.fn(), revisionPanelActive: () => true }
+    const service = () => revisionUiMixin.methods.buildRevisionPanelsState.call(host).discussion
+    const send = () => service().request('r-one', { threadId: 't', text: '内容' })
+    try {
+      action.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      const first = send()
+      await service().request('r-one')
+      expect(service().pending('r-one')).toBeUndefined()
+      action.mockRejectedValueOnce(new Error('unknown'))
+      await expect(send()).rejects.toThrow('unknown')
+      const second = service().pending('r-one')
+      expect(second).toBeTruthy()
+      finish(false)
+      await first
+      expect(service().pending('r-one')).toBe(second)
+      await service().request('r-one')
+      expect(await send()).toBe(false)
+      expect(service().pending('r-one')).toBeUndefined()
+      host.session.can = () => false
+      expect(service()).toBeNull()
+    } finally { editor.destroy() }
+  })
+
+  it('025 修订回复按文档和修订关联，图片仅在发送时提交，重挂恢复，接受后旧入口失效', async () => {
+    const hash = window.location.hash, element = document.createElement('div')
+    document.body.append(element)
+    const createRange = document.createRange.bind(document)
+    const layout = vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getClientRects: () => [], getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+    }))
+    window.history.replaceState(null, '', '#revision-r-discuss')
+    const thread = { documentId: 'qa-thread', revisionId: 'r-discuss', threadId: 'thread-1', canReply: true, canUpload: true, replies: [] }
+    const handler = vi.fn(async request => {
+      if (request.action === 'reply-revision') {
+        expect(request).toMatchObject({ documentId: thread.documentId, revisionId: thread.revisionId, threadId: 'thread-1', actorId: 'alice' })
+        thread.replies.push({ id: request.operationId, text: request.text, image: 'data:image/png;base64,AAAA' })
+      }
+      return { ...thread, replies: [...thread.replies] }
+    })
+    handler.supportedActions = ['read-revision-thread', 'reply-revision']
+    const mount = () => new LarkDoc({ element, themePreset: 'feishu', user: { id: 'alice' }, storage: 'none', onDocumentAction: handler,
+      documentId: thread.documentId, content: '<p><span data-revision-id="r-discuss" data-revision-author="qa" data-revision-kind="insert">待审</span></p>' })
+    let doc = mount()
+    const find = name => element.querySelector('[aria-label="' + name + '"]')
+    try {
+      await vi.waitFor(() => expect(find('回复')?.disabled).toBe(false))
+      const before = doc.getJSON()
+      const file = new File(['abc'], 'reply.png', { type: 'image/png' })
+      const input = element.querySelector('.lark-doc-revision-input input[type=file]')
+      Object.defineProperty(input, 'files', { value: [file] })
+      input.dispatchEvent(new Event('change'))
+      const zone = find('回复')
+      zone.value = '讨论内容'; zone.dispatchEvent(new Event('input'))
+      zone.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }))
+      const writes = () => handler.mock.calls.filter(([r]) => r.action === 'reply-revision')
+      expect(writes()).toHaveLength(0)
+      find('发送回复').click()
+      await vi.waitFor(() => expect(element.querySelector('.lark-doc-revision-replies img')).toBeTruthy())
+      expect(writes()[0][0].image).toBe(file)
+      expect(doc.getJSON()).toEqual(before)
+      doc.destroy(); doc = mount()
+      await vi.waitFor(() => expect(element.querySelector('.lark-doc-revision-replies')?.textContent).toContain('讨论内容'))
+      const host = doc._handle.nativeHost.host
+      host.refreshRevisionPanels()
+      expect(element.querySelector('.lark-doc-revision-panel.has-discussion')).toBeTruthy()
+      handler.mockRejectedValueOnce(new Error('unknown'))
+      find('回复').value = '待确认'; find('回复').dispatchEvent(new Event('input'))
+      find('发送回复').click()
+      await vi.waitFor(() => expect(element.textContent).toContain('发送结果待确认'))
+      const pendingId = writes()[1][0].operationId
+      host.openExportFormatPicker()
+      await vi.waitFor(() => expect(find('回复')).toBeNull())
+      await vi.waitFor(() => expect(element.querySelector('.lark-doc-export-cancel')).toBeTruthy())
+      element.querySelector('.lark-doc-export-cancel').click()
+      await vi.waitFor(() => expect(element.textContent).toContain('发送结果待确认'))
+      expect(handler.mock.calls.at(-1)[0].operationId).toBe(pendingId)
+      expect(find('发送回复').disabled).toBe(true)
+      const send = find('发送回复')
+      find('回复').value = '不应发送'; find('回复').dispatchEvent(new Event('input'))
+      element.querySelector('[data-revision-action=accept]').click()
+      send.click()
+      await vi.waitFor(() => expect(find('回复')).toBeNull())
+      expect(writes()).toHaveLength(2)
+    } finally { doc.destroy(); element.remove(); layout.mockRestore(); window.history.replaceState(null, '', hash || window.location.pathname) }
+  })
+
   it('suspends revision controls during export and restores the pending revision on cancel', async () => {
     const hash = window.location.hash, element = document.createElement('div')
     document.body.append(element)

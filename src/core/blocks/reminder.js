@@ -152,7 +152,7 @@ export function reminderText(attrs, now) {
   return reminderLabel(raw, now, source.hasTime !== false)
 }
 
-const LarkDocReminder = Mark.create({
+const LarkDocReminder = /*#__PURE__*/ Mark.create({
   name: 'reminder',
   // chip 后面接着打字不能继续挂在 mark 上（否则整段变成提醒色）。
   inclusive: false,

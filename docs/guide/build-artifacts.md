@@ -16,6 +16,7 @@
 | `lark-doc/vue2` / `lark-doc/legacy` | `dist/lark-doc-vue2.{esm,common}.js`；普通 options 对象，渲染仍为原生 DOM | 显式引随包的 `dist/lark-doc.css` |
 | `lark-doc/vue3` / `lark-doc/react` | `dist/lark-doc-{vue3,react}.mjs`；属性、property、事件和方法桥接，需先注册 Element | 不含编辑器样式 |
 | `lark-doc/collab` | `dist/lark-doc-collab.esm.js` / `dist/lark-doc-collab.common.js`；协同依赖保持 external，由宿主提供单例 | 无 |
+| `lark-doc/collab/anchors` | `dist/lark-doc-collab-anchors.esm.js` / `dist/lark-doc-collab-anchors.common.js`；评论锚点 codec 的按需子入口，只在接了评论面板时引 | 无 |
 | `lark-doc/plugin` | `dist/plugin.{mjs,cjs}`；宿主资源构建辅助 | 无 |
 
 显式协同入口面向支持 package exports 的现代 bundler 与 Node22；webpack4 的验证范围是普通主入口，不包含外部协同栈。

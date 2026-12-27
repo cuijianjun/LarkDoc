@@ -365,7 +365,7 @@ export function createToolbar(options = {}) {
   const diagramButton = makeButton({ label: '图表', title: '插入图表', icon: 'chart', text: '图表', onClick: () => call('toggleDiagramMenu'), onMouseEnter: () => call('openDiagramMenuOnHover'), onMouseLeave: () => call('scheduleDiagramMenuClose') })
   diagramButton.appendChild(iconNode('chevronDown', 12, 'lark-doc-caret'))
   diagramButton.setAttribute('aria-haspopup', 'menu')
-  const aiButton = makeButton({ label: 'AI 助手', icon: 'sparkle', text: 'AI', popup: 'dialog', onClick: () => call('emitAiRequest', 'rewrite') })
+  const aiButton = makeButton({ label: 'AI 助手', icon: 'sparkle', text: 'AI', popup: 'dialog', onClick: () => call('emitAiRequest', 'rewrite', true) })
 
   const diagramMenuHost = document.createElement('span')
   diagramMenuHost.style.display = 'contents'

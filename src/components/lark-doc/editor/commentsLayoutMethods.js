@@ -7,11 +7,13 @@
 
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { COMMENT_HEIGHTS, COMMENT_PANEL, COMMENT_MORE_MENU, COMMENT_REPLY_MENU, commentPanelHeight, setCommentMarkStates } from '../../../core/blocks/comment'
+import { COMMENT_HEIGHTS, COMMENT_PANEL, COMMENT_MORE_MENU, COMMENT_REPLY_MENU, commentPanelHeight, commentRanges, setCommentMarkStates } from '../../../core/blocks/comment'
 import { bindThreads } from '../../../core/comments/binding'
 import { decodeAnchor } from '../../../core/comments/anchor'
+import { createTooltip } from '../../../ui/tooltip'
+import { setDesktopCommentRailOffset } from '../../../ui/commentRail'
 import { getTransactionMetadata, PAGED_IMPORT_META, TRANSACTION_ORIGINS } from '../../../core/transactionMetadata'
-import { COMMENT_ANCHOR_GUTTER, COMMENT_VIEWPORT_MARGIN, COMMENT_PANEL_GAP, commentDraftText, commentRelativeTime, commentSidebarThreads } from './commentMixinShared'
+import { COMMENT_ANCHOR_GUTTER, COMMENT_VIEWPORT_MARGIN, COMMENT_PANEL_GAP, commentDraftText, commentLauncher, commentRelativeTime, commentSidebarThreads } from './commentMixinShared'
 
 export const commentsLayoutMethods = {
   commentFollowPreference(threadId) { return this.commentFollowPreferences[threadId] || null },
@@ -23,20 +25,40 @@ export const commentsLayoutMethods = {
     if (!provider || !provider.isRemote || !this.commentCan('canView')) return null
     const link = value || (typeof window !== 'undefined' && window.location.hash.startsWith('#larkComment=') ? window.location.href : '')
     if (!link) return null
+    const request = this._commentLinkRequest = Symbol()
+    const owns = this.commentOperationCurrent()
+    const authorization = this.session?._authorizationGeneration
+    const current = () => owns() && authorization === this.session?._authorizationGeneration &&
+      provider === this.commentProvider() && this.commentCan('canView') &&
+      this._commentLinkRequest === request && (!!value || window.location.href === link)
     try {
       const result = this.session && typeof this.session.openCommentLink === 'function'
         ? await this.session.openCommentLink(link) : await provider.openLink(link)
-      if (this.commentDisposed || provider !== this.commentProvider() || !this.commentCan('canView')) return null
-      await this.loadComments()
-      const item = this.commentThreads.find(thread => thread.id === result.target.threadId)
+      if (!current()) return null
+      let item
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const loading = this.loadComments()
+        const generation = this.commentLoadGeneration
+        const threads = await loading
+        if (!current()) return null
+        // A newer read may reflect a thread-level visibility change.
+        if (generation !== this.commentLoadGeneration) continue
+        item = (threads || this.commentThreads).find(thread => thread.id === result.target.threadId && !thread.tombstone)
+        break
+      }
       if (!item) throw new Error('COMMENT_NOT_VISIBLE')
+      const desktopDocument = item.scope === 'document' && this.compactHeader && !this._mobileEditorMedia?.matches
+      const showHistory = desktopDocument && item.resolved && this.openCommentHistory()
+      this.commentLinkTarget = desktopDocument ? { id: item.id, history: !!showHistory, includeResolved: item.resolved && !showHistory } : null
       this.activateComment(item.id)
-      if (result.target.anchorStatus === 'orphaned' || item.anchorStatus === 'orphaned') this.commentMessage = '原引用已删除或无法定位；仍可查看获准的评论。'
+      if (desktopDocument) this.refreshPanels?.()
+      else if (result.target.anchorStatus === 'orphaned' || item.anchorStatus === 'orphaned') this.commentMessage = '原引用已删除或无法定位；仍可查看获准的评论。'
       else if (item.bound) this.scrollCommentIntoView(item.blockId)
       return result
     } catch (error) {
+      if (!current()) return null
       await this.clearUnavailableCommentView(error)
-      if (!this.commentDisposed) this.commentMessage = '评论不可见或当前无权访问。'
+      if (current()) this.commentMessage = '评论不可见或当前无权访问。'
       return null
     }
   },
@@ -52,6 +74,7 @@ export const commentsLayoutMethods = {
     if (this.commentDisposed || !error || !(error.code === 'COMMENT_NOT_VISIBLE' || error.code === 'TRANSLATION_SOURCE_STALE' || [401, 403, 404].includes(error.httpStatus || error.status))) return
     this.commentLoadGeneration++
     this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []; this.commentFollowPreferences = {}
+    this.syncCommentImages()
     this.commentTranslationState = null; this.commentTranslationContext = null
     this.commentEditingReply = null; this.commentEditContent = ''; this.commentEditMentions = []; this.commentEditReferences = []
     this.refreshCommentDecorations()
@@ -74,7 +97,7 @@ export const commentsLayoutMethods = {
     }
     const remote = provider && provider.isRemote
     const items = commentSidebarThreads(this.commentThreads, remote, this.commentHistorical, this.commentHistory)
-    if (this.commentActiveThreadId && !(remote ? this.commentThreads.filter(thread => !thread.tombstone) : items).some((thread) => thread.id === this.commentActiveThreadId)) {
+    if (this.commentActiveThreadId && !(remote ? (this.commentSummary || this.commentThreads).filter(thread => !thread.tombstone) : items).some((thread) => thread.id === this.commentActiveThreadId)) {
       this.commentActiveThreadId = ''
     }
     this.commentPanels = items.map((thread) => ({ ...thread, left: 0, top: 0 }))
@@ -129,9 +152,12 @@ export const commentsLayoutMethods = {
       }))
       return
     }
-    if (this.commentRemote) {
-      const layer = this.$el.querySelector('.lark-doc-comment-layer.is-remote')
-      let floor = this.commentLayerTop + 52
+    const rail = this.$el?.querySelector('.lark-doc-comment-layer.is-desktop-sidebar')
+    if (this.commentRemote || rail) {
+      const layer = rail || this.$el.querySelector('.lark-doc-comment-layer.is-remote')
+      const spacing = rail ? parseFloat(rail.ownerDocument.defaultView.getComputedStyle(rail).rowGap) || COMMENT_PANEL_GAP : COMMENT_PANEL_GAP
+      const header = rail?.querySelector('.lark-doc-comment-sidebar-head')
+      let floor = header ? rail.getBoundingClientRect().top + header.offsetHeight + spacing : this.commentLayerTop + 52
       const at = anchor => {
         const pos = anchor && this.commentBlockPos(anchor.blockId)
         if (pos == null || pos < 0) return floor
@@ -140,14 +166,14 @@ export const commentsLayoutMethods = {
       if (this.commentComposerOpen && this.commentComposerContext) {
         const anchor = decodeAnchor(this.commentComposerContext.anchor, this.commentAnchorCodec)
         this.commentComposerGap = Math.max(0, at(anchor) - floor)
-        floor += this.commentComposerGap + (layer?.querySelector('.lark-doc-comment-composer')?.getBoundingClientRect().height || COMMENT_HEIGHTS.empty) + COMMENT_PANEL_GAP
+        floor += this.commentComposerGap + (layer?.querySelector('.lark-doc-comment-composer')?.getBoundingClientRect().height || COMMENT_HEIGHTS.empty) + spacing
       }
       const nodes = layer ? [...layer.querySelectorAll('[data-comment-thread]')] : []
       this.commitCommentPanels([...this.commentPanels].sort((a, b) => at(a.anchor) - at(b.anchor)).map(item => {
         const top = Math.max(floor, item.bound ? at(item.anchor) : floor)
         const gap = Math.max(0, top - floor)
         const height = nodes.find(node => node.dataset.commentThread === item.id)?.getBoundingClientRect().height || this.commentPanelHeightOf(item)
-        floor = top + height + COMMENT_PANEL_GAP
+        floor = top + height + spacing
         return { ...item, top, gap }
       }))
       return
@@ -188,7 +214,7 @@ export const commentsLayoutMethods = {
    */
   commitCommentPanels(next) {
     const prev = this.commentPanels || []
-    const same = prev.length === next.length && next.every((item, index) => item.top === prev[index].top
+    const same = prev.length === next.length && next.every((item, index) => item.id === prev[index].id && item.top === prev[index].top
       && item.left === prev[index].left && (item.gap || 0) === (prev[index].gap || 0))
     if (!same) this.commentPanels = next
   },
@@ -231,38 +257,81 @@ export const commentsLayoutMethods = {
   },
   installCommentDecorations() {
     const provider = this.commentProvider()
-    if (!provider || !provider.isRemote || !this.editor || this._commentDecorationKey) return
+    if (!provider || (!provider.isRemote && !this._commentHoverThread) || !this.editor || this._commentDecorationKey) return
     const vm = this
     const key = new PluginKey('lark-doc-private-comment-view')
     this._commentDecorationKey = key
-    this.editor.registerPlugin(new Plugin({ key, props: { decorations(state) {
-      if (vm.commentDisposed || !vm.commentCan('canView') || vm.featureEnabled?.('comments') === false || !vm.commentProvider()?.isRemote) return DecorationSet.empty
+    this.editor.registerPlugin(new Plugin({ key, view(view) {
+      const root = view.dom.closest('.lark-doc')
+      if (!root) return {}
+      const tip = createTooltip({ host: root, placement: 'left' })
+      let anchor = null
+      const buttonOf = target => target?.closest?.('.lark-doc-comment-count')
+      const clear = () => { anchor = null; tip.hide() }
+      const show = event => {
+        const badge = buttonOf(event.target)
+        if (!badge || badge.hidden || badge.disabled) return
+        anchor = badge
+        tip.show(badge, () => ({ title: '展开评论' }))
+      }
+      const hide = event => { if (anchor && buttonOf(event.target) === anchor) clear() }
+      const events = [['mouseover', show], ['focusin', show], ['mouseout', hide], ['focusout', hide], ['click', hide]]
+      events.forEach(([name, callback]) => root.addEventListener(name, callback, true))
+      return {
+        update() {
+          if (anchor && (!root.contains(anchor) || anchor.hidden || vm.commentSidebarOpen)) clear()
+        },
+        destroy() {
+          events.forEach(([name, callback]) => root.removeEventListener(name, callback, true))
+          tip.destroy()
+        },
+      }
+    }, props: { decorations(state) {
+      if (vm.commentDisposed || !vm.commentCan('canView') || vm.featureEnabled?.('comments') === false) return DecorationSet.empty
+      const hover = vm.commentSidebarOpen && vm._commentHoverThread
+      if (!vm.commentProvider()?.isRemote) {
+        const range = hover && commentRanges(state.doc, hover)[0]
+        return range ? DecorationSet.create(state.doc, [Decoration.inline(range.from, range.to, { class: 'is-comment-hover' })]) : DecorationSet.empty
+      }
       const decorations = []
       const badges = vm.compactHeader ? new Map() : null
-      const highlight = (anchor, attributes) => state.doc.descendants((node, pos) => {
-        if (!node.attrs || node.attrs.blockId !== anchor.blockId) return
-        const from = pos + 1 + anchor.offset, to = from + anchor.length
-        // 相对端点解码后的length可能跨段；由DecorationSet拆到各文本块，不截断在首块。
-        if (anchor.offset <= node.content.size && to <= state.doc.content.size && to > from) decorations.push(Decoration.inline(from, to, attributes))
-        return false
-      })
+      const highlight = (anchor, attributes) => {
+        let start
+        state.doc.descendants((node, pos) => {
+          if (!node.attrs || node.attrs.blockId !== anchor.blockId) return
+          const from = pos + 1 + anchor.offset, to = from + anchor.length
+          // 相对端点解码后的length可能跨段；由DecorationSet拆到各文本块，不截断在首块。
+          if (anchor.offset <= node.content.size && to <= state.doc.content.size && to > from) {
+            decorations.push(Decoration.inline(from, to, attributes))
+            start = from
+          }
+          return false
+        })
+        return start
+      }
       const context = vm.commentComposerOpen && vm.commentComposerContext
       const draft = context && decodeAnchor(context.anchor, vm.commentAnchorCodec)
       if (draft && draft.length) highlight(draft, { class: 'lark-doc-comment is-active is-draft' })
-      bindThreads(state.doc, vm.commentSourceThreads, vm.commentAnchorCodec).forEach(thread => {
+      bindThreads(state.doc, vm.commentSummary || vm.commentSourceThreads, vm.commentAnchorCodec).forEach(thread => {
         if (!thread.bound || thread.tombstone || thread.resolved || !thread.anchor.length) return
-        highlight(thread.anchor, { class: `lark-doc-comment${thread.id === vm.commentActiveThreadId ? ' is-active' : ''}`, 'data-thread-id': thread.id })
-        if (!badges || thread.anchorStatus === 'orphaned' || thread.scope === 'document') return
-        const badge = badges.get(thread.blockId)
-        if (badge) badge.count++
-        else badges.set(thread.blockId, { thread, count: 1 })
+        // Keep overlapping inline decorations distinct so one thread ID cannot mask another.
+        const active = thread.id === vm.commentActiveThreadId ? ' is-active' : ''
+        const hovered = thread.id === hover ? ' is-comment-hover' : ''
+        const start = highlight(thread.anchor, { nodeName: 'span', class: 'lark-doc-comment' + active + hovered, 'data-thread-id': thread.id })
+        if (!badges || start === undefined || thread.anchorStatus === 'orphaned' || thread.scope === 'document') return
+        const count = thread.replies.filter(reply => !reply.tombstone).length
+        if (!count) return
+        const blockId = thread.anchor.blockId
+        const badge = badges.get(blockId)
+        if (!badge || start < badge.start) badges.set(blockId, { thread, start, count: (badge?.count || 0) + count })
+        else badge.count += count
       })
-      if (badges?.size) state.doc.descendants((node, pos) => {
-        const badge = badges.get(node.attrs.blockId)
-        if (!badge) return
-        const { thread, count } = badge
-        decorations.push(Decoration.widget(pos + 1, view => {
-          const button = view.dom.ownerDocument.createElement('button')
+      for (const { thread, start, count } of badges?.values() || []) {
+        decorations.push(Decoration.widget(start, view => {
+          const document = view.dom.ownerDocument
+          const marker = document.createElement('span')
+          marker.className = 'lark-doc-comment-count-anchor'
+          const button = document.createElement('button')
           button.type = 'button'
           button.className = 'lark-doc-comment-count'
           button.textContent = String(count)
@@ -270,13 +339,29 @@ export const commentsLayoutMethods = {
           button.addEventListener('mousedown', event => event.preventDefault())
           button.addEventListener('click', event => {
             event.stopPropagation()
-            if (button.isConnected && vm.compactHeader && vm.commentCan('canView')
-              && vm.featureEnabled?.('comments') !== false && vm.commentProvider()?.isRemote && vm.commentThreads.some(item =>
-              item.id === thread.id && item.bound && !item.resolved && !item.tombstone)) vm.activateComment(thread.id)
+            if (button.isConnected && !button.hidden && vm.compactHeader && !vm.commentSidebarOpen &&
+              commentLauncher(vm).available && vm.commentProvider()?.isRemote &&
+              (vm.commentSummary || vm.commentThreads).some(item =>
+                item.id === thread.id && item.anchorStatus !== 'orphaned' && !item.resolved && !item.tombstone)) {
+              const editor = vm.editor
+              vm.activateComment(thread.id)
+              vm.$nextTick(() => {
+                if (vm.editor !== editor || !vm.commentSidebarOpen || vm.commentActiveThreadId !== thread.id ||
+                  !vm.commentCan('canView')) return
+                const current = vm.commentThreads.find(item =>
+                  item.id === thread.id && item.bound && !item.resolved && !item.tombstone)
+                if (current) vm.scrollCommentIntoView(current.anchor.blockId, current.id)
+              })
+            }
           })
-          return button
-        }, { key: `comment-count:${thread.id}:${count}`, side: -1, stopEvent: () => true }))
-      })
+          // 定位节点留在正文，按钮挂到编辑器根部以避开表格裁剪。
+          marker.commentBadge = button
+          return marker
+        }, {
+          key: `comment-count:${thread.anchor.blockId}:${thread.id}:${count}`, side: -1, stopEvent: () => true,
+          destroy: marker => marker.commentBadge.remove(),
+        }))
+      }
       return DecorationSet.create(state.doc, decorations)
     } } }))
   },
@@ -285,9 +370,33 @@ export const commentsLayoutMethods = {
   },
   updateCommentLayerBounds() {
     const dom = this.editor && this.editor.view && this.editor.view.dom
-    if (!this.commentRemote || !dom || typeof dom.closest !== 'function') return
+    if (!dom || typeof dom.closest !== 'function') return
     const root = dom.closest('.lark-doc')
     if (!root) return
+    if (this.compactHeader && !this._mobileEditorMedia?.matches) {
+      const position = commentLauncher(this)
+      const launcher = root.querySelector(':scope > .lark-doc-comment-launcher')
+      if (launcher) { launcher.style.top = `${position.top}px`; launcher.style.right = `${position.right}px` }
+      const height = root.ownerDocument?.defaultView?.innerHeight ?? Infinity
+      const right = `${position.right + 14}px`
+      const badges = Array.from(dom.querySelectorAll('.lark-doc-comment-count-anchor'), marker =>
+        ({ button: marker.commentBadge, top: marker.getBoundingClientRect().top })).sort((a, b) => a.top - b.top)
+      let nextTop = position.top + (launcher ? launcher.offsetHeight : 0)
+      for (const { button, top: anchorTop } of badges) {
+        const top = Math.max(anchorTop, nextTop)
+        const hidden = !position.available || anchorTop < position.top || top >= height
+        if (!hidden) nextTop = top + 24
+        if (!button.isConnected) root.append(button)
+        if (button.hidden !== hidden) button.hidden = hidden
+        if (button.style.top !== `${top}px`) button.style.top = `${top}px`
+        if (button.style.right !== right) button.style.right = right
+      }
+      const layer = this._panelsUi?.comment?.el
+      const sidebar = layer?.isConnected && layer.classList.contains('is-desktop-sidebar') && layer.closest('.lark-doc') === root ? layer : null
+      if (sidebar) sidebar.style.top = `${position.top}px`
+      if (sidebar || launcher) setDesktopCommentRailOffset(root, position.railRight, !!sidebar)
+    }
+    if (!this.commentRemote) return
     const bars = Array.from(root.querySelectorAll('.lark-doc-topbar, .lark-doc-toolbar')).filter(node => node.getClientRects().length)
     this.commentLayerTop = Math.max(COMMENT_VIEWPORT_MARGIN, ...bars.map(node => node.getBoundingClientRect().bottom + COMMENT_PANEL_GAP))
     const viewport = this.commentViewport()
@@ -296,8 +405,11 @@ export const commentsLayoutMethods = {
     const layoutHeight = Number(win?.innerHeight) || viewport.height
     const layer = root.querySelector('.lark-doc-comment-layer.is-remote')
     if (layer) {
-      layer.style.right = `${layoutWidth <= 760 ? 0 : Math.max(COMMENT_VIEWPORT_MARGIN * 2, layoutWidth - viewport.width + COMMENT_VIEWPORT_MARGIN * 2)}px`
-      layer.style.bottom = `${layoutWidth <= 760 ? 0 : Math.max(COMMENT_VIEWPORT_MARGIN * 2, layoutHeight - viewport.height + COMMENT_VIEWPORT_MARGIN * 2)}px`
+      const docked = layer.classList.contains('is-desktop-sidebar')
+      const margin = layoutWidth <= 760 ? 0 : COMMENT_VIEWPORT_MARGIN * 2
+      if (!docked) layer.style.right = `${Math.max(margin, layoutWidth - viewport.width + margin)}px`
+      layer.style.bottom = `${Math.max(margin, layoutHeight - viewport.height + margin)}px`
+      if (!docked) layer.style.top = ''
     }
     this.commentLayerHeight = Math.max(0, Math.min(viewport.height, root.getBoundingClientRect().bottom) - this.commentLayerTop - 16)
   },
@@ -339,7 +451,7 @@ export const commentsLayoutMethods = {
         } else this[position] = this.commentMenuPosition({ currentTarget: anchor }, geometry.width, geometry.height)
       }
     }
-    if (this.commentPanels.length) this.placeCommentPanels()
+    if (this.commentPanels.length || (this.compactHeader && this.commentComposerOpen)) this.placeCommentPanels()
   },
 
   // —— 渲染给面板的取值 ——
@@ -354,8 +466,8 @@ export const commentsLayoutMethods = {
   commentDraftOf(threadId) {
     return commentDraftText(this.commentDrafts, threadId)
   },
-  commentTimeAt(at) {
-    if (this._mobileEditorMedia?.matches && at) {
+  commentTimeAt(at, relative = false) {
+    if (!relative && (this.compactHeader || this._mobileEditorMedia?.matches) && at) {
       const date = new Date(at)
       if (Number.isFinite(date.getTime())) return `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
     }
@@ -364,6 +476,12 @@ export const commentsLayoutMethods = {
   commentAuthorName(author) {
     const name = author && typeof author.name === 'string' ? author.name.trim() : ''
     return name || '我'
+  },
+  commentDraftAuthorName() {
+    const actor = this.session ? this.session.user : this.user
+    const profile = actor && this.user?.id === actor.id ? this.user : actor
+    const name = typeof profile?.name === 'string' ? profile.name.trim() : ''
+    return name || (typeof actor?.name === 'string' ? actor.name.trim() : '') || actor?.id || '本地用户'
   },
 
   /** 引用头：优先用落库时的快照文本，没有就退回锚点块的第一段（飞书同样是快照）。 */

@@ -2,6 +2,11 @@
 
 本文件按 `MASTER_PLAN.md` 的阶段推进记录**对外契约**变化。语义化版本：宿主接入写法变了才动 minor/major。
 
+## 未发布
+
+- 协同子入口拆出 `lark-doc/collab/anchors`：`createYjsAnchorCodec` / `createEditorCommentAnchorCodec` 从 `lark-doc/collab` 移到这里，签名逐字不变。只有接了评论面板的宿主需要多 import 一行；不接评论的宿主不再为这段坐标编解码付费（协同 ESM 初始图 8,567 → 7,945 B gzip）。浏览器便利档 `dist/lark-doc-collab.browser.esm.js` 仍然带这两个 codec。
+- 浏览器草稿默认关闭。原来依赖默认保存的单机宿主需显式设置 `storage: 'local'`、`storageNamespace` 和稳定的 `documentId`。旧固定键草稿可在本地快照中导出，或确认恢复到明确的目标文档。发布前评审此兼容性变更的版本级别。
+
 ## 0.14.5（2026-11-06）
 
 - 恢复图表六类独立图标和工具栏、插入「＋」、斜杠菜单的一致交互；菜单支持悬停保活、延迟收起和视口避让。

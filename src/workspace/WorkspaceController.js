@@ -13,13 +13,12 @@ import { templateMethods } from './workspaceTemplateMethods'
 import { transferMethods } from './workspaceTransferMethods'
 import { aiContextMethods } from './workspaceAIContextMethods'
 import { aiRunMethods } from './workspaceAIRunMethods'
-import { nextPaintFrame } from './workspaceShared'
 
 export function createWorkspaceState({ initialContent, initialTitle, templates, config }) {
   const templateItems = Array.isArray(templates) ? templates : TEMPLATES
   const firstTemplate = templateItems[0] || { html: '<p></p>', title: '未命名文档' }
   return {
-    html: typeof initialContent === 'string' ? initialContent : firstTemplate.html,
+    html: typeof initialContent === 'string' ? initialContent : '',
     title: initialTitle != null ? initialTitle : firstTemplate.title,
     templateItems,
     forcedReadonly: false,
@@ -92,6 +91,8 @@ class WorkspaceController {
     this._workspace = null
     this._saveTimer = null
     this._saveGeneration = 0
+    this._writeGeneration = 0
+    this.contentOwnerGeneration = 0
     this._aiGeneration = 0
     this._aiStream = null
     this._aiAnchor = null
@@ -117,9 +118,33 @@ class WorkspaceController {
 
   confirm(message) { return this.host.confirm ? this.host.confirm(message) : true }
 
-  setContent(content, options) { return this.host.setContent ? this.host.setContent(content, options) : false }
+  setContent(content, options = {}) {
+    const owner = this.documentOwner(), generation = this.contentOwnerGeneration
+    let unchanged = false
+    const result = this.host.setContent ? this.host.setContent(content, { ...options, onUnchanged: () => { unchanged = true } }) : false
+    if ((result !== false || unchanged) && generation === this.contentOwnerGeneration && owner === this.documentOwner()) this.acceptReplacement(options)
+    return result
+  }
 
-  async setContentAsync(content, options) {
+  acceptReplacement(options) {
+    if (options.initialize) return
+    const newOwner = !this.bodyBelongsToCurrentDocument()
+    if (newOwner) {
+      this.props.baselineRevision = null
+      this.state.storageError = false
+      this.state.saveStatus = '当前文档尚未保存'
+    }
+    this._bodyOwner = this.documentOwner()
+    if (Object.prototype.hasOwnProperty.call(options, 'baselineRevision')) this.props.baselineRevision = options.baselineRevision
+    this.retireInitialization()
+    if (newOwner) this.queueSave()
+  }
+
+  retireInitialization() {
+    this._initialPersistenceLoad?.retire()
+  }
+
+  async setContentAsync(content, options = {}) {
     const pendingFile = this._fileImportIntent
     if (pendingFile && options?.signal !== pendingFile.abort.signal) pendingFile.retire()
     const fileIntent = this._fileImportIntent
@@ -127,7 +152,17 @@ class WorkspaceController {
     const job = { previous: previous ?? this.state.importing, fileIntent }
     this._asyncImport = job
     this.state.importing = true
-    try { return await (this.host.setContentAsync ? this.host.setContentAsync(content, options) : this.setContent(content, options)) }
+    const owner = this.documentOwner(), generation = this.contentOwnerGeneration
+    const isCurrent = () => !this._disposed && this._asyncImport === job && generation === this.contentOwnerGeneration && owner === this.documentOwner()
+    let unchanged = false
+    try {
+      const result = await (this.host.setContentAsync
+        ? this.host.setContentAsync(content, { ...options, isCurrent, onUnchanged: () => { unchanged = true } })
+        : this.setContent(content, options))
+      if (!isCurrent()) throw Object.assign(new Error('导入已取消'), { name: 'AbortError' })
+      if (result !== false || unchanged) this.acceptReplacement(options)
+      return result
+    }
     finally { if (this._asyncImport === job) { this._asyncImport = null; if (!this._disposed && (!fileIntent || this._fileImportIntent === fileIntent)) this.state.importing = job.previous } }
   }
 
@@ -160,12 +195,14 @@ class WorkspaceController {
   setTitle(value) {
     if (this.isReadonly()) return false
     this.state.title = value == null ? '' : String(value)
+    this._initialPersistenceLoad?.retire()
     this.queueSave()
     return true
   }
 
   setReadonly(value) {
     this.state.forcedReadonly = value === true
+    if (value === true) { this._writeGeneration++; this.cancelScheduledSave() }
     if (this.host.setReadonly) return this.host.setReadonly(this.isReadonly())
     return true
   }
@@ -189,25 +226,47 @@ class WorkspaceController {
   initializeSession() {
     this.state.sessionInstance = this.props.session || createDocumentSession({
       documentId: this.props.documentId || 'local',
+      tenantId: this.props.tenantId,
       mode: 'local',
       user: this.props.user,
       capabilities: this.props.capabilities || {},
-      persistence: this.props.persistence,
       autoVersion: this.props.autoVersion,
     })
+    this._bodyOwner ??= this.documentOwner()
     return this.state.sessionInstance
   }
 
   getSession() { return this.state.sessionInstance || this.props.session }
 
+  documentOwner() {
+    const session = this.getSession()
+    return JSON.stringify([session?.tenantId ?? this.props.tenantId, session?.documentId ?? this.props.documentId,
+      session?.user?.id ?? this.props.user?.id, this.props.storageNamespace])
+  }
+
+  bodyBelongsToCurrentDocument() { return this._bodyOwner == null || this._bodyOwner === this.documentOwner() }
+
   checkInitialization() { this._initialPersistenceLoad?.check() }
+
+  applyInitialContent(content, outline) {
+    this.initializingContent = true
+    try { this.applyStoredContent(content, outline, { initialize: true }) }
+    finally { this.initializingContent = false }
+  }
+
+  applyStoredContent(content, outline, options) {
+    const hydrated = this.host.hydrateOutline?.(outline)
+    let changed = false
+    try { changed = this.setContent(content, options) !== false }
+    finally { if (hydrated && !changed) this.host.refreshOutline?.() }
+  }
 
   async onReady() {
     this._initialPersistenceLoad?.retire()
     this.getSession()?.attachEditor(this.getEditor(), this.host.getDocumentAccess?.())
-    if (this.props.initialContent && typeof this.props.initialContent === 'object' && !this._contentSeeded) {
+    if (!this.props.collab && this.props.initialContent && typeof this.props.initialContent === 'object' && !this._contentSeeded) {
       this._contentSeeded = true
-      try { this.setContent(this.props.initialContent) } catch (error) { this.storageFailure(error) }
+      try { this.applyInitialContent(this.props.initialContent) } catch (error) { this.storageFailure(error) }
     }
     const scope = this._capturePersistenceScope(), initialEditor = this.getEditor(), initialDoc = initialEditor?.state.doc, initialTitle = this.state.title
     const retired = Symbol('retired draft load'), stops = []
@@ -247,28 +306,36 @@ class WorkspaceController {
     const stopEditor = scope.session?.on?.('editor', editor => { if (editor !== initialEditor) load.retire(); else load.check() })
     if (typeof stopEditor === 'function') stops.push(stopEditor)
     initialEditor?.on?.('destroy', load.retire)
-    stops.push(() => initialEditor?.off?.('destroy', load.retire))
+    const edited = () => { if (!this.initializingContent && this.getEditor()?.state.doc !== initialDoc) load.retire() }
+    initialEditor?.on?.('update', edited)
+    stops.push(() => initialEditor?.off?.('destroy', load.retire), () => initialEditor?.off?.('update', edited))
     try {
-      if (scope.enabled) {
+      if (scope.workspace) {
         try {
-          const draft = await Promise.race([this.callWorkspace('load'), cancellation])
+          const shouldRead = scope.current() && (scope.target.kind === 'provider' || !this.props.initialContentProvided && !this.props._preserveRuntimeState?.content)
+          const draft = shouldRead ? await Promise.race([scope.workspace.load(), cancellation]) : null
           if (draft === retired || load.retired || !scope.current()) return
           const preserved = this.props._preserveRuntimeState || {}
           let restored = false
-          if (draft && !preserved.content && this.getEditor()?.state.doc === initialDoc) {
+          if (draft && !preserved.content && this.getEditor()?.state.doc === initialDoc && this.state.title === initialTitle) {
             const editor = this.getEditor()
             const content = validateDocument(migrateRecordContent(draft.json, draft.schemaVersion), editor.schema)
-            if (this.host.hydrateOutline && this.host.hydrateOutline(validateDerivedSnapshot(draft.derived, content)?.outline)) await nextPaintFrame()
-            if (!scope.current()) return
-            if (editor.state.doc === initialDoc) { this.setContent(content); restored = true }
+            this.applyInitialContent(content, validateDerivedSnapshot(draft.derived, content)?.outline)
+            if (!scope.current() || load.retired) return
+            this._bodyOwner = this.documentOwner()
+            if (!preserved.title && typeof draft.title === 'string') this.state.title = draft.title
+            this.props.baselineRevision = draft.revisionId ?? null
+            restored = true
           }
           if (!scope.current()) return
-          if (draft && !preserved.title && this.state.title === initialTitle) { this.state.title = draft.title; restored = true }
-          if (!scope.current()) return
+          this.state.storageKind = scope.workspace.kind || ''
           this.state.saveStatus = restored
             ? `已恢复${this.persistenceLabel()}草稿`
-            : (this.props.persistence ? '宿主适配器 · 尚未保存' : '本地示例 · 尚未保存')
+            : (scope.target.kind === 'provider' ? '宿主适配器 · 尚未保存' : '本地 · 尚未保存')
         } catch (error) { if (scope.current()) this.storageFailure(error) }
+      } else if (scope.enabled && scope.target.kind === 'local') {
+        this.state.saveStatus = '本地保存需配置稳定的文档归属'
+        this.state.storageError = true
       } else this.state.saveStatus = '本地保存已关闭'
     } finally {
       try { await finish() }
@@ -281,8 +348,8 @@ class WorkspaceController {
     this._disposed = true
     this._initialPersistenceLoad?.retire()
     this.closeAI(false)
-    void this.saveNow()
-    clearTimeout(this._saveTimer)
+    this.cancelScheduledSave()
+    this.closeLocalWorkspace()
     if (this.host.removeBeforeUnload) this.host.removeBeforeUnload(this.flushOnLeave)
     if (this.host.unbindAITransaction) this.host.unbindAITransaction(this.mapAI)
     if (!this.props.session) void this.getSession()?.dispose()

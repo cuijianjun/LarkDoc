@@ -16,6 +16,7 @@ import http from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { elementPackNames, elementPackStyles } from '../rollup.config.mjs'
 
 const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
 const require = createRequire(import.meta.url)
@@ -105,7 +106,12 @@ window.addEventListener('pagehide', () => window.__verifyHostVm.$destroy(), { on
   routes.set(route, { script, styles, wc, templates })
 }
 
-const artifactFiles = ['dist/lark-doc-element.umd.min.js', 'dist/lark-doc-element.runtime.umd.min.js', 'dist/lark-doc-element.polyfills.umd.min.js', 'dist/lark-doc-element.css', 'dist/lark-doc-element.umd.min.ui.js', 'dist/lark-doc-element.umd.min.uiPanels.js', 'dist/lark-doc-element.umd.min.uiOverlays.js', 'dist/lark-doc-element.umd.min.export.js', 'dist/lark-doc-element.umd.min.uiExtra.js', 'dist/lark-doc-element.umd.min.background.js', 'dist/lark-doc-element.ui.css', 'dist/lark-doc-element.panels.css', 'dist/lark-doc.css']
+const artifactFiles = [
+  'dist/lark-doc-element.umd.min.js', 'dist/lark-doc-element.runtime.umd.min.js', 'dist/lark-doc-element.polyfills.umd.min.js',
+  'dist/lark-doc-element.css', 'dist/lark-doc.css',
+  ...elementPackNames.map(name => `dist/lark-doc-element.umd.min.${name}.js`),
+  ...Object.values(elementPackStyles).map(file => `dist/${file}`),
+]
 const describeFile = (base, file) => {
   const abs = join(base, file)
   const stat = statSync(abs)
@@ -153,9 +159,11 @@ const server = http.createServer((req, res) => {
   if (pathname === '/__verify__/vue.js') return send(res, 200, 'text/javascript', readFileSync(vueFile))
   if (pathname === '/__verify__/app.css') return send(res, 200, 'text/css', readFileSync(join(demoRoot, 'src/styles/app.css')))
   if (pathname === '/examples/element-demo.html') return send(res, 200, 'text/html; charset=utf-8', readFileSync(join(ROOT, 'examples/element-demo.html')))
-  if (pathname === '/examples/element-demo-business.js') return serveFile(res, join(ROOT, 'examples'), 'element-demo-business.js')
-  if (['/src/providers/identity.js', '/src/providers/document-business-http.js'].includes(pathname)) {
-    return serveFile(res, join(ROOT, 'src/providers'), pathname.split('/').pop())
+  if (['/examples/element-demo-business.js', '/examples/host-dialog.js', '/examples/host-location-browser.js'].includes(pathname)) {
+    return serveFile(res, join(ROOT, 'examples'), pathname.split('/').pop())
+  }
+  if (['/src/providers/identity.js', '/src/providers/document-business-http.js', '/src/core/versioning/documentCover.js'].includes(pathname)) {
+    return serveFile(res, join(ROOT, 'src'), pathname.slice('/src/'.length))
   }
   for (const prefix of ['/js/', '/dist/']) {
     if (pathname.startsWith(prefix)) return serveFile(res, join(ROOT, 'dist'), pathname.slice(prefix.length))

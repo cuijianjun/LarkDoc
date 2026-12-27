@@ -344,7 +344,7 @@ it.each(['alice', 'bob'])('handles a pending named version after authorization r
         admitted()
         return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new Error('续权前已保存，回执中断')), { once: true }))
       }
-      if (url.endsWith('/versions')) return { status: 200, json: async () => [] }
+      if (url.endsWith('/versions?versionEvents=title-v1')) return { status: 200, json: async () => [] }
       queries.push(url)
       if (queries.length === 1) return { status: 401, json: async () => ({ code: 'AUTHENTICATION_REQUIRED' }) }
       const { operationId, label, purpose } = posts[0]
@@ -381,7 +381,7 @@ it.each(['alice', 'bob'])('handles a pending named version after authorization r
       expect(await vm.openSaveVersion()).toBe(true)
       button('查询原操作').click()
       await vi.waitFor(() => expect(vm.versionNotice).toMatch(/版本已保存/))
-      expect(queries).toEqual(Array(2).fill(`/editor/v1/tenants/tenant-1/operations/${posts[0].operationId}?commandType=version`))
+      expect(queries).toEqual(Array(2).fill(`/editor/v1/tenants/tenant-1/operations/${posts[0].operationId}?commandType=version&versionEvents=title-v1`))
     } else {
       expect(host.querySelector('input').value).toBe('协作记录 第 1 版')
       expect(button('查询原操作')).toBeUndefined()
@@ -465,6 +465,18 @@ describe('按月分组（009 §T9 时间线）', () => {
     expect(headIds(groups[0])).toEqual(['a', 'b'])
   })
 
+  it('近期历史按今天和昨天显示，并保留跨月的服务端父子组', () => {
+    const groups = groupVersionsByMonth([
+      { id: 'a', groupId: 'g', createdAt: +new Date(2026, 11, 1, 0, 1) },
+      { id: 'b', groupId: 'g', createdAt: +new Date(2026, 10, 30, 23, 59) },
+      { id: 'c', createdAt: +new Date(2026, 10, 30, 9) },
+      { id: 'd', createdAt: +new Date(2026, 10, 29, 9) },
+    ], +new Date(2026, 11, 1, 13))
+    expect(groups.map(group => group.label)).toEqual(['今天', '昨天', '星期日'])
+    expect(groups[0].groups[0].children.map(record => record.id)).toEqual(['a', 'b'])
+    expect(headIds(groups[1])).toEqual(['c'])
+  })
+
   it('分组只切连续段，不打散顺序（下标错位会把 A 的时间贴到 B 上）', async () => {
     const { list } = await listAcrossDays()
     const flat = []
@@ -488,7 +500,24 @@ describe('按月分组（009 §T9 时间线）', () => {
     expect(groupVersionsByMonth(undefined)).toEqual([])
   })
 
+  it('按本地自然周分出昨天、本周星期、上周与历史月份', () => {
+    const at = (year, month, day) => new Date(year, month - 1, day, 12).getTime()
+    const rows = [[2026, 11, 28], [2026, 11, 27], [2026, 11, 26], [2026, 11, 22], [2026, 11, 21], [2026, 11, 15], [2026, 11, 14], [2025, 11, 1]]
+    const records = rows.map(([year, month, day], index) => ({ id: String(index), createdAt: at(year, month, day) }))
+    const groups = groupVersionsByMonth(records, at(2026, 11, 28))
+    expect(groups.map(group => group.label)).toEqual(['今天', '昨天', '星期四', '星期日', '上周', '11月', '2025年11月'])
+    expect(groups[4].groups.map(group => group.head.id)).toEqual(['4', '5'])
+    expect(groupVersionsByMonth(records.slice(1, 4), at(2026, 11, 29)).map(group => group.label)).toEqual(['上周'])
+  })
+
   // ——— 父子折叠（009 C4）：分组口径只有 `groupId` 一条，禁止按时间间隔聚类 ———
+  it('078 即使上游错误复用组号也不折叠不同作者、代际和独立事件', () => {
+    const base = { groupId: 'batch', createdAt: 1000, author: 'alice', sourceEpoch: '1' }
+    for (const change of [{ author: 'bob' }, { sourceEpoch: '2' }, { historyEvent: 'rename' }, { historyEvent: 'cover' }, { historyEvent: 'create' }, { label: '定稿' }]) {
+      const rows = [base, { ...base, ...change }, base].map((row, id) => ({ ...row, id: String(id) }))
+      expect(groupVersionsByMonth(rows)[0].groups).toHaveLength(3)
+    }
+  })
   it('同一 groupId 且相邻的记录并成一个折叠组，父行是组内第一条', () => {
     const groups = groupVersionsByMonth([
       { id: 'c', createdAt: Date.UTC(2026, 9, 26, 12, 8), groupId: 'g1' },
@@ -636,6 +665,52 @@ describe('版本回收站 UI 工作流', () => {
 })
 
 describe('版本状态投影', () => {
+  it('回收站、改名及段落作者只接受当前文档和版本的响应', async () => {
+    const record = { tenantId: 'tenant-1', docId: 'doc-1', status: 'durable', versionId: 'v1', operationId: 'op-1',
+      createdBy: 'alice', createdAt: '2026-11-15T00:00:00Z', capturedSeq: '1', sourceRevision: '1',
+      sourceEpoch: '1', schemaVersion: '1', label: '版本 A', purpose: 'manual', kind: 'manual',
+      contentHash: 'sha256:' + 'a'.repeat(64), stateHash: 'sha256:' + 'b'.repeat(64), protocolVersion: 'editor-crdt-v1', sizeBytes: 16 }
+    const deleted = { ...record, deletedAt: '2026-11-16T00:00:00Z', deletedBy: 'bob' }
+    const request = vi.fn().mockResolvedValue({ status: 200, json: async () => [deleted] })
+    const provider = createHttpVersioningProvider({ tenantId: record.tenantId, docId: record.docId, csrfToken: 'csrf', request })
+    await expect(provider.listDeleted()).resolves.toMatchObject([{ id: 'v1', deletedAt: deleted.deletedAt, deletedBy: 'bob' }])
+    request.mockResolvedValueOnce({ status: 200, json: async () => [{ ...deleted, deletedBy: '' }] })
+    await expect(provider.listDeleted()).rejects.toMatchObject({ code: 'VERSION_INVALID_RESPONSE' })
+    await expect(provider.list()).rejects.toMatchObject({ code: 'VERSION_INVALID_LIST' })
+    await expect(provider.listDeleted({ documentId: 'different' })).rejects.toMatchObject({ code: 'VERSION_DOCUMENT_MISMATCH' })
+    request.mockResolvedValue({ status: 200, json: async () => ({ ...record, label: '新名称' }) })
+    await expect(provider.rename('v1', '新名称')).resolves.toMatchObject({ id: 'v1', label: '新名称' })
+    expect(request.mock.lastCall[1]).toMatchObject({
+      method: 'POST', headers: { 'X-CSRF-Token': 'csrf' },
+    })
+    expect(JSON.parse(request.mock.lastCall[1].body)).toEqual({ action: 'rename', label: '新名称', operationId: expect.stringMatching(/^version-meta-[0-9a-f]{32}$/) })
+    await expect(provider.remove('v1')).rejects.toMatchObject({ code: 'VERSION_INVALID_RESPONSE' })
+    const unknownDelete = JSON.parse(request.mock.lastCall[1].body)
+    request.mockResolvedValue({ status: 200, json: async () => deleted })
+    await expect(provider.remove('v1')).resolves.toMatchObject({ id: 'v1', deletedBy: 'bob' })
+    expect(JSON.parse(request.mock.lastCall[1].body)).toEqual(unknownDelete)
+    await expect(provider.remove('v1')).resolves.toMatchObject({ id: 'v1' })
+    expect(JSON.parse(request.mock.lastCall[1].body).operationId).not.toBe(unknownDelete.operationId)
+    request.mockResolvedValueOnce({ status: 404, json: async () => ({ code: 'PG_VERSION_NOT_FOUND' }) })
+    await expect(provider.restoreDeleted('v1')).rejects.toMatchObject({ code: 'PG_VERSION_NOT_FOUND' })
+    const pendingRestore = JSON.parse(request.mock.lastCall[1].body)
+    expect(provider.hasPendingRestore('v1')).toBe(true)
+    request.mockResolvedValueOnce({ status: 200, json: async () => record })
+    await expect(provider.queryPendingRestore('v1')).resolves.toMatchObject({ id: 'v1' })
+    expect(JSON.parse(request.mock.lastCall[1].body)).toEqual({ ...pendingRestore, query: true })
+    expect(provider.hasPendingRestore('v1')).toBe(false)
+    const requestsAfterReceipt = request.mock.calls.length
+    await expect(provider.queryPendingRestore('v1')).rejects.toMatchObject({ code: 'VERSION_METADATA_OPERATION_NOT_FOUND' })
+    expect(request).toHaveBeenCalledTimes(requestsAfterReceipt)
+    request.mockResolvedValue({ status: 200, json: async () => ({ versionId: 'v2', authors: { block1: 'bob' } }) })
+    await expect(provider.getParagraphAuthors('v1')).rejects.toMatchObject({ code: 'VERSION_INVALID_RESPONSE' })
+    await expect(provider.getParagraphAuthors('v2')).resolves.toEqual(new Map([['block1', 'bob']]))
+    await expect(provider.getHistoryAuthors('v1', 'v2')).rejects.toMatchObject({ code: 'VERSION_INVALID_RESPONSE' })
+    request.mockResolvedValue({ status: 200, json: async () => ({ versionId: 'v2', fromVersionId: 'v1', authors: { block1: 'bob' } }) })
+    await expect(provider.getHistoryAuthors('v1', 'v2')).resolves.toEqual(new Map([['block1', 'bob']]))
+    expect(request.mock.lastCall[0]).toContain('/versions/v2/paragraph-authors?fromVersionId=v1')
+  })
+
   it('真实远端 Provider 拒绝 unknown 元数据，面板显示错误而非可恢复版本', async () => {
     const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1',
       request: async () => ({ status: 200, json: async () => [{ tenantId: 'tenant-1', docId: 'doc-1', status: 'unknown',
@@ -667,6 +742,93 @@ describe('服务端 purpose → 快照 kind（provider 侧适配）', () => {
     contentHash: 'sha256:' + 'a'.repeat(64), stateHash: 'sha256:' + 'b'.repeat(64),
     protocolVersion: 'editor-crdt-v1', sizeBytes: 16, ...extra })
 
+  it.each([false, true])('reconciles a lost title response by its original operation key (already committed: %s)', async alreadyCommitted => {
+    const operationId = 'op-v-title'
+    const requestHash = 'sha256:' + 'e'.repeat(64)
+    const version = remote('v-title', 'auto', { historyEvent: 'rename', title: '单独命名' })
+    const committed = { status: 'committed', operationId, requestHash, version }
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error('connection lost before sending'))
+      .mockResolvedValueOnce({ status: 200, json: async () => alreadyCommitted ? committed : { status: 'unknown', operationId, code: 'OPERATION_UNKNOWN' } })
+      .mockResolvedValueOnce({ status: 201, json: async () => committed })
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', csrfToken: 'csrf-fixture', request,
+      getState: () => ({ status: 'ready', pending: [], revision: '1' }) })
+    try {
+      await expect(provider.createSnapshot({ operationId, purpose: 'auto', renamedTitle: '单独命名', expectedMetadataRevision: '3' }))
+        .resolves.toMatchObject({ status: 'unknown', operationId })
+      await expect(provider.resumeTitleCapture(operationId)).resolves.toMatchObject({ status: 'committed', version: { title: '单独命名' } })
+      expect(request.mock.calls.map(([, init]) => init.method)).toEqual(alreadyCommitted ? ['POST', 'GET'] : ['POST', 'GET', 'POST'])
+      expect(request.mock.calls[1][0]).toContain('versionEvents=title-v1')
+      if (!alreadyCommitted) expect(request.mock.calls[2][1].body).toBe(request.mock.calls[0][1].body)
+      expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ operationId, title: '单独命名', expectedMetadataRevision: '3' })
+    } finally { provider.dispose() }
+  })
+
+  it.each([false, true])('resumes a missing body capture only for its original source (same provider: %s)', async sameProvider => {
+    const operationId = 'op-v-auto'
+    const state = { status: 'ready', pending: [], epoch: '1', revision: '1' }
+    const request = vi.fn()
+    if (sameProvider) request.mockRejectedValueOnce(new Error('connection lost'))
+    request.mockResolvedValueOnce({ status: 200, json: async () => ({ status: 'unknown', operationId, code: 'OPERATION_UNKNOWN' }) })
+      .mockResolvedValueOnce({ status: 201, json: async () => ({ status: 'committed', operationId,
+        requestHash: 'sha256:' + 'a'.repeat(64), version: remote('v-auto', 'auto') }) })
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', csrfToken: 'fixture', request, getState: () => state })
+    const onAutoVersionSubmitted = vi.fn()
+    const capture = { operationId, purpose: 'auto', expectedEpoch: '1', expectedRevision: '1', onAutoVersionSubmitted }
+    try {
+      if (sameProvider) await expect(provider.createSnapshot(capture)).resolves.toMatchObject({ status: 'unknown' })
+      onAutoVersionSubmitted.mockClear()
+      await expect(provider.queryOperation(operationId)).resolves.toMatchObject({ status: 'unknown', code: 'OPERATION_UNKNOWN' })
+      await expect(provider.createSnapshot({ ...capture, expectedEpoch: '2' })).rejects.toMatchObject({ code: 'VERSION_SOURCE_CONFLICT' })
+      expect(onAutoVersionSubmitted).not.toHaveBeenCalled()
+      await expect(provider.createSnapshot(capture)).resolves.toMatchObject({ status: 'committed', operationId })
+      expect(onAutoVersionSubmitted).toHaveBeenCalledOnce()
+      expect(request.mock.calls.map(([, init]) => init.method)).toEqual(sameProvider ? ['POST', 'GET', 'POST'] : ['GET', 'POST'])
+      expect(request.mock.lastCall[1].headers['Idempotency-Key']).toBe(operationId)
+      if (sameProvider) expect(request.mock.lastCall[1].body).toBe(request.mock.calls[0][1].body)
+    } finally { provider.dispose() }
+  })
+
+  it('keeps an empty cover distinct from missing history and reuses the original cover request', async () => {
+    const operationId = 'op-v-cover'
+    const priorCover = { preset: 'preview-lake', offset: 66 }
+    const version = remote('v-cover', 'auto', { historyEvent: 'cover', cover: null })
+    const committed = { status: 'committed', operationId, requestHash: 'sha256:' + 'f'.repeat(64), version }
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValueOnce({ status: 200, json: async () => ({ status: 'unknown', operationId, code: 'OPERATION_UNKNOWN' }) })
+      .mockResolvedValueOnce({ status: 201, json: async () => committed })
+    const state = { status: 'ready', pending: [], epoch: '1', revision: '1', lastSeq: '1' }
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', csrfToken: 'fixture', request,
+      getState: () => state, getCurrentDocumentCover: () => priorCover, resolveDocumentCover: cover => cover })
+    try {
+      await expect(provider.createSnapshot({ operationId, purpose: 'auto', changedCover: null, previousCover: priorCover,
+        expectedMetadataRevision: '3' })).resolves.toMatchObject({ status: 'unknown', operationId })
+      expect(provider.isCurrentSnapshot(version)).toBe(false)
+      expect(provider.isCurrentSnapshot({ ...version, cover: undefined })).toBe(true)
+      await expect(provider.resumeMetadataCapture(operationId)).resolves.toMatchObject({ status: 'committed', version: { cover: null } })
+      expect(request.mock.calls[1][0]).toContain('versionEvents=cover-v1')
+      expect(request.mock.calls[2][1].body).toBe(request.mock.calls[0][1].body)
+      expect(JSON.parse(request.mock.calls[0][1].body)).toMatchObject({ operationId, cover: null, previousCover: priorCover, expectedMetadataRevision: '3' })
+    } finally { provider.dispose() }
+  })
+
+  it('only recognizes a settled, matching epoch, revision and watermark as current', () => {
+    const state = { status: 'ready', pending: [], epoch: '1', revision: '9', lastSeq: '12' }
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', getState: () => state,
+      getCurrentDocumentTitle: () => '当前标题' })
+    const latest = { sourceEpoch: '1', sourceRevision: '9', capturedSeq: '12' }
+    try {
+      expect(provider.isCurrentSnapshot(latest)).toBe(true)
+      expect(provider.isCurrentSnapshot({ ...latest, titleKnown: true, document: { title: '以前的标题' } })).toBe(false)
+      expect(provider.isCurrentSnapshot({ ...latest, titleKnown: true, document: { title: '当前标题' } })).toBe(true)
+      expect(provider.isCurrentSnapshot({ ...latest, sourceRevision: '8' })).toBe(false)
+      expect(provider.isCurrentSnapshot({ ...latest, sourceEpoch: '2' })).toBe(false)
+      state.pending.push('durable-in-flight')
+      expect(provider.isCurrentSnapshot(latest)).toBe(false)
+    } finally { provider.dispose() }
+  })
+
   it('pre/post_restore 翻成 restore、approval 翻成 manual，purpose 原样保留给恢复校验', async () => {
     const rows = [remote('v-auto', 'auto'), remote('v-pre', 'pre_restore'), remote('v-post', 'post_restore'), remote('v-appr', 'approval')]
     const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1',
@@ -678,6 +840,50 @@ describe('服务端 purpose → 快照 kind（provider 侧适配）', () => {
         ['v-post', 'restore', 'post_restore'],
         ['v-appr', 'manual', 'approval'],
       ])
+    } finally { provider.dispose() }
+  })
+
+  it('旧快照计算忙时重试读取，权限失败立即结束', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce({ status: 503, json: async () => ({ code: 'PG_VERSION_COMPUTE_BUSY', retryable: true }) })
+      .mockResolvedValueOnce({ status: 403, json: async () => ({ code: 'WRITE_FORBIDDEN' }) })
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', request })
+    try {
+      await expect(provider.get('v-old')).rejects.toMatchObject({ code: 'WRITE_FORBIDDEN' })
+      expect(request.mock.calls.map(([url, init]) => [new URL(url, 'http://localhost').pathname.split('/').at(-1), init.method]))
+        .toEqual([['v-old', 'GET'], ['v-old', 'GET']])
+    } finally { provider.dispose() }
+  })
+
+  it('旧快照等待重试时切换权限会终止请求', async () => {
+    vi.useFakeTimers()
+    const request = vi.fn(async () => ({ status: 503, json: async () => ({ code: 'PG_VERSION_COMPUTE_BUSY', retryable: true }) }))
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1', request })
+    try {
+      const result = expect(provider.get('v-old')).rejects.toMatchObject({ code: 'VERSION_CONTEXT_CHANGED' })
+      await vi.advanceTimersByTimeAsync(0)
+      provider.reset('authorization-required')
+      await vi.runAllTimersAsync()
+      await result
+      expect(request).toHaveBeenCalledOnce()
+    } finally { provider.dispose(); vi.useRealTimers() }
+  })
+
+  it('只在还原回执与已授权的两条记录吻合时显示来源时间', async () => {
+    const rows = [remote('v-post', 'post_restore', { restoredFromCreatedAt: 1 }), remote('v-pre', 'pre_restore'), remote('v-source', 'auto')]
+    const recentRestore = { postVersionId: 'v-post', operationId: 'op-v-post', targetVersionId: 'v-source' }
+    const provider = createHttpVersioningProvider({ tenantId: 'tenant-1', docId: 'doc-1',
+      request: async () => ({ status: 200, json: async () => rows }), getRecentRestore: () => recentRestore })
+    try {
+      const versions = await provider.list()
+      expect(versions[0].restoredFromCreatedAt).toBe(versions[2].createdAt)
+      const vm = { compactHeader: true, versionPanelKind: 'history', versionList: versions,
+        versionTimelineClass: () => ({ selected: false }), versionActorLabel: record => record.author }
+      const describeRow = versioningMixin.methods.versionTimelineItem.bind(vm)
+      expect(describeRow(versions[0]).desc).toBe(`最近更新 · 还原自 ${formatVersionTime(versions[2].createdAt)} 的版本`)
+      expect(describeRow(versions[1]).desc).toBe('还原前版本')
+      recentRestore.operationId = 'different-operation'
+      expect((await provider.list())[0].restoredFromCreatedAt).toBeUndefined()
     } finally { provider.dispose() }
   })
 

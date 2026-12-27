@@ -74,6 +74,25 @@ describe('AI 适配层 · 四档接入归一化', () => {
 })
 
 describe('AI 适配层 · SSE 解码与帧解析', () => {
+  it('宿主要求完整终止帧时，EOF 前的片段不能作为完成结果', async () => {
+    for (const ending of ['', 'data: [DONE]', 'data: [DONE]\n', 'data: [DONE]\n\n']) {
+      const observed = []
+      const provider = normalizeAIProvider({
+        endpoint: '/ai-operations',
+        protocol: 'chatStream',
+        requireTerminal: true,
+        request: async () => 'data: {"content":"partial"}\n\n' + ending,
+      })
+      const error = await new Promise(resolve => provider.stream({
+        onChunk: chunk => observed.push(chunk),
+        onDone: () => resolve(null),
+        onError: resolve,
+      }))
+      expect(observed).toEqual(['partial'])
+      if (ending.endsWith('\n\n')) expect(error).toBeNull()
+      else expect(error?.message).toContain('未完成响应')
+    }
+  })
   it('按空行派发事件，多行 data 用 \\n 拼接，注释行忽略', () => {
     const events = []
     const decoder = createSseDecoder({ onEvent: event => events.push(event) })

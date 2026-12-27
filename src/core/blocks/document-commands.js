@@ -76,7 +76,9 @@ export function createDocumentCommands() {
         if (patch.numberingLevel !== null && (!Number.isInteger(patch.numberingLevel) || patch.numberingLevel < 1 || patch.numberingLevel > 9)) return false
         next.numberingLevel = patch.numberingLevel
       }
-      if (next.numbering === node.attrs.numbering && next.numberingStart === node.attrs.numberingStart && next.numberingLevel === node.attrs.numberingLevel) return false
+      if (!next.numbering || next.numberingStart == null || patch && 'numberingLevel' in patch) next.numberingStandalone = false
+      if (next.numbering === node.attrs.numbering && next.numberingStart === node.attrs.numberingStart
+        && next.numberingLevel === node.attrs.numberingLevel && next.numberingStandalone === node.attrs.numberingStandalone) return false
       if (dispatch) tr.setNodeMarkup(pos, node.type, next)
       return true
     },
@@ -85,7 +87,7 @@ export function createDocumentCommands() {
       const node = nodeAtSafe(tr.doc, pos)
       if (!node || node.type.name !== 'heading') return false
       const next = { ...node.attrs, numbering: !node.attrs.numbering }
-      if (!next.numbering) { next.numberingStart = null; next.numberingLevel = null }
+      if (!next.numbering) { next.numberingStart = null; next.numberingLevel = null; next.numberingStandalone = false }
       if (dispatch) tr.setNodeMarkup(pos, node.type, next)
       return true
     },
@@ -95,7 +97,7 @@ export function createDocumentCommands() {
      * - `1` 重新开始编号
      * - `7` 设置编号的值
      * 只改该 item 的 numberStart，兄弟项的编号由 computeOrderedListNumbers 现算。
-     * 显式起点会覆盖「继续编号」的接号，所以同时把列表上的 continueFrom 摘掉。
+     * 只有首项覆盖「继续编号」的接号，后项只改变它自己及之后的编号。
      */
     setLarkDocListItemNumber: (pos, numberStart) => ({ tr, dispatch }) => {
       const node = nodeAtSafe(tr.doc, pos)
@@ -104,7 +106,7 @@ export function createDocumentCommands() {
       const parent = $pos.parent
       if (!parent || parent.type.name !== 'orderedList') return false
       const next = numberStart === null ? null : clampHeadingNumberStart(numberStart)
-      const unlink = next !== null && parent.attrs?.continueFrom === true
+      const unlink = next !== null && $pos.index() === 0 && parent.attrs?.continueFrom === true
       if (!unlink && next === (node.attrs?.numberStart ?? null)) return false
       if (dispatch) {
         if (unlink) tr.setNodeMarkup($pos.before(), parent.type, { ...parent.attrs, continueFrom: false })

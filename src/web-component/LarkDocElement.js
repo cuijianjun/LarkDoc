@@ -22,6 +22,7 @@
 
 import { LarkDoc } from '../LarkDoc'
 import { OBSERVED_ATTRIBUTES, readOptionsFromElement, applyAttributeChange } from './attributes'
+import { DOCUMENT_SCHEMA_VERSION } from '../core/documentSchema'
 import { EVENT_MAP } from './events'
 
 /**
@@ -109,6 +110,10 @@ export class LarkDocElement extends HTMLElement {
       return
     }
     const result = applyAttributeChange(name, newValue)
+    if (name === 'user' && result.options?.user?.id !== this._options?.user?.id) {
+      this._scheduleRebuild()
+      return
+    }
     // 自动保存标量属性：走门面运行时 API 热更，不重建实例。
     // 属性被移除时 result.value 为 null —— 传 undefined 让配置回落默认值，
     // 否则 delay 会变成 0（每次改动立刻落盘）、语义与「没配过」不一致。
@@ -177,8 +182,7 @@ export class LarkDocElement extends HTMLElement {
     // 这是 Web Component 的通用惯例；content 属性存在时以属性为准。
     const slotHTML = this._consumeSlotHTML()
     if (slotHTML && this._options.content == null && props.initialContent == null) {
-      // slot 只提供初始化兜底；有持久化草稿时仍由 Workspace 在 ready 前恢复，
-      // 避免重连把宿主已写入、已保存的正文重置为声明内容。
+      // slot 是宿主提供的正文，与 content 属性采用相同的初始化优先级。
       this._options.content = slotHTML
       props.initialContent = slotHTML
     }
@@ -228,19 +232,29 @@ export class LarkDocElement extends HTMLElement {
       const newContent = Object.prototype.hasOwnProperty.call(nextOptions, 'content') &&
         !Object.is(nextOptions.content, this._options.content)
       const newTitle = !Object.is(nextOptions.title, this._options.title) && nextOptions.title !== undefined
-      // 在重建执行时取值，保留排队期间的编辑；只有显式新 content 才是换文档。
-      const preservedState = this.document && !newContent
+      const newOwner = ['documentId', 'tenantId', 'storageNamespace', 'session'].some(key => nextOptions[key] !== this._options[key]) ||
+        nextOptions.user?.id !== this._options.user?.id
+      // 只给同一文档的外观/配置重建带上实时正文。
+      const preservedState = this.document && !newContent && !newOwner
         ? { content: this.document.getJSON(), title: this.document.getTitle() }
         : {}
+      const documentId = this._options.documentId ?? this._options.content?.documentId
+      if (preservedState.content && documentId) {
+        preservedState.content = {
+          documentId, revisionId: this.document.getWorkspace?.()?.getBaselineRevision?.() ?? null,
+          content: preservedState.content, schemaVersion: DOCUMENT_SCHEMA_VERSION,
+        }
+      }
       if (newTitle) {
         delete preservedState.title
       }
-      if (this.document) {
+      if (this.document && !newOwner) {
         const previous = this.document.options._preserveRuntimeState || {}
         // 首次 ready 前仍恢复草稿；连续重建须延续已保留的运行状态或明确新值。
         preservedState._preserveRuntimeState = {
           content: this._actualReady || previous.content === true || newContent,
           title: this._actualReady || previous.title === true || newContent || newTitle,
+          declaredContent: Object.prototype.hasOwnProperty.call(this._options, 'content'),
         }
         // 运行时 setAutoSave() 只改当前实例；其它非 live 属性（placeholder / content /
         // mode …）触发重建时若不带上，配置会悄悄回落到默认，与门面「重建后仍是新值」

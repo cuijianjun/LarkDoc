@@ -35,6 +35,63 @@ const receipt = (extra = {}) => ({ status: 'committed', operationId: 'read1', re
   notification: notification({ read: true, readRevision: '1' }), preference: preference(), unreadCount: 10, replayed: false, ...extra })
 afterEach(() => { active.splice(0).forEach(provider => provider.dispose()); vi.useRealTimers() })
 
+it('协作通道补发通知和游标时不会启动SSE', async () => {
+  const request = vi.fn().mockResolvedValue(json(200, snapshot()))
+  const unsubscribe = vi.fn()
+  const subscribeEvents = vi.fn(() => unsubscribe)
+  const provider = port(request, { subscribeEvents })
+  await provider.snapshot()
+  const stop = provider.subscribe(() => {})
+  const [cursor, deliver] = subscribeEvents.mock.calls[0]
+  expect(cursor()).toBe('opaque-cut')
+  deliver({ type: 'NOTIFICATION_FRAME', frame: { notification: notification(), cursor: 'next', unreadCount: 10 } })
+  expect(cursor()).toBe('next')
+  expect(provider.getState()).toMatchObject({ connection: 'connected', unreadCount: 10 })
+  expect(request).toHaveBeenCalledOnce()
+  stop()
+  expect(unsubscribe).toHaveBeenCalledOnce()
+})
+
+it('从SSE切换后忽略旧连接迟到的失权响应', async () => {
+  let completeSse, receive
+  const stale = new Promise(resolve => { completeSse = resolve })
+  const request = vi.fn(url => url.endsWith('/events') ? stale : Promise.resolve(json(200, snapshot())))
+  const subscribeEvents = vi.fn((_, listener) => {
+    if (!receive) return null
+    receive = listener
+    return () => {}
+  })
+  const provider = port(request, { subscribeEvents })
+  await provider.snapshot()
+  const stop = provider.subscribe(() => {})
+  expect(request.mock.calls.at(-1)[0]).toMatch(/\/events$/)
+  receive = () => {}
+  provider.useRealtime()
+  receive({ type: 'NOTIFICATION_FRAME', frame: { cursor: 'socket-cursor', unreadCount: 8 } })
+  completeSse(json(401, {}))
+  await stale
+  await Promise.resolve()
+  expect(provider.getState()).toMatchObject({ connection: 'connected', cursor: 'socket-cursor', unreadCount: 8 })
+  stop()
+})
+
+it('当前SSE连接超时仍会重连', async () => {
+  vi.useFakeTimers()
+  let subscriptions = 0
+  const request = vi.fn(url => {
+    if (!url.endsWith('/events')) return Promise.resolve(json(200, snapshot()))
+    subscriptions++
+    return new Promise(() => {})
+  })
+  const provider = port(request)
+  await provider.snapshot()
+  const stop = provider.subscribe(() => {})
+  expect(subscriptions).toBe(1)
+  await vi.advanceTimersByTimeAsync(15500)
+  expect(subscriptions).toBe(2)
+  stop()
+})
+
 describe('服务端全部已读', () => {
   it('发送规范read-all而非遍历已加载项，提交后重新读取当前快照', async () => {
     let reads = 0
@@ -136,6 +193,60 @@ describe('US9 HTTP/SSE端口（E1流注入，不是浏览器或真实PG证据）
     expect(provider.getState().items.find(value => value.notificationId === 'notice1')).toMatchObject({ read: true, readRevision: '2' })
     expect(provider.getState().items).toHaveLength(2)
     expect(provider.getState().unreadCount).toBe(10)
+  })
+
+  it('分页临时失败时保留已加载项和游标，重试追加且不覆盖未读总数', async () => {
+    const request = vi.fn().mockResolvedValueOnce(json(200, snapshot()))
+      .mockResolvedValueOnce(json(503, {}))
+      .mockResolvedValueOnce(json(200, { items: [notification({ notificationId: 'older', eventId: 'old-event' })], hasMore: false, pageCursor: null }))
+    const provider = port(request)
+    await provider.snapshot()
+    await expect(provider.loadMore()).rejects.toMatchObject({ code: 'NOTIFICATION_HISTORY_FAILED' })
+    expect(provider.getState()).toMatchObject({ status: 'ready', unreadCount: 11, pageCursor: 'opaque-history', items: [notification()] })
+    await provider.loadMore()
+    expect(provider.getState().items.map(note => note.notificationId)).toEqual(['notice1', 'older'])
+    expect(provider.getState().hasMore).toBe(false)
+    expect(provider.getState().unreadCount).toBe(11)
+  })
+
+  it('从真实接口投影卡片，并为已离开加载页的旧消息重新确认定位权限', async () => {
+    const comment = notification({ type: 'reaction', targetKind: 'comment', actor: { id: 'bob' },
+      createdAt: '2026-11-25T12:30:00Z', replyId: 'r', quote: '😀'.repeat(1000), reactions: [{ glyph: '👏', count: 2 }, { glyph: 'smile', count: 3 }, { glyph: 'arbitrary', count: 4 }] })
+    const older = notification({ notificationId: 'older', eventId: 'e2', type: 'mention', threadId: undefined, targetKind: 'body',
+      actor: { id: 'bob' }, createdAt: '2026-11-25T12:00:00Z', mentionId: 'mention-instance' })
+    const request = vi.fn().mockResolvedValueOnce(json(200, snapshot({ items: [comment] })))
+      .mockResolvedValueOnce(json(200, older)).mockResolvedValueOnce(json(404, {}))
+    const provider = port(request)
+    await provider.snapshot()
+    expect(provider.getState().items[0]).toMatchObject({ actor: { id: 'bob' }, replyId: 'r', quote: comment.quote, reactions: comment.reactions.slice(0, 2) })
+    await expect(provider.openTarget('older')).resolves.toMatchObject({ kind: 'body', documentId: 'doc1', mentionId: 'mention-instance' })
+    expect(request.mock.lastCall[0]).toMatch(/\/notifications\/older\/target$/)
+    await expect(provider.openTarget('older')).rejects.toMatchObject({ code: 'NOTIFICATION_TARGET_UNAVAILABLE' })
+  })
+
+  it('AI 回复结果不明时重试沿用原操作，服务端确认后才完成', async () => {
+    const accepted = notification({ type: 'ai-reply', targetKind: 'comment',
+      actor: { id: 'assistant' }, createdAt: '2026-11-25T12:30:00Z', replyId: 'r', body: '模型返回的回复' })
+    const operations = []
+    const request = vi.fn(async (_, init) => {
+      if (init.method === 'GET') return json(200, snapshot({ aiReplyAvailable: true }))
+      const input = JSON.parse(init.body)
+      operations.push(input.operationId)
+      if (operations.length === 1) throw new Error('connection lost after send')
+      if (operations.length === 2) return json(202, { status: 'pending', operationId: input.operationId })
+      if (operations.length === 3) return json(409, { code: 'PG_NOTIFICATION_CONFLICT' })
+      return json(200, { status: 'committed', operationId: input.operationId, notification: accepted })
+    })
+    const provider = port(request)
+    await provider.snapshot()
+    const target = { threadId: accepted.threadId, replyId: accepted.replyId }
+    await expect(provider.requestAiReply(target)).rejects.toThrow('connection lost')
+    await expect(provider.requestAiReply(target)).resolves.toBe(false)
+    await expect(provider.requestAiReply(target)).rejects.toMatchObject({ code: 'COMMENT_AI_SOURCE_CHANGED' })
+    expect(new Set(operations).size).toBe(1)
+    await expect(provider.requestAiReply(target)).resolves.toBe(true)
+    expect(operations[3]).not.toBe(operations[0])
+    expect(request.mock.lastCall[1].headers).toMatchObject({ 'Idempotency-Key': operations[3], 'X-CSRF-Token': 'csrf' })
   })
 
   it('HTTP410先清旧私密数据再当前快照，不从全局最早重放', async () => {

@@ -1,5 +1,5 @@
 /** Optional controls for an attached video. Playback and fullscreen stay in the node view. */
-export function bindVideoPopups({ shell, video, rate, quality, volume, el, markUi, icons }) {
+export function bindVideoPopups({ shell, video, rate, quality, volume, el, markUi, icons, qualities, switchQuality }) {
   const doc = shell.ownerDocument
   const view = doc.defaultView
   let openPopup = null
@@ -57,7 +57,7 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
       }, 200)
     }
     trigger.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'touch') showPopup(popup, trigger)
+      if (!trigger.disabled && event.pointerType !== 'touch') showPopup(popup, trigger)
     })
     trigger.addEventListener('pointerleave', leave)
     popup.addEventListener('pointerenter', cancelPopupHide)
@@ -70,6 +70,7 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
     const popup = markUi(el('div', 'lark-doc-video-popup lark-doc-video-menu', { role: 'menu', 'aria-label': ariaLabel }))
     const rows = options.map((option) => {
       const item = el('button', 'lark-doc-video-menu-item', { type: 'button', role: 'menuitemradio', 'aria-checked': String(option.value === current) })
+      item.disabled = option.disabled === true
       const check = el('span', 'lark-doc-video-menu-check', { 'aria-hidden': 'true' })
       check.textContent = '✓'
       const label = el('span', 'lark-doc-video-menu-label')
@@ -78,8 +79,7 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
       item.appendChild(label)
       item.addEventListener('click', (event) => {
         event.stopPropagation()
-        onPick(option.value)
-        rows.forEach((row) => row.setAttribute('aria-checked', String(row === item)))
+        if (onPick(option.value) !== false) rows.forEach((row) => row.setAttribute('aria-checked', String(row === item)))
         closePopup(popup.contains(doc.activeElement))
       })
       popup.appendChild(item)
@@ -93,9 +93,15 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
     video.playbackRate = value
     rate.textContent = `${value}x`
   })
-  const QUALITY_OPTIONS = ['360p', '480p', '原画'].map(value => ({ value, label: value }))
-  // 本地只有一个源文件，清晰度是**档位展示**（切档不换源，和飞书同款菜单交互）。
-  const qualityMenu = buildMenu('清晰度', QUALITY_OPTIONS, '480p', (value) => { quality.textContent = value })
+  const QUALITY_OPTIONS = ['360p', '480p', '原画'].map(value => ({ value, label: value, disabled: !qualities.includes(value) }))
+  const qualityMenu = buildMenu('清晰度', QUALITY_OPTIONS, quality.textContent, (value) => {
+    switchQuality(value)
+    return false
+  })
+  const syncQuality = () => Array.from(qualityMenu.children).forEach((row, index) => {
+    row.setAttribute('aria-checked', String(QUALITY_OPTIONS[index].value === quality.textContent))
+  })
+  video.addEventListener('loadeddata', syncQuality)
 
   for (const [trigger, menu] of [[rate, rateMenu], [quality, qualityMenu]]) {
     bindPopupHover(menu, trigger)
@@ -104,7 +110,7 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
       showPopup(menu, trigger)
       if (event.detail === 0) menu.querySelector('[aria-checked="true"]').focus()
     })
-    const items = Array.from(menu.children)
+    const items = Array.from(menu.children).filter(item => !item.disabled)
     menu.addEventListener('keydown', event => {
       const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
       if (!step) return
@@ -209,6 +215,7 @@ export function bindVideoPopups({ shell, video, rate, quality, volume, el, markU
   syncVolume()
   return () => {
     video.removeEventListener('volumechange', syncVolume)
+    video.removeEventListener('loadeddata', syncQuality)
     doc.removeEventListener('pointerdown', onDocumentPointerDown, true)
     doc.removeEventListener('keydown', onDocumentKeyDown, true)
     closePopup()

@@ -77,36 +77,56 @@ export const transferMethods = {
     const action = format === 'print' ? 'print' : 'download'
     const ports = ['identity', 'authorization', 'security']
     const providers = ports.map(name => session?.getProvider?.(name))
-    const allowed = () => !this._disposed && !editor?.isDestroyed && !session?._destroyed
+    const authorization = session?.getProvider?.('authorization')
+    const sameDocument = () => !this._disposed && !editor?.isDestroyed && !session?._destroyed
+      && this.getEditor() === editor && this.getSession() === session && session?.user?.id === principal
+      && session?._privateIdentityGeneration === generation
+      && this.props.documentId === documentId && session?.documentId === sessionDocumentId
+    const allowed = () => sameDocument() && editor?.state?.doc === source && session?._authorizationGeneration === auth
       && !this.state.importing && !editor?.storage?.larkDoc?.pagedImport
       && ports.every((name, index) => session?.getProvider?.(name) === providers[index])
-      && this.getEditor() === editor && this.getSession() === session && session?.user?.id === principal
-      && session?._privateIdentityGeneration === generation && session?._authorizationGeneration === auth
-      && this.props.documentId === documentId && session?.documentId === sessionDocumentId && editor?.state?.doc === source
       && (typeof session?._identityCurrent !== 'function' || session._identityCurrent())
       && (typeof session?.can !== 'function' || (session.can('canView') && session.can('canExport')))
       && evaluateOutputPolicy(session?.getProvider?.('security')?.policy, action).allowed
       && isExportEnabled(this.state.editorConfig) && this.state.editorConfig.importExport.exportFormats.includes(format)
     if (!allowed()) return false
     try {
+      if (format === 'print') {
+        const { exportPdf } = await import(/* webpackChunkName: "import-export" */ '../utils/export/index.js')
+        const root = editor?.view?.dom?.closest('.lark-doc')
+        const canStart = () => allowed() && root?.isConnected && !root.ownerDocument.body.classList.contains('lark-doc-printing')
+        if (!canStart()) return false
+        const folded = Array.from(editor.storage.larkDoc.folded)
+        const restoreFolds = () => {
+          if (!sameDocument()) return
+          for (const id of folded) {
+            if (!editor.storage.larkDoc.folded.has(id)) editor.commands.toggleLarkDocFoldById(id)
+          }
+        }
+        let started = false
+        try {
+          folded.forEach(id => editor.commands.toggleLarkDocFoldById(id))
+          await this.host.nextTick?.()
+          if (canStart() && typeof authorization?.authorizeExport === 'function' &&
+              await authorization.authorizeExport({}) !== true) throw new Error('当前账号没有导出权限。')
+          started = exportPdf(root, { title: this.state.title, shouldPrint: canStart, onPrinted: restoreFolds }).ok
+          return started
+        } finally { if (!started) restoreFolds() }
+      }
       const { downloadText, htmlToMarkdown, safeFileName } = await import(/* webpackChunkName: "import-export" */ '../utils/importExport')
+      if (!allowed()) return false
+      const markdown = format === 'md' ? await htmlToMarkdown(this.getExportHTML()) : null
+      if (!allowed()) return false
+      if (typeof authorization?.authorizeExport === 'function' &&
+          await authorization.authorizeExport({}) !== true) throw new Error('当前账号没有导出权限。')
       if (!allowed()) return false
       const filename = safeFileName(this.state.title)
       if (format === 'html') downloadText(this.getExportHTML(), `${filename}.html`, 'text/html;charset=utf-8')
       else if (format === 'json') downloadText(JSON.stringify({ schemaVersion: DOCUMENT_SCHEMA_VERSION, title: this.state.title, document: this.getJSON() }, null, 2), `${filename}.json`, 'application/json')
       else if (format === 'txt') downloadText(this.getText(), `${filename}.txt`, 'text/plain;charset=utf-8')
       else if (format === 'md') {
-        const markdown = await htmlToMarkdown(this.getExportHTML())
-        if (!allowed()) return false
         downloadText(markdown, `${filename}.md`, 'text/markdown;charset=utf-8')
         this.state.notice = 'Markdown 为简化导出，字体、分栏、公式和图片裁剪布局可能降级；JSON 可保留完整正文'
-      } else if (format === 'print') {
-        const folded = Array.from(editor.storage.larkDoc.folded)
-        folded.forEach(id => editor.commands.toggleLarkDocFoldById(id))
-        if (this.host.nextTick) this.host.nextTick(() => {
-          try { if (allowed()) this.getWindow().print() }
-          finally { if (!editor.isDestroyed) folded.forEach(id => editor.commands.toggleLarkDocFoldById(id)) }
-        })
       }
       return true
     } catch (error) {

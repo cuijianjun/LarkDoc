@@ -51,6 +51,8 @@ const HOVER_CLOSE_MS = 150
  * @param {string} [options.icon] 触发按钮前导图标（`icons.js` 的键）；不传则没有图标节点
  * @param {string} [options.caret] 尾部指示图标，默认 `chevronDown`；飞书分享面板那种实心三角传 `caretSolid`
  * @param {number} [options.caretSize] 尾部指示图标边长，默认 12
+ * @param {string} [options.checkIcon] 当前选项的勾选图标，默认 `check`
+ * @param {number} [options.checkSize] 勾选图标边长，默认 14
  * @param {(value: any) => void} [options.onChange] 选中新值时回调（同值不触发，与 SFC 一致）
  * @returns {{ el: HTMLSpanElement, update(state: object): void, close(): void, destroy(): void }}
  */
@@ -65,6 +67,8 @@ export function createSelect(options = {}) {
     icon = '',
     caret = 'chevronDown',
     caretSize = 12,
+    checkIcon = 'check',
+    checkSize = 14,
   } = options
 
   let config = {
@@ -78,6 +82,7 @@ export function createSelect(options = {}) {
   let hoverTimer = null
   let hoverOpened = false
   let escapeTarget = null
+  let pointerRoot = null
   let parentMenu = null
 
   const el = document.createElement('span')
@@ -124,7 +129,7 @@ export function createSelect(options = {}) {
 
   // 弹层常驻创建、按需挂载：v-if 等价语义 = 「不在 DOM 里」，不是 display:none。
   const menu = document.createElement('div')
-  menu.className = 'lark-doc-select-menu'
+  menu.className = options.menuClassName ? `lark-doc-select-menu ${options.menuClassName}` : 'lark-doc-select-menu'
   menu.id = `lark-doc-select-${Math.random().toString(36).slice(2)}`
   trigger.setAttribute('aria-controls', menu.id)
   menu.setAttribute('role', 'listbox')
@@ -156,7 +161,7 @@ export function createSelect(options = {}) {
       const check = document.createElement('span')
       check.className = 'lark-doc-select-check'
       check.setAttribute('aria-hidden', 'true')
-      check.appendChild(iconNode('check', 14, 'lark-doc-check-icon'))
+      check.appendChild(iconNode(checkIcon, checkSize, 'lark-doc-check-icon'))
       const checkText = document.createElement('span')
       checkText.className = 'sr-only'
       checkText.textContent = '✓'
@@ -227,7 +232,9 @@ export function createSelect(options = {}) {
   }
 
   function onOutside(event) {
-    if (!el.contains(event.target) && !menu.contains(event.target)) close()
+    if (event.currentTarget === document && event.target === pointerRoot?.host) return
+    const path = event.composedPath()
+    if (!path.includes(el) && !path.includes(menu)) close()
   }
 
   // 工作区会隔离 Esc 冒泡；在所属根捕获，同时保留多文档之间的隔离。
@@ -235,15 +242,22 @@ export function createSelect(options = {}) {
     if (event.key !== 'Escape') return
     const ownsOption = menu.contains(event.target), ownsTrigger = trigger.contains(event.target)
     if (event.isComposing || event.keyCode === 229) { if (ownsOption || ownsTrigger) event.stopPropagation(); return }
-    if (ownsOption || ownsTrigger) {
-      if (ownsOption) event.preventDefault()
-      event.stopPropagation(); close()
+    if (open) {
+      if (options.onEscape?.(event)) { close(); return }
+      // Focused options handle Escape on the menu itself (and prevent the native default).
+      if (ownsOption) return
+      // A hover-open select can dismiss itself without taking Escape from the focused control.
+      if (!hoverOpened || ownsTrigger) event.stopPropagation()
+      close()
       if (ownsOption && trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true })
-    } else close()
+    }
   }
 
   function bindGlobal() {
     document.addEventListener('pointerdown', onOutside, true)
+    const root = el.getRootNode()
+    pointerRoot = root?.mode === 'closed' ? root : null
+    pointerRoot?.addEventListener('pointerdown', onOutside, true)
     escapeTarget = el.closest('.lark-doc') || el.ownerDocument
     escapeTarget.addEventListener('keydown', onEscape, true)
     window.addEventListener('scroll', position, true)
@@ -252,6 +266,8 @@ export function createSelect(options = {}) {
 
   function unbindGlobal() {
     document.removeEventListener('pointerdown', onOutside, true)
+    pointerRoot?.removeEventListener('pointerdown', onOutside, true)
+    pointerRoot = null
     escapeTarget?.removeEventListener('keydown', onEscape, true)
     escapeTarget = null
     window.removeEventListener('scroll', position, true)
@@ -260,16 +276,17 @@ export function createSelect(options = {}) {
 
   function openMenu() {
     if (open) return
+    options.onOpen?.()
     open = true
     const current = config.options.findIndex((item) => item.value === config.value)
     highlightIndex = current === -1 ? 0 : current
     paintTrigger()
     paintRows()
-    // 文档操作中的嵌套下拉浮出滚动区域；普通下拉保留原有结构和变体样式。
+    // 顶栏和嵌套文档菜单通过同一工作区宿主绕过滚动容器。
     menu._larkDocSelectOwner = el
     parentMenu = el.closest('.lark-doc-header-menu')
     parentMenu?.addEventListener('close', close)
-    ;(parentMenu && el.closest('.lark-doc') || el).appendChild(menu)
+    ;(options.menuHost?.() || (parentMenu && el.closest('.lark-doc')) || el).appendChild(menu)
     position()
     bindGlobal()
   }
@@ -277,6 +294,9 @@ export function createSelect(options = {}) {
   function close() {
     if (!open) return
     open = false
+    clearTimeout(hoverTimer)
+    hoverTimer = null
+    hoverOpened = false
     parentMenu?.removeEventListener('close', close)
     parentMenu = null
     menu.style.left = ''

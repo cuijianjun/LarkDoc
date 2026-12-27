@@ -219,6 +219,6 @@ describe('P7-03 derived snapshot: gate wiring on both sides', () => {
     expect(panel).toContain("setAttr(jump, 'title', state.pending ? '正文还在载入，稍后可跳转' : null)")
     expect(panel).toContain("call('onJump', pos)")
     const wiring = read('src/components/lark-doc/editor/panelsUiMixin.js')
-    expect(wiring).toMatch(/onJump:\s*(?:\(pos\)|pos)\s*=>\s*this\.jumpHeading\(pos\)/)
+    expect(wiring).toMatch(/onJump:\s*(?:\(pos\)|pos)\s*=>\s*pos === -1\s*\?\s*this\.jumpDocumentStart\(\)\s*:\s*this\.jumpHeading\(pos\)/)
   })
 })

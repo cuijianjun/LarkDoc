@@ -5,20 +5,24 @@
  * 安装与作用域快照、快照预算、手动与离页落盘、失败上报。方法以对象字面量形式
  * `Object.assign` 回 `WorkspaceController.prototype`，方法体与原来逐字相同。
  */
-import { createPersistenceWorkspace, detectBrowserStorage } from '../providers/persistence'
+import { createPersistenceWorkspace, detectBrowserStorage, resolveLocalDraftScope, resolvePersistenceTarget } from '../providers/persistence'
 import { createLarkDocConfig, isAutoSaveEnabled, resolveAutoSaveDelay } from '../components/lark-doc/larkDocConfig'
 import { createDerivedSnapshot } from '../core/derive/snapshot'
 import { DOCUMENT_SCHEMA_VERSION } from '../core/documentSchema'
 import { LARGE_DOCUMENT_SIZE } from '../editor/documentStats'
 import { logger } from '../utils/logger'
 
+const localWrites = new Map()
+const providerWrites = new WeakMap()
+
 export const persistenceMethods = {
   record() {
     const session = this.getSession()
-    const record = session ? session.getDocumentRecord({ title: this.state.title }) : null
+    const json = this.getJSON()
+    const record = session ? session.getDocumentRecord({ title: this.state.title, content: json, revisionId: this.props.baselineRevision }) : null
     const base = record
       ? { title: record.title, json: record.content, documentId: record.documentId, schemaVersion: record.schemaVersion, revisionId: record.revisionId, updatedAt: record.updatedAt }
-      : { title: this.state.title, json: this.getJSON(), schemaVersion: DOCUMENT_SCHEMA_VERSION }
+      : { title: this.state.title, json, schemaVersion: DOCUMENT_SCHEMA_VERSION }
     if (this.props.saveHtml) base.html = this.getHTML()
     const editor = this.getEditor()
     const doc = editor && editor.state && editor.state.doc
@@ -30,49 +34,68 @@ export const persistenceMethods = {
   },
 
   persistenceLabel() {
-    if (this.props.persistence) return '宿主'
-    return this.state.storageKind === 'memory' ? '内存' : '本浏览器'
+    if (this.persistenceTarget().kind === 'provider') return '宿主'
+    return this.state.storageKind === 'memory' ? '内存' : '本地'
   },
 
   persistenceCaveat() {
-    if (this.props.persistence) return ''
+    if (this.persistenceTarget().kind === 'provider') return ''
     return this.state.storageKind === 'memory' ? '（刷新即丢失，请先导出）' : ''
   },
 
-  getWorkspace() {
-    const session = this.getSession(), provider = session?.getProvider('persistence'), installed = this._workspaceInstalled
-    const managed = !!installed && installed.session === session && installed.workspace === provider
-    let source = provider || this.props.persistence
+  persistenceTarget() {
+    const session = this.getSession()
+    const target = resolvePersistenceTarget({ ...this.props, session, requireProvider: this.props.requireProvider || this._usedHostPersistence })
+    if (target.kind === 'provider') this._usedHostPersistence = true
+    if (target.kind === 'local') target.key = resolveLocalDraftScope({ ...this.props, session, explicitSession: Boolean(this.props.session) })
+    return target
+  },
+
+  getWorkspace(target = this.persistenceTarget()) {
+    if (!this.featureEnabled('persistence')) return null
+    if (target.kind === 'provider') return target.provider
+    if (target.kind !== 'local' || !target.key) return null
     const limit = this.state.editorConfig.limits.maxSnapshots
-    if (managed && this.props.persistence !== installed.configured) source = this.props.persistence
-    if (managed && installed.generated && limit !== installed.limit) source = null
-    if (!source && !session && this._workspaceFallback?.limit === limit) source = this._workspaceFallback.workspace
-    const workspace = source || createPersistenceWorkspace({ ...detectBrowserStorage(this.getWindow()), maxSnapshots: limit })
-    this._workspace = workspace
-    this.state.storageKind = workspace.kind || ''
-    if (session && (!provider || managed && workspace !== provider)) {
-      session.setProvider('persistence', workspace)
-      this._workspaceInstalled = { session, workspace, configured: this.props.persistence, generated: !source, limit }
-    } else if (!managed) this._workspaceInstalled = null
-    if (!session && !source) this._workspaceFallback = { workspace, limit }
-    return workspace
+    if (this._localWorkspace?.key !== target.key || this._localWorkspace?.limit !== limit) {
+      this.closeLocalWorkspace()
+      const workspace = createPersistenceWorkspace({ ...detectBrowserStorage(this.getWindow()), maxSnapshots: limit,
+        scope: target.key, schemaVersion: DOCUMENT_SCHEMA_VERSION })
+      this._localWorkspace = { key: target.key, limit, workspace }
+    }
+    return this._localWorkspace.workspace
+  },
+
+  closeLocalWorkspace() {
+    if (!this._localWorkspace) return
+    const { key, workspace } = this._localWorkspace
+    this._localWorkspace = null
+    const pending = localWrites.get(key)
+    if (pending) void pending.then(() => workspace.close(), () => workspace.close())
+    else workspace.close()
+  },
+
+  persistenceIdentity() {
+    const session = this.getSession()
+    return JSON.stringify([session?.tenantId, this.props.tenantId, session?.documentId, this.props.documentId,
+      session?.user?.id, this.props.user?.id, session?._identityGeneration, session?._privateIdentityGeneration, session?._authorizationGeneration])
   },
 
   _capturePersistenceScope() {
-    const enabled = this.featureEnabled('persistence'), workspace = enabled ? this.getWorkspace() : null
+    const enabled = this.featureEnabled('persistence'), target = this.persistenceTarget()
+    const workspace = enabled ? this.getWorkspace(target) : null
     const session = this.getSession(), editor = this.getEditor(), provider = session?.getProvider?.('persistence')
     const features = this.state.editorConfig.features, configured = this.props.persistence
-    const key = () => JSON.stringify([session?.documentId, this.props.documentId, session?.user?.id, this.props.user?.id,
-      session?._identityGeneration, session?._privateIdentityGeneration, session?._authorizationGeneration])
-    const captured = key()
+    const captured = this.persistenceIdentity()
     let retired = false
     const stop = session?.on?.('provider-changed', event => { if (event?.name === 'persistence') retired = true })
-    return { enabled, workspace, session, current: () => !retired && !this._disposed && !session?._destroyed && !editor?.isDestroyed
+    return { enabled, workspace, session, target, current: () => !retired && !this._disposed && !session?._destroyed && !editor?.isDestroyed
       && session === this.getSession() && editor === this.getEditor()
       && provider === session?.getProvider?.('persistence') && configured === this.props.persistence
+      && target.kind === this.persistenceTarget().kind && target.key === this.persistenceTarget().key
       && features === this.state.editorConfig.features && enabled === this.featureEnabled('persistence')
       && (typeof session?._identityCurrent !== 'function' || session._identityCurrent())
-      && (!enabled || typeof session?.can !== 'function' || session.can('canView')) && captured === key(),
+      && (!this.props.session || !this.props.documentId || this.props.documentId === session?.documentId)
+      && (!enabled || typeof session?.can !== 'function' || session.can('canView')) && captured === this.persistenceIdentity(),
     release: () => { if (typeof stop === 'function') stop() } }
   },
 
@@ -88,21 +111,42 @@ export const persistenceMethods = {
    * 走的是同一套判定与延迟，不会出现两套口径。
    */
   _scheduleSaveTimer() {
-    if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null }
+    this.cancelScheduledSave()
     if (!this.featureEnabled('persistence') || !this.state.initialized || this.state.storageError || this._disposed) return false
     if (!isAutoSaveEnabled(this.state.editorConfig)) return false
+    const scope = this._capturePersistenceScope()
+    if (!scope.workspace || !scope.current() || this.isReadonly()) { scope.release(); return false }
+    this._scheduledSaveScope = scope
     this.state.saveStatus = '等待本地保存…'
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null
-      void this.saveNow(false, true)
+      this._scheduledSaveScope = null
+      if (scope.current()) void this.saveNow(false, true, scope)
+      else scope.release()
     }, resolveAutoSaveDelay(this.state.editorConfig))
     return true
   },
 
+  cancelScheduledSave() {
+    clearTimeout(this._saveTimer)
+    this._saveTimer = null
+    this._scheduledSaveScope?.release()
+    this._scheduledSaveScope = null
+  },
+
   queueSave() {
     this.checkInitialization()
-    if (!this.featureEnabled('persistence') || !this.state.initialized || this.state.storageError || this._disposed) return
+    if (!this.featureEnabled('persistence') || !this.state.initialized || this._disposed) return
+    if (!this.markPersistenceDirty() || this.state.storageError) return
     if (!this._scheduleSaveTimer()) this.state.saveStatus = '自动保存已关闭'
+  },
+
+  markPersistenceDirty() {
+    if (!this.featureEnabled('persistence') || this._disposed || !this.bodyBelongsToCurrentDocument()) return false
+    const target = this.persistenceTarget()
+    if (target.kind === 'none' || target.kind === 'local' && !target.key) return false
+    this._persistenceDirty = { identity: this.persistenceIdentity(), destination: target.provider ?? target.key }
+    return true
   },
 
   /**
@@ -133,35 +177,67 @@ export const persistenceMethods = {
     return {
       enabled: autosave.enabled !== false,
       delay: resolveAutoSaveDelay(config),
-      effective: isAutoSaveEnabled(config),
+      effective: isAutoSaveEnabled(config) && Boolean(this.getWorkspace()),
     }
   },
 
-  flushOnLeave() { void this.saveNow() },
+  flushOnLeave() {
+    const target = this.persistenceTarget(), dirty = this._persistenceDirty
+    if (dirty && dirty.identity === this.persistenceIdentity() && dirty.destination === (target.provider ?? target.key)) void this.saveNow()
+  },
 
-  async saveNow(manual = false, deferred = false) {
+  async saveNow(manual = false, deferred = false, scheduledScope) {
     this.checkInitialization()
-    if (!this.featureEnabled('persistence')) return
-    clearTimeout(this._saveTimer)
-    if (this.state.importing || this.getEditor()?.storage?.larkDoc?.pagedImport) return false
+    this.cancelScheduledSave()
     const editor = this.getEditor()
-    if (!this.state.initialized || !editor || (!manual && this.state.storageError)) return
-    const generation = ++this._saveGeneration
-    let scope
+    let scope = scheduledScope
+    let generation
+    // 阅读视图仍可保存已有修改。宿主只读与会话权限独立拦截写入。
+    const writable = () => !this.isReadonly() || manual && !this.props.readonly && !this.state.forcedReadonly
     try {
-      scope = this._capturePersistenceScope()
-      const gate = deferred && editor.state?.doc?.content?.size > LARGE_DOCUMENT_SIZE && editor.storage?.larkDoc?.backgroundGate
-      if (gate) {
-        const current = () => generation === this._saveGeneration && scope.current() && isAutoSaveEnabled(this.state.editorConfig)
-        if (!await gate.wait(current) || !current()) return
+      if (this._disposed || !this.featureEnabled('persistence') || !this.state.initialized || !editor || !writable() ||
+        this.state.importing || editor.storage?.larkDoc?.pagedImport || (!manual && this.state.storageError)) return false
+      if (!this.bodyBelongsToCurrentDocument()) {
+        if (manual) this.state.saveStatus = '请先载入当前文档正文'
+        return false
       }
-      await this.callWorkspace('save', this.record())
-      if (generation !== this._saveGeneration || !scope.current()) return
+      scope ||= this._capturePersistenceScope()
+      if (!scope.workspace || !scope.current() || scope.session?.can?.('canEdit') === false) return false
+      generation = ++this._saveGeneration
+      const permission = this._writeGeneration
+      const body = editor.state.doc, title = this.state.title
+      const current = () => permission === this._writeGeneration && scope.current() && writable() && scope.session?.can?.('canEdit') !== false
+      const gate = deferred && editor.state?.doc?.content?.size > LARGE_DOCUMENT_SIZE && editor.storage?.larkDoc?.backgroundGate
+      const record = gate ? null : this.record(), workspace = scope.workspace
+      const key = scope.target.key || JSON.stringify([scope.session?.tenantId, scope.session?.documentId ?? this.props.documentId, scope.session?.user?.id])
+      if (scope.target.kind === 'provider' && !providerWrites.has(workspace)) providerWrites.set(workspace, new Map())
+      const writes = scope.target.kind === 'local' ? localWrites : providerWrites.get(workspace)
+      const send = value => {
+        if (!current() || deferred && !isAutoSaveEnabled(this.state.editorConfig)) return false
+        return Promise.resolve(workspace.save(value)).then(() => true)
+      }
+      const persist = gate ? async () => {
+        const valid = () => generation === this._saveGeneration && current() && isAutoSaveEnabled(this.state.editorConfig) &&
+          body === editor.state.doc && title === this.state.title
+        return await gate.wait(valid) && valid() ? send(this.record()) : false
+      } : () => send(record)
+      const previous = writes.get(key)
+      const locks = scope.target.kind === 'local' && this.getNavigator()?.locks
+      const pending = locks ? locks.request(`lark-doc:draft:${key}`, persist)
+        : previous ? previous.then(persist, persist) : Promise.resolve(persist())
+      writes.set(key, pending)
+      let committed
+      try { committed = await pending }
+      finally { if (writes.get(key) === pending) writes.delete(key) }
+      if (!committed || generation !== this._saveGeneration || !current()) return false
+      if (body === editor.state.doc && title === this.state.title) this._persistenceDirty = false
       this.state.storageError = false
-      this.state.storageKind = this._workspace?.kind || this.state.storageKind
-      this.state.saveStatus = `已保存到${this.persistenceLabel()}${this.persistenceCaveat()} ${new Date().toLocaleTimeString()}`
-      logger.info('storage', 'lark-doc.draft.saved', { status: this.props.persistence ? 'host' : 'local', kind: this.state.storageKind })
+      this.state.storageKind = workspace.kind || ''
+      const status = scope.target.kind === 'local' && workspace.durable ? '已存本地' : `已保存到${this.persistenceLabel()}`
+      this.state.saveStatus = `${status}${this.persistenceCaveat()} ${new Date().toLocaleTimeString()}`
+      logger.info('storage', 'lark-doc.draft.saved', { status: scope.target.kind, kind: this.state.storageKind })
       this.emit('save', { status: 'saved', manual, target: this.persistenceLabel(), kind: this.state.storageKind, savedAt: Date.now() })
+      return true
     } catch (error) { if (generation === this._saveGeneration && !this._disposed && (!scope || scope.current())) this.storageFailure(error) }
     finally { scope?.release() }
   },

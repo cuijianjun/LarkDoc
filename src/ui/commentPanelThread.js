@@ -9,16 +9,31 @@
 
 import { applyStyle, setAttr, setText, syncChildren } from './dom'
 import { COMMENT_IMAGE_ACCEPT } from '../components/lark-doc/editor/commentImages'
+import { isCommentThumbsUp } from '../core/comments/reaction-ids'
 import { iconNode } from './icon'
 import { placeMenu } from './menuLayout'
-import { setInputValue, reactionIcon, onMouseDownPrevent } from './panelShared'
-import { renderCommentSegments } from './commentPanelParts'
+import { setInputValue, reactionIcon, onMouseDownPrevent, commentAvatarText } from './panelShared'
+import { createCommentMentionReadOption, renderCommentSegments } from './commentPanelParts'
 import { commentAttachmentNodes } from './commentAttachments'
+
+const COMMENT_LANGUAGE_CHOICES = [
+  ['zh-CN', '简体中文'], ['en', '英语'], ['ja', '日语'], ['th', '泰语'], ['hi', '印地语'],
+  ['id', '印度尼西亚语'], ['zh-TW', '繁体中文'], ['fr', '法语'], ['es', '西班牙语'], ['pt', '葡萄牙语'],
+  ['ko', '韩语'], ['vi', '越南语'], ['ru', '俄语'], ['de', '德语'], ['it', '意大利语'], ['ar', '阿拉伯语'],
+  ['pl', '波兰语'], ['fil', '菲律宾语'], ['ms', '马来语'], ['tr', '土耳其语'], ['hu', '匈牙利语'],
+  ['my', '缅甸语'], ['bn', '孟加拉语'], ['km', '高棉文'],
+]
+
+export function placeCommentLanguageMenu(menu) {
+  const languages = menu.querySelector('.lark-doc-comment-language-list:not([hidden])')
+  if (!languages?.isConnected) return
+  placeMenu(languages, languages.previousElementSibling, 8, { side: 'left', gap: 0 })
+}
 
 export function createThreadCard(ctx) {
   const {
     state, call, onAction, richInput, updateRichInput, bindSubmitShortcut, bindViewerEscape,
-    imageDraftNodes, renderMentionPicker, isReferenceDrawer, hasInlineDocument, isMobile,
+    imageDraftNodes, renderMentionPicker, isReferenceDrawer, hasInlineDocument, isMobile, isDesktopComments,
     moveMobile, requestDeleteConfirmation, requestResolveConfirmation, cancelReplyMenuClose, hoverReply, enterReplyMenu,
     leaveReplyMenu, trackReplyHover, cancelReactionClose, scheduleReactionClose,
     isNativeThreadOpen,
@@ -29,14 +44,14 @@ export function createThreadCard(ctx) {
     root.className = 'lark-doc-comment-panel'
     root.dataset.commentThread = id
     root.setAttribute('role', 'dialog')
-    // 根节点**没有** `.prevent`：它要抢焦点去点亮线程。
-    root.addEventListener('mousedown', () => { if (!isReferenceDrawer()) call('onActivate', id) })
-    root.addEventListener('click', () => { if (isReferenceDrawer() && root.isConnected) call('onActivate', id) })
 
     const head = document.createElement('div')
     head.className = 'lark-doc-comment-head'
     const quote = document.createElement('span')
     quote.className = 'lark-doc-comment-quote'
+    const privateIcon = iconNode('comment-private', 14, 'lark-doc-comment-private')
+    privateIcon.setAttribute('role', 'img')
+    privateIcon.setAttribute('aria-label', '私有评论')
     const controls = document.createElement('div')
     controls.className = 'lark-doc-comment-controls'
     const drawerActions = document.createElement('details'); drawerActions.className = 'lark-doc-comment-drawer-actions'
@@ -70,9 +85,58 @@ export function createThreadCard(ctx) {
 
     const textareaWrap = document.createElement('div')
     textareaWrap.className = 'lark-doc-comment-textarea'
+    const mentionRead = createCommentMentionReadOption((key, checked) => call('onCommentMentionReadChange', `reply/${id}`, key, checked))
+    const replyField = document.createElement('div')
+    replyField.className = 'lark-doc-comment-reply-field'
     const inputRow = document.createElement('div')
     inputRow.className = 'lark-doc-comment-input'
     const textarea = richInput('lark-doc-comment-input-zone', '回复', '回复评论', (value, event) => call('onDraft', id, value, event))
+    const replyPreview = document.createElement('button')
+    replyPreview.type = 'button'
+    replyPreview.className = 'lark-doc-comment-reply-placeholder'
+    replyPreview.textContent = '回复…'
+    replyPreview.setAttribute('aria-label', '回复此评论')
+    const focusReply = () => {
+      const focusRoot = root.getRootNode(), previousFocus = focusRoot.activeElement
+      const focus = () => {
+        const focused = focusRoot.activeElement
+        if (textarea.isConnected && root.classList.contains('is-active') && !textarea.readOnly && textarea.getAttribute('aria-readonly') !== 'true' &&
+          (!focused || focused === previousFocus || focused === root.ownerDocument.body)) textarea.focus({ preventScroll: true })
+      }
+      if (root.classList.contains('is-active')) focus()
+      else root.ownerDocument.defaultView.requestAnimationFrame(focus)
+    }
+    const openReply = () => {
+      focusReply()
+      if (!root.classList.contains('is-active')) call('onActivate', id)
+    }
+    onAction(replyPreview, openReply)
+    const interactiveTarget = 'a, button, input, textarea, [role="button"], [contenteditable]'
+    const isDesktopReplyBody = target => isDesktopComments() && !root.classList.contains('is-document') &&
+      target.closest?.('.lark-doc-comment-body') && !target.closest?.(interactiveTarget)
+    root.addEventListener('contextmenu', event => {
+      if (event.defaultPrevented || !isDesktopReplyBody(event.target) ||
+        root.ownerDocument.getSelection()?.isCollapsed === false) return
+      event.preventDefault()
+      call('onActivate', id)
+    })
+    root.addEventListener('mousedown', event => {
+      // Activating early can replace the text node while Chrome is selecting it.
+      if (!isReferenceDrawer() && !isDesktopReplyBody(event.target)) call('onActivate', id)
+    })
+    root.addEventListener('click', event => {
+      if (!root.isConnected) return
+      if (isReferenceDrawer()) call('onActivate', id)
+      else if (isDesktopComments() && !root.classList.contains('is-document') &&
+        !event.target.closest?.(interactiveTarget) &&
+        root.ownerDocument.getSelection()?.isCollapsed !== false) {
+        if (isDesktopReplyBody(event.target)) {
+          if (!replyPreview.disabled && !root.querySelector('.lark-doc-comment-reply.is-editing')) focusReply()
+          else root.focus({ preventScroll: true })
+          call('onActivate', id)
+        } else root.focus({ preventScroll: true })
+      }
+    })
     textarea.addEventListener('comment-keydown', ({ detail: event }) => {
       if (event.isComposing) return
       if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) return
@@ -105,7 +169,13 @@ export function createThreadCard(ctx) {
     cancelAction.type = 'button'
     cancelAction.className = 'lark-doc-comment-action is-outlined'
     cancelAction.textContent = '取消'
-    onAction(cancelAction, () => call('onClearDraft', id))
+    onAction(cancelAction, () => {
+      call('onClearDraft', id)
+      if (isDesktopComments() && !root.classList.contains('is-document')) {
+        call('onActivate', '')
+        if (root.isConnected) root.focus({ preventScroll: true })
+      }
+    })
     const sendAction = document.createElement('button')
     sendAction.type = 'button'
     sendAction.className = 'lark-doc-comment-action is-filled'
@@ -137,6 +207,7 @@ export function createThreadCard(ctx) {
     editMentionPicker.className = 'lark-doc-comment-mention-picker'
     editMentionPicker.setAttribute('role', 'listbox')
     editMentionPicker.setAttribute('aria-label', '编辑评论提及候选人')
+    const editMentionRead = createCommentMentionReadOption((key, checked) => call('onCommentMentionReadChange', edit.dataset.scope, key, checked))
     const editTools = document.createElement('div')
     editTools.className = 'lark-doc-comment-edit-tools'
     const editImageButton = document.createElement('button')
@@ -230,6 +301,7 @@ export function createThreadCard(ctx) {
       threadId: id,
       head,
       quote,
+      privateIcon,
       controls,
       drawerActions,
       controlCells: [],
@@ -238,10 +310,14 @@ export function createThreadCard(ctx) {
       threadScroll,
       repliesSignature: null,
       textareaWrap,
+      replyField,
+      mentionRead,
+      replyPreview,
       mentionPicker,
       edit,
       editInput,
       editMentionPicker,
+      editMentionRead,
       editDraftImages,
       editTools,
       editActions,
@@ -297,6 +373,8 @@ export function createThreadCard(ctx) {
         button.type = 'button'
         button.className = 'lark-doc-comment-btn'
         button.setAttribute('aria-label', control.label)
+        if (control.id === 'go-next' || control.id === 'go-previous') button.dataset.commentNavigation = control.id
+        if (control.hint) button.title = control.hint
         if (control.icon) button.appendChild(iconNode(control.icon, control.iconSize))
         else {
           const dots = document.createElement('span')
@@ -317,9 +395,13 @@ export function createThreadCard(ctx) {
 
   function buildReplies(item) {
     const nodes = []
+    const desktop = isDesktopComments() && !item.archived
+    const rail = desktop && !item.documentOnly
+    const documentBadges = item.documentOnly && !item.archived
     const controlId = control => control.id || ({ '添加表情回复': 'emoji', '引用回复': 'quote', '更多菜单': 'more' }[control.label] || '')
-    const compactControls = hasInlineDocument() && item.documentOnly === true && state.replyControls.some(control => controlId(control) === 'more')
     ;(item.replies || []).forEach((reply) => {
+      const rowControls = item.archived ? [] : reply.controls || state.replyControls
+      const compactControls = !desktop && hasInlineDocument() && item.documentOnly === true && rowControls.some(control => controlId(control) === 'more')
       const root = document.createElement('div')
       root.className = 'lark-doc-comment-reply'
       root.dataset.commentReply = reply.id
@@ -329,9 +411,8 @@ export function createThreadCard(ctx) {
       const avatar = document.createElement('span')
       avatar.className = 'lark-doc-comment-avatar'
       avatar.setAttribute('aria-hidden', 'true')
-      if (isMobile() && reply.name) {
-        const name = String(reply.name).trim()
-        avatar.textContent = /^[\p{Script=Han}]+$/u.test(name) ? Array.from(name).slice(-2).join('') : Array.from(name)[0]?.toLocaleUpperCase() || ''
+      if ((desktop || isMobile() || item.archived) && reply.name) {
+        avatar.textContent = commentAvatarText(reply.name)
         avatar.classList.add('has-initials')
       } else avatar.appendChild(iconNode('rev-avatar', 18))
       const right = document.createElement('div')
@@ -363,26 +444,34 @@ export function createThreadCard(ctx) {
         body.appendChild(attachments)
       }
       if (translation?.content && !reply.editing) {
-        const label = document.createElement('span')
-        label.className = 'lark-doc-comment-translation-label'
-        label.textContent = 'Translated by AI'
         const original = document.createElement('button')
         original.type = 'button'
-        original.className = 'lark-doc-comment-original'
-        original.textContent = '查看原文'
         original.setAttribute('aria-label', '查看原文')
-        const originalText = document.createElement('span')
-        originalText.className = 'lark-doc-comment-original-text'
-        originalText.textContent = translation.source
-        original.appendChild(originalText)
-        onMouseDownPrevent(original, () => call('onCancelTranslation', item.id, reply.id))
-        body.append(label, original)
+        if (desktop && item.documentOnly) {
+          original.className = 'lark-doc-document-comment-original'
+          original.setAttribute('data-tooltip', '原文')
+          original.appendChild(iconNode('document-comment-original', 16))
+          onAction(original, () => call('onCancelTranslation', item.id, reply.id))
+          body.appendChild(original)
+        } else {
+          const label = document.createElement('span')
+          label.className = 'lark-doc-comment-translation-label'
+          label.textContent = 'Translated by AI'
+          original.className = 'lark-doc-comment-original'
+          original.textContent = '查看原文'
+          const originalText = document.createElement('span')
+          originalText.className = 'lark-doc-comment-original-text'
+          originalText.textContent = translation.source
+          original.appendChild(originalText)
+          onMouseDownPrevent(original, () => call('onCancelTranslation', item.id, reply.id))
+          body.append(label, original)
+        }
       }
       if (reply.edited) {
         const edited = document.createElement('span')
         edited.className = 'lark-doc-comment-edited'
-        edited.textContent = '（已编辑）'
-        body.appendChild(edited)
+        edited.textContent = desktop ? '（编辑过）' : '（已编辑）'
+        ;(desktop ? info : body).appendChild(edited)
       }
       right.appendChild(info)
       right.appendChild(body)
@@ -391,7 +480,9 @@ export function createThreadCard(ctx) {
         const reactions = document.createElement('div')
         reactions.className = 'lark-doc-comment-reactions'
         reactions.setAttribute('aria-label', '表情回复')
-        reply.reactions.forEach(reaction => {
+        const ordered = documentBadges ? [...reply.reactions].sort((a, b) =>
+          Number(isCommentThumbsUp(b.emoji)) - Number(isCommentThumbsUp(a.emoji))) : reply.reactions
+        ordered.forEach(reaction => {
           const button = document.createElement('button')
           button.type = 'button'
           button.className = `lark-doc-comment-reaction${reaction.reactedByMe === true ? ' is-mine' : ''}`
@@ -399,11 +490,19 @@ export function createThreadCard(ctx) {
           const names = reaction.people || ''
           button.setAttribute('aria-pressed', String(reaction.reactedByMe === true))
           button.setAttribute('aria-label', `${reaction.label || emoji}: ${names}`)
-          button.title = button.getAttribute('aria-label')
-          button.disabled = reaction.canReact === false
-          // 飞书的表情胶囊是「👍｜崔健军」：emoji 与名单之间有一条全角竖线，
-          // 名单为空时不补分隔符。
-          button.append(reactionIcon(state.reactionCatalog, emoji, 18), document.createTextNode(names ? `｜${names}` : ''))
+          if (!documentBadges) button.title = button.getAttribute('aria-label')
+          button.disabled = item.archived || reaction.canReact === false
+          button.appendChild(reactionIcon(state.reactionCatalog, emoji, 18, undefined, documentBadges))
+          if (names && (rail || documentBadges)) {
+            const people = document.createElement('span')
+            people.className = 'lark-doc-comment-reaction-people'
+            if (documentBadges) {
+              const name = document.createElement('span')
+              name.textContent = names
+              people.appendChild(name)
+            } else people.textContent = names
+            button.appendChild(people)
+          } else if (names) button.append(document.createTextNode(`｜${names}`))
           onAction(button, () => call('onReaction', item.id, reply.id, emoji, reaction.reactedByMe !== true))
           reactions.appendChild(button)
         })
@@ -414,8 +513,8 @@ export function createThreadCard(ctx) {
 
       const replyControls = document.createElement('div')
       replyControls.className = 'lark-doc-comment-reply-controls'
-      const disabledControl = control => control.disabled === true || (controlId(control) === 'emoji' && (reply.tombstone || reply.canReact === false)) || (controlId(control) === 'quote' && (reply.tombstone || reply.canReply === false))
-      state.replyControls.forEach((control) => {
+      const disabledControl = control => control.disabled === true || (controlId(control) === 'emoji' && (reply.tombstone || reply.canReact === false)) || (['quote', 'document-reply'].includes(controlId(control)) && (reply.tombstone || reply.canReply === false))
+      rowControls.forEach((control) => {
         const id = controlId(control)
         if (compactControls && id !== 'more') return
         const button = document.createElement('button')
@@ -428,6 +527,9 @@ export function createThreadCard(ctx) {
         // its click handler opens the picker/menu.
         button.addEventListener('mousedown', event => event.stopPropagation())
         button.setAttribute('aria-label', control.label)
+        if (control.hint) button.title = control.hint
+        if (id === 'quote' || id === 'document-reply') button.dataset.commentHint = '回复'
+        if (id === 'resolve') button.dataset.commentHint = '解决并隐藏'
         if (control.icon) button.appendChild(iconNode(control.icon, control.iconSize))
         else {
           const dots = document.createElement('span')
@@ -437,17 +539,20 @@ export function createThreadCard(ctx) {
         }
         if (id === 'emoji') {
           // 悬停开表情板、按下就是快捷点赞 —— 与源站分工一致。
+          const touchActivation = event => rail && (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents === true ||
+            button.ownerDocument.defaultView.matchMedia?.('(hover: none)').matches === true)
+          const chooseFirst = () => !!button.closest('[data-theme-preset="feishu"]') && window.innerWidth > 760
           button.dataset.commentReactionTrigger = ''
           button.setAttribute('aria-haspopup', 'menu')
           button.addEventListener('mouseenter', (event) => {
-            if (button.disabled) return
+            if (button.disabled || touchActivation(event)) return
             cancelReactionClose()
             call('onReplyControl', id, item.id, reply.id, event)
           })
           button.addEventListener('mouseleave', scheduleReactionClose)
-          button.addEventListener('mousedown', () => { if (!button.disabled) call('onQuickReaction', item.id, reply.id) })
-          // 键盘激活（`detail === 0` 的 click）没有悬停前奏，补一条开板路径。
-          button.addEventListener('click', event => { if (event.detail === 0) call('onReplyControl', id, item.id, reply.id, event) })
+          button.addEventListener('mousedown', event => { if (!button.disabled && !chooseFirst() && !touchActivation(event)) call('onQuickReaction', item.id, reply.id) })
+          // 键盘与触屏没有可靠的 hover，直接打开表情盘。
+          onAction(button, event => { if (chooseFirst() || event.detail === 0 || touchActivation(event)) call('onReplyControl', id, item.id, reply.id, event) })
         } else {
           onAction(button, event => {
             trackReplyHover(id, item.id, reply.id, button, event)
@@ -456,8 +561,10 @@ export function createThreadCard(ctx) {
         }
         if (id === 'more') {
           button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', String(!!reply.menuOpen))
-          button.addEventListener('mouseenter', event => enterReplyMenu(button, item.id, reply.id, event))
-          button.addEventListener('mouseleave', event => leaveReplyMenu(button, item.id, reply.id, event))
+          if (!reply.mobileMenu) {
+            button.addEventListener('mouseenter', event => enterReplyMenu(button, item.id, reply.id, event))
+            button.addEventListener('mouseleave', event => leaveReplyMenu(button, item.id, reply.id, event))
+          }
         }
         replyControls.appendChild(button)
       })
@@ -467,8 +574,11 @@ export function createThreadCard(ctx) {
       menuBox.setAttribute('role', 'menu')
       menuBox.setAttribute('aria-label', '评论更多菜单')
       menuBox.classList.toggle('is-mobile-menu', reply.mobileMenu === true)
-      menuBox.addEventListener('mouseenter', event => { if (hoverReply(menuBox, item.id, reply.id, event)) cancelReplyMenuClose() })
-      menuBox.addEventListener('mouseleave', event => leaveReplyMenu(menuBox, item.id, reply.id, event))
+      menuBox.classList.toggle('is-desktop-menu', desktop)
+      if (!reply.mobileMenu) {
+        menuBox.addEventListener('mouseenter', event => { if (hoverReply(menuBox, item.id, reply.id, event)) cancelReplyMenuClose() })
+        menuBox.addEventListener('mouseleave', event => leaveReplyMenu(menuBox, item.id, reply.id, event))
+      }
       const menuList = document.createElement('ul')
       menuList.className = 'lark-doc-comment-menu-list'
       menuBox.addEventListener('keydown', event => {
@@ -478,7 +588,7 @@ export function createThreadCard(ctx) {
           call('onCloseMenus', { threadId: item.id, replyId: reply.id, restoreFocus: !reply.mobileMenu || menuBox.contains(menuBox.ownerDocument.activeElement) })
         }
       })
-      const replyMenus = compactControls && !reply.mobileMenu ? [
+      const replyMenus = item.archived ? [] : compactControls && !reply.mobileMenu ? [
         ...state.replyControls.filter(control => controlId(control) !== 'more' && !reply.tombstone).map(control => ({ ...control, replyControlId: controlId(control), visible: true, disabled: disabledControl(control) })),
         ...(reply.menus || []),
       ] : reply.menus || []
@@ -487,6 +597,7 @@ export function createThreadCard(ctx) {
         if (!menu.visible) return
         const li = document.createElement('li')
         li.className = 'lark-doc-comment-menu-item'
+        if (menu.id === 'delete') li.classList.add('is-destructive')
         li.setAttribute('role', 'menuitem')
         const menuDisabled = menu.disabled === true
         li.setAttribute('aria-disabled', String(menuDisabled))
@@ -494,6 +605,86 @@ export function createThreadCard(ctx) {
         setAttr(li, 'title', reason || null)
         setAttr(li, 'aria-description', reason || null)
         li.tabIndex = menuDisabled ? -1 : 0
+        if (menu.languageMenu && !menuDisabled) {
+          li.classList.add('lark-doc-comment-menu-translate')
+          li.setAttribute('role', 'none')
+          li.removeAttribute('tabindex')
+          const row = document.createElement('div')
+          const translate = document.createElement('button')
+          translate.type = 'button'
+          translate.setAttribute('role', 'menuitem')
+          translate.textContent = menu.label
+          const language = menu.translationDefault || 'en'
+          translate.disabled = menu.translationLanguages?.includes(language) === false
+          onAction(translate, () => call('onMenuItem', menu.id, item.id, reply.id, language))
+          const toggle = document.createElement('button')
+          toggle.type = 'button'
+          toggle.setAttribute('aria-label', '选择评论翻译语言')
+          toggle.setAttribute('aria-haspopup', 'menu')
+          toggle.setAttribute('aria-expanded', 'false')
+          toggle.dataset.commentLanguageToggle = ''
+          toggle.append(iconNode(documentBadges ? 'document-comment-menu-chevron' : 'chevronDown', 12))
+          const languages = document.createElement('div')
+          languages.className = 'lark-doc-comment-language-list'
+          languages.hidden = true
+          languages.setAttribute('role', 'menu')
+          languages.setAttribute('aria-label', '评论翻译语言')
+          const feishu = ctx.isFeishu?.()
+          const choices = feishu ? COMMENT_LANGUAGE_CHOICES.slice(0, 22) : COMMENT_LANGUAGE_CHOICES
+          for (const [language, label] of choices) {
+            const option = document.createElement('button')
+            option.type = 'button'
+            option.setAttribute('role', 'menuitem')
+            option.textContent = label
+            option.disabled = menu.translationLanguages?.includes(language) === false
+            if (option.disabled) option.title = '当前翻译服务未启用此语言'
+            onAction(option, () => call('onMenuItem', menu.id, item.id, reply.id, language))
+            languages.append(option)
+          }
+          let languageTimer
+          const setLanguagesOpen = (open, focus = false) => {
+            clearTimeout(languageTimer)
+            languages.hidden = !open
+            toggle.setAttribute('aria-expanded', String(open))
+            if (!open) return
+            placeCommentLanguageMenu(menuBox)
+            if (focus) languages.querySelector('button:not(:disabled)')?.focus()
+          }
+          onAction(toggle, () => setLanguagesOpen(languages.hidden, true))
+          toggle.addEventListener('mouseenter', event => {
+            if (hoverReply(toggle, item.id, reply.id, event)) setLanguagesOpen(true)
+          })
+          li.addEventListener('mouseenter', () => clearTimeout(languageTimer))
+          li.addEventListener('mouseleave', () => {
+            const close = () => {
+              if (languages.isConnected && !languages.contains(languages.getRootNode().activeElement)) setLanguagesOpen(false)
+            }
+            if (feishu) languageTimer = setTimeout(close, 600)
+            else close()
+          })
+          row.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowRight' || event.isComposing || event.keyCode === 229) return
+            event.preventDefault()
+            setLanguagesOpen(true, true)
+          })
+          languages.addEventListener('keydown', event => {
+            if (event.isComposing || event.keyCode === 229) return
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault()
+              setLanguagesOpen(false); toggle.focus({ preventScroll: true })
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              const buttons = Array.from(languages.querySelectorAll('button:not(:disabled)'))
+              if (!buttons.length) return
+              event.preventDefault()
+              const index = buttons.indexOf(languages.ownerDocument.activeElement)
+              buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
+            }
+          })
+          row.append(translate, toggle)
+          li.append(row, languages)
+          menuList.append(li)
+          return
+        }
         const activate = event => {
           if (menuDisabled || (reply.mobileMenu && !reply.menuScope?.current())) return
           if (reply.mobileMenu && menu.id === 'delete') requestDeleteConfirmation(item.id, reply.id, reply.menuScope)
@@ -540,14 +731,15 @@ export function createThreadCard(ctx) {
       }
 
       root.appendChild(main)
-      root.appendChild(replyControls)
+      const inlineControls = rail && ctx.isFeishu?.()
+      if (inlineControls) info.appendChild(replyControls)
       root.appendChild(menuBox)
       syncChildren(root, [
         { node: main, on: true },
-        { node: replyControls, on: !isReferenceDrawer() || state.activeThreadId === item.id },
-        { node: menuBox, on: !!reply.menuOpen && (!isReferenceDrawer() || state.activeThreadId === item.id) },
+        { node: replyControls, on: !inlineControls && (!isReferenceDrawer() || state.activeThreadId === item.id) },
+        { node: menuBox, on: !item.archived && !!reply.menuOpen && (!isReferenceDrawer() || state.activeThreadId === item.id) },
       ])
-      if (reply.menuOpen && !reply.mobileMenu) queueMicrotask(() => {
+      if (reply.menuOpen && !reply.mobileMenu && !desktop) queueMicrotask(() => {
         if (!menuBox.isConnected) return
         const win = menuBox.ownerDocument.defaultView
         const viewport = win.visualViewport
@@ -565,17 +757,32 @@ export function createThreadCard(ctx) {
 
   function renderPanel(entry, item) {
     entry.threadId = item.id
-    setAttr(entry.root, 'aria-label', state.title)
+    const rail = isDesktopComments() && !item.documentOnly
+    const feishuRail = rail && ctx.isFeishu?.()
+    entry.editSave.textContent = feishuRail ? '确认' : '确定'
+    const active = state.activeThreadId === item.id
+    setAttr(entry.root, 'aria-label', item.documentOnly && isDesktopComments() ? '全文评论' : state.title)
     entry.root.classList.toggle('is-document', item.documentOnly === true)
-    const interactive = !isReferenceDrawer() || state.activeThreadId === item.id
-    entry.root.classList.toggle('is-active', state.activeThreadId === item.id)
-    entry.root.setAttribute('role', item.documentOnly ? 'group' : 'dialog')
+    setAttr(entry.root, 'tabindex', rail ? '-1' : null)
+    const interactive = !isReferenceDrawer() || active
+    entry.root.classList.toggle('is-active', active)
+    entry.root.setAttribute('role', item.documentOnly || rail ? 'group' : 'dialog')
     // SFC 是数组形式（合并语义）；接线层已经把 `{left, top}` 与 `{height}` 合成一份。
     applyStyle(entry.root, isNativeThreadOpen() && !item.documentOnly ? { ...item.style, marginTop: '0px' } : item.style)
     setText(entry.quote, item.quote)
+    if (rail && item.privateOn) {
+      if (entry.privateIcon.parentNode !== entry.head) entry.quote.before(entry.privateIcon)
+    } else entry.privateIcon.remove()
+    setAttr(entry.quote, 'title', rail ? item.quote : null)
+    setAttr(entry.quote, 'aria-current', rail && active ? 'true' : null)
     entry.quote.setAttribute('role', 'button'); entry.quote.tabIndex = 0
     entry.quote.onclick = () => { if (entry.quote.isConnected) call('onLocate', item.id) }
-    entry.quote.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); entry.quote.click() } }
+    entry.quote.onkeydown = event => {
+      if (!event.isComposing && event.keyCode !== 229 && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault()
+        entry.quote.click()
+      }
+    }
 
     ensureControls(entry)
     if (isReferenceDrawer()) {
@@ -595,13 +802,21 @@ export function createThreadCard(ctx) {
       button.classList.toggle('is-primary', control.tone === 'primary')
       button.classList.toggle('is-disabled', disabled.has(control.id))
       button.disabled = disabled.has(control.id)
+      const label = control.id === 'go-previous' ? '上一条' : control.hint
+      const hint = feishuRail && !button.disabled ? label : null
+      setAttr(button, 'data-comment-hint', hint)
+      if (button.dataset.commentNavigation) setAttr(button, 'title', hint)
       setAttr(button, 'aria-disabled', String(disabled.has(control.id)))
       setAttr(button, 'data-capability', control.id === 'resolve' ? 'canResolveComment' : 'canComment')
     })
 
     const editState = item.edit || null
-    const repliesSignature = JSON.stringify([hasInlineDocument(), item.documentOnly === true, interactive, state.replyControls, item.replies || []])
+    const repliesSignature = JSON.stringify([hasInlineDocument(), isDesktopComments(), item.documentOnly === true, interactive, state.replyControls, item.replies || []])
     if (repliesSignature !== entry.repliesSignature) {
+      const focused = entry.replies.ownerDocument.activeElement
+      const focusedControl = isDesktopComments() && entry.replies.contains(focused) &&
+        focused.closest('.lark-doc-comment-reply-menu, [data-comment-reply-control="more"], .lark-doc-document-comment-original')
+      const focusedReplyId = focusedControl ? focused.closest('[data-comment-reply]')?.dataset.commentReply : null
       entry.repliesSignature = repliesSignature
       const replies = buildReplies(item)
       const editing = interactive && editState?.replyId ? entry.edit.parentElement : null
@@ -619,12 +834,26 @@ export function createThreadCard(ctx) {
         }
       }
       syncChildren(entry.replies, replies.map(node => ({ node, on: true })))
+      if (focusedReplyId) {
+        const reply = replies.find(node => node.dataset.commentReply === focusedReplyId)
+        const original = focused.classList.contains('lark-doc-document-comment-original')
+          ? reply?.querySelector('.lark-doc-document-comment-original') : null
+        const firstItem = reply?.querySelector('.lark-doc-comment-reply-menu [role="menuitem"]:not([aria-disabled="true"]):not(:disabled)')
+        const trigger = reply?.querySelector('[data-comment-reply-control="more"]')
+        ;(original || firstItem || trigger)?.focus({ preventScroll: true })
+      }
     }
 
     const textareaState = item.textarea || {}
     applyStyle(entry.textareaWrap, { height: `${textareaState.height}px` })
     updateRichInput(entry.textarea, textareaState, `reply/${item.id}`)
-    const sendDisabled = !item.allowedReply || item.draftReady === false
+    const placeholder = rail ? '回复' : '回复评论'
+    setAttr(entry.textarea, 'data-placeholder', placeholder)
+    if (entry.textarea.tagName === 'TEXTAREA') entry.textarea.placeholder = placeholder
+    const sendDisabled = !item.allowedReply || item.draftReady === false || item.submitting === true
+    setText(entry.sendAction, item.submitting ? '回复中…' : '回复')
+    setAttr(entry.sendAction, 'aria-busy', item.submitting ? 'true' : null)
+    entry.replyPreview.disabled = textareaState.readonly === true
     entry.sendAction.classList.toggle('is-disabled', sendDisabled)
     entry.sendAction.disabled = sendDisabled
     entry.cancelAction.disabled = !item.hasDraft
@@ -634,9 +863,16 @@ export function createThreadCard(ctx) {
       entry.draftImagesSignature = draftImagesSignature
       syncChildren(entry.draftImages, imageDraftNodes(item.id, item.draftImages))
     }
-    syncChildren(entry.textareaWrap, [
+    entry.mentionRead.update(textareaState.mentionRead, textareaState.readonly)
+    if (rail) syncChildren(entry.replyField, [
       { node: entry.inputRow, on: true },
       { node: entry.draftImages, on: !!item.draftImages?.length },
+      { node: entry.mentionRead.label, on: !!textareaState.mentionRead },
+    ])
+    syncChildren(entry.textareaWrap, [
+      { node: rail ? entry.replyField : entry.inputRow, on: true },
+      { node: entry.draftImages, on: !rail && !!item.draftImages?.length },
+      { node: entry.mentionRead.label, on: !rail && !!textareaState.mentionRead },
       { node: entry.actions, on: !!item.hasDraft },
       { node: entry.mentionPicker, on: !!(item.mentionPicker?.status || item.mentionPicker?.candidates?.length) },
     ])
@@ -647,10 +883,12 @@ export function createThreadCard(ctx) {
       entry.edit.dataset.replyId = editState.replyId || ''
       entry.edit.dataset.scope = `edit/${item.id}/${editState.replyId || ''}`
       updateRichInput(entry.editInput, editState, `edit/${item.id}/${editState.replyId}`)
+      entry.editMentionRead.update(editState.mentionRead, editState.readonly)
       entry.editImageButton.disabled = editState.canUploadImage === false
       entry.editImageInput.dataset.commentImageScope = entry.edit.dataset.scope
       entry.editCancel.disabled = false
-      entry.editSave.disabled = !!editState.readonly || (!String(editState.value || '').trim() && !(editState.draftImages || []).length)
+      entry.editSave.disabled = !!editState.readonly || editState.attachmentsPending === true ||
+        (!String(editState.value || '').trim() && !(editState.draftImages || []).length)
       renderMentionPicker(entry.editMentionPicker, editState.mentionPicker, entry.editInput, `edit/${item.id}/${editState.replyId}`)
       entry.editMentionPicker.hidden = editState.readonly === true || !(editState.mentionPicker?.status || editState.mentionPicker?.candidates?.length)
       syncChildren(entry.editDraftImages, imageDraftNodes(entry.edit.dataset.scope, editState.draftImages))
@@ -659,6 +897,7 @@ export function createThreadCard(ctx) {
         { node: entry.editMentionPicker, on: true },
         { node: entry.editTools, on: true },
         { node: entry.editDraftImages, on: !!editState.draftImages?.length },
+        { node: entry.editMentionRead.label, on: !!editState.mentionRead },
         { node: entry.editActions, on: true },
       ])
     }
@@ -698,7 +937,8 @@ export function createThreadCard(ctx) {
     if (isNativeThreadOpen() && !item.documentOnly) syncChildren(entry.threadScroll, threadContent)
     syncChildren(entry.root, [
       ...(isNativeThreadOpen() && !item.documentOnly ? [{ node: entry.threadScroll, on: true }] : threadContent),
-      { node: entry.textareaWrap, on: !item.documentOnly && interactive },
+      { node: entry.replyPreview, on: rail && !active },
+      { node: entry.textareaWrap, on: !item.documentOnly && interactive && (!rail || active) },
       { node: entry.moreMenu, on: !!item.moreOpen && interactive },
     ])
     // 与源站一致：编辑态长在被编辑的那条回复里，且编辑时回复正文让位给输入框。

@@ -32,6 +32,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -373,12 +374,17 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!moreMenu && moreMenu.role === 'menu' && moreMenu.label === '更多工具' && moreMenu.display === 'grid',
     moreMenu ? `${moreMenu.role}/${moreMenu.label}/${moreMenu.display}` : '未打开')
 
-  record('[折叠] 弹层按被收纳的分组顺序分节（段落 / 插入 / 视图与工具）',
-    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(['段落', '插入', '视图与工具']),
+  const expectedSections = ['历史', '标题级别', '格式', '文本样式', '段落', '插入']
+    .filter((_, index) => narrow?.groups[index]?.display === 'none').concat('视图与工具')
+  record('[折叠] 弹层按被收纳的分组顺序分节',
+    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(expectedSections),
     moreMenu ? moreMenu.titles.join(' | ') : '')
 
-  record('[折叠] 弹层保留行高、对齐、缩进、清除格式、插入和查找入口',
-    !!moreMenu && ['行高 1.75', '对齐左', '对齐居中', '对齐右', '对齐两端', '减少缩进', '增加缩进', '清除格式', '插入内容…', '插入表格', 'AI 助手', '查找'].every(label => moreMenu.items.includes(label)),
+  const visibleLabels = narrow?.groups.filter(group => group.display !== 'none').flatMap(group => group.labels) || []
+  const insertLabels = ['插入', '插入表格', 'AI 助手']
+  record('[折叠] 收纳保留格式、插入和查找入口',
+    !!moreMenu && ['行高 1.75', '对齐左', '对齐居中', '对齐右', '对齐两端', '减少缩进', '增加缩进', '清除格式', '查找'].every(label => moreMenu.items.includes(label))
+      && insertLabels.every(label => moreMenu.items.includes(label === '插入' ? '插入内容…' : label) || visibleLabels.includes(label)),
     moreMenu ? `${moreMenu.items.length} 项` : '')
 
   record('[折叠] 弹层不溢出视口', !!moreMenu && moreMenu.right <= moreMenu.vuewport.w && moreMenu.top >= 0,
@@ -426,8 +432,14 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!headerMenu && ['字数上限', '选择文档模板', '导入', '导出文档格式'].every(label => headerMenu.labels.includes(label))
     && headerMenu.labels.includes('保存') === persistence,
     headerMenu ? headerMenu.labels.join(' | ') : '')
-  record('[对齐飞书] 本地快照入口已隐藏（飞书只有本地记录，无用户可见快照列表）',
-    !!headerMenu && !headerMenu.labels.includes('本地快照'),
+  const hostSnapshots = await page.evaluate(() => {
+    const facade = window.__larkDoc
+    const adapter = facade.getSession().getProvider('persistence') || facade.options.persistence
+    return facade.getConfig().features.history !== false && facade.getConfig().features.persistence === true &&
+      typeof adapter?.snapshots === 'function'
+  })
+  record('[承接] 只有启用快照的持久化宿主显示本地快照入口',
+    !!headerMenu && headerMenu.labels.includes('本地快照') === hostSnapshots,
     headerMenu ? headerMenu.labels.join(' | ') : '')
 
   await page.mouse.click(720, 780)
@@ -568,13 +580,13 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     `top=${topbar.toolbarTop} rectTop=${topbar.toolbarRectTop}`)
 
   // 模式下拉走共享下拉原语（与工具栏「字号」同一套）：这里量的就是原语产出的结构，
-  // 不再有 .lark-doc-mode-btn / .lark-doc-mode-menu 这种手搓类名。
+  // 通过控件关联读取共享下拉，无需依赖挂载位置。
   const modeMenu = await topPage.evaluate(async () => {
     const host = document.getElementById('toolbar-probe-host')
     const btn = host.querySelector('.lark-doc-mode-select .lark-doc-select-trigger')
     btn.click()
     await new Promise((resolve) => setTimeout(resolve, 460))
-    const menu = host.querySelector('.lark-doc-mode-select .lark-doc-select-menu')
+    const menu = document.getElementById(btn.getAttribute('aria-controls'))
     if (!menu) return null
     const rect = menu.getBoundingClientRect()
     const btnRect = btn.getBoundingClientRect()
@@ -621,10 +633,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!modeMenu && modeMenu.role === 'listbox' && modeMenu.options.length === 3 && modeMenu.options[0].includes('编辑') && modeMenu.options[1].includes('修订') && modeMenu.options[2].includes('阅读'),
     modeMenu ? modeMenu.options.join(' | ') : '未展开')
 
-  // 宽 210 是飞书真身值（421 device @2x = 210.5，两行排版用不到更宽）。
-  // 早先写 340 是按「主副标题挤一行」估的老口径，源码 `MODE_MENU_MIN_WIDTH` 已改 210。
-  record('[顶栏] 模式菜单贴按钮下沿 4px 展开、宽 210、当前项高亮',
-    !!modeMenu && modeMenu.gap === 4 && Math.abs(modeMenu.w - 210) <= 1 && modeMenu.expanded === 'true'
+  record('[顶栏] 模式菜单贴按钮下沿 4px 展开、宽 195、当前项高亮',
+    !!modeMenu && modeMenu.gap === 4 && Math.abs(modeMenu.w - 195) <= 1 && modeMenu.expanded === 'true'
       // 高亮项必须就是按钮上显示的那一项（不写死 index：localStorage 里可能记着上次的模式）。
       && !!modeMenu.options[modeMenu.active] && modeMenu.options[modeMenu.active].startsWith(modeMenu.triggerLabel),
     modeMenu ? `gap=${modeMenu.gap} w=${modeMenu.w} expanded=${modeMenu.expanded} active=${modeMenu.active}/${modeMenu.triggerLabel}` : '')

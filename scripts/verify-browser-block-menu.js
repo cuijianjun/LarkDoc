@@ -32,6 +32,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -67,7 +68,7 @@ const CONTENT = `
 
 /** 句柄几何 + 内容快照。 */
 const measureHandle = () => {
-  const handle = document.querySelector('.lark-doc-block-handle')
+  const handle = document.querySelector('.lark-doc-block-handle:not(.lark-doc-block-handle-secondary)')
   if (!handle) return null
   const main = handle.querySelector('.lark-doc-block-handle-main')
   const insert = handle.querySelector('.lark-doc-empty-block-insert')
@@ -76,6 +77,7 @@ const measureHandle = () => {
   const buttonRect = button ? button.getBoundingClientRect() : null
   const type = handle.querySelector('.lark-doc-block-handle-type')
   const dots = handle.querySelector('.lark-doc-block-handle-dots')
+  const dotsSvg = dots?.querySelector('svg')
   const cs = main ? getComputedStyle(main) : null
   return {
     classes: String(handle.className),
@@ -93,7 +95,7 @@ const measureHandle = () => {
       svg: !!type.querySelector('svg'),
       size: Math.round(type.querySelector('[data-icon]')?.getBoundingClientRect().width || 0),
     } : null,
-    dots: dots ? { text: (dots.textContent || '').trim(), svg: !!dots.querySelector('svg'), circles: dots.querySelectorAll('circle').length } : null,
+    dots: dotsSvg ? { viewBox: dotsSvg.getAttribute('viewBox'), size: dotsSvg.getBoundingClientRect().width, path: !!dotsSvg.querySelector('path') } : null,
     insertLabel: insert ? insert.getAttribute('aria-label') : null,
     insertTitle: insert ? insert.getAttribute('title') : null,
     mainLabel: main ? main.getAttribute('aria-label') : null,
@@ -190,6 +192,9 @@ const measureBlockMenu = () => {
     }
   })
   const aiButton = menu.querySelector('.lark-doc-block-menu-ai')
+  const compactHandle = innerWidth > 760 && menu.closest('.lark-doc')?.querySelector('.lark-doc-topbar.is-compact-header')
+    && menu.previousElementSibling?.matches('.lark-doc-block-handle-main:not([data-block-scope])')
+    ? menu.previousElementSibling.getBoundingClientRect() : null
   return {
     role: menu.getAttribute('role'),
     label: menu.getAttribute('aria-label'),
@@ -199,6 +204,9 @@ const measureBlockMenu = () => {
     x: Math.round(rect.left),
     y: Math.round(rect.top),
     right: Math.round(rect.right),
+    bottom: rect.bottom,
+    viewport: [innerWidth, innerHeight],
+    compactHandle: compactHandle ? { left: compactHandle.left, top: compactHandle.top, bottom: compactHandle.bottom } : null,
     zIndex: cs.zIndex,
     segments,
     ai: aiButton
@@ -228,7 +236,7 @@ const measureSubmenu = () => {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
       zIndex: cs.zIndex,
-      items: [...node.children].map((child) => {
+      items: [...(node === color ? node.querySelectorAll('button[role="menuitem"]') : node.children)].map((child) => {
         if (child.getAttribute('role') === 'separator' || child.classList.contains('lark-doc-block-submenu-divider')) return { divider: true }
         return {
           role: child.getAttribute('role'),
@@ -466,8 +474,8 @@ async function verifyTableScopes(page) {
 
   record('[句柄] 主按钮由「18px 类型 SVG + 飞书六点 SVG」两段组成',
     !!handle && handle.glyph === 'T' && handle.icon?.name === 'block-text' && handle.icon.svg && handle.icon.size === 18
-      && handle.dots?.svg === true && handle.dots.circles === 6,
-    handle ? `${JSON.stringify(handle.icon)} + svg=${handle.dots?.svg} circles=${handle.dots?.circles}` : '')
+      && handle.dots?.viewBox === '0 0 24 24' && handle.dots.size === 14 && handle.dots.path,
+    handle ? `${JSON.stringify(handle.icon)} + ${JSON.stringify(handle.dots)}` : '')
 
   record('[句柄] 空段落换成「＋」插入按钮（aria-label=插入内容），不给块操作',
     await (async () => {
@@ -528,8 +536,8 @@ async function verifyTableScopes(page) {
   await openBlockMenu(page, 1)
   const menu = await page.evaluate(measureBlockMenu)
 
-  record('[菜单] 悬停句柄打开块菜单：role=menu / aria-label=块操作 / 宽 230 / absolute',
-    !!menu && menu.role === 'menu' && menu.label === '块操作' && menu.w === 230 && menu.position === 'absolute',
+  record('[菜单] 悬停打开具备可访问名称和宿主宽度的块菜单',
+    !!menu && menu.role === 'menu' && menu.label === '块操作' && menu.w === (menu.compactHandle ? 232 : 230) && menu.position === 'absolute',
     menu ? `${menu.role}/${menu.label} w=${menu.w} ${menu.position} z=${menu.zIndex}` : '未打开')
 
   record('[菜单] 类型网格 6 列、10 项、role=group/aria-label=类型转换',
@@ -572,8 +580,12 @@ async function verifyTableScopes(page) {
     JSON.stringify(actionRows.map((segment) => segment.label)) === JSON.stringify(['评论', '剪切', '复制', '翻译', '上移区块', '下移区块', '删除', '分享', '保存为模板', '复制链接', '创建副本', '在下方添加']),
     actionRows.map((segment) => segment.title).join('/'))
 
-  record('[菜单] 菜单出现在正文左侧、不溢出视口',
-    !!menu && menu.x >= 8 && menu.right <= 1440 - 8 && menu.right <= 640,
+  record('[菜单] 按宿主规则选择锚点且留在视口内',
+    !!menu && menu.x >= 8 && menu.right <= menu.viewport[0] - 8 && (menu.compactHandle
+      ? menu.y >= 8 && menu.bottom <= menu.viewport[1] - 8
+        && Math.abs(menu.x - Math.min(Math.max(8, menu.compactHandle.left), menu.viewport[0] - menu.w - 8)) <= 1
+        && (Math.abs(menu.y - menu.compactHandle.bottom - 4) <= 1 || Math.abs(menu.compactHandle.top - menu.bottom - 4) <= 1)
+      : menu.right <= 640),
     menu ? `x=${menu.x} right=${menu.right} w=${menu.w}` : '')
 
   // ——————————————————— ③ 子菜单 ———————————————————
@@ -609,6 +621,10 @@ async function verifyTableScopes(page) {
 
   // 首块（一级标题）前块不存在 → 缩进上限 0：两个缩进按钮都置灰，增加缩进带 ? 提示。
   // 换个块重开菜单，因为「能否增加缩进」取决于**前一个块**的缩进，不是当前菜单状态。
+  await page.keyboard.press('Escape')
+  await page.mouse.move(1430, 880)
+  await page.locator('.lark-doc-block-menu').waitFor({ state: 'detached' })
+  await page.locator('.ProseMirror > h1').first().evaluate(node => node.scrollIntoView({ block: 'center' }))
   await openBlockMenu(page, 0)
   const firstAlignTrigger = await page.evaluate(() => {
     const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('title') === '缩进和对齐')
@@ -639,15 +655,18 @@ async function verifyTableScopes(page) {
   await page.waitForTimeout(260)
   const sub2 = await page.evaluate(measureSubmenu)
 
-  record('[子菜单] 悬停「颜色」展开色板：恢复默认 + 9 色，且关掉对齐子菜单（互斥）',
-    !!sub2.color && sub2.color.role === 'menu' && sub2.color.label === '颜色' && sub2.color.items.length === 10 && sub2.align === null,
-    sub2.color ? `${sub2.color.items.length} 项 align=${sub2.align ? '还在' : '已关'}` : '未展开')
+  const textSwatches = sub2.color?.items.filter(item => item.label.startsWith('字体颜色 ')) || []
+  const backgroundSwatches = sub2.color?.items.filter(item => item.label.startsWith('背景颜色 ')) || []
+  record('[子菜单] 悬停「颜色」展开字体色与背景色两组，且关掉对齐子菜单',
+    sub2.color?.role === 'menu' && sub2.color.label === '颜色' &&
+      textSwatches.length === 9 && backgroundSwatches.length === 17 && sub2.align === null,
+    `字体=${textSwatches.length} 背景=${backgroundSwatches.length} align=${sub2.align ? '还在' : '已关'}`)
 
-  record('[子菜单] 恢复默认项用透明色块，其余 9 项各有实色 swatch',
-    !!sub2.color && sub2.color.items.length === 10
-    && sub2.color.items[0].label === '恢复默认颜色' && sub2.color.items[0].swatch === 'rgba(0, 0, 0, 0)'
-    && sub2.color.items.slice(1).every((item) => !!item.swatch && item.swatch !== 'rgba(0, 0, 0, 0)'),
-    sub2.color ? sub2.color.items.slice(0, 3).map((item) => `${item.label}=${item.swatch}`).join(' ') : '')
+  const reset = sub2.color?.items.at(-1)
+  record('[子菜单] 恢复默认项用透明色块，其余色项渲染各自色块',
+    reset?.label === '恢复默认颜色' && reset.swatch === 'rgba(0, 0, 0, 0)' &&
+      [...textSwatches, ...backgroundSwatches].every(item => !!item.swatch && item.swatch !== 'rgba(0, 0, 0, 0)'),
+    sub2.color ? `${sub2.color.items.length} 项` : '未展开')
 
   // ——————————————————— ④ 开合与动作 ———————————————————
   // 两条独立关闭路径：Esc（键盘）与点菜单外部（指针）。飞书两者都关。
@@ -728,7 +747,7 @@ async function verifyTableScopes(page) {
   const task = page.locator('ul[data-type="taskList"] li').first()
   await task.locator('p').hover()
   await page.locator('.lark-doc-block-handle-main').waitFor()
-  record('[任务] 悬浮显示六点句柄且不改变勾选', await page.locator('.lark-doc-block-handle-main circle').count() === 6 && await task.getAttribute('data-checked') === 'false')
+  record('[任务] 悬浮显示六点句柄且不改变勾选', await page.locator('.lark-doc-block-handle:not(.lark-doc-block-handle-secondary) .lark-doc-block-handle-dots svg[viewBox="0 0 24 24"] path').count() === 1 && await task.getAttribute('data-checked') === 'false')
   await page.locator('.lark-doc-block-handle-main').hover()
   await page.locator('.lark-doc-block-menu').waitFor()
   record('[任务] 句柄悬浮高亮当前任务并打开操作菜单', await task.evaluate(node => node.classList.contains('lark-doc-block-handle-hovered')))

@@ -399,6 +399,23 @@ curl -sI -H 'Accept-Encoding: br' \
 
 
 
+## 2026-11-17：协同入口按飞书分包（8,567 → 7,945 B）
+
+协同子入口的预算从 P6a 起就是 8 KB。P6a 内核合入后实测 8,567 B，超 567 B；试过参数紧凑化、terser passes、`drop_console` 一类的压缩侧手段，实测最多回收 3 B —— 缺口不是压缩问题，是**初始图里放了不该在第一屏的东西**。
+
+按飞书的边界重切：一进页面就要用的留在主入口，按交互阶段才用的拆成按需子入口。
+
+| | 内容 | 产物 | gzip |
+| --- | --- | ---: | ---: |
+| `lark-doc/collab`（主入口） | 运行时内核：Yjs 再导出、`createCollabExtensions`、`createHocuspocusBridge`、`runCollaborationHistory` 预填光标、durable/offline/ui-state、`createCommentAnchors`（低层 Yjs 位置编解码） | `lark-doc-collab.esm.js` | **7,945 B** |
+| `lark-doc/collab/anchors`（按需） | `createYjsAnchorCodec` / `createEditorCommentAnchorCodec` —— 只有接了评论面板的宿主才用得上 | `lark-doc-collab-anchors.esm.js` | 1,218 B |
+
+主入口 8,567 → 7,945 B，落在 8,000 之内，余量 55 B；CJS 同口径 7,995 B。收益 −622 B 超过预估的 −543 B：除两个 codec 的函数体外，`anchors.js` 里 5 个只服务锚点的 yjs 具名导入（`encodeRelativePosition` / `createRelativePositionFromTypeIndex` / `decodeRelativePosition` / `getItem` / `createAbsolutePositionFromRelativePosition`）也一起离开了主产物的 import 行。
+
+预算和计量范围**一个字没改**：仍是 `dist/lark-doc-collab.esm.js`、8 KB、`zlib.gzipSync` 单文件、无 `scope`（按初始图全量计）。锚点子入口没有单列 size-limit 条目 —— 它只在接评论时加载，不与主入口叠加，单独给一条预算等于给一段「已经量过一遍的代码」再记一次账；真要涨，涨的是主入口的邻居而不是首屏。
+
+浏览器便利档 `dist/lark-doc-collab.browser.esm.js` 不分包（示例 `element-demo` 直接用它），两个 codec 在那里仍然导出。
+
 ## 2026-11-17：工程效能（增量构建 / 校验链 / 可读性）
 
 前三轮都在压首屏字节，这一轮量的是**开发者侧的代价**：一次改动要多久才能被验证。

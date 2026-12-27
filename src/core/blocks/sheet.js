@@ -21,11 +21,13 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { asyncBlockDomAttributes, validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createSheetNodeView } from '../nodeviews/sheet'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import { utf8Bytes } from '../embed/card'
 import {
   SHEET_DEFAULT, SHEET_LIMITS, encodeSheet, readSheet, staticRows,
 } from './sheet-render'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/sheet'), 'createSheetNodeView', 'div')
 
 /**
  * 判定层与块定义同源：几何常量与纯函数都在 `./sheet-render.js`，这里原样再导一次，
@@ -182,7 +184,7 @@ const Sheet = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('sheet') || createSheetNodeView },
+  addNodeView() { return getNodeView('sheet') || renderNodeView },
 })
 
 export { Sheet }

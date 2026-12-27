@@ -6,15 +6,17 @@ import LarkDocEditor from '../../src/components/lark-doc/LarkDocEditor'
 
 const cleanups = []
 
-function mountEditor(config = {}) {
-  const element = document.createElement('div')
-  document.body.appendChild(element)
+function mountEditor(config = {}, shadowMode) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const element = shadowMode ? document.createElement('div') : container
+  if (shadowMode) container.attachShadow({ mode: shadowMode }).append(element)
   const renderer = createDomRenderer()
   const handle = renderer.mount({ element, props: {
     initialContent: '<p>上下文格式能力</p>', storage: 'none',
     config: { ...config, modes: { persist: false } },
   } })
-  cleanups.push(() => { renderer.destroy(handle); element.remove() })
+  cleanups.push(() => { renderer.destroy(handle); container.remove() })
   return { renderer, handle, root: renderer.getRoot(handle), vm: handle.nativeHost.host }
 }
 
@@ -26,6 +28,23 @@ afterEach(() => {
 })
 
 describe('桌面工具栏、上下文格式与宿主兼容', () => {
+  it('闭合 Shadow DOM 中页宽卡片可以逐项移动焦点并保留浏览器组合键', async () => {
+    const { root, vm } = mountEditor({ layout: { compactHeader: true } }, 'closed')
+    vm.topbarMoreOpen = true
+    vm.topbarMoreSubmenu = 'width'
+    await vi.waitFor(() => expect(root.querySelectorAll('.lark-doc-topbar-more-width-card')).toHaveLength(3))
+    const [standard, wide, full] = root.querySelectorAll('.lark-doc-topbar-more-width-card')
+    standard.focus()
+    standard.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    expect(root.getRootNode().activeElement).toBe(wide)
+    wide.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    expect(root.getRootNode().activeElement).toBe(full)
+    const goBack = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })
+    full.dispatchEvent(goBack)
+    expect(goBack.defaultPrevented).toBe(false)
+    expect(root.getRootNode().activeElement).toBe(full)
+  })
+
   it('默认挂载桌面格式工具栏，并保留上下文格式能力', async () => {
     const config = createLarkDocConfig()
     expect(config.layout.toolbarVisible).toBe(true)
@@ -77,54 +96,56 @@ describe('桌面工具栏、上下文格式与宿主兼容', () => {
     header.querySelector('.lark-doc-more-btn').click()
     await vi.waitFor(() => expect(root.querySelector('[data-topbar-more-id="width"]')).not.toBeNull())
     root.querySelector('[data-topbar-more-id="width"]').click()
-    await vi.waitFor(() => expect(root.querySelector('.is-width-settings')).not.toBeNull())
-    const widths = Array.from(root.querySelectorAll('.is-width-settings [role="menuitemradio"]'))
+    await vi.waitFor(() => expect(root.querySelector('.is-width-cards')).not.toBeNull())
+    const widths = Array.from(root.querySelectorAll('.is-width-cards [role="menuitemradio"]'))
     expect(widths.map(item => item.textContent)).toEqual(['默认', '较宽', '全宽'])
+    expect(widths.map(item => item.querySelectorAll('.lark-doc-topbar-more-width-card-line').length)).toEqual([4, 4, 4])
     expect(widths[0].getAttribute('aria-checked')).toBe('true')
     widths[1].click()
     await vi.waitFor(() => expect(root.classList.contains('lark-doc-width-wide')).toBe(true))
 
     const importInput = root.querySelector('input[aria-label="导入文档"]')
     const openImport = vi.spyOn(importInput, 'click').mockImplementation(() => {})
-    const proto = window.HTMLDialogElement.prototype
-    Object.defineProperties(proto, {
-      showModal: { configurable: true, value() { this.open = true } },
-      close: { configurable: true, value() { this.open = false } },
-    })
-    cleanups.unshift(() => { delete proto.showModal; delete proto.close })
     const more = header.querySelector('.lark-doc-more-btn')
-    const importItem = () => root.querySelector('[data-topbar-more-id="import"]')
     expect(header.querySelector('.lark-doc-create-btn')).toBeNull()
-    more.click()
-    await vi.waitFor(() => expect(importItem()).not.toBeNull())
-    expect(root.querySelector('[data-topbar-more-id="upload-file"]')).not.toBeNull()
+    vm.createMenuOpen = true
+    vm.refreshTopBar()
+    expect(vm.createMenuOpen).toBe(false)
+    expect(root.querySelector('.lark-doc-create-menu')).toBeNull()
+    const importItem = () => root.querySelector('[data-topbar-more-id="import"]')
+    const openImports = async () => {
+      more.click()
+      await vi.waitFor(() => expect(importItem()).not.toBeNull())
+    }
+    await openImports()
+    expect(importItem().textContent).toBe('导入')
+    expect(importItem().getAttribute('aria-haspopup')).toBe('menu')
+    expect(root.querySelector('[data-topbar-more-id="upload-file"]')).toBeNull()
     importItem().click()
-    await vi.waitFor(() => expect(root.querySelector('dialog[open]')).not.toBeNull())
+    const importFormats = () => root.querySelector('[aria-label="更多-import"]')
+    await vi.waitFor(() => expect(importFormats()).not.toBeNull())
     expect(openImport).not.toHaveBeenCalled()
-    const dialog = root.querySelector('dialog[open]')
-    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    expect(dialog.open).toBe(false)
-    expect(document.activeElement).toBe(more)
-    await vi.waitFor(() => expect(importItem()).toBeNull())
-    more.click()
-    await vi.waitFor(() => expect(importItem()).not.toBeNull())
+    expect(root.querySelector('.lark-doc-import-dialog')).toBeNull()
+    importFormats().querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => expect(importFormats()).toBeNull())
+    expect(document.activeElement).toBe(importItem())
     importItem().click()
-    await vi.waitFor(() => expect(dialog.open).toBe(true))
-    const options = [...dialog.querySelectorAll('.lark-doc-import-formats button')]
-    expect(options.map(button => button.textContent)).toEqual([
-      'HTML.html / .htm', 'JSON.json', 'Markdown.md / .markdown / .mark / .txt', 'Word.doc / .docx',
-    ])
+    await vi.waitFor(() => expect(importFormats()).not.toBeNull())
+    const options = [...importFormats().querySelectorAll('button')]
+    expect(options.map(button => button.textContent)).toEqual(['HTML', 'JSON', 'Markdown', 'Word'])
     options[2].click()
     expect(openImport).toHaveBeenCalledTimes(1)
     expect(importInput.accept).toBe('.md,.markdown,.mark,.txt')
-    expect(dialog.open).toBe(false)
     expect(document.activeElement).toBe(more)
     await vi.waitFor(() => expect(importItem()).toBeNull())
+    expect(importInput.accept).toBe('.md,.markdown,.mark,.txt')
 
     more.click()
     await vi.waitFor(() => expect(root.querySelector('[data-topbar-more-id="download"]')).not.toBeNull())
-    expect([...root.querySelectorAll('[data-topbar-more-id]')].map(row => row.dataset.topbarMoreId)).toContain('theme')
+    expect(root.querySelector('[data-topbar-more-id="theme"]')).toBeNull()
     expect(root.querySelector('[data-topbar-more-id="history-comments"]')).not.toBeNull()
+    root.querySelector('[data-topbar-more-id="more"]').click()
+    await vi.waitFor(() => expect(root.querySelector('[aria-label="更多-more"]').textContent).toContain('主题'))
     root.querySelector('[data-topbar-more-id="download"]').click()
     await vi.waitFor(() => {
       const formats = [...root.querySelectorAll('.lark-doc-topbar-more-submenu button')].map(button => button.textContent)
@@ -133,7 +154,7 @@ describe('桌面工具栏、上下文格式与宿主兼容', () => {
     renderer.update(handle, { config: { layout: { compactHeader: true }, importExport: { importEnabled: false, exportEnabled: false } } })
     await vi.waitFor(() => expect(root.querySelector('[data-topbar-more-id="download"]').disabled).toBe(true))
     expect(importItem().disabled).toBe(true)
-    expect(root.querySelector('[data-topbar-more-id="upload-file"]').disabled).toBe(false)
+    importItem().click()
     expect(openImport).toHaveBeenCalledTimes(1)
   })
 

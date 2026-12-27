@@ -7,6 +7,7 @@ import Text from '@tiptap/extension-text'
 import { UndoRedo } from '@tiptap/extensions'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { LarkDocMention } from '../../src/core/blocks/mention'
+import { getMentionMatch } from '../../src/core/documentTextEdits'
 import { createMentionPanel } from '../../src/ui/mention'
 import mentionMixin from '../../src/components/lark-doc/editor/mentionMixin'
 import mentionUiMixin from '../../src/components/lark-doc/editor/mentionUiMixin'
@@ -33,7 +34,7 @@ function panel({ mobile = true, source = directory, session = null, history = fa
   const vm = { ...mentionMixin.data(), ...mentionMixin.methods, ...mentionUiMixin.methods,
     editor, session, mentionSource: source, _mobileEditorMedia: { matches: mobile }, _mentionToken: 0,
     writable: () => editor.isEditable, $refs: { root: host }, larkDocConfig: {},
-    mentionStyleAt: () => ({}), positionMentionPanel() {},
+    mentionStyleAt: () => ({}), mentionHintStyle: () => ({}), positionMentionPanel() {},
     $nextTick(callback) { callback(); render() },
   }
   Object.defineProperties(vm, {
@@ -68,7 +69,83 @@ function pointer(target, type, x, y) {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('phone body mention categories', () => {
-  async function remoteView() {
+  it('054 同名文档保留各自的类型和更新时间，复用行不残留展示字段', () => {
+    const source = [
+      { kind: 'page', id: 'one', name: '计划', docType: 'sheet', updatedAt: '2026-03-04T11:22:00Z', external: true },
+      { kind: 'page', id: 'two', name: '计划', docType: 'file', updatedAt: '无日期' },
+      { kind: 'user', id: 'three', name: '林', department: '运营' },
+    ]
+    const view = panel({ source })
+    tab(view, '云文档')
+    const rows = view.host.querySelectorAll('[role=option]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('外部')
+    expect(rows[0].querySelector('time')?.dateTime).toBe('2026-03-04T11:22:00.000Z')
+    expect(rows[0].querySelector('time').textContent).toMatch(/2026[-/]0?3[-/]0?4/)
+    expect(rows[1].querySelector('time')).toBeNull()
+    expect(rows[0].querySelector('svg').outerHTML).not.toBe(rows[1].querySelector('svg').outerHTML)
+    tab(view, '人员')
+    expect(view.host.querySelector('time,.lark-doc-mention-external')).toBeNull()
+    expect(view.host.textContent).toContain('运营')
+  })
+  it('089 文档候选选中时重新检查读权限，撤权后保留原输入', async () => {
+    const validatePageMention = vi.fn(async () => false)
+    const provider = { validatePageMention }
+    const view = panel({ session: { getProvider: () => provider, can: () => true } })
+    tab(view, '云文档')
+    await view.vm.chooseMention(view.vm.mentionItems[0])
+    expect(validatePageMention).toHaveBeenCalledWith('plan', 'Plan')
+    expect(view.vm.mentionItems).toEqual([])
+    expect(view.editor.getText()).toBe('@')
+  })
+  it('055 新查询未完成时不能选入旧候选，输入法 229 不接管', async () => {
+    let finish
+    const view = panel({ source: { search: q => q ? new Promise(done => { finish = done }) : directory } })
+    await settle(); view.render()
+    const ime = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, cancelable: true })
+    expect(view.vm.onMentionKeydown(ime)).toBe(false)
+    expect(ime.defaultPrevented).toBe(false)
+    const previous = view.vm.mentionItems[0]
+    view.vm.onMention({ from: 1, to: 2, query: '新' })
+    view.render()
+    expect(view.host.querySelector('[role=option]')).toBeNull()
+    view.vm.chooseMention(previous)
+    expect(view.editor.getText()).toBe('@')
+    finish([{ kind: 'user', id: 'new', name: '新' }])
+    await settle(); view.render()
+    expect(view.host.textContent).toContain('新')
+  })
+  it('055 分类支持方向键循环和首尾，保留通知偏好与 @', () => {
+    const view = panel()
+    view.vm.setMentionNotify(true)
+    const keys = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    view.host.querySelector('[role=tab]').focus()
+    for (const [key, label] of [['ArrowLeft','群名片'], ['Home','人员'], ['ArrowRight','云文档'], ['End','群名片']]) {
+      keys(key)
+      expect(document.activeElement.textContent).toBe(label)
+      expect(document.activeElement.getAttribute('aria-selected')).toBe('true')
+    }
+    keys('Escape')
+    expect(view.vm.mentionOpen).toBe(false)
+    expect(view.editor.getText()).toBe('@')
+    expect(view.onChoose).not.toHaveBeenCalled()
+  })
+  it('desktop shows a non-editable search hint and uses document visuals for page results', () => {
+    const view = panel({ mobile: false })
+    expect(view.host.querySelector('.lark-doc-mention-search-hint')?.textContent).toBe('搜索人、文档、群组')
+    expect(view.host.querySelector('[role="option"][data-kind="page"] svg')).toBeTruthy()
+    view.vm.onMention({ from: 1, to: 3, query: 'P' }); view.render()
+    expect(view.host.querySelector('.lark-doc-mention-search-hint')).toBeNull()
+    expect(view.editor.getText()).toBe('@')
+  })
+  it.each([['中文@人', '人'], ['test@', null], ['10@', null], ['test @', '']])('uses the Feishu trigger boundary for %s', (value, query) => {
+    const view = panel()
+    view.editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: value }] }] })
+    view.editor.commands.setTextSelection(value.length + 1)
+    expect(getMentionMatch(view.editor.state)?.query ?? null).toBe(query)
+  })
+
+  async function remoteView({ mobile = true } = {}) {
     const createRange = document.createRange.bind(document)
     vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
       getClientRects: () => [], getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }),
@@ -82,11 +159,104 @@ describe('phone body mention categories', () => {
     const authority = { isRemote: true, resolveMentions, getScope: () => ({ tenantId: 'tenant', docId: 'doc' }) }
     const session = { documentId: 'doc', user: { id: 'manager' }, _privateIdentityGeneration: 1, _authorizationGeneration: 1,
       can: () => true, getProvider: () => authority, resolveMentions, queryMentionResolution }
-    const view = panel({ session, history: true }); await settle(); view.render()
+    const view = panel({ mobile, session, history: true }); await settle(); view.render()
     view.editor.view.focus(); view.editor.isFocused = true
     vi.spyOn(view.editor.view, 'hasFocus').mockReturnValue(true)
     return { ...view, session, authority, result, candidate }
   }
+  it('offers a separate retry action for lookup failures and leaves confirmed empty results quiet', async () => {
+    const view = await remoteView({ mobile: false })
+    const retry = () => [...view.host.querySelectorAll('button')].find(node => node.textContent === '重新查询')
+    view.session.resolveMentions.mockResolvedValueOnce(view.result([]))
+    view.vm.refreshMentionItems(); await settle(); view.render()
+    expect(retry()).toBeUndefined()
+    view.session.resolveMentions.mockRejectedValueOnce(new Error('service unavailable'))
+    view.vm.refreshMentionItems(); await settle(); view.render()
+    expect(retry()).toBeTruthy()
+    expect(retry().closest('[role="listbox"]')).toBeNull()
+    expect(view.host.querySelector('button.lark-doc-mention-confirm').disabled).toBe(true)
+    retry().click(); await settle(); view.render()
+    expect(retry()).toBeUndefined()
+    expect(view.host.querySelectorAll('[role="option"]')).toHaveLength(2)
+    expect(view.editor.getText()).toBe('@')
+  })
+  it('lets the editor finish tracking the typed update before starting a directory request', async () => {
+    const view = await remoteView(), events = new Map()
+    let committed = true
+    view.session.on = (name, callback) => { events.set(name, callback); return () => events.delete(name) }
+    view.vm.bindMentionCapabilities()
+    const request = view.session.resolveMentions.getMockImplementation()
+    view.session.resolveMentions.mockImplementation(async input => {
+      if (!committed) throw Object.assign(new Error('uncommitted'), { code: 'MENTION_SOURCE_CONFLICT', status: 409 })
+      return request(input)
+    })
+    view.vm.onMention({ from: 1, to: 3, query: 'A' })
+    expect(view.session.resolveMentions).toHaveBeenCalledTimes(1)
+    committed = false
+    await settle()
+    expect(view.vm.mentionMessage).toBe('正文确认后会更新候选。')
+    committed = true
+    events.get('document-body-committed')()
+    await settle()
+    expect(view.vm.mentionItems[0]?.name).toBe('Alice')
+  })
+  it('retries a source conflict only after the same document commits the current input', async () => {
+    const view = await remoteView(), events = new Map()
+    view.session.on = (name, callback) => { events.set(name, callback); return () => events.delete(name) }
+    view.vm.bindMentionCapabilities()
+    view.session.resolveMentions.mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 'MENTION_SOURCE_CONFLICT', httpStatus: 409, operationId: 'old' }))
+    tab(view, '云文档'); await settle()
+    expect(view.vm.mentionMessage).toBe('正文确认后会更新候选。')
+    expect(view.vm.mentionItems).toEqual([])
+    events.get('document-body-committed')(); await settle(); view.render()
+    expect(view.host.querySelector('[role="option"]')?.textContent).toContain('Plan')
+    expect(view.session.resolveMentions).toHaveBeenCalledTimes(3)
+  })
+  it('shows real page results in All when the people directory is unavailable', async () => {
+    const view = await remoteView()
+    view.vm._mobileEditorMedia.matches = false
+    view.render()
+    view.session.resolveMentions.mockResolvedValueOnce({ status: 'blocked', dependency: 'internal-directory' })
+    tab(view, '全部'); await settle(); view.render()
+    expect(view.session.resolveMentions).toHaveBeenLastCalledWith({ query: '', kinds: ['page'] })
+    expect(view.vm.mentionItems).toEqual([{ kind: 'page', id: 'plan', name: 'Plan' }])
+  })
+  it('replaces a lookup superseded by a body commit without exposing the old candidates', async () => {
+    const view = await remoteView(), events = new Map()
+    let resolveOld
+    view.session.on = (name, callback) => { events.set(name, callback); return () => events.delete(name) }
+    view.vm.bindMentionCapabilities()
+    view.session.resolveMentions.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    tab(view, '云文档')
+    view.editor.commands.insertContent('修改')
+    events.get('document-body-committed')()
+    resolveOld(view.result([{ kind: 'page', docId: 'old', displayName: '旧候选' }]))
+    await settle(); view.render()
+    expect(view.vm.mentionLoading).toBe(false)
+    expect(view.vm.mentionItems).toEqual([{ kind: 'page', id: 'plan', name: 'Plan' }])
+    expect(view.host.textContent).not.toContain('旧候选')
+  })
+  it('releases the pending lookup control when the body changes before its receipt returns', async () => {
+    const view = await remoteView()
+    let resolveOld
+    view.vm.mentionPendingOperation = 'mention-lookup'
+    view.session.queryMentionResolution.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const pending = view.vm.queryPendingMention()
+    view.editor.commands.insertContent('修改')
+    resolveOld(view.result([view.candidate('user')]))
+    expect(await pending).toBeNull()
+    expect(view.vm.mentionPendingOperation).toBe('mention-lookup')
+    expect(view.vm.mentionLoading).toBe(false)
+  })
+  it('settles an original lookup before searching the new keyword', async () => {
+    const view = await remoteView()
+    view.vm.mentionPendingOperation = 'mention-lookup'
+    view.vm._mentionPendingQuery = '旧关键词'
+    view.vm.mentionQuery = '新关键词'
+    await view.vm.queryPendingMention(); await settle()
+    expect(view.vm.mentionPendingOperation).toBe('')
+    expect(view.session.resolveMentions).toHaveBeenLastCalledWith({ query: '新关键词', kinds: ['user'] })
+  })
   it('requests and rechecks authoritative remote page candidates before inserting a non-notifying document entity', async () => {
     const view = await remoteView()
     view.vm.mentionNotify = true
@@ -423,6 +593,7 @@ describe('phone body mention categories', () => {
     const authority = { isRemote: true, resolveMentions }
     const session = { user: { id: 'alice' }, can: () => true, getProvider: () => authority, resolveMentions }
     const view = panel({ session })
+    await Promise.resolve()
     tab(view, '云文档')
     expect(resolveMentions).toHaveBeenLastCalledWith({ query: '', kinds: ['page'] })
     expect(resolveMentions).toHaveBeenCalledTimes(2)
@@ -451,6 +622,7 @@ describe('phone body mention categories', () => {
     const authority = { isRemote: true, resolveMentions }
     const session = { user: { id: 'alice' }, can: () => true, getProvider: () => authority, resolveMentions }
     const view = panel({ session }), retiredTab = view.host.querySelector('[role="tab"]'), before = view.editor.getJSON()
+    await Promise.resolve()
     const cancel = view.host.querySelector('[aria-label="取消提及"]'); expect(cancel).toBeTruthy(); cancel.click()
     retiredTab.click()
     finish({ status: 'resolved', candidates: [{ principalId: 'alice', displayName: 'Alice' }] }); await settle(); view.render()

@@ -1,4 +1,7 @@
 /* global globalThis */
+import { toHexString as hex } from 'lib0/buffer'
+
+export { hex }
 /**
  * 协同协议版本（P6a / 09 §5.7.3）。
  *
@@ -37,7 +40,6 @@ export const project = (value, fields) => {
 
 export const validResourceId = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(value)
 
-export const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 export async function payloadHash(bytes) {
   const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))
   return 'sha256:' + hex(digest)

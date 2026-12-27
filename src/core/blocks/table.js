@@ -1,8 +1,28 @@
 import { Table } from '@tiptap/extension-table'
+import { columnResizingPluginKey, tableEditingKey } from '@tiptap/pm/tables'
 
 /** Native table command used by the menu, toolbar and size picker. */
 export const LarkDocTable = Table.extend({
   addOptions() { return { ...this.parent?.(), canInsert: () => true } },
+  addProseMirrorPlugins() {
+    const plugins = this.parent?.() || []
+    const editingProps = plugins.find(plugin => plugin.spec.key === tableEditingKey)?.props
+    const handlePaste = editingProps?.handlePaste
+    if (handlePaste) {
+      editingProps.handlePaste = (view, event, slice) =>
+        view.state.selection.pasteIntoClippedCells?.(view, slice) || handlePaste(view, event, slice)
+    }
+    const events = plugins.find(plugin => plugin.spec.key === columnResizingPluginKey)?.props.handleDOMEvents
+    if (this.options.handleWidth !== 5 || !events?.mousemove) return plugins
+    const mousemove = events.mousemove
+    events.mousemove = (view, event) => {
+      const owner = view.dom.ownerDocument.defaultView
+      if (event.buttons || event.sourceCapabilities?.firesTouchEvents || !owner?.matchMedia?.('(hover: hover) and (pointer: fine)').matches) return mousemove(view, event)
+      // Shift the ten-pixel hit zone toward the previous column. Drag coordinates stay native.
+      return mousemove(view, { target: event.target, clientX: event.clientX + 2, clientY: event.clientY })
+    }
+    return plugins
+  },
   addCommands() {
     return {
       ...this.parent?.(),

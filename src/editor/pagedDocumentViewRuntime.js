@@ -616,28 +616,19 @@ export function createPagedDocumentViewRuntime(dependencies) {
         return previous.remove(stale).add(state.doc, fresh)
       },
       updateSearch(host) {
-        const doc = host.editor.state.doc
-        const signature = `${host.searchQuery}\u0000${host.searchIndex}`
+        const doc = editor.state.doc
+        const signature = host.searchSignature()
         if (host._searchDoc === doc && host._searchSignature === signature) return host._searchPending
-        const query = host.searchQuery, editor = host.editor
+        const query = host.searchQuery
         const generation = host._searchGeneration = (host._searchGeneration || 0) + 1
         host._searchDoc = doc; host._searchSignature = signature
         const finish = matches => {
-          if (!matches || host._searchGeneration !== generation || host.editor !== editor || editor.isDestroyed || editor.state.doc !== doc || host.searchQuery !== query) return
-          host.searchMatches = matches
-          // clamp 之后再落签名：否则签名记的是 clamp 前的 index，下一次同样输入的
-          // updateSearch 会被判成「变了」而白跑一轮全量扫描。
-          host.searchIndex = Math.min(host.searchIndex, Math.max(0, host.searchMatches.length - 1))
-          host._searchDoc = doc
-          host._searchSignature = `${host.searchQuery}\u0000${host.searchIndex}`
-          if (host.searchMatches.length) {
-            const match = host.searchMatches[host.searchIndex]
-            host.editor.commands.revealLarkDocMatch(match.from, match.to)
-          }
-          host.editor.commands.setLarkDocSearch(host.searchQuery, host.searchIndex)
+          if (!matches || host._searchGeneration !== generation || host.activeDocumentView() !== editor || editor.isDestroyed || editor.state.doc !== doc || host.searchQuery !== query) return
+          host.applySearchMatches(editor, matches)
         }
         const result = runtime.find(query)
         if (result && typeof result.then === 'function') {
+          host.searchTitleMatches = []
           host.searchMatches = []
           editor.commands.setLarkDocSearch(query, host.searchIndex)
           const pending = result.then(matches => {

@@ -13,15 +13,16 @@
  *   anchor  —— 触发按钮的 DOMRect（`event.currentTarget.getBoundingClientRect()`）
  *   size    —— 浮层实测尺寸 `{ width, height }`
  *   viewport—— `{ width, height }`（`window.innerWidth/innerHeight`）
- *   options —— `{ gap = 4, align = 'right', margin = 8 }`
+ *   options —— `{ gap = 4, belowGap = gap, align = 'right', margin = 8 }`
  *             `align: 'right'` 右对齐锚点右缘（顶栏浮层默认）；`'left'` 左对齐锚点左缘
  *             （「新建」菜单在顶栏左侧，向右展开）；`'center'` 居中对齐。
  * 返回
- *   `{ left, top }`（像素整数，直接进 `:style`）
+ *   `{ left, top, maxHeight? }`（像素，直接进 `:style`）
  */
 export function anchorPopoverStyle(anchor, size, viewport, options) {
   const opts = options || {}
   const gap = typeof opts.gap === 'number' ? opts.gap : 4
+  const belowGap = typeof opts.belowGap === 'number' ? opts.belowGap : gap
   const margin = typeof opts.margin === 'number' ? opts.margin : 8
   const align = opts.align || 'right'
   if (!anchor || !size) return { left: 0, top: 0 }
@@ -35,16 +36,20 @@ export function anchorPopoverStyle(anchor, size, viewport, options) {
   else if (align === 'center') left = anchor.left + (anchor.width - width) / 2
   else left = anchor.right - width
 
-  // 垂直：优先下方；下方放不下就翻到上方；上下都放不下则贴住视口底边（不越界）。
-  let top = anchor.bottom + gap
-  if (vh && top + height > vh - margin) {
-    const above = anchor.top - gap - height
-    top = above >= margin ? above : Math.max(margin, vh - height - margin)
-  }
-
+  // 方向放不下时把高度交给列表滚动；不让面板铺满窗口、盖住触发器。
+  let top = anchor.bottom + belowGap
   const maxLeft = vw ? Math.max(margin, vw - width - margin) : left
   left = Math.min(Math.max(margin, left), maxLeft)
-  return { left: Math.round(left), top: Math.round(Math.max(margin, top)) }
+  let maxHeight
+  if (vh) {
+    top = Math.min(Math.max(margin, top), vh - margin)
+    const aboveEnd = Math.min(vh - margin, anchor.top - gap)
+    const below = vh - margin - top, above = Math.max(0, aboveEnd - margin)
+    const flip = below < height && above > below
+    maxHeight = Math.floor(flip ? above : below)
+    if (flip) top = aboveEnd - Math.min(height, maxHeight)
+  }
+  return { left: Math.round(left), top: Math.round(Math.max(margin, top)), ...(maxHeight === undefined ? {} : { maxHeight }) }
 }
 
 export default anchorPopoverStyle

@@ -29,6 +29,19 @@ export const TEXT_COLOR_OPTIONS = [
   { label: '蓝色', value: '#3491fa' }, { label: '紫色', value: '#722ed1' },
 ]
 
+// 飞书桌面自然段，采集 FR-563–565、571–572。透明只清除背景。
+export const PARAGRAPH_TEXT_COLORS = TEXT_COLOR_OPTIONS.map(({ label }, i) => ({
+  label, value: ['#202328', '#90959d', '#c7463a', '#d17d2d', '#d29d36', '#539e38', '#325cd3', '#5c2fc8'][i],
+}))
+export const PARAGRAPH_BACKGROUNDS = [
+  { label: '透明', value: '' }, { label: '浅灰', value: '#f6f6f7' }, { label: '浅红', value: '#f9e3e3' },
+  { label: '浅橙', value: '#fbead5' }, { label: '浅黄', value: '#ffffd1' }, { label: '浅绿', value: '#def4d9' },
+  { label: '浅蓝', value: '#e3eafd' }, { label: '浅紫', value: '#eae3fc' },
+  { label: '灰白', value: '#e8e9eb' }, { label: '灰色', value: '#dddfe1' }, { label: '中红', value: '#f2c1be' },
+  { label: '中橙', value: '#f7d5aa' }, { label: '中黄', value: '#fffbae' }, { label: '中绿', value: '#c2ebb6' },
+  { label: '中蓝', value: '#becef9' }, { label: '中紫', value: '#c8b4f5' },
+]
+
 // Android Feishu 8.6.9, physical App sheet captured 2026-11-14. Flat swatches
 // and dominant glyph ink sampled from phone-real-native-color-panel.png.
 export const MOBILE_TEXT_COLOR_OPTIONS = TEXT_COLOR_OPTIONS.map((item, index) => ({ ...item, value:
@@ -45,6 +58,45 @@ export const MOBILE_TEXT_BACKGROUND_ROWS = [
     { label: '红色', value: '#f76964' }, { label: '橙色', value: '#ffa53d' },
     { label: '黄色', value: '#ffe928' }, { label: '绿色', value: '#62d256' },
     { label: '蓝色', value: '#9ebbfe' }, { label: '紫色', value: '#c4a4fa' },
+  ],
+]
+
+// Compact desktop selection palette sampled in Chrome. Preserve alpha when
+// applying it to text so the same color works on a tinted document background.
+export const COMPACT_TEXT_BACKGROUND_ROWS = [
+  [
+    { label: '默认', value: '' }, { label: '灰白', value: '#f2f3f5' }, { label: '浅红', value: '#fbbfbc' },
+    { label: '浅橙', value: 'rgba(254, 212, 164, 0.8)' }, { label: '浅黄', value: 'rgba(255, 246, 122, 0.8)' },
+    { label: '浅绿', value: 'rgba(183, 237, 177, 0.8)' }, { label: '浅蓝', value: 'rgba(186, 206, 253, 0.7)' },
+    { label: '浅紫', value: 'rgba(205, 178, 250, 0.7)' }, { label: '浅青', value: '#aee9e4' },
+  ],
+  [
+    { label: '浅灰', value: 'rgba(222, 224, 227, 0.8)' }, { label: '灰色', value: '#bbbfc4' }, { label: '红色', value: '#f76964' },
+    { label: '橙色', value: '#ffa53d' }, { label: '黄色', value: '#ffe928' }, { label: '绿色', value: '#62d256' },
+    { label: '蓝色', value: 'rgba(78, 131, 253, 0.55)' }, { label: '紫色', value: 'rgba(147, 90, 246, 0.55)' },
+    { label: '薄荷', value: '#ddf7f4' },
+  ],
+]
+
+export const COMPACT_TEXT_COLOR_OPTIONS_DARK = TEXT_COLOR_OPTIONS.map((item, index) => ({
+  ...item,
+  value: ['#ebebeb', '#757575', '#fa7873', '#f5a54a', '#fcd456', '#6dd162', '#70a0ff', '#a472fc'][index],
+  ...(index === 0 ? { label: '默认', clear: true } : {}),
+}))
+
+export const COMPACT_TEXT_BACKGROUND_ROWS_DARK = [
+  [
+    { label: '默认', value: '' }, { label: '灰白', value: 'rgba(67, 67, 67, 0.4)' }, { label: '浅红', value: 'rgba(240, 91, 86, 0.28)' },
+    { label: '浅橙', value: 'rgba(242, 150, 44, 0.22)' }, { label: '浅黄', value: 'rgba(245, 226, 49, 0.16)' },
+    { label: '浅绿', value: 'rgba(84, 194, 72, 0.22)' }, { label: '浅蓝', value: 'rgba(76, 136, 255, 0.28)' },
+    { label: '浅紫', value: 'rgba(151, 98, 245, 0.31)' }, COMPACT_TEXT_BACKGROUND_ROWS[0][8],
+  ],
+  [
+    { label: '浅灰', value: 'rgba(80, 80, 80, 0.5)' }, { label: '灰色', value: 'rgba(95, 95, 95, 0.6)' },
+    { label: '红色', value: 'rgba(240, 91, 86, 0.47)' }, { label: '橙色', value: 'rgba(242, 150, 44, 0.36)' },
+    { label: '黄色', value: 'rgba(245, 226, 49, 0.26)' }, { label: '绿色', value: 'rgba(84, 194, 72, 0.36)' },
+    { label: '蓝色', value: 'rgba(76, 136, 255, 0.46)' }, { label: '紫色', value: 'rgba(151, 98, 245, 0.51)' },
+    COMPACT_TEXT_BACKGROUND_ROWS[1][8],
   ],
 ]
 
@@ -136,7 +188,8 @@ export const SHARE_ICON_COLORS = {
 }
 
 /** 高亮笔图标：黄色色块打底 + 深褐 A（其余图标一律 currentColor） */
-export const ICON_PALETTE = { highlightSwatch: '#ffd50a', highlightGlyph: '#4a3b06' }
+export const ICON_PALETTE = { highlightSwatch: '#ffd50a', highlightGlyph: '#4a3b06',
+  reactionThumb: '#ffd58e', reactionThumbCuff: '#e47954', reactionThumbOutline: '#aa5c30' }
 
 /** 通知类多色图标资源（飞书截图实测取色）：云文档助手 logo、文档更新成功勾、通知空态插图。
  *  三处共用同一支「品牌蓝底 + 白前景」——这是图标资产的固有色，不是皮肤色，故不进 --ld-*。
@@ -162,6 +215,10 @@ export const NOTIFY_ON_BRAND = '#fff'
  *  所以不取 --ld-bg-*，刻意写死（与 SAMPLE_CONTENT_BRAND 同理）。 */
 export const QR_CODE_LIGHT = '#ffffff'
 export const QR_CODE_DARK = '#000000'
+
+/* Canvas and exported image colors are independent of the editor theme. */
+export const IMAGE_ANNOTATION_STROKE = '#e04444'
+export const DOCUMENT_LIKE_CONFETTI_COLORS = ['#00d6b9', '#f76964', '#14c0ff', '#ffc60a', '#34c724', '#ff8800', '#4e83fd']
 
 /* ---- 示例文档内容色（templates.js 的 sample 模板） ---- */
 /** 示例段落里「绿色主题」四字的行内色（= 品牌绿）。属用户内容色：写进文档 inline style，随文档走不随主题变。 */

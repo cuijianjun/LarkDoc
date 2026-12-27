@@ -19,7 +19,7 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createCardEmbedNodeView } from '../nodeviews/card-embed'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import {
   CARD_MAX_BYTES, encodeCard, isFutureCard, isKnownProvider, readCard, utf8Bytes,
 } from '../embed/card'
@@ -28,6 +28,8 @@ import {
   readReference, withReference,
 } from '../embed/reference'
 import { ENTERPRISE_TOOLTIP, enterpriseItemOf } from '../embed/enterprise'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/card-embed'), 'createCardEmbedNodeView', 'div')
 
 /**
  * 判定层与块定义同源：常量与纯函数都在 `core/embed/card.js`，这里原样再导一次，
@@ -225,7 +227,7 @@ const CardEmbed = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('cardEmbed') || createCardEmbedNodeView },
+  addNodeView() { return getNodeView('cardEmbed') || renderNodeView },
 })
 
 export { CardEmbed }

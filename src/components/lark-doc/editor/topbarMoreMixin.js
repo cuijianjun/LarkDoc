@@ -1,240 +1,12 @@
-import { documentStatistics, documentMenuChildren, referenceDocumentMenuItems, referenceDocumentMenuChildren, runDocumentMenuAction, runReferenceDocumentMenuAction } from './documentMenuView'
+import { evaluateOutputPolicy } from '../../../core/policy/output'
+import { feishuDesktop, historyBlockedBySidebar, compactDesktop, dispatchWorkspaceImport, documentStatistics, supportsDocumentAction } from './documentMenuView'
+import { readReferenceMoreModel, topbarMoreComputed } from './topbarMoreModel'
+import { isNamedVersion } from '../../../core/versioning/types'
+import { anchorPopoverStyle } from './popoverPosition'
+
+export { TOPBAR_MORE_CAPABILITY, TOPBAR_MORE_WIDTH_TIP } from './constants'
 
 const referenceMenu = host => host._mobileEditorMedia ? host._mobileEditorMedia.matches === true : typeof window !== 'undefined' && window.innerWidth <= 760
-
-/**
- * 顶栏「更多」菜单（P6b 顶栏四浮层之一）。
- *
- * 规格真源：requirements/04 §4.2.1 + 2026-11-22 的飞书「更多」菜单 2× 截图逐行复核
- * （像素规格：z 1030、行 30 高、9 条分隔线穿满整宽、子面板 z 1050）。
- * 面板宽度由最长文案自适应，**没有固定值** —— 2026-11-23 用 Playwright 连测三次拿到
- * 175 / 176 / 180 三个宽度（同一份菜单，只因为当次渲染的字体度量略有差别），
- * 早先注释里的「186 宽」是照 2× 截图反推出来的估值，已作废。
- *
- * 三条必须守住的红线：
- *
- *   1. **一级菜单是 23 项**，顺序照截图自上而下；`主题` 是我们自加的第 24 项，恒在末尾
- *      （飞书没有这一项，见 `topbarMoreItems` 的追加）。历史上曾按「手动建版本已改为
- *      后端自动快照」把 `另存为版本` 从表里删掉 —— 截图证明飞书桌面端仍然保留它，
- *      已恢复，并落在「打印」与「查看已存版本」之间。把「更多」子菜单里的 5 项
- *      （上传日志/联系客服/功能更新/帮助中心/快捷键）计进来会多出 5 项 —— 那 5 项来自
- *      **另一个离屏预挂载菜单**（采集快照坐标 -8560,-9123），§4.2 明确「不要写进『更多』
- *      子菜单」。
- *   2. **7 个项带右侧箭头**（页宽设置 / 下载为 / 翻译为英语 / 查看已存版本 / 文档权限 /
- *      文档小组件 / 更多），其中「文档小组件」的子面板内容来自 `documentWidgetItems`
- *      而非静态表。`翻译为英语` 的类名是 `ud__menu-normal-submenu` 但 **hover 与 click
- *      都不展开**，它是**立即执行的命令**（点击进入翻译模式）——飞书自身的类名复用，
- *      不是我们漏读。所以它的 `kind` 记成 `route`（有箭头、无面板、点击即执行）。
- *      另外 2 个项右侧是开关（关注文档更新 / 转换为模板），1 个是 help 圆点（添加快捷方式到）。
- *   3. **菜单宽度不许硬编码 175**。§4.2 ④-2 末尾给的反证：翻译模式菜单宽 160、项 152、
- *      分隔线 158，整体窄 15 —— 宽度由**最长文案自适应**。所以这里用 `fit-content`
- *      + `min-width`，CSS 里不写 175。
- *
- * 为什么把菜单项抽成常量而不是写在模板里：
- *   ① 23 项里大部分能力（打印 / 创建副本 / 移动到 / 历史记录 …）在编辑器内核里**没有
- *      对应实现**，只有「抛给宿主」一条路；清单收在一张表里，才能一眼看出哪些是真接了线
- *      的、哪些是 emit 出去的，避免以后有人把 emit 项误当成已实现。
- *   ② 单测要能脱离 Vue 验证「顺序 / 分组 / 子面板归属 / 定位」，逻辑必须是纯函数。
- */
-
-/**
- * 一级菜单 23 项，逐项对齐飞书「更多」菜单的 2× 截图（行 30 高、面板宽随最长文案、
- * 右侧附属物 7 个箭头 / 2 个开关 / 1 个 help 圆点全部逐行核对过）。
- *
- * `icon` 指向 `src/ui/icons.js` 的 `menu-*`，注释里是飞书的 `data-icon` 原名 ——
- * 逐个用 16px 截图做过墨迹重合度校验（IoU ≥ 0.98），只有 `menu-history` 是拟合的。
- * 第 5 列 `help` 存在时，右侧画 `?` 圆点并在悬停时给说明气泡（文案取飞书原文）。
- */
-export const TOPBAR_MORE_ITEMS = Object.freeze([
-  ['width', '页宽设置', 'menu-width', 'submenu'], // FullWidthOutlined
-  ['slides', '演示模式', 'menu-presentation'], // PresentationOutlined
-  ['follow', '关注文档更新', 'menu-follow', 'switch'], // SubscribeAddOutlined
-  ['find', '查找和替换', 'menu-find'], // CardSearchOutlined
-  // 「添加快捷方式到」右侧是 help 圆点而非子菜单箭头，悬停出说明。
-  ['shortcut', '添加快捷方式到', 'menu-shortcut', 'item', '添加后支持从不同位置展示并链接到原始内容'], // NewShortcutOutlined
-  ['move', '移动到', 'menu-move'], // MoveToOutlined
-  ['pin', '添加到“置顶”', 'menu-pin'], // ChatPinOutlined
-  ['favorite', '添加到收藏', 'menu-favorite'], // CollectionOutlined
-  ['template', '转换为模板', 'menu-template', 'switch'], // TemplateOutlined
-  ['duplicate', '创建副本', 'menu-duplicate'], // CopyOutlined
-  ['download-as', '下载为', 'menu-download', 'submenu'], // ExportOutlined
-  // 翻译点击后进入翻译模式，右侧箭头指向该操作。
-  ['translate', '翻译为英语', 'menu-translate', 'route'], // TranslateOutlined
-  ['print', '打印', 'menu-print'], // PrinterOutlined
-  ['save-version', '另存为版本', 'menu-save-version'], // ReadinfoOutlined
-  ['view-versions', '查看已存版本', 'menu-versions', 'submenu'], // OperationrecordOutlined
-  ['doc-permission', '文档权限', 'menu-permission', 'submenu'], // SettingOutlined
-  ['widgets', '文档小组件', 'menu-widgets', 'submenu'], // PluginOutlined
-  ['doc-info', '文档信息', 'menu-info'], // InfoOutlined
-  ['mentioned', '提及的人', 'menu-mention'], // AtOutlined
-  ['history', '历史记录', 'menu-history'], // 飞书该图标未捕获，按截图拟合
-  ['history-comments', '历史评论', 'menu-history-comments'], // HistoryCommantOutlined
-  ['more', '更多', 'menu-more', 'submenu'], // MoreOutlined
-  ['delete', '删除', 'menu-delete'], // DeleteTrashOutlined
-].map(([id, label, icon, kind = 'item', help], index) => ({
-  id, label, icon, kind, order: index + 1, enabled: true, action: id,
-  ...(help ? { help } : {}),
-  // 右侧是开关的项（关注文档更新 / 转换为模板）不画子面板箭头。
-  affordance: kind === 'submenu' || kind === 'route' ? 'arrow' : 'none',
-})))
-
-/**
- * 分隔线：标记「哪一项之后画线」。
- *
- * 直接照 2× 截图里 9 条线的位置写死（y 序列 236/370/624/886/960/1102/1184/1264 + 尾段
- * 「历史评论」之后那条），落成 10 个分组：
- *
- *   ① 视图（页宽设置/演示模式）② 关注（关注文档更新/查找和替换）
- *   ③ 快捷方式（添加快捷方式到/移动到/添加到「置顶」/添加到收藏）
- *   ④ 模板与副本（转换为模板/创建副本）⑤ 导出（下载为/翻译为英语）
- *   ⑥ 打印 ⑦ 版本（另存为版本/查看已存版本）⑧ 权限（文档权限）
- *   ⑨ 小组件（文档小组件）⑩ 信息（文档信息/提及的人/历史记录/历史评论）
- *   ⑪ 危险区（更多/删除）
- *
- * 注意两处「反直觉」但截图确凿的事实：
- *   ① 「页宽设置」与「演示模式」之间**没有**线（都在视图组里）；
- *   ② 「打印」独自成组 —— 它前后各有一条线，别把「另存为版本」并进去。
- */
-export const TOPBAR_MORE_DIVIDER_AFTER = Object.freeze([
-  'slides', 'find', 'favorite', 'translate', 'print', 'view-versions', 'doc-permission', 'widgets', 'history-comments',
-])
-
-/**
- * 版本预览态「···」菜单：**9 项独立名单**（不是 23 项的子集）。
- *
- * 取证来源：2026-11-23 Playwright 直连飞书真身，进入「查看已存版本 → 预览」后点顶栏
- * `···`，逐行走 DOM + computed style。外框 198×326 @(1101,53)、白底、`radius: 6px`、
- * `padding: 2px 0`；每行 190×32；只有两条分隔线（y195 / y338，1px，贯穿 196 宽）。
- *
- * 逐行实测（`aria-haspopup` / 右侧附属物）：
- *
- *   页宽设置 ›            演示模式        查找        在段落前显示作者[开关 28×16]
- *   ── 分隔线 ──
- *   下载为 ›              翻译为英语 ›     打印        重命名
- *   ── 分隔线 ──
- *   删除
- *
- * 为什么另起一张表，而不是从 `TOPBAR_MORE_ITEMS` 过滤：
- *   ① 预览态**多**一项 `重命名` —— 编辑态 23 项里没有（那是文档重命名，预览态生效的是
- *      **版本**重命名，点开是 `重命名版本` 对话框，见 `openRenameVersion`）；
- *   ② 预览态**少** 16 项：关注文档更新 / 添加快捷方式到 / 移动到 / 置顶 / 收藏 /
- *      转换为模板 / 创建副本 / 另存为版本 / 查看已存版本 / 文档权限 / 文档小组件 /
- *      文档信息 / 提及的人 / 历史记录 / 历史评论 / 更多；
- *   ③ `查找和替换` 在这里只叫 `查找`（同名命令、不同文案）。
- *   靠过滤 + 条件剔除拼出这 9 项，会把「少了哪些」藏进否定条件里；独立表更难以骗自己。
- *
- * 图标：除 `重命名` 用新增的 `menu-rename`（path 逐字取自真身），其余 7 项的
- * `svg path[d]` 与 `TOPBAR_MORE_ITEMS` 同名项**逐字节相同**（已用真身导出串接比对）。
- * `在段落前显示作者` 在该菜单里**没有图标**，只有右侧开关 —— 实测 `iconCls` 为空数组。
- */
-export const TOPBAR_MORE_PREVIEW_ITEMS = Object.freeze([
-  ['width', '页宽设置', 'menu-width', 'submenu'],
-  ['slides', '演示模式', 'menu-presentation'],
-  ['find', '查找', 'menu-find'],
-  // 动作名沿用编辑态子面板里那个开关的 `more.show-author`：同一个宿主事件、同一份宿主逻辑，
-  // 只是这一份出现在一级菜单里（`id` 必须是 `show-author`，渲染器按它找开关状态）。
-  ['show-author', '在段落前显示作者', '', 'switch', 'more.show-author'],
-  ['download-as', '下载为', 'menu-download', 'submenu'],
-  ['translate', '翻译为英语', 'menu-translate', 'route'],
-  ['print', '打印', 'menu-print'],
-  ['rename', '重命名', 'menu-rename'],
-  ['delete', '删除', 'menu-delete'],
-].map(([id, label, icon, kind = 'item', action = id], index) => ({
-  id, label, kind, order: index + 1, enabled: true, action,
-  ...(icon ? { icon } : {}),
-  affordance: kind === 'submenu' || kind === 'route' ? 'arrow' : 'none',
-})))
-
-/** 预览态的两条分隔线：`在段落前显示作者` 之后、`重命名` 之后（实测 y195 / y338）。 */
-export const TOPBAR_MORE_PREVIEW_DIVIDER_AFTER = Object.freeze(['show-author', 'rename'])
-
-/**
- * 页宽设置浮层的提示行文案（飞书原文，2026-11-23 前台实测）。
- *
- * 浮层结构照飞书是「提示行 + 三张卡片」，不是三行文字 —— 卡片是 56×66 的
- * 迷你页面示意图，靠 4 条 2px 横线的宽度差表达「页宽」，见下表的线宽。
- */
-export const TOPBAR_MORE_WIDTH_TIP = '为当前窗口选择合适页宽'
-
-/**
- * 三档线形预览的几何（2026-11-23 Playwright 实测，单位 CSS px）。
- *
- * 每档 4 条横线：前 3 条等宽、末条更短并带 `tailInset` 的右外边距 ——
- * 「末线宽 + tailInset」恒等于前三条的宽度，配合 `align-items: center` 让
- * 末线与首线的**左缘**对齐（截图上三档都是右侧收进一块，就是这个技巧）。
- * 全宽档的 `iconPad` 再往内让 4px：它的线最长（38），46 宽的图标底已经撑满了。
- *
- * 线条本身恒为高 2 / 圆角 4 / 下外边距 2（末条无下外边距），所以纵向 pitch = 4，
- * 4 条线正好落在图标底 28 高的正中（4×4 = 16，上下各留 6）。
- */
-export const TOPBAR_MORE_WIDTH_LINES = Object.freeze({
-  standard: Object.freeze({ lines: Object.freeze([20, 20, 20, 16]), tailInset: 4, iconPad: 0 }),
-  wide: Object.freeze({ lines: Object.freeze([28, 28, 28, 22]), tailInset: 6, iconPad: 0 }),
-  full: Object.freeze({ lines: Object.freeze([38, 38, 38, 26]), tailInset: 12, iconPad: 4 }),
-})
-
-/**
- * 页宽浮层的外框尺寸（实测 242×136，含 1px 描边）。
- *
- * 之所以要写死而不用 fit-content：卡片是固定 56 宽 + 16 间距 = 200 内容宽，
- * 加左右各 20 内衬与各 1 描边正好 242 —— 它**不随文案浮动**，
- * 与一级菜单「宽度自适应」的规矩相反。
- */
-export const TOPBAR_MORE_WIDTH_PANEL = Object.freeze({ width: 242, height: 136 })
-
-/**
- * 5 个子面板。
- *
- * 前 3 个来自 §4.2 ④-3 的实测（下载为 120×108 / 文档权限 121×115 / 更多 198×142），
- * 后 2 个来自 §4.2.1 的前台复核（查看已存版本窄面板 / 页宽设置三档）。
- * 宽度同样是自适应，不做常量断言（页宽浮层除外，见 TOPBAR_MORE_WIDTH_PANEL）。
- */
-export const TOPBAR_MORE_SUBPANELS = Object.freeze({
-  'download-as': Object.freeze([
-    { id: 'word', label: 'Word', action: 'export.word' },
-    { id: 'pdf', label: 'PDF', action: 'export.pdf' },
-    { id: 'markdown', label: 'Markdown', action: 'export.markdown' },
-  ]),
-  'doc-permission': Object.freeze([
-    // 飞书只有「管理协作者」这一项带图标（`AdminSettingOutlined`），另两项源码无 icon，别补。
-    { id: 'manage-collaborator', label: '管理协作者', icon: 'menu-admin-setting', action: 'permission.manage' },
-    { id: 'permission-settings', label: '权限设置', action: 'permission.settings' },
-    { id: 'divider', label: '', kind: 'divider' },
-    { id: 'transfer-owner', label: '转移所有权', action: 'permission.transfer' },
-  ]),
-  more: Object.freeze([
-    { id: 'add-app', label: '添加文档应用', action: 'more.add-app' },
-    { id: 'show-author', label: '在段落前显示作者', kind: 'switch', action: 'more.show-author' },
-    { id: 'offline', label: '设为离线可使用', kind: 'switch', action: 'more.offline' },
-    // 飞书该项带图标（`WarnReportOutlined`）；同面板其余项源码无 icon。
-    { id: 'report', label: '举报', icon: 'menu-report', action: 'more.report' },
-  ]),
-  'view-versions': Object.freeze([
-    { id: 'v1', label: '/code 第 1 版复盘V1', action: 'version.open' },
-    { id: 'trash', label: '版本回收站', action: 'version.trash' },
-  ]),
-  // §4.2.1：页宽三档文案是 默认 / 较宽 / 全宽，映射到内核 widthMode 的 standard/wide/full。
-  // `lines` / `tailInset` / `iconPad` 是线形预览的几何，见 TOPBAR_MORE_WIDTH_LINES。
-  width: Object.freeze([
-    { id: 'standard', label: '默认', action: 'width.standard', ...TOPBAR_MORE_WIDTH_LINES.standard },
-    { id: 'wide', label: '较宽', action: 'width.wide', ...TOPBAR_MORE_WIDTH_LINES.wide },
-    { id: 'full', label: '全宽', action: 'width.full', ...TOPBAR_MORE_WIDTH_LINES.full },
-  ]),
-})
-
-/** 只读态（阅读模式）下必须置灰的项 —— 全是写操作，读态不该给入口。 */
-export const TOPBAR_MORE_READONLY_DISABLED = Object.freeze([
-  'delete', 'duplicate', 'template', 'translate', 'move', 'pin', 'favorite', 'shortcut', 'follow',
-])
-
-/** 需要读 capability 才能决定启用态的项：不在表里的项恒启用。 */
-export const TOPBAR_MORE_CAPABILITY = Object.freeze({
-  'download-as': 'canExport',
-  'view-versions': 'canRestoreVersion',
-  'doc-permission': 'canManagePermission',
-  duplicate: 'canCopy',
-  template: 'canCopy',
-})
 
 /**
  * 定位纯函数：一级菜单。
@@ -248,15 +20,8 @@ export const TOPBAR_MORE_CAPABILITY = Object.freeze({
  * @param {{width:number,height:number}} viewport 视口尺寸
  * @returns {{left:number,top:number}} fixed 定位坐标（px）
  */
-export function topbarMoreMenuStyle(anchor, size, viewport) {
-  if (!anchor || !size) return { left: 0, top: 0 }
-  const width = size.width || 0
-  const height = size.height || 0
-  const maxLeft = Math.max(8, (viewport && viewport.width ? viewport.width : 0) - width - 8)
-  const left = Math.min(Math.max(anchor.right - width, 8), maxLeft)
-  const below = anchor.bottom + 4
-  const flip = below + height > (viewport && viewport.height ? viewport.height : Infinity) && anchor.top - height - 4 >= 8
-  return { left, top: flip ? anchor.top - height - 4 : below }
+export function topbarMoreMenuStyle(anchor, size, viewport, belowGap) {
+  return anchorPopoverStyle(anchor, size, viewport, { belowGap })
 }
 
 /** 窄屏命中区大于26px视觉图标；弹层跟视觉图标定位，给底部系统区域留白。 */
@@ -297,8 +62,11 @@ export function topbarMoreSubmenuStyle(menu, item, size, viewport, mode = 'right
   const right = menu.right || 0
   const limitRight = viewport && viewport.width ? viewport.width : Infinity
   const forceLeft = mode === 'left-start'
-  const overflowRight = right + width > limitRight
-  const left = forceLeft || overflowRight ? Math.max(8, (menu.left || 0) - width + (forceLeft ? 1 : 0)) : right
+  const leftOfMenu = (menu.left || 0) - width + (forceLeft ? 1 : 0)
+  const fitsLeft = leftOfMenu >= 8
+  const fitsRight = right + width <= limitRight - 8
+  const leanLeft = fitsLeft ? forceLeft || !fitsRight : !fitsRight && menu.left > limitRight - right
+  const left = Math.min(Math.max(8, limitRight - width - 8), Math.max(8, leanLeft ? leftOfMenu : right))
   let top = item && typeof item.top === 'number' ? item.top - (forceLeft ? 0 : 2) : (menu.top || 0)
   const limit = (viewport && viewport.height ? viewport.height : Infinity) - height - 8
   if (top > limit) top = Math.max(8, limit)
@@ -310,23 +78,12 @@ export function topbarMoreHasArrow(item) {
   return Boolean(item) && item.affordance === 'arrow'
 }
 
-/**
- * 把 23 项展平成「渲染行」：菜单项之间按需插入 divider 行。
- * divider 不占 `order`，因此不影响 §4.2.1 的项序断言。
- */
-export function topbarMoreRows(items = TOPBAR_MORE_ITEMS, dividerAfter = TOPBAR_MORE_DIVIDER_AFTER) {
-  const rows = []
-  for (let i = 0; i < items.length; i += 1) {
-    rows.push({ kind: 'item', item: items[i] })
-    if (dividerAfter.indexOf(items[i].id) >= 0) rows.push({ kind: 'divider', id: `divider-${items[i].id}` })
-  }
-  return rows
-}
-
 export default {
   data() {
     return {
       topbarMoreOpen: false,
+      topbarSavedVersions: [],
+      topbarSavedVersionsStatus: '',
       /** 触发按钮的 rect（渲染后按实测尺寸定位时需要）。 */
       topbarMoreAnchor: null,
       /** 当前展开的子面板 id（'' = 无）。 */
@@ -347,77 +104,11 @@ export default {
     }
   },
   computed: {
-    /** 23 项（含运行时启用态），模板唯一数据源。 */
-    topbarMoreItems() {
-      if (referenceMenu(this) || this.compactHeader) {
-        const items = this.topbarMoreOpen ? referenceDocumentMenuItems(this) : []
-        // 读取 revision 建立依赖：关注写入后开关必须立刻反映新状态。
-        if (this.topbarMoreRevision < 0) return []
-        return items.map(item => this.topbarMoreBusy ? { ...item, enabled: false, title: '正在处理文档操作。' } : item)
-      }
-      const capability = TOPBAR_MORE_CAPABILITY
-      // 读取 revision 建立依赖：关注写入后开关必须立刻反映新状态（Provider 状态不是响应式的）。
-      if (this.topbarMoreRevision < 0) return []
-      // 版本预览态：顶栏换成 `当前版本：…`，但 `···` 仍在，点开是一张 9 项的独立名单。
-      // 预览态文档只读，可这 9 项在真身里都不置灰（删除也在），所以不走下面的 readonly 逻辑。
-      if (this.versionPreviewPageId) return TOPBAR_MORE_PREVIEW_ITEMS.map(item => ({ ...item }))
-      const business = this.session?.getProvider?.('documentBusiness')?.getState?.()
-      const followed = business?.followed
-      return [...TOPBAR_MORE_ITEMS, { id: 'theme', label: '主题', kind: 'submenu', icon: 'sparkle', enabled: true }].map((item) => {
-        const key = capability[item.id]
-        let enabled = item.enabled
-        if (key && typeof this.shareCan === 'function' && !this.shareCan(key)) enabled = false
-        // 阅读态（只读）下写操作一律置灰：删除/创建副本/转换为模板/翻译。
-        if (enabled && this.effectiveReadonly && TOPBAR_MORE_READONLY_DISABLED.indexOf(item.id) >= 0) enabled = false
-        if (item.id === 'history-comments') enabled = enabled && this.commentCanViewHistory?.() === true
-        if (item.id === 'save-version') enabled = enabled && this.versionCanSave === true
-        // 没有任何已装小组件时子面板会是空的，飞书此时也不给入口。
-        if (item.id === 'widgets') enabled = enabled && !!this.documentWidgetItems?.length
-        // 「置顶」是**状态化文案**（2026-11-23 扩展模式实测：该文档已置顶时飞书显示
-        // `从“置顶”移除`）。移动参考菜单那边是「取消置顶」，两条链路各自保留，不合并。
-        if (item.id === 'pin') return { ...item, enabled, label: business?.pinned === true ? '从“置顶”移除' : item.label }
-        // 关注 / 转换为模板是开关：勾选态来自 documentBusiness，写入期间整行禁用（飞书同款）。
-        if (item.id === 'follow' || item.id === 'template') return { ...item, enabled: enabled && !this.topbarMoreBusy,
-          ...(this.topbarMoreBusy ? { title: '正在处理文档操作。' } : {}),
-          checked: (item.id === 'follow' ? followed : business?.isTemplate) === true }
-        return { ...item, enabled, ...(!enabled && item.id === 'history-comments' ? { title: '当前评论服务不可用或没有查看权限' } : {}) }
-      })
+    topbarNamedVersions() {
+      const versions = this.topbarSavedVersions
+      return this.versionOperationMatches(this._desktopSavedVersionsContext) ? versions : []
     },
-    /** 渲染行（含分隔线）。 */
-    topbarMoreRows() {
-      if (referenceMenu(this) || this.compactHeader) {
-        const rows = []
-        this.topbarMoreItems.forEach(item => {
-          if (item.separator) rows.push({ kind: 'divider', item: { id: 'before-' + item.id } })
-          rows.push({ kind: 'item', item })
-        })
-        if (this.topbarMoreMessage) rows.push({ kind: 'item', item: { id: 'operation-status', label: this.topbarMoreMessage, enabled: false, title: this.topbarMoreMessage } })
-        return rows
-      }
-      return topbarMoreRows(this.topbarMoreItems, this.versionPreviewPageId ? TOPBAR_MORE_PREVIEW_DIVIDER_AFTER : TOPBAR_MORE_DIVIDER_AFTER)
-    },
-    /** 当前子面板项列表；无子面板时为 []。 */
-    topbarMoreSubmenuItems() {
-      if (!this.topbarMoreSubmenu) return []
-      if (referenceMenu(this) || this.compactHeader) {
-        const items = referenceDocumentMenuChildren(this, this.topbarMoreSubmenu)
-        if (this.topbarMoreSubmenu === 'saved-versions' && (this.versionLoading || this.versionError || !items.some(item => item.id === 'saved-versions'))) {
-          const label = this.versionLoading ? '正在加载已存版本…' : this.versionError ? '已存版本加载失败，请关闭后重试' : '暂无已存版本'
-          items.unshift({ id: 'saved-versions-status', label, title: label, enabled: false, disabled: true })
-        }
-        return items
-      }
-      if (this.topbarMoreSubmenu === 'theme') return documentMenuChildren(this, 'theme')
-      // 页宽三档的选中态来自内核 widthMode。飞书这边只加 `.wide-mode-active` 类、没有
-      // aria-checked，但我们照既有约定继续给 role=menuitemradio（可访问性更好，视觉一致）。
-      if (this.topbarMoreSubmenu === 'width') {
-        const current = this.widthMode
-        return (TOPBAR_MORE_SUBPANELS.width || []).map(entry => ({ ...entry, checked: current === entry.id }))
-      }
-      // 文档小组件的子面板是动态的（已装小组件 + 「更多/管理小组件」两个入口），不在静态表里。
-      if (this.topbarMoreSubmenu === 'widgets') return (this.documentWidgetItems || []).map(item => ({ ...item, action: 'widgets' }))
-      return TOPBAR_MORE_SUBPANELS[this.topbarMoreSubmenu] || []
-    },
+    ...topbarMoreComputed,
   },
   watch: {
     topbarMoreMessage() { this.refreshTopBar?.() },
@@ -428,6 +119,10 @@ export default {
   },
   beforeDestroy() {
     this.closeDocumentInformation(); this.retireSavedVersionsMenu()
+    this._paragraphAuthors?.destroy()
+    this._documentAppDialog?.destroy()
+    this._mentionsDialog?.destroy()
+    this._printOptionsDialog?.destroy?.(); this._printOptionsDialog = null
     if (this._docToastTimers) { this._docToastTimers.forEach(clearTimeout); this._docToastTimers = null }
   },
   methods: {
@@ -436,7 +131,7 @@ export default {
      * 真身两条并存（见 specs/008 的 REA 截图），所以不再用单条替换。
      * `docToast` 保留为最后一条的影子，兼容旧调用方与测试。
      */
-    showDocumentToast(text = '') {
+    showDocumentToast(text = '', tone = 'success') {
       if (!text) {
         if (this._docToastTimers) { this._docToastTimers.forEach(clearTimeout); this._docToastTimers = [] }
         this.docToasts = []; this.docToast = ''
@@ -446,7 +141,7 @@ export default {
       const timers = this._docToastTimers || (this._docToastTimers = [])
       if (!this._docToastSeq) this._docToastSeq = 0
       const id = ++this._docToastSeq
-      this.docToasts = [...(this.docToasts || []), { id, text }]
+      this.docToasts = [...(this.docToasts || []), { id, text, tone }]
       this.docToast = text
       this.refreshTopBar?.()
       // 用闭包 id 精确摘除自己，避免并发时误删别的消息条。
@@ -461,7 +156,30 @@ export default {
     },
     retireSavedVersionsMenu() {
       this._savedVersionsMenuRead = null
-      if (this.topbarMoreSubmenu === 'saved-versions') this.topbarMoreSubmenu = ''
+      this._desktopSavedVersionsContext = null
+      this.topbarSavedVersions = []
+      this.topbarSavedVersionsStatus = ''
+      if (['saved-versions', 'view-versions'].includes(this.topbarMoreSubmenu)) this.topbarMoreSubmenu = ''
+    },
+    async refreshDesktopSavedVersionsMenu() {
+      const epoch = this._referenceMoreEpoch
+      const context = { session: this.session, provider: this.versionProvider, editor: this.editor,
+        documentId: this.documentId, scope: this.versionOperationScope() }
+      if (typeof context.provider?.list !== 'function' || !this.versionOperationMatches(context)) return
+      this.topbarSavedVersionsStatus = '正在加载已存版本…'
+      let versions
+      try { versions = await context.provider.list({ documentId: context.session?.documentId }) } catch (_) { versions = null }
+      if (epoch !== this._referenceMoreEpoch || !this.topbarMoreOpen || this._isBeingDestroyed || !this.versionOperationMatches(context)) return
+      this._desktopSavedVersionsContext = context
+      this.topbarSavedVersionsStatus = Array.isArray(versions) ? '' : '已存版本加载失败，请关闭后重试'
+      this.topbarSavedVersions = Array.isArray(versions) ? versions
+        .filter(item => isNamedVersion(item) && typeof item.id === 'string' && item.id.trim())
+        .map(({ id, label }) => ({ id, label })) : []
+      this.refreshTopBar?.()
+      this.$nextTick(() => {
+        this.measureTopbarMore()
+        this.measureTopbarMoreSubmenu()
+      })
     },
     async loadSavedVersionsMenu() {
       const ticket = this._savedVersionsMenuRead = {}, epoch = this._referenceMoreEpoch
@@ -471,7 +189,7 @@ export default {
         && this.topbarMoreOpen && this.topbarMoreSubmenu === 'saved-versions' && !this._isBeingDestroyed
         && this.versionOperationMatches(context) && this.shareCan('canView')
       if (!current()) return false
-      await this.loadVersions()
+      await this.loadVersions(this.compactHeader ? 'saved' : undefined)
       if (!current()) return false
       this.refreshTopBar?.()
       this.$nextTick(() => { if (current()) this.measureTopbarMoreSubmenu() })
@@ -497,8 +215,11 @@ export default {
       if (!current() || !actionCurrent()) return false
       if (typeof session?.on === 'function') this._documentInformationOff = ['capabilities', 'identity', 'provider-changed', 'comments-reset'].map(name => session.on(name, () => this.closeDocumentInformation()))
       this._documentInformationPanel = createDocumentInformationPanel({ host: this.$el, initialView: view, current,
-        statistics: documentStatistics(this), returnFocus: this.$el?.querySelector('.lark-doc-more-btn'),
-        read: typeof provider?.documentInformation === 'function' ? input => provider.documentInformation('read', input) : undefined,
+        statistics: documentStatistics(this), returnFocus: this._topbarMoreTrigger || this.$el?.querySelector('.lark-doc-more-btn'),
+        read: typeof provider?.documentInformation === 'function'
+          ? input => provider.documentInformation(provider.documentInformationPanel === true ? 'readPanel' : 'read', input) : undefined,
+        privacyPort: provider?.documentInformationPanel === true && typeof provider.documentInformation === 'function'
+          ? (method, input) => { if (current()) return provider.documentInformation(method, input) } : undefined,
         onClose: () => { this._documentInformationTicket = null; this._documentInformationPanel = null; this._documentInformationOff?.splice(0).forEach(off => off?.()) },
       })
       if (!this._documentInformationPanel) this.closeDocumentInformation()
@@ -515,16 +236,27 @@ export default {
       if (!rect) return
       this._topbarMoreTrigger = trigger
       this.topbarMoreAnchor = rect
+      // 首次计算可能早于主题挂载，打开时重读当前主题和宿主状态。
+      this.topbarMoreRevision += 1
       this.topbarMoreOpen = true
       this._referenceMoreEpoch = (this._referenceMoreEpoch || 0) + 1
       this.topbarMoreMessage = ''
       this.topbarMoreSubmenu = ''
       this.$nextTick(this.measureTopbarMore)
+      if (!this.versionPreviewPageId && (compactDesktop(this) ||
+        (feishuDesktop(this) && this.shareCan('canView') && this.shareCan('canRestoreVersion')))) {
+        this._desktopSavedVersionsContext = null
+        this.topbarSavedVersions = []
+        void this.refreshDesktopSavedVersionsMenu()
+      }
     },
     closeTopbarMore() {
       this._referenceMoreEpoch = (this._referenceMoreEpoch || 0) + 1
-      this._savedVersionsMenuRead = null
       this.topbarMoreOpen = false
+      this.closeTopbarMoreSubmenu()
+    },
+    closeTopbarMoreSubmenu() {
+      this._savedVersionsMenuRead = null
       this.topbarMoreSubmenu = ''
     },
     /** 打开后按实测尺寸定位（宽度自适应 ⇒ 必须先渲染再量）。 */
@@ -532,30 +264,47 @@ export default {
       const menu = this.$refs && this.$refs.topbarMoreMenu
       if (!menu || !this.topbarMoreOpen) return
       const rect = menu.getBoundingClientRect()
+      const list = menu.querySelector('.lark-doc-topbar-more-list')
+      const css = getComputedStyle(menu)
+      const paddingAndBorder = side => (parseFloat(css[`padding${side}`]) || 0) + (parseFloat(css[`border${side}Width`]) || 0)
+      const offset = list ? list.getBoundingClientRect().top - rect.top : 0
+      const inset = Math.max(paddingAndBorder('Top'), Number.isFinite(offset) ? offset : 0) + paddingAndBorder('Bottom')
+      const size = { width: rect.width, height: Math.max(rect.height, (list?.scrollHeight || 0) + inset) }
       const viewport = {
         width: window.innerWidth,
         height: window.innerHeight,
       }
       const mobile = referenceMenu(this)
-      this.topbarMoreStyle = (mobile ? referenceTopbarMoreMenuStyle : topbarMoreMenuStyle)(this.topbarMoreAnchor, rect, viewport)
-      const list = menu.querySelector('.lark-doc-topbar-more-list')
+      const compact = !mobile && menu.classList.contains('is-compact-document-menu')
+      const heightLimit = compact ? Math.max(0, viewport.height - 80) : Infinity
+      size.height = Math.min(size.height, heightLimit)
+      const liveAnchor = this._topbarMoreTrigger?.getBoundingClientRect()
+      const anchor = liveAnchor?.width > 0 ? liveAnchor : this.topbarMoreAnchor
+      const position = mobile
+        ? referenceTopbarMoreMenuStyle(anchor, size, viewport)
+        : topbarMoreMenuStyle(anchor, size, viewport, compact && !this.versionPreviewPageId ? 8 : undefined)
+      if (compact && position.maxHeight !== undefined) position.maxHeight = Math.min(position.maxHeight, heightLimit)
       if (list) {
-        if (mobile) {
-          const css = getComputedStyle(menu)
-          const inset = side => (parseFloat(css[`padding${side}`]) || 0) + (parseFloat(css[`border${side}Width`]) || 0)
-          const offset = list.getBoundingClientRect().top - rect.top
-          const consumed = Number.isFinite(offset) ? Math.max(inset('Top'), offset) : inset('Top')
-          list.style.boxSizing = 'border-box'; list.style.padding = '2px 0'
-          list.style.maxHeight = `${Math.max(0, this.topbarMoreStyle.maxHeight - consumed - inset('Bottom'))}px`
-        } else { list.style.boxSizing = ''; list.style.padding = ''; list.style.maxHeight = '' }
+        list.style.boxSizing = 'border-box'
+        list.style.padding = mobile ? '2px 0' : ''
+        list.style.maxHeight = `${Math.min(mobile || compact ? Infinity : 760, Math.max(0, position.maxHeight - inset))}px`
+        if (compact) {
+          // 安装新的限高后，滚动槽可能出现或消失，重新按实际宽度贴齐入口。
+          const width = menu.getBoundingClientRect().width
+          if (width !== size.width) position.left = topbarMoreMenuStyle(anchor, { ...size, width }, viewport).left
+        }
       }
+      this.topbarMoreStyle = position
     },
     /** 一级项：submenu 展开子面板，其余立即执行。 */
     onTopbarMoreItem(item, event) {
-      if (referenceMenu(this) || this.compactHeader) {
+      if (!this.versionPreviewPageId && (referenceMenu(this) || this.compactHeader)) {
         if (!this.topbarMoreOpen || this.topbarMoreBusy) return
-        const current = referenceDocumentMenuItems(this).find(entry => entry.id === item?.id)
+        const current = readReferenceMoreModel()?.referenceDocumentMenuItems(this).find(entry => entry.id === item?.id)
         if (!current || !current.enabled) return
+        if (item.preferenceIntent || current.preferenceIntent) {
+          return current.preferenceIntent && this.runReferenceMoreAction(current.id, item.preferenceIntent, event)
+        }
         if (!this.compactHeader && current.id === 'download' && window.matchMedia?.('(max-width:760px) and (pointer:coarse)').matches) {
           this.closeTopbarMore(); this.openExportFormatPicker(); return
         }
@@ -563,23 +312,28 @@ export default {
           return this.runReferenceMoreAction('translate', 'en', event)
         }
         if (current.kind === 'submenu') {
-          this.topbarMoreSubmenu = this.topbarMoreSubmenu === current.id ? '' : current.id
+          const keepWidthOpen = current.id === 'width' && compactDesktop(this) && event?.pointerType === 'mouse'
+          this.topbarMoreSubmenu = this.topbarMoreSubmenu === current.id && !keepWidthOpen ? '' : current.id
           this.$nextTick(() => {
             this.measureTopbarMoreSubmenu()
             if (this.compactHeader && event?.detail === 0 && this.topbarMoreSubmenu === current.id) {
-              this.$refs.topbarMoreSubmenu?.querySelector('button:not(:disabled)')?.focus()
+              const submenu = this.$refs.topbarMoreSubmenu
+              const selected = current.id === 'width' && submenu?.querySelector('button[aria-checked="true"]:not(:disabled)')
+              ;(selected || submenu?.querySelector('button:not(:disabled)'))?.focus()
             }
           })
-          if (this.topbarMoreSubmenu === 'saved-versions') return this.loadSavedVersionsMenu()
+          if (this.topbarMoreSubmenu === 'saved-versions' && !compactDesktop(this)) return this.loadSavedVersionsMenu()
           this._savedVersionsMenuRead = null
           return
         }
         return this.runReferenceMoreAction(current.id, undefined, event)
       }
       if (!item || item.enabled === false) return
+      if (item.preferenceIntent) return !this.versionPreviewPageId && this.runReferenceMoreAction(item.id, item.preferenceIntent, event)
       // 预览态的一级开关「在段落前显示作者」（编辑态它藏在「更多」子面板里）：
       // 只翻本地态 + 抛事件给宿主，菜单不关 —— 与 `onTopbarMoreSubmenuItem` 同口径。
       if (item.kind === 'switch' && item.id === 'show-author') {
+        if (this.versionPreviewPageId) return this.toggleVersionParagraphAuthors()
         this.topbarMoreShowAuthor = !this.topbarMoreShowAuthor
         this.$emit('topbar-more', { action: item.action, on: this.topbarMoreShowAuthor })
         return
@@ -595,7 +349,7 @@ export default {
     },
     /** hover 一级项时切换子面板（§4.2 ④-3：hover ≥2000ms 才展开，这里简化为即展）。 */
     hoverTopbarMoreItem(item) {
-      if (referenceMenu(this) || this.compactHeader) return
+      if (!this.versionPreviewPageId && (referenceMenu(this) || this.compactHeader)) return
       if (!item || item.kind !== 'submenu' || item.enabled === false) return
       if (this.topbarMoreSubmenu === item.id) return
       this.topbarMoreSubmenu = item.id
@@ -609,24 +363,68 @@ export default {
       // ref-in-v-for 的下标会把分隔线也算进去，导致面板对齐到错误的行。
       const anchor = menu.querySelector(`[data-topbar-more-id="${this.topbarMoreSubmenu}"]`)
       const itemRect = anchor ? anchor.getBoundingClientRect() : menu.getBoundingClientRect()
-      // 页宽浮层强制贴左（飞书 popper 的 left-start），其余面板仍是右侧优先。
-      const mode = this.topbarMoreSubmenu === 'width' ? 'left-start' : 'right-start'
-      this.topbarMoreSubmenuStyle = topbarMoreSubmenuStyle(menu.getBoundingClientRect(), itemRect, sub.getBoundingClientRect(), {
+      const listRect = anchor?.parentElement?.getBoundingClientRect()
+      if (listRect?.height && (itemRect.bottom <= listRect.top || itemRect.top >= listRect.bottom)) return this.closeTopbarMoreSubmenu()
+      const menuRect = menu.getBoundingClientRect(), subRect = sub.getBoundingClientRect()
+      const savedFitsLeft = sub.classList.contains('is-saved-versions-menu') && menuRect.left >= subRect.width + 8
+      const mode = this.topbarMoreSubmenu === 'width' || savedFitsLeft ? 'left-start' : 'right-start'
+      this.topbarMoreSubmenuStyle = topbarMoreSubmenuStyle(menuRect, itemRect, subRect, {
         width: window.innerWidth,
         height: window.innerHeight,
       }, mode)
     },
     /** 子面板项点击。switch 项只翻本地态，不关菜单（与飞书 Switch 行为一致）。 */
     onTopbarMoreSubmenuItem(entry, event) {
-      if (referenceMenu(this) || this.compactHeader) {
+      const permissions = this.topbarMoreSubmenu === 'doc-permission' && feishuDesktop(this)
+      if (entry?.transferCurrent && !entry.transferCurrent()) return false
+      if (!this.versionPreviewPageId && (referenceMenu(this) || this.compactHeader || permissions)) {
         if (!this.topbarMoreOpen || !this.topbarMoreSubmenu || this.topbarMoreBusy) return
-        const current = referenceDocumentMenuChildren(this, this.topbarMoreSubmenu).find(item => item.id === entry?.id && item.value === entry?.value)
+        const current = readReferenceMoreModel()?.referenceDocumentMenuChildren(this, permissions ? 'permissions' : this.topbarMoreSubmenu)
+          .find(item => item.id === entry?.id && item.value === entry?.value)
         if (!current || current.enabled === false || current.disabled) return
+        if (current.transferCurrent && !entry.transferCurrent) return false
+        // The native file chooser must run inside the trusted click, even when actions are cold.
+        if (current.action === 'document:import' && this.shareCan('canView')) return dispatchWorkspaceImport(this, current.value)
         return this.runReferenceMoreAction(current.action.slice('document:'.length), current.value, event)
       }
-      if (!entry) return
-      if (this.topbarMoreSubmenu === 'theme') { this.closeTopbarMore(); return runDocumentMenuAction(this, 'theme', entry.value, event) }
+      if (!entry || entry.enabled === false || entry.disabled) return
+      if (entry.id === 'saved-versions' || entry.id === 'version-trash') {
+        const context = this._desktopSavedVersionsContext
+        if (!feishuDesktop(this) || !this.topbarMoreOpen || this.topbarMoreSubmenu !== 'view-versions' ||
+            !this.versionOperationMatches(context) || !this.shareCan('canRestoreVersion')) return false
+        if (entry.id === 'version-trash') {
+          if (!this.versionCanManageTrash) return false
+          this.closeTopbarMore()
+          const opening = this.openVersionPanel({ kind: 'saved' })
+          const load = this._versionLoadToken
+          return opening.then(() => load === this._versionLoadToken && this.versionPanelKind === 'saved' &&
+            this.versionPanelOpen && this.versionOperationMatches(context) && this.versionCanManageTrash && this.openVersionTrash())
+        }
+        if (!this.topbarNamedVersions.some(version => version.id === entry.value)) return false
+        this.closeTopbarMore()
+        return this.enterVersionPreview(entry.value)
+      }
+      if (this.topbarMoreSubmenu === 'theme') {
+        const session = this.session, editor = this.editor, principal = session?.user?.id
+        const current = () => !this._isDestroyed && !this._isBeingDestroyed && this.session === session &&
+          this.editor === editor && !editor?.isDestroyed && session?.user?.id === principal && this.shareCan('canView')
+        this.closeTopbarMore()
+        return import('./documentMenuActions').then(({ runDocumentMenuAction }) =>
+          current() && runDocumentMenuAction(this, 'theme', entry.value, event, current)).catch(() => false)
+      }
+      if (!this.versionPreviewPageId && this.$refs?.root?.dataset?.themePreset === 'feishu') {
+        if (entry.action === 'more.add-app') return this.runReferenceMoreAction('applications')
+        if (entry.action === 'more.show-author') return this.runReferenceMoreAction('authors')
+        if (feishuDesktop(this) && (entry.id === 'offline' || entry.id === 'report')) return this.runReferenceMoreAction(entry.id)
+      }
       if (entry.kind === 'switch') {
+        if (entry.id === 'references' || entry.action === 'more.references') {
+          const session = this.session, editor = this.editor, principal = session?.user?.id
+          const current = () => !this._isDestroyed && !this._isBeingDestroyed && this.session === session &&
+            this.editor === editor && !editor?.isDestroyed && session?.user?.id === principal && this.shareCan('canView')
+          return import('./documentMenuActions').then(({ runReferenceVisibilityToggle }) =>
+            current() && runReferenceVisibilityToggle(this, current)).catch(() => false)
+        }
         if (entry.id === 'show-author') this.topbarMoreShowAuthor = !this.topbarMoreShowAuthor
         if (entry.id === 'offline') this.topbarMoreOffline = !this.topbarMoreOffline
         this.$emit('topbar-more', { action: entry.action, on: entry.id === 'show-author' ? this.topbarMoreShowAuthor : this.topbarMoreOffline })
@@ -634,36 +432,68 @@ export default {
       }
       this.runTopbarMoreAction(entry.action, entry)
     },
-    async runReferenceMoreAction(id, value, event) {
+    async runReferenceMoreAction(id, value, event, fromTitle = false) {
       if (this.topbarMoreBusy) return false
+      if (!fromTitle) this.topbarMoreMessage = ''
+      const desktopTransfer = id === 'transfer-ownership' && feishuDesktop(this)
+      const location = id === 'shortcut' || id === 'move' || id === 'duplicate'
+      const preference = id === 'pin' || id === 'favorite' || id === 'template'
+      const opener = location ? this._topbarMoreTrigger : null
       const ticket = {}, epoch = this._referenceMoreEpoch
       this._referenceMoreTicket = ticket; this.topbarMoreBusy = true
       const session = this.session, editor = this.editor, handler = this.onDocumentAction,
         principal = session?.user?.id, identity = session?._privateIdentityGeneration, auth = session?._authorizationGeneration,
-        business = session?.getProvider?.('documentBusiness'), followedBefore = business?.getState?.()?.followed
-      const current = () => this._referenceMoreTicket === ticket && epoch === this._referenceMoreEpoch
+        documentId = session?.documentId, business = session?.getProvider?.('documentBusiness'), followedBefore = business?.getState?.()?.followed
+      const actionEvent = event && { currentTarget: event.currentTarget, detail: event.detail, target: event.target, type: event.type }
+      const referenceProvider = id === 'references' && session?.getProvider?.('referencePanel')
+      const scopeCurrent = () => (!fromTitle || this.nativeScopeValid !== false && !this.versionPreviewPageId)
+        && (id !== 'references' || referenceProvider === session?.getProvider?.('referencePanel'))
         && !this._isDestroyed && !this._isBeingDestroyed && session === this.session && editor === this.editor
         && handler === this.onDocumentAction && principal === session?.user?.id && identity === session?._privateIdentityGeneration
-        && auth === session?._authorizationGeneration && this.shareCan('canView')
+        && auth === session?._authorizationGeneration && this.shareCan('canView') && documentId === session?.documentId
+        && (!desktopTransfer || feishuDesktop(this) && this.nativeScopeValid !== false &&
+          business === session?.getProvider?.('documentBusiness'))
+      const current = () => this._referenceMoreTicket === ticket && (fromTitle || epoch === this._referenceMoreEpoch) && scopeCurrent()
       try {
-        const done = await runReferenceDocumentMenuAction(this, id, value, event, current)
-        if (current()) {
-          if (done) {
-            if (id === 'follow') {
-              // 关注开关留在菜单里（飞书同款），只刷新开关并给文档级提示。
+        const { runReferenceDocumentMenuAction } = await import('./documentMenuActions')
+        if (!current()) return false
+        if (id === 'references') {
+          // 确认框接管后按文档防重，旧回执不能占用新文档的菜单。
+          this._referenceMoreTicket = null
+          this.topbarMoreBusy = false
+          this.closeTopbarMore()
+          return await runReferenceDocumentMenuAction(this, id, value, actionEvent, scopeCurrent)
+        }
+        const done = await runReferenceDocumentMenuAction(this, id, value, actionEvent, current)
+        if (current() && !fromTitle) {
+          if (location) {
+            const active = opener?.ownerDocument.activeElement
+            const restore = active === opener?.ownerDocument.body || this.$refs.topbarMoreMenu?.contains(active)
+            this.closeTopbarMore()
+            if (restore && opener?.isConnected) opener.focus({ preventScroll: true })
+          } else if (done) {
+            if (['follow', 'authors', 'offline', 'template'].includes(id)) {
               this.topbarMoreRevision += 1
+              this.refreshTopBar?.()
               const followed = business?.getState?.()?.followed
-              if (typeof followedBefore === 'boolean' && typeof followed === 'boolean' && followedBefore !== followed) {
+              if (id === 'follow' && typeof followedBefore === 'boolean' && typeof followed === 'boolean' && followedBefore !== followed) {
                 this.showDocumentToast(followed ? '已关注，你将会收到该文档的内容更新提醒' : '已取消关注，你将不再收到该文档的内容更新提醒。')
               }
             } else {
               this.closeTopbarMore()
-              if (id === 'width' && event?.detail === 0) this._topbarMoreTrigger?.focus({ preventScroll: true })
+              if ((id === 'width' || preference) && event?.detail === 0) this._topbarMoreTrigger?.focus({ preventScroll: true })
             }
-          } else this.topbarMoreMessage = '操作未完成，请在文档服务中核对。'
+          } else this.topbarMoreMessage = preference && business?.getPending?.()?.[0]?.kind === id
+            ? '结果待确认，请查询上次操作。' : '操作未完成，请在文档服务中核对。'
         }
         return done
-      } catch { if (current()) this.topbarMoreMessage = '操作未完成，请在文档服务中核对。'; return false }
+      } catch {
+        if (current()) {
+          if (fromTitle) this.showDocumentToast('置顶操作未完成，请重试。', 'info')
+          else this.topbarMoreMessage = '操作未完成，请在文档服务中核对。'
+        }
+        return false
+      }
       finally { if (this._referenceMoreTicket === ticket) { this._referenceMoreTicket = null; this.topbarMoreBusy = false } }
     },
     /**
@@ -681,7 +511,7 @@ export default {
           return
         case 'find':
           this.closeTopbarMore()
-          this.openSearch('find')
+          this.openSearch(this.versionPreviewPageId ? 'find' : 'replace')
           return
         case 'width.standard':
         case 'width.wide':
@@ -704,9 +534,9 @@ export default {
           })
           return
         case 'history-comments':
-          if (this.commentCanViewHistory?.() !== true) return false
+          if (historyBlockedBySidebar(this) || this.commentCanViewHistory?.() !== true) return false
           this.closeTopbarMore()
-          this.openCommentHistory()
+          this.openCommentHistory({ currentTarget: this._topbarMoreTrigger })
           return
         case 'version.open':
           this.closeTopbarMore()
@@ -719,16 +549,36 @@ export default {
         // 预览态独有：改的是**这条版本**的名字，不是文档名（编辑态 23 项里没有它）。
         case 'rename':
           this.closeTopbarMore()
-          this.openRenameVersion(this.versionPreviewPageId, this._topbarMoreTrigger)
-          return
-        // 文档小组件的子面板项：值即小组件 id（含 discover / manage 两个入口）。
+          {
+            const id = this.versionPreviewPageId
+            return this.openRenameVersion(id, this._topbarMoreTrigger, () => this.versionPreviewPageId === id && this.versionPageCanRename)
+          }
+        case 'delete':
+          if (this.versionPreviewPageId) {
+            this.closeTopbarMore()
+            return this.deletePreviewVersion()
+          }
+          break
+        case 'translate':
+          if (this.versionPreviewPageId) {
+            this.closeTopbarMore()
+            return this.translateSavedVersion()
+          }
+          this.closeTopbarMore()
+          return this.openTranslationMode?.(payload?.type || payload?.value || 'en')
+        case 'doc-info':
+          if (feishuDesktop(this)) return this.runReferenceMoreAction('information')
+          break
+        case 'mentioned':
+          if (this.$refs?.root?.dataset?.themePreset === 'feishu') return this.runReferenceMoreAction('mentions')
+          break
         case 'widgets':
           this.closeTopbarMore()
           this.runDocumentWidget(payload && payload.value)
           return
         case 'permission.manage':
           this.closeTopbarMore()
-          if (typeof this.toggleSharePopover === 'function') this.toggleSharePopover(null)
+          this.openCollaboratorManage?.()
           return
         case 'permission.settings':
           this.closeTopbarMore()
@@ -739,19 +589,90 @@ export default {
           this.printDocument()
           return
         case 'history':
+          if (this.session?.can?.('canEdit') === false) return false
           if (this.larkDocConfig?.features?.versionHistory && this.versionProvider && this.shareCan('canView')) {
             this.closeTopbarMore()
             return this.openVersionPanel()
           }
           // Falls through to the host-owned action when no local history is configured.
         default:
-          // 未接线的能力：抛给宿主；宿主没监听就是静默失败（飞书在无权限/无数据时同样不弹窗）。
-          this.$emit('topbar-more', { action, item: payload || null })
-          this.closeTopbarMore()
+          break
+      }
+      this.$emit('topbar-more', { action, item: payload || null })
+      this.closeTopbarMore()
+    },
+    canTranslateVersion() {
+      return this.versionPageReady && this.contentCopyAllowed() && supportsDocumentAction(this, 'translate-version')
+    },
+    async translateSavedVersion() {
+      if (!this.canTranslateVersion()) return false
+      const versionId = this.versionPreviewPageId, editor = this._versionPageEditor, handler = this.onDocumentAction, session = this.session
+      const scope = this.versionOperationScope()
+      const isCurrent = () => this.versionPreviewPageId === versionId && this._versionPageEditor === editor && !editor?.isDestroyed &&
+        this.session === session && this.onDocumentAction === handler && this.versionOperationScope() === scope && this.canTranslateVersion()
+      try {
+        const dialog = await handler(Object.freeze({ action: 'translate-version', editor, type: 'en', versionId, isCurrent,
+          documentId: session?.documentId ?? null, actorId: session?.user?.id ?? null }))
+        if (dialog === false) return false
+        if (!isCurrent()) { dialog?.destroy?.(); return false }
+        this._versionTranslation = dialog
+        return true
+      } catch {
+        if (isCurrent()) this.showDocumentToast('暂时无法打开版本翻译，请重试')
+        return false
       }
     },
-    /** 打印：浏览器原生能力，不需要外部服务，因此不抛宿主。 */
-    printDocument() {
+    /** 已存版本由配置的宿主复核，最终仍由浏览器打印。 */
+    canPrintVersion() {
+      return this.versionPageReady && this.exportCanExport &&
+        evaluateOutputPolicy(this.session?.getProvider?.('security')?.policy, 'print').allowed
+    },
+    /** 仅无弹窗宿主的旧接入返回 undefined。重复请求、取消或过期一律终止。 */
+    async openPrintOptionsDialog() {
+      if (this._printOptionsDialog) return null
+      const host = this.$refs?.dialogHost || this.$el
+      const { session, editor } = this
+      const authority = session?.getProvider?.('authorization')
+      const doc = editor?.state?.doc, id = session?.documentId, actor = session?.user?.id
+      const identity = session?._privateIdentityGeneration, auth = session?._authorizationGeneration
+      const current = () => !this._isDestroyed && !this._isBeingDestroyed && this.nativeScopeValid !== false &&
+        this.session === session && !session?._destroyed && this.editor === editor && !editor?.isDestroyed && editor?.state?.doc === doc &&
+        !this.versionPreviewPageId && session?.getProvider?.('authorization') === authority &&
+        session?.documentId === id && session?.user?.id === actor && session?._privateIdentityGeneration === identity &&
+        session?._authorizationGeneration === auth && this.exportCanExport !== false &&
+        (!session?.can || session.can('canView') && session.can('canExport')) &&
+        evaluateOutputPolicy(session?.getProvider?.('security')?.policy, 'print').allowed
+      if (!current()) return null
+      if (!host && !this.$refs?.root) return undefined
+      if (!host?.isConnected) return null
+      let createPrintOptionsDialog
+      try { ({ createPrintOptionsDialog } = await import('../../../ui/dialogs')) } catch { return null }
+      if (this._printOptionsDialog || !host.isConnected || !current()) return null
+      const dialog = createPrintOptionsDialog({ host })
+      this._printOptionsDialog = dialog
+      try {
+        const scope = await dialog.result
+        if (!scope || !host.isConnected || !current()) return null
+        if (this.$refs?.root?.dataset.themePreset === 'feishu' && host.ownerDocument.defaultView.innerWidth > 760) {
+          this.showDocumentToast?.('文档打印中', 'info')
+        }
+        return scope
+      } finally { if (this._printOptionsDialog === dialog) this._printOptionsDialog = null }
+    },
+    async printDocument() {
+      if (this.versionPreviewPageId) {
+        if (!this.canPrintVersion()) return
+        if (typeof this.session?.getProvider?.('authorization')?.authorizeExport === 'function') {
+          return this.submitLocalExport('pdf', 'contentOnly')
+        }
+        if (typeof window !== 'undefined' && typeof window.print === 'function') window.print()
+        return
+      }
+      const scope = await this.openPrintOptionsDialog()
+      if (scope === null) return
+      if (scope === 'withComments' || typeof this.session?.getProvider?.('authorization')?.authorizeExport === 'function') {
+        return this.submitLocalExport?.('pdf', scope || 'contentOnly')
+      }
       if (typeof window !== 'undefined' && typeof window.print === 'function') window.print()
     },
     /** 供 overlayDismissMixin 判定「点击是否落在菜单内」。 */

@@ -7,8 +7,10 @@ import { asyncBlockDomAttributes, validateAttribute } from './shared'
 // 纯 DOM 实现，element / 无框架宿主因此也能拿到完整图片交互。
 // 静态依赖里不许再出现任何 UI 框架。
 import { getNodeView } from '../nodeviews/registry'
-import { createImageNodeView } from '../nodeviews/image'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import { imageCropGeometry, imageCropStyles, isImageCrop, isImageDimension, parseImageCrop } from '../media/image-crop'
+
+const createImageView = lazyAtomView(() => import('../nodeviews/image'), 'createImageNodeView', 'figure')
 
 function imageExtension(resolveImageFile, getOptions, canLoad) {
   return Image.extend({
@@ -65,7 +67,7 @@ function imageExtension(resolveImageFile, getOptions, canLoad) {
       return ['figure', figure, imageDOM, ['figcaption', { class: 'lark-doc-image-caption-text' }, attrs.caption || '']]
     },
     // NodeView 先查注册表（适配层可覆盖），没有再落 core 的纯 DOM 实现；都没有才用上面的 renderHTML。
-    addNodeView() { return getNodeView('image') || createImageNodeView },
+    addNodeView() { return getNodeView('image') || createImageView },
   }).configure({ allowBase64: true, resolveImageFile, getOptions, canLoad })
 }
 

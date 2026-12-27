@@ -55,6 +55,9 @@ export function safeLinkCardMeta(value) {
 /** 三态块高（02 §24 ③-ter / ③-quinquies 实测值；CSS 若改高度，这里同步改）。 */
 export const BOOKMARK_HEIGHTS = Object.freeze({ loading: 122, simple: 74, rich: 113 })
 
+export const LINK_EMBED_VIEWS = Object.freeze(['link', 'card', 'preview'])
+export const LINK_EMBED_DEFAULT_VIEW = 'card'
+
 /** 卡片档位：`simple` 只有标题、`rich` 多两行摘要、`loading` 是骨架。 */
 export const BOOKMARK_VARIANT = Object.freeze({ simple: 'simple', rich: 'rich', loading: 'loading' })
 

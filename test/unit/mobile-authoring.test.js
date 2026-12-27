@@ -39,16 +39,38 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function bar(width, viewport, handlers = {}) {
+function bar(width, viewport, handlers = {}, config = {}) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewport })
   const host = document.createElement('div'); document.body.append(host)
-  const ui = createBubbleBar(host, { config: { blockStyle: true, comment: true }, handlers })
+  const ui = createBubbleBar(host, { config: { blockStyle: true, comment: true, ...config }, handlers })
   ui.el.getBoundingClientRect = () => ({ width, height: 42 })
   mounted.push(ui)
   return ui
 }
 
 describe('mobile body floating controls', () => {
+  it('keeps desktop selection tools on the document side of the open comment rail', () => {
+    const ui = bar(480, 1000)
+    const root = document.body.lastElementChild
+    root.className = 'lark-doc'
+    const rail = document.createElement('aside')
+    rail.className = 'lark-doc-comment-layer is-desktop-sidebar'
+    rail.getClientRects = () => [{ left: 704 }]
+    rail.getBoundingClientRect = () => ({ left: 704 })
+    root.append(rail)
+    const selection = { left: 670, above: 310, below: 330 }
+
+    ui.update(selection)
+    expect(ui.el.style.left).toBe('216px')
+    expect(ui.el.style.top).toBe('260px')
+    expect(ui.el.style.maxWidth).toBe('688px')
+
+    rail.remove()
+    ui.update(selection)
+    expect(ui.el.style.left).toBe('512px')
+    expect(ui.el.style.maxWidth).toBe('')
+  })
+
   it('table toolbar renders a visible SVG for every action and nested alignment choice', () => {
     const ui = createTableTools({ host: document.body }); mounted.push(ui)
     for (const kind of ['text', 'line', 'multi', 'columns', 'rows']) {
@@ -464,6 +486,23 @@ describe('mobile body floating controls', () => {
     expect(onChoose).toHaveBeenCalledExactlyOnceWith({ id: 'table', tableSize: { rows: 2, cols: 3 } })
   })
 
+  it.each([[1200, 10], [393, 9]])('025 Feishu picker width %i keyboard and insertion', (width, size) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    const host = document.createElement('div')
+    host.dataset.themePreset = 'feishu'
+    document.body.append(host)
+    const onChoose = vi.fn()
+    const ui = createCommandMenu({ host, handlers: { onChoose } }); mounted.push(ui)
+    ui.update({ open: true, kind: 'plus', items: [{ id: 'table', label: '表格', category: '基础', submenu: '表格', submenuType: 'table' }] })
+    ui.el.querySelector('[data-command-id="table"]').focus()
+    const cells = ui.submenuEl.querySelectorAll('[data-row]')
+    expect(cells).toHaveLength(size * size)
+    cells[size - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    expect(document.activeElement).toBe(cells[2 * size - 1])
+    cells[cells.length - 1].click()
+    expect(onChoose).toHaveBeenCalledWith({ id: 'table', tableSize: { rows: size, cols: size } })
+  })
+
   it('keeps table submenu keyboard focus on touch devices and hover on desktop', () => {
     Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: true }) })
     const item = { id: 'table', label: '表格', category: '基础', submenu: '表格', submenuType: 'table' }
@@ -564,7 +603,8 @@ describe('mobile body floating controls', () => {
   })
 
   it('clamps the measured strip inside the phone viewport and retains the final actions', () => {
-    const onCopy = vi.fn(), onComment = vi.fn(), ui = bar(377, 393, { onCopy, onComment })
+    const onCopy = vi.fn(), onComment = vi.fn()
+    const ui = bar(377, 393, { onCopy, onComment }, { mobile: true, canComment: true })
     ui.update({ left: 26, top: 100 })
     expect(parseFloat(ui.el.style.left)).toBe(8)
     expect(parseFloat(ui.el.style.left) + 377).toBeLessThanOrEqual(393 - 8)
@@ -588,9 +628,9 @@ describe('mobile body floating controls', () => {
     expect(host.blockHandlePosition).toEqual({ left: 16, top: (rect.top + rect.bottom - 26) / 2 })
   })
 
-  it('positions an open submenu after the strip has moved away from the screen edge', () => {
+  it('positions the desktop text style submenu after the strip clamps in a narrow viewport', () => {
     const ui = bar(377, 393)
-    const trigger = ui.el.querySelector('[aria-label="标题级别"]')
+    const trigger = ui.el.querySelector('[aria-label="文本样式"]')
     trigger.getBoundingClientRect = () => ({ left: parseFloat(ui.el.style.left) + 5, top: 105, bottom: 137 })
     ui.update({ left: 26, top: 100, headingOpen: true })
     expect(ui.el.querySelector('[aria-label="划词标题级别"]').style.left).toBe('13px')
@@ -849,6 +889,45 @@ describe('native touch block-handle retap', () => {
 
 
 describe('block menu visible viewport bounds', () => {
+  it.each([[235.25, 30, 489], [423.25, 30, 320], [559.25, -461, 457]])(
+    'aligns a compact desktop block menu to its handle at y=%s', (y, top, height) => {
+      vi.stubGlobal('innerWidth', 1536)
+      vi.stubGlobal('innerHeight', 782)
+      const root = document.createElement('div')
+      root.innerHTML = '<header class="lark-doc-topbar is-compact-header"></header><div class="lark-doc-block-handle"><button class="lark-doc-block-handle-main"></button><div class="lark-doc-block-menu"></div></div>'
+      const handle = root.querySelector('.lark-doc-block-handle')
+      const menu = root.querySelector('.lark-doc-block-menu')
+      vi.spyOn(root.querySelector('header'), 'getBoundingClientRect').mockReturnValue({ bottom: 64, height: 64 })
+      vi.spyOn(handle, 'getBoundingClientRect').mockReturnValue({ top: y, bottom: y + 26, left: 155, right: 197, height: 26 })
+      vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ width: 232, height: 547 })
+      const host = { $refs: { root }, $nextTick: fn => fn() }
+
+      blockMenuMixin.methods.positionBlockMenu.call(host, '.lark-doc-block-menu')
+
+      expect(host.blockMenuStyle).toEqual({ left: '0px', top: `${top}px`, maxHeight: `${height}px` })
+    },
+  )
+
+  it('uses the full left-side height when neither vertical side fits on desktop', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1100 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 650 })
+    const root = document.createElement('div')
+    root.innerHTML = '<header class="lark-doc-topbar"></header><div class="lark-doc-block-handle"><div class="lark-doc-block-menu"></div></div><div class="ProseMirror"></div>'
+    const handle = root.querySelector('.lark-doc-block-handle'), menu = root.querySelector('.lark-doc-block-menu')
+    vi.spyOn(root.querySelector('header'), 'getBoundingClientRect').mockReturnValue({ bottom: 58, height: 58 })
+    vi.spyOn(handle, 'getBoundingClientRect').mockReturnValue({ top: 322, bottom: 348, left: 360, right: 402 })
+    vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ width: 230, height: 300 })
+    vi.spyOn(menu, 'scrollHeight', 'get').mockReturnValue(442)
+    vi.spyOn(root.querySelector('.ProseMirror'), 'getBoundingClientRect').mockReturnValue({ left: 420 })
+    const host = { $refs: { root }, $nextTick: fn => fn() }
+    blockMenuMixin.methods.positionBlockMenu.call(host, '.lark-doc-block-menu')
+    const top = 322 + Number.parseFloat(host.blockMenuStyle.top)
+    expect(Number.parseFloat(host.blockMenuStyle.maxHeight)).toBe(442)
+    expect(top).toBeGreaterThanOrEqual(66)
+    expect(top + 442).toBeLessThanOrEqual(642)
+    expect(Number.parseFloat(host.blockMenuStyle.left) + 230).toBeLessThanOrEqual(-8)
+  })
+
   it.each([0, 64])('keeps upward first-row controls clear of the viewport and %i px header', headerHeight => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 })
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 852 })

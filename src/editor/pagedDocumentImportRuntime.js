@@ -345,7 +345,7 @@ export function createPagedDocumentImportRuntime(dependencies) {
     options.signal?.addEventListener('abort', cancel, { once: true })
     if (options.signal?.aborted) cancel()
     const check = () => {
-      if (job.abort.signal.aborted || controller._destroyed || controller.editor !== editor || controller._importJob !== job) {
+      if (job.abort.signal.aborted || controller._destroyed || controller.editor !== editor || controller._importJob !== job || options.isCurrent?.() === false) {
         throw Object.assign(new Error('导入已取消'), { name: 'AbortError' })
       }
     }
@@ -422,6 +422,7 @@ export function createPagedDocumentImportRuntime(dependencies) {
       }))) {
         if (editor.storage.larkDoc) editor.storage.larkDoc.lastPagedImport = stats
         controller.setImportReport(report)
+        options.onUnchanged?.()
         return false
       }
       if (!normalize) {
@@ -593,7 +594,7 @@ export function createPagedDocumentImportRuntime(dependencies) {
       controller.state.notice = `不支持的文件格式，可导入：${controller.state.editorConfig.importExport.importFormats.join(' / ').toUpperCase()}`
       return
     }
-    if ((format === 'docx' || format === 'md') && file.size > 10 * 1024 * 1024) { controller.state.notice = `${format.toUpperCase()} 导入文件不能超过 10 MB`; return }
+    if (['docx', 'md', 'confluence'].includes(format) && file.size > 10 * 1024 * 1024) { controller.state.notice = `${format.toUpperCase()} 导入文件不能超过 10 MB`; return }
     const intent = controller._fileImportIntent
     if (intent && (intent.file !== file || intent.editor !== importingEditor || !intent.current())) return
     const session = controller.getSession(), documentId = controller.props.documentId, sessionDocumentId = session?.documentId
@@ -621,15 +622,21 @@ export function createPagedDocumentImportRuntime(dependencies) {
       let importedTitle
       let compatibilityWarnings = []
       let sourceReport = null
-      if (extension === 'doc') {
-        const { readLegacyWord } = await wait(import('../utils/legacyWord'))
-        const text = readLegacyWord(await wait(file.arrayBuffer()))
+      if (extension === 'doc' || extension === 'txt') {
+        const text = extension === 'txt' ? await wait(readImportText(file, checkCurrent)) :
+          (await wait(import('../utils/legacyWord'))).readLegacyWord(await wait(file.arrayBuffer()))
         if (!checkCurrent()) return
-        content = { type: 'doc', content: text.split('\n').map(line => ({
+        content = { type: 'doc', content: text.split(/\r\n|\n|\r/).map(line => ({
           type: 'paragraph',
           ...(line ? { content: [{ type: 'text', text: line }] } : {}),
         })) }
-        compatibilityWarnings = ['旧版 Word 已导入正文文字，版式与媒体请转存为 .docx 后导入。']
+        if (extension === 'doc') compatibilityWarnings = ['旧版 Word 已导入正文文字，版式与媒体请转存为 .docx 后导入。']
+      } else if (format === 'confluence') {
+        const { readConfluence } = await wait(import('./confluenceImport'))
+        if (!checkCurrent()) return
+        const result = await wait(readConfluence(await wait(file.arrayBuffer()), controller.getWindow().document, abort.signal))
+        content = sanitizeHTML(result.html)
+        compatibilityWarnings = result.warnings
       } else if (format === 'docx') {
         const mammoth = await wait(loadFeature('office.mammoth', () => loadMammothModule()))
         const result = await wait(mammoth.convertToHtml({ arrayBuffer: await wait(file.arrayBuffer()) }, { styleMap: ['u => u'] }))

@@ -9,6 +9,7 @@ import { createSelect } from './select'
 import { iconNode } from './icon'
 import { mountNode, setAttr, setText, syncChildren } from './dom'
 import { createWorkspacePanels } from './workspacePanels'
+import { LARK_DOC_IMPORT_FORMATS } from '../components/lark-doc/larkDocConfig'
 
 function call(handlers, name, ...args) {
   const handler = handlers[name]
@@ -120,7 +121,7 @@ export function createWorkspace(options = {}) {
       ...(statusHost === header ? feedback.slice(1) : []),
       { node: importInput, on: !!state.importEnabled },
       { node: exportSelect.el, on: !!state.exportEnabled },
-      { node: historyButton, on: !!state.historyEnabled },
+      { node: historyButton, on: !!(state.localSnapshotsAvailable ?? state.historyEnabled) },
       { node: versionMenu.el, on: !!(state.historyEnabled || state.commentHistoryAvailable) },
     ])
   }
@@ -134,6 +135,7 @@ export function createWorkspace(options = {}) {
   notice.appendChild(noticeClose)
 
   function update(next = {}) {
+    const previousImportAccept = state.importAccept
     Object.assign(state, next)
     // 未细分导入/导出开关时沿用工作台总开关，不能让两个入口默认消失。
     state.importEnabled = next.importEnabled ?? state.importExportEnabled
@@ -161,7 +163,7 @@ export function createWorkspace(options = {}) {
     setText(importProgress, progress ? (progress.failed ? `导入 ${progress.progress}% · 失败 ${progress.failed} 项` : `导入 ${progress.progress}% · ${progress.completed}/${progress.total}`) : '')
     setDisabled(retryImport, state.importing || typeof handlers.retryImport !== 'function')
     setDisabled(rollbackImport, state.importing || typeof handlers.rollbackImport !== 'function')
-    importInput.accept = state.importAccept || ''
+    if (state.importAccept !== previousImportAccept) importInput.accept = state.importAccept || ''
     exportSelect.update({ options: state.exportOptions, value: '' })
     setAttr(historyButton, 'aria-expanded', state.historyOpen ? 'true' : 'false')
     setAttr(historyButton, 'title', '本地快照')
@@ -171,6 +173,14 @@ export function createWorkspace(options = {}) {
   return {
     el: header,
     update,
+    requestImportFormat(value) {
+      if (!canImport()) return false
+      const format = LARK_DOC_IMPORT_FORMATS.find(item => item.value === value)
+      if (!format) return false
+      const allowed = state.importAccept.split(',')
+      const accept = format.extensions.map(ext => `.${ext}`).filter(ext => allowed.includes(ext)).join(',')
+      return !!accept && pickImport(accept)
+    },
     requestImport(opener) {
       if (!canImport()) return false
       if (!opener || !panelHost?.isConnected || !document.defaultView?.HTMLDialogElement?.prototype.showModal) return pickImport()

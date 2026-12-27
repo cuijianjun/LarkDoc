@@ -72,6 +72,46 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     expect(sent).toEqual([{ protocolVersion: 'editor-crdt-v1', tenantId: 'tenant', docId: 'doc', type: 'HELLO' }])
     expect(bridge.getState()).toMatchObject({ status: 'connecting', pending: [] })
   })
+  it('只读快照等待对应增量，校验完整 Yjs 状态后才开放编辑', async () => {
+    const source = new Y.Doc({ gc: false })
+    try {
+      const text = source.getText('test')
+      text.insert(0, 'before')
+      const base = Y.encodeStateAsUpdate(source), vector = Y.encodeStateVector(source)
+      const bridge = mount({ onAuthorizationRequired: vi.fn(),
+        getStartupBase: () => ({ epoch: '1', lastSeq: '1', principalId: 'alice', payloadBase64: base64(base) }) })
+      const sent = messages(bridge)
+      bridge.provider.forceSync()
+      expect(sent[0]).toMatchObject({ startupEpoch: '1', startupSeq: '1', startupVector: base64(vector) })
+      expect(bridge.getState()).toMatchObject({ status: 'connecting', canWrite: false })
+      expect(bridge.ydoc.getText('test').toString()).toBe('')
+      text.delete(0, 6)
+      text.insert(0, 'after')
+      const state = Y.encodeStateAsUpdate(source)
+      const stateHash = 'sha256:' + Buffer.from(await crypto.subtle.digest('SHA-256', state)).toString('hex')
+      ready(bridge, { revision: '2', lastSeq: '2', payloadBase64: base64(Y.diffUpdate(state, vector)),
+        startupDelta: { baseSeq: '1', stateHash } })
+      await expect(bridge.ready).resolves.toMatchObject({ status: 'ready', canWrite: true, lastSeq: '2' })
+      expect(bridge.ydoc.getText('test').toString()).toBe('after')
+      expect(bridge.exportPending()).toEqual([])
+    } finally { source.destroy() }
+  })
+  it('损坏的增量拒绝进入编辑，新 HELLO 退回完整快照', async () => {
+    const auth = vi.fn()
+    const bridge = mount({ onAuthorizationRequired: auth,
+      getStartupBase: () => ({ epoch: '1', lastSeq: '1', principalId: 'alice', payloadBase64: 'AAA=' }) })
+    const sent = messages(bridge)
+    bridge.provider.forceSync()
+    expect(sent[0].startupSeq).toBe('1')
+    ready(bridge, { revision: '2', lastSeq: '2', payloadBase64: 'invalid base64',
+      startupDelta: { baseSeq: '1', stateHash: 'sha256:' + '0'.repeat(64) } })
+    await vi.waitFor(() => expect(auth).toHaveBeenCalledOnce())
+    expect(bridge.getState().canWrite).toBe(false)
+    bridge.provider.forceSync()
+    expect(sent[1].startupSeq).toBeUndefined()
+    ready(bridge, { revision: '2', lastSeq: '2' })
+    await expect(bridge.ready).resolves.toMatchObject({ status: 'ready', lastSeq: '2' })
+  })
   it('公开真实provider的入场拒绝在connect前仍同步请求当前授权', () => {
     const onAuthorizationRequired = vi.fn(), bridge = mount({ onAuthorizationRequired })
     bridge.provider.permissionDeniedHandler('stale ticket')
@@ -108,6 +148,63 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     expect(snapshot.pending[0].status).toBe('unknown')
     expect(sent.filter(message => message.type === 'UPDATE')).toEqual([])
     expect(bridge.queryPending()).toBe(0)
+  })
+  it('离线草稿以原顺序逐笔同步，发出前落盘为待确认，全部收到回执才清除', async () => {
+    const saveOfflineDraft = vi.fn(), bridge = mount({ saveOfflineDraft })
+    const sent = []
+    vi.spyOn(bridge.provider, 'sendStateless').mockImplementation(payload => sent.push(JSON.parse(payload)))
+    ready(bridge); await bridge.ready
+    expect(bridge.setOfflineEnabled(true)).toBe(true)
+    bridge.disconnect()
+    expect(bridge.getState().canEditOffline).toBe(true)
+    bridge.ydoc.getText('test').insert(0, '离线')
+    bridge.ydoc.getText('test').insert(2, '编辑')
+    const snapshot = await bridge.exportPendingSnapshot()
+    expect(saveOfflineDraft.mock.lastCall[0].pending.map(item => item.status)).toEqual(['queued', 'queued'])
+    expect(sent).toEqual([])
+    expect(bridge.setOfflineEnabled(false)).toBe(false)
+    const transport = bridge.provider.configuration.websocketProvider
+    transport.webSocket = { readyState: 1 }
+    try {
+      ready(bridge)
+      await vi.waitFor(() => expect(sent.map(item => item.type)).toEqual(['UPDATE']))
+      expect(sent[0].updateId).toBe(snapshot.pending[0].updateId)
+      expect(saveOfflineDraft.mock.lastCall[0].pending.map(item => item.status)).toEqual(['unknown', 'queued'])
+      response(bridge, 'RECEIPT', { receipt: matchingReceipt(sent[0]) })
+      await vi.waitFor(() => expect(sent.map(item => item.type)).toEqual(['UPDATE', 'UPDATE']))
+      expect(sent[1].updateId).toBe(snapshot.pending[1].updateId)
+      response(bridge, 'RECEIPT', { receipt: { ...matchingReceipt(sent[1]), seq: '2', contentRevision: '2' } })
+      await vi.waitFor(() => expect(saveOfflineDraft.mock.lastCall[0]).toBeNull())
+      expect(sent.map(item => item.type)).toEqual(['UPDATE', 'UPDATE', 'HELLO'])
+      ready(bridge, { revision: '2', lastSeq: '2' })
+      await vi.waitFor(() => expect(bridge.getState()).toMatchObject({ status: 'ready', canWrite: true, pending: [] }))
+    } finally { transport.webSocket = null }
+  })
+
+  it.each([{ canWrite: false }, { epoch: '2' }, { principalId: 'bob' }])('当前准入不匹配时禁止回放已保存的离线草稿 %j', async overrides => {
+    const bridge = mount({ offlineEnabled: true, saveOfflineDraft: vi.fn() }), sent = messages(bridge)
+    const draft = await pendingSnapshot()
+    delete draft.pending[0].expectedRevision
+    draft.pending[0].status = 'queued'
+    await bridge.restorePending(draft, true)
+    ready(bridge, overrides)
+    await bridge.ready.catch(() => {})
+    expect(bridge.getState().canWrite).toBe(false)
+    expect(bridge.ydoc.getText('test').toString()).toBe('')
+    expect(sent.filter(item => item.type === 'UPDATE')).toEqual([])
+  })
+  it('开关关闭后恢复仍保留草稿，缺少受理版本的操作在重新联网后需确认', async () => {
+    const bridge = mount({ offlineEnabled: false, saveOfflineDraft: vi.fn() }), sent = messages(bridge)
+    const draft = await pendingSnapshot()
+    delete draft.pending[0].expectedRevision
+    draft.pending[0].status = 'unknown'
+    await bridge.restorePending(draft, true)
+    ready(bridge)
+    await bridge.ready
+    expect(bridge.getState()).toMatchObject({ status: 'blocked', offlinePending: true, offlineRecoveryRequired: true })
+    expect(bridge.exportPending()).toEqual(draft.pending)
+    expect(sent).toEqual([])
+    expect(bridge.ydoc.getText('test').toString()).toBe('')
   })
   it.each(['destroy', 'disconnect'])('connect 保持同步真实状态与同一Promise，%s 在加载前取消则零socket', async method => {
     const bridge = mount(), transport = bridge.provider.configuration.websocketProvider
@@ -302,6 +399,24 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     bridge.provider.onClose({ event: { code: 4403 } })
     expect(onAuthorizationRequired).toHaveBeenCalledTimes(1)
     expect(bridge.getState().status).toBe('disconnected')
+  })
+  it('在同一Socket恢复通知游标，丢弃旧订阅的迟到帧', async () => {
+    const bridge = mount({ documentEvents: true })
+    const protocol = { eventsProtocol: 'document-events-v1' }
+    ready(bridge, protocol); await bridge.ready
+    const before = vi.fn(), after = vi.fn(), sent = messages(bridge)
+    bridge.subscribeNotifications(() => 'old-cursor', before)()
+    bridge.provider.onClose()
+    expect(bridge.supportsDocumentEvents()).toBe(true)
+    bridge.subscribeNotifications(() => 'last-applied-cursor', after)
+    ready(bridge, protocol); await settle()
+    expect(sent.at(-1)).toMatchObject({ type: 'SUBSCRIBE_NOTIFICATIONS', cursor: 'last-applied-cursor', subscriptionId: 2 })
+    response(bridge, 'NOTIFICATION_RESET', { epoch: '1', subscriptionId: 1, code: 'CURSOR_EXPIRED' })
+    response(bridge, 'NOTIFICATION_FRAME', { epoch: '1', subscriptionId: 2, frame: { cursor: 'new-cursor' } })
+    await settle()
+    expect(before).not.toHaveBeenCalled()
+    expect(after).toHaveBeenCalledOnce()
+    expect(after).toHaveBeenCalledWith(expect.objectContaining({ type: 'NOTIFICATION_FRAME' }))
   })
   it('评论信号只触发当前epoch的读刷新，不创建pending或定时轮询', async () => {
     const onCommentsChanged = vi.fn(), bridge = mount({ onCommentsChanged }), sent = messages(bridge)
@@ -673,6 +788,21 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     expect(bridge.exportPending()).toHaveLength(1)
   })
 
+  it.each([
+    value => { value.extra = true },
+    value => { value.pending[0].actor = 'unexpected' },
+    value => { value.pending[0].mountRepair = false },
+  ])('拒绝坏快照结构时不会拦截同一轮正常 HELLO', async change => {
+    const snapshot = await pendingSnapshot(), bridge = mount(), sent = messages(bridge)
+    change(snapshot)
+    const rejected = bridge.restorePending(snapshot)
+    bridge.provider.forceSync()
+    await expect(rejected).rejects.toThrow('INVALID_PENDING_SNAPSHOT')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].type).toBe('HELLO')
+    expect(bridge.getState().status).toBe('connecting')
+  })
+
   it('异步SHA验证复制输入且手动connect不能越过入场，外部修改不改变原键或payload', async () => {
     const snapshot = await pendingSnapshot(), expected = JSON.parse(JSON.stringify(snapshot)), bridge = mount()
     const digest = crypto.subtle.digest.bind(crypto.subtle)
@@ -837,6 +967,27 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     expect(onReceipt).toHaveBeenCalledTimes(1)
   })
 
+  it('挂载修复持久化但不触发正文自动历史，之后的编辑照常触发', async () => {
+    const onReceipt = vi.fn(), onBodyEditReceipt = vi.fn()
+    const bridge = mount({ onReceipt, onBodyEditReceipt })
+    const sent = messages(bridge)
+    ready(bridge)
+    await bridge.ready
+    bridge.runMountRepair(() => bridge.ydoc.getText('test').insert(0, '修复'))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).not.toHaveProperty('mountRepair')
+    expect((await bridge.exportPendingSnapshot()).pending[0].mountRepair).toBe(true)
+    response(bridge, 'RECEIPT', { receipt: matchingReceipt(sent[0]) })
+    await vi.waitFor(() => expect(onReceipt).toHaveBeenCalledOnce())
+    expect(onBodyEditReceipt).not.toHaveBeenCalled()
+
+    bridge.ydoc.getText('test').insert(2, '用户编辑')
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    const receipt = { ...matchingReceipt(sent[1]), seq: '2', contentRevision: '2' }
+    response(bridge, 'RECEIPT', { receipt })
+    await vi.waitFor(() => expect(onBodyEditReceipt).toHaveBeenCalledExactlyOnceWith(receipt))
+  })
+
   it('伪造 receipt 的 hash 不清 pending，并隔离连接', async () => {
     const onError = vi.fn()
     const bridge = mount({ onError })
@@ -957,6 +1108,31 @@ describe('持久协作桥（真实 provider，注入消息测试）', () => {
     await vi.waitFor(() => expect(bridge.getState().status).toBe('blocked'))
     expect(bridge.exportPending()[0].status).toBe('unknown')
     expect(bridge.queryPending()).toBe(1)
+  })
+
+  it.each([true, false])('启用在线对账后，重连只查询有原版本的操作（已受理：%s）', async accepted => {
+    const bridge = mount({ recoverLiveUpdates: true }), sent = messages(bridge)
+    ready(bridge); await bridge.ready
+    bridge.ydoc.getText('test').insert(0, '断线前的输入')
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    const original = sent[0]
+    const key = { operationId: original.operationId, updateId: original.updateId, expectedRevision: '0' }
+    if (accepted) {
+      response(bridge, 'ACCEPTED', key)
+      await vi.waitFor(() => expect(bridge.exportPending()[0].expectedRevision).toBe('0'))
+    }
+    bridge.provider.onClose()
+    ready(bridge)
+    await vi.waitFor(() => expect(bridge.getState()).toMatchObject({ status: 'blocked', canWrite: false }))
+    expect(sent.map(frame => frame.type)).toEqual(accepted ? ['UPDATE', 'QUERY'] : ['UPDATE'])
+    expect(bridge.exportPending()).toHaveLength(1)
+    if (!accepted) return
+    expect(sent[1]).toMatchObject({ ...key, epoch: original.epoch, payloadHash: original.payloadHash })
+    response(bridge, 'RECEIPT', { ...key, receipt: matchingReceipt(original) })
+    await vi.waitFor(() => expect(sent.map(frame => frame.type)).toEqual(['UPDATE', 'QUERY', 'HELLO']))
+    expect(bridge.getState()).toMatchObject({ status: 'blocked', canWrite: false, pending: [] })
+    ready(bridge, { revision: '1', lastSeq: '1' })
+    await vi.waitFor(() => expect(bridge.getState()).toMatchObject({ status: 'ready', canWrite: true }))
   })
 
   it('显式epoch隔离立即只读并保留原pending和epoch，不接新baseline或丢导出', async () => {

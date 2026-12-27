@@ -55,6 +55,9 @@ describe('P7-03 derived snapshot: creation', () => {
     const newLevel = doc.toJSON()
     newLevel.content[0].attrs.numberingLevel = 1
     expect(validateDerivedSnapshot(snapshot, newLevel)).toBeNull()
+    const standalone = doc.toJSON()
+    standalone.content[0].attrs.numberingStandalone = true
+    expect(validateDerivedSnapshot(snapshot, standalone)).toBeNull()
   })
   it.each([['mention', 'name', '小明', '小红'], ['emoji', 'name', 'smile', 'check'], ['inlineMath', 'latex', 'x', 'y']])('invalidates %s heading text when its inline attributes change', (type, key, before, after) => {
     const doc = nodeFromJSON([{ type: 'heading', attrs: { level: 1 }, content: [{ type, attrs: { [key]: before } }] }])
@@ -163,7 +166,7 @@ describe('P7-03 derived snapshot: validation', () => {
     ])
     const result = validateDerivedSnapshot(persisted(createDerivedSnapshot(doc)), doc.toJSON())
     expect(result).not.toBeNull()
-    expect(result.outline.map((item) => item.text)).toEqual(['总则', ''])
+    expect(result.outline.map((item) => item.text)).toEqual(['总则'])
   })
 
   it('rejects a stale snapshot whose block count no longer matches', () => {

@@ -51,6 +51,14 @@ createCommentAnchors({ ydoc, type? })              // Y.RelativePosition 编解�
 isRemoteTransaction(tr)                            // core 只认这个谓词
 ```
 
+接评论面板的宿主还要多引一行按需子入口（不接评论就不用引，主入口不含这段坐标编解码）：
+
+```ts
+import { createYjsAnchorCodec, createEditorCommentAnchorCodec } from 'lark-doc/collab/anchors'
+```
+
+签名与从 `lark-doc/collab` 导出时逐字一致；两者只是换个入口加载。
+
 正文所在的 fragment 名统一走 `COLLAB_CONTENT_FIELD`（值为 `default`，与
 `@tiptap/extension-collaboration` 的默认 `field` 一致）。**写错名字的症状是「连上了、
 peer 数正常、正文永远空白」**——它会另建一份 fragment，所以这个常量只允许一个出处。

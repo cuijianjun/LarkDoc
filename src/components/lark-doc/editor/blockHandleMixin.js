@@ -4,7 +4,6 @@
  * （菜单开合会调用本组的 setHandleHighlight/closeBlockMenu 相关方法，this 上均可直接访问）。
  * 采用 mixin 而非子组件：句柄与高亮 overlay 的 DOM 操作依赖主组件模板与 Vue 2 选项合并语义。
  */
-import { closeHistory } from '@tiptap/pm/history'
 import { headingActionRange, moveBlockRange, nodeAtSafe, resolveBlockTargetRange, resolveHeadingHighlightSection } from '../documentOperations'
 import { moveDepthAllowed } from '../../../core/blocks/container-depth'
 
@@ -15,7 +14,8 @@ const FRAME_BLOCK_SELECTOR = '.lark-doc-code, [data-type="codeBlock"], [data-typ
 export default {
   data() { return {
     blockHandlePosition: { top: 200, left: 0 }, handleRange: null, handleHideTimer: null,
-    dragging: null, handlePressed: false, handleHovering: false, dropPosition: null, dropLineTop: 0,
+    dragging: null, handlePressed: false, handleHovering: false, commentActionHovering: false, commentActionFocused: false,
+    dropPosition: null, dropLineTop: 0,
   } },
   computed: {
     blockHandleStyle() { return { top: `${this.blockHandlePosition.top}px`, left: `${this.blockHandlePosition.left}px` } },
@@ -97,6 +97,12 @@ export default {
       // 上下层包含规则统一收敛在 documentOperations.resolveBlockTargetRange：
       // 表格整表、列表当前 item、容器整块、其余为顶层块，父子不会同时命中。
       const doc = this.editor.state.doc, range = resolveBlockTargetRange(doc, from, to)
+      if (range?.container === 'columns' && from === to && window.innerWidth > 760) {
+        const $cursor = doc.resolve(from)
+        if ($cursor.parent.type.name === 'paragraph' && !$cursor.parent.content.size && $cursor.node(-1).type.name === 'column') {
+          return { from: $cursor.before(), to: $cursor.after(), parentDepth: $cursor.depth - 1, container: null }
+        }
+      }
       if (range?.container !== 'table') return range
       const $pos = doc.resolve(Math.max(0, Math.min(from, doc.content.size)))
       for (let depth = $pos.depth; depth > 0; depth--) {
@@ -128,14 +134,21 @@ export default {
     },
     syncBlockHandleVisibility() {
       if (!this.handleRange) { this._blockHandleAnchor = null; return }
+      const view = this.editor.view, anchor = this._blockHandleAnchor
+      const trackHover = window.innerWidth > 760 && !this.handlePressed && !this.dragging && !this._keepMenuThroughRender
       const context = this._tableHandleContext
       if (context && context.doc !== this.editor.state.doc) {
-        const current = this.rangeAt(this.editor.state.selection.from)
-        this.positionBlockHandle(this.handleRange.from === context.table.from ? this.tableRangeFor(current) || current : current)
+        let position = this.editor.state.selection.from
+        if (trackHover) {
+          if (this.blockHandleAnchorHidden(anchor, false)) { this.hideBlockHandle(); return }
+          position = view.posAtDOM(anchor, 0)
+        }
+        const current = this.rangeAt(position)
+        this.positionBlockHandle(this.handleRange.from === context.table.from ? this.tableRangeFor(current) || current : current, true)
         return
       }
       // Window retirement only needs ancestry/assignment checks, not style resolution.
-      if (this._blockHandleAnchor && this.blockHandleAnchorHidden(this._blockHandleAnchor, false)) this.hideBlockHandle()
+      if (anchor && (this.blockHandleAnchorHidden(anchor, false) || trackHover && view.nodeDOM(this.handleRange.from) !== anchor)) this.hideBlockHandle()
     },
     positionBlockHandle(range, preserveHideTimer = false) {
       if (!range) return
@@ -145,8 +158,10 @@ export default {
       this._blockHandleAnchor = dom
       if (this.blockMenuOpen && this.handleRange && (this.handleRange.from !== range.from || this.handleRange.to !== range.to)) this.closeBlockMenu()
       // 冷挂载只重排几何，保留此前离开正文安排的隐藏期限。
-      if (!preserveHideTimer) clearTimeout(this.handleHideTimer)
-      this.clearBlockMenuCloseTimer()
+      if (!preserveHideTimer) {
+        clearTimeout(this.handleHideTimer)
+        this.handleHideTimer = null
+      }
       const doc = this.editor.state.doc, table = this.tableRangeFor(range)
       let cell = table && range.from !== table.from ? range : null
       if (table && !cell) {
@@ -188,12 +203,14 @@ export default {
     blockHandleGeometry(range) {
       const dom = this.editor.view.nodeDOM(range.from), paper = this.$refs.root?.querySelector('.lark-doc-paper')
       if (!(dom instanceof Element) || !paper || this.blockHandleAnchorHidden(dom)) return null
-      const isTable = nodeAtSafe(this.editor.state.doc, range.from)?.type.name === 'table'
-      const tableAnchor = isTable && (dom.matches('table') ? dom : dom.querySelector('table'))
-      const shell = this.blockShellElement(dom)
-      const callout = dom.closest?.('[data-type="callout"]')
-      const anchor = tableAnchor || shell || callout || dom
+      const target = nodeAtSafe(this.editor.state.doc, range.from)
+      const isTable = target?.type.name === 'table'
       const mobile = window.innerWidth <= 760
+      const columnLine = !mobile && target?.type.name === 'paragraph' && !target.content.size
+        && dom.parentElement?.classList.contains('lark-doc-column-content')
+      const tableAnchor = isTable && (dom.matches('table') ? dom : dom.querySelector('table'))
+      const shell = columnLine ? null : this.blockShellElement(dom)
+      const anchor = columnLine ? dom : tableAnchor || shell || dom.closest?.('[data-type="callout"]') || dom
       const domRect = anchor.getBoundingClientRect(), paperRect = paper.getBoundingClientRect()
       // 整表与正文按钮尺寸不同，换目标时不能用上一个主句柄的尺寸。
       const handle = this.$refs.root?.querySelector(isTable
@@ -205,6 +222,11 @@ export default {
         top: Math.max(0, Math.round((top - paperRect.top - (paper.clientTop || 0)) * 2) / 2),
         left: mobile ? Math.max(4, Math.round(left - paperRect.left - (paper.clientLeft || 0))) : Math.round(left - paperRect.left - (paper.clientLeft || 0)),
       })
+      if (columnLine) {
+        const plus = this.$refs.root?.querySelector('.lark-doc-empty-block-insert')?.getBoundingClientRect()
+        const width = plus?.width || 28, height = plus?.height || 28
+        return position((domRect.top + domRect.bottom - height) / 2, domRect.left - width + 2)
+      }
       if (isTable) return position(domRect.top - handleHeight - 4, domRect.left - handleWidth - 4)
       const cell = dom.closest('td,th'), cellRect = cell?.getBoundingClientRect()
       const tableRect = cell?.closest('table')?.getBoundingClientRect()
@@ -262,6 +284,7 @@ export default {
       const direct = nodeAtSafe(doc, range.from)
       if (!direct || direct.type.name !== 'paragraph' || range.parentDepth <= 0) return direct
       const parent = doc.resolve(range.from).node(range.parentDepth)
+      if (parent.type.name === 'column' && !direct.content.size) return direct
       return ['callout', 'details', 'columns', 'column'].includes(parent.type.name) ? parent : direct
     },
     handleHighlightRange() {
@@ -385,6 +408,11 @@ export default {
       const bounds = this.textContentBounds(element)
       if (!bounds || !(element instanceof Element)) return bounds
       const result = { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom }
+      // Range rects omit non-text inline nodes (for example the icon in a document reference).
+      // Use the first visible child when it begins before the first text glyph, so the handle
+      // stays outside the complete visible line rather than covering that leading node.
+      const firstChildRect = element.firstElementChild?.getBoundingClientRect?.()
+      if (firstChildRect?.width > 0 && firstChildRect.left < result.left) result.left = firstChildRect.left
       // 列表编号/项目符号是首个可见内容的一部分，不能把高亮或句柄放到 marker 之后。
       if (element.matches('ol, ul, li, [data-type="taskList"], [data-type="taskItem"]')) {
         result.left = Math.min(result.left, element.getBoundingClientRect().left)
@@ -504,10 +532,30 @@ export default {
     refreshHandleHighlight() {
       this.setHandleHighlight(this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen)
     },
-    scheduleHandleHide() {
+    onCommentActionEnter() {
+      clearTimeout(this._taskLeaveTimer)
       clearTimeout(this.handleHideTimer)
+      this.handleHideTimer = null
+      this.commentActionHovering = true
+    },
+    onCommentActionLeave() {
+      this.commentActionHovering = false
+      if (!this.commentActionFocused) this.scheduleHandleHide()
+    },
+    onCommentActionFocus() {
+      clearTimeout(this.handleHideTimer)
+      this.handleHideTimer = null
+      this.commentActionFocused = true
+    },
+    onCommentActionBlur() {
+      this.commentActionFocused = false
+      if (!this.commentActionHovering) this.scheduleHandleHide()
+    },
+    scheduleHandleHide() {
+      if (!this.handleRange || this.handleHideTimer) return
       this.handleHideTimer = setTimeout(() => {
-        if (this.dragging || this.handlePressed || this.blockMenuOpen || this.blockTypeMenuOpen) return
+        this.handleHideTimer = null
+        if (this.handleHovering || this.commentActionHovering || this.commentActionFocused || this.dragging || this.handlePressed || this.blockMenuOpen || this.blockTypeMenuOpen) return
         this.clearHandleHighlight()
         this.handleRange = null
       }, 220)
@@ -525,9 +573,48 @@ export default {
     },
     onEditorPointerMove(event) {
       if (event.buttons || this.dragging || this.handlePressed || this.columnResize) return
+      if (this.blockMenuOpen && this.isFeishuParagraphMenu?.()) return
       this.updateTableBoundaryHover(event)
-      const pos = this.editor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
-      if (Number.isInteger(pos)) this.positionBlockHandle(this.rangeAt(pos))
+      const { view } = this.editor
+      const desktop = view.dom?.ownerDocument?.defaultView?.innerWidth > 760
+      if (desktop && event.target === view.dom) { this.scheduleHandleHide(); return }
+      const columnLine = desktop && event.target?.closest?.('.lark-doc-column-content > p')
+      // 原子媒体右半部的坐标落在节点之后，直接按命中的 figure 定位。
+      const media = desktop && this.$refs?.root?.dataset?.themePreset === 'feishu'
+        && event.target?.closest?.('figure[data-type="image"],figure[data-type="file"]')
+      const block = media || columnLine
+      const pos = block && view.dom.contains(block)
+        ? view.posAtDOM(block, 0)
+        : view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+      clearTimeout(this._taskLeaveTimer)
+      this._pointerOutsideTask = false
+      if (desktop && this.$refs?.root?.dataset?.themePreset === 'feishu') {
+        const task = event.target?.closest?.('ul[data-type="taskList"] li')
+        if (task) {
+          const line = task.querySelector(':scope > div > p, :scope > p')
+          const bounds = line && this.firstLineInkBounds(line)
+          if (bounds && event.clientX > bounds.right) {
+            // 从正文穿过空白到右侧操作时保留命中区，直接进入空白不显示。
+            if (this._blockHandleChrome?.taskAction && this._blockHandleAnchor?.closest('li') === task) {
+              this._taskLeaveTimer = setTimeout(() => {
+                if (this.commentActionHovering || this.commentActionFocused || !this._blockHandleUi) return
+                this._pointerOutsideTask = true
+                this.refreshBlockHandle()
+              }, 220)
+            } else this._pointerOutsideTask = true
+          }
+        }
+      }
+      const dismissed = this._dismissedBubbleSelection
+      if (dismissed && event.pointerType === 'mouse') {
+        const hovered = block ? view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : pos
+        if (hovered >= dismissed.from && hovered <= dismissed.to) {
+          this._dismissedBubbleSelection = null
+          this.scheduleSelectionLayout()
+        }
+      }
+      const range = Number.isInteger(pos) && this.rangeAt(pos)
+      if (range) this.positionBlockHandle(range)
       else this.scheduleHandleHide()
     },
     onPaperPointerMove(event) {
@@ -563,7 +650,7 @@ export default {
       const range = this.blockDragRange(this.headingActionRange(selected) || selected)
       if (!range) return
       this.dragging = { ...range, doc: this.editor.state.doc }
-      this.refreshHandleHighlight()
+      this.closeBlockMenu()
       if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('application/x-lark-doc-block', 'move')
@@ -576,14 +663,13 @@ export default {
       const rawTarget = Number.isInteger(pos) ? this.rangeAt(pos) : null
       const targetRange = this.blockDragRange(rawTarget)
       const sameRange = targetRange && this.dragging.from === targetRange.from && this.dragging.to === targetRange.to
-      if (!targetRange || sameRange) {
+      const dom = targetRange && !sameRange ? this.editor.view.nodeDOM(targetRange.from) : null
+      const paper = this.$refs.root.querySelector('.lark-doc-paper')
+      if (!(dom instanceof Element) || !paper) {
         this.dropPosition = null
         this.dropLineTop = 0
         return
       }
-      const dom = this.editor.view.nodeDOM(targetRange.from)
-      const paper = this.$refs.root.querySelector('.lark-doc-paper')
-      if (!(dom instanceof Element) || !paper) return
       const rect = dom.getBoundingClientRect()
       const before = event.clientY < rect.top + rect.height / 2
       this.dropPosition = before ? targetRange.from : targetRange.to
@@ -595,6 +681,7 @@ export default {
       if (!this.dragging) return
       if (!this.featureEnabled('blockDrag') || !this.writable() || this.dragging.doc !== this.editor.state.doc) { this.endBlockDrag(); return }
       event.preventDefault()
+      const editor = this.editor
       const source = this.dragging
       this.dragging = null
       this.handlePressed = false
@@ -602,8 +689,9 @@ export default {
       const pos = this.dropPosition
       this.dropPosition = null
       if (!Number.isInteger(pos)) return
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      if (!moveBlockRange(this.editor, source.from, source.to, pos)) this.error = moveDepthAllowed(this.editor, source.from, source.to, pos) ? '当前区块不能移动到这里' : '容器嵌套最多 5 层，不能移动到这里'
+      if (moveBlockRange(editor, source.from, source.to, pos)) {
+        if (this.editor === editor && !editor.isDestroyed && editor.view.dom.isConnected) editor.view.focus()
+      } else this.error = moveDepthAllowed(editor, source.from, source.to, pos) ? '当前区块不能移动到这里' : '容器嵌套最多 5 层，不能移动到这里'
     },
   },
 }

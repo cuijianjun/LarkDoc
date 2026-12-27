@@ -72,8 +72,9 @@ describe('内嵌网页：iframe src 也归策略管', () => {
     expect(canEmbed(REMOTE)).toBe(false)
   })
 
-  it('offline 下真挂载：blocked、不造 iframe、poster 可见', () => {
+  it('offline 下真挂载：blocked、不造 iframe、poster 可见', async () => {
     const editor = mountEmbed({ mode: 'offline' })
+    await vi.dynamicImportSettled()
     const figure = editor.view.dom.querySelector('figure.lark-doc-embed')
     expect(figure.getAttribute('data-embed-state')).toBe('blocked')
     expect(figure.querySelector('iframe')).toBeNull()
@@ -83,8 +84,9 @@ describe('内嵌网页：iframe src 也归策略管', () => {
     expect(figure.querySelector('.lark-doc-embed-frame').style.height).toMatch(/^\d+px$/)
   })
 
-  it('open 档真挂载照旧出 iframe', () => {
+  it('open 档真挂载照旧出 iframe', async () => {
     const editor = mountEmbed({ mode: 'open' })
+    await vi.dynamicImportSettled()
     const figure = editor.view.dom.querySelector('figure.lark-doc-embed')
     expect(figure.querySelector('iframe')).toBeTruthy()
   })

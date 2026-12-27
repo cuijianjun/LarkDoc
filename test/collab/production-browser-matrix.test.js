@@ -786,7 +786,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
     try {
       const page = await chrome.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true })
-      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+      const css = ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
       await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><div class="lark-doc"><div class="lark-doc-comment-layer is-remote"><div class="lark-doc-comment-image-backdrop"><div class="lark-doc-comment-image-viewer"><button aria-label="关闭图片预览">关闭</button></div></div><div class="lark-doc-comment-media-status"><button>查询原图片操作</button></div></div></div>`)
       await page.getByRole('button', { name: '关闭图片预览' }).evaluate(el => { el.onclick = () => el.closest('.lark-doc-comment-image-backdrop').remove() })
       await page.getByRole('button', { name: '查询原图片操作' }).evaluate(el => { el.onclick = () => { document.body.dataset.queried = 'yes' } })
@@ -801,7 +801,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
     try {
       const page = await chrome.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true })
-      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+      const css = ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
       await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><div class="lark-doc"><div class="lark-doc-comment-layer is-remote"><div class="lark-doc-comment-reaction-picker" role="dialog" aria-label="选择表情回复" style="position:fixed;left:8px;top:200px"><button aria-label="红心">❤️</button></div></div></div>`)
       await page.getByRole('button', { name: '红心', exact: true }).evaluate(el => { el.onclick = () => { document.body.dataset.reaction = 'heart' } })
       const hit = await page.getByRole('button', { name: '红心', exact: true }).evaluate(el => {
@@ -819,7 +819,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
     try {
       const page = await chrome.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true, isMobile: true })
-      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+      const css = ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
       await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}.paper{padding:0 26px}${css}</style><div class="lark-doc"><div class="paper"><div style="height:1000px">正文</div><div class="lark-doc-comment-layer is-remote is-mobile is-inline-document"><h2 class="lark-doc-document-comment-heading">全文评论</h2><div class="lark-doc-document-composer"><div class="lark-doc-document-comment-input"><div contenteditable="true" role="textbox" aria-label="全文评论" class="lark-doc-document-composer-input lark-doc-comment-rich-input"></div><button aria-label="发送全文评论">➤</button></div></div></div></div></div>`)
       const footer = page.locator('.is-inline-document')
       expect(await footer.evaluate(n => getComputedStyle(n).position)).toBe('relative')
@@ -879,7 +879,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
     try {
       const page = await chrome.newPage()
-      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/components/lark-doc/lark-doc.css'), 'utf8') + '\n' + fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/components/lark-doc/lark-doc.css'), 'utf8') + '\n' + ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
       for (const width of [375, 768, 1440]) for (const height of [360, 600, 900]) {
         await page.setViewportSize({ width, height })
         await page.setContent(`<style>${css}</style><div class="lark-doc"><div class="lark-doc-comment-layer is-remote"><section class="lark-doc-comment-composer"><label>新评论<textarea id="new"></textarea></label><button id="create">评论全文</button></section><div class="lark-doc-comment-panel is-remote"><div class="lark-doc-comment-head">已有评论</div><div class="lark-doc-comment-replies">${'<p>评论正文</p>'.repeat(30)}</div><div style="flex:0 0 auto"><label>回复<textarea id="reply"></textarea></label><button id="send">发送</button></div></div></div></div>`)
@@ -918,7 +918,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const executablePath = findChromium()
     if (!executablePath) throw new Error('CHROMIUM_UNAVAILABLE')
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
-    const css = fs.readFileSync(path.join(REPO_ROOT, 'src/components/lark-doc/lark-doc.css'), 'utf8') + '\n' + fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+    const css = fs.readFileSync(path.join(REPO_ROOT, 'src/components/lark-doc/lark-doc.css'), 'utf8') + '\n' + ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
     const observations = []
     try {
       for (const width of [768, 1440]) for (const sticky of [false, true]) for (const surface of ['lark-doc-comment-panel', 'lark-doc-comment-composer']) {
@@ -952,7 +952,7 @@ if (process.env.LARK_UI_LAYER_REGRESSION === '1') describe('非模态评论与�
     const chrome = await loadChromiumDriver().launch({ executablePath, headless: true })
     try {
       const page = await chrome.newPage({ viewport: { width: 393, height: 852 } })
-      const css = fs.readFileSync(path.join(REPO_ROOT, 'src/styles/comments.css'), 'utf8')
+      const css = ['comments.css', 'comment-panel.css'].map(name => fs.readFileSync(path.join(REPO_ROOT, 'src/styles', name), 'utf8')).join('\n')
       await page.setContent(`<style>${css}</style><div class="lark-doc"><div class="lark-doc-comment-layer is-remote"><section class="lark-doc-comment-panel"><div class="lark-doc-comment-reply"><div class="lark-doc-comment-reply-main"><div class="lark-doc-comment-info"><span class="lark-doc-comment-name">Alice</span><span class="lark-doc-comment-time">刚刚</span></div><div class="lark-doc-comment-body">手机端评论文本</div></div><div class="lark-doc-comment-reply-controls"><button class="lark-doc-comment-icon-btn">编辑</button><button class="lark-doc-comment-icon-btn">reaction</button><button class="lark-doc-comment-icon-btn">翻译</button></div></div><div class="lark-doc-comment-edit-actions"><button>取消</button><button>保存</button></div><div class="lark-doc-comment-translation-actions"><button>重试</button><button>关闭</button></div></section></div></div>`)
       const metrics = await page.evaluate(() => {
         const layer = document.querySelector('.lark-doc-comment-layer')

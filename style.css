@@ -23,13 +23,17 @@
    来自 04 / 05 的截图口径，不参与主题蒸馏，晚引才能让面板在任何主题档下都长一样。
    飞书暗色预设以更高特异性的语义 token 覆盖评论/分享底色，绿档仍保持原样。 */
 @import './src/styles/comments.css';
+@import './src/styles/comment-panel.css';
 @import './src/styles/versioning.css';
 @import './src/styles/share.css';
+@import './src/styles/reference-panel.css';
 /* read 态（阅读 / 演示 / 协同只读）只收编辑控件，不碰评论与修订面板（07 §1）。 */
 @import './src/styles/reading.css';
 /* 打印态放在最后：@media print 与主屏规则不在同一个媒体，但要压在前面所有打印期
    失效的 chrome 之上（导出 PDF 走的是浏览器打印通道）。 */
 /* Complete public stylesheet; standalone Element defers only this cold UI layer. */
 @import './src/styles/panel-tools.css';
+@import './src/styles/document-information.css';
 @import './src/styles/deferred-ui.css';
+@import './src/styles/overlay-actions.css';
 @import './src/styles/print.css';

@@ -8,7 +8,7 @@ import { normalizeDocumentRecord } from '../core/documentSchema'
 import { decodeVersionDocument } from '../core/versioning/document-codec'
 import { snapshotKindFromPurpose } from '../core/versioning/types'
 import { validateDocument } from '../core/documentOperations'
-import { TRANSACTION_ORIGINS } from '../core/transactionMetadata'
+import { getTransactionMetadata, TRANSACTION_ORIGINS } from '../core/transactionMetadata'
 
 export const AUTO_VERSION_INTERVAL_MS = 60000
 export const AUTO_SNAPSHOT_DEBOUNCE_MS = 2500
@@ -16,7 +16,10 @@ export const AUTO_SNAPSHOT_DEBOUNCE_MS = 2500
 export const versionMethods = {
   setAutoVersion(enabled) {
     this._autoVersionEnabled = enabled !== false
-    if (!this._autoVersionEnabled) this._autoVersionDirty = false
+    if (!this._autoVersionEnabled) {
+      this._autoVersionDirty = false
+      this._autoVersionIntent = null
+    }
     if (!this._autoVersionEnabled && this._autoVersionTimer) { clearTimeout(this._autoVersionTimer); this._autoVersionTimer = null }
     return this._autoVersionEnabled
   },
@@ -24,6 +27,13 @@ export const versionMethods = {
   setAutoSnapshot(patch) {
     if (patch && typeof patch === 'object') {
       if (Object.prototype.hasOwnProperty.call(patch, 'enabled')) this.setAutoVersion(patch.enabled)
+      if (Object.prototype.hasOwnProperty.call(patch, 'onCommit') && this._autoVersionOnCommit !== (patch.onCommit === true)) {
+        this._autoVersionOnCommit = patch.onCommit === true
+        this._autoVersionDirty = false
+        this._autoVersionIntent = null
+        clearTimeout(this._autoVersionTimer)
+        this._autoVersionTimer = null
+      }
       if (Object.prototype.hasOwnProperty.call(patch, 'debounce')) {
         this._autoVersionDebounce = Number.isFinite(patch.debounce) && patch.debounce >= 0 ? patch.debounce : AUTO_SNAPSHOT_DEBOUNCE_MS
       }
@@ -48,15 +58,27 @@ export const versionMethods = {
    */
   _bindAutoVersion(editor) {
     if (!editor || typeof editor.on !== 'function') return
-    this._autoVersionListener = () => {
-      if (!this._autoVersionEnabled) return
-      this._autoVersionDirty = true
-      clearTimeout(this._autoVersionTimer)
-      this._autoVersionTimer = null
-      const wait = this._autoVersionAt ? this._autoVersionAt + this._autoVersionMinInterval - Date.now() : 0
-      this._armAutoVersion(Math.max(wait, this._autoVersionDebounce))
+    this._autoVersionListener = ({ transaction } = {}) => {
+      const metadata = getTransactionMetadata(transaction)
+      if (metadata?.operation === 'initialize' || metadata?.origin === TRANSACTION_ORIGINS.REMOTE) return
+      if (!this._autoVersionOnCommit) this._queueAutoVersion()
     }
     editor.on('update', this._autoVersionListener)
+  },
+
+  noteCommittedBodyEdit(intent = null) {
+    if (!this._autoVersionOnCommit || !this._autoVersionEnabled) return
+    this._autoVersionIntent = intent
+    this._queueAutoVersion()
+  },
+
+  _queueAutoVersion() {
+    if (this._destroyed || !this._autoVersionEnabled) return
+    this._autoVersionDirty = true
+    clearTimeout(this._autoVersionTimer)
+    this._autoVersionTimer = null
+    const wait = this._autoVersionAt ? this._autoVersionAt + this._autoVersionMinInterval - Date.now() : 0
+    this._armAutoVersion(Math.max(wait, this._autoVersionDebounce))
   },
 
   _unbindAutoVersion(editor) {
@@ -64,6 +86,7 @@ export const versionMethods = {
     if (editor && this._autoVersionListener && typeof editor.off === 'function') editor.off('update', this._autoVersionListener)
     this._autoVersionListener = null
     this._autoVersionDirty = false
+    this._autoVersionIntent = null
   },
 
   /**
@@ -81,30 +104,62 @@ export const versionMethods = {
    */
   async requestAutoVersion(meta = {}) {
     if (this._destroyed || !this._autoVersionEnabled) return null
-    if (!this.can('canCreateVersion') || !this.providers.versioning) return null
+    if (!this.can('canEdit') || !this.can('canCreateVersion') || !this.providers.versioning) return null
     // 已在提交中：保留「正文仍然是脏的」这个标记，等这次落地后再补一次，绝不并发发两条。
     if (this._autoVersionRunning) { this._autoVersionDirty = true; return null }
     const now = Date.now()
     const wait = this._autoVersionAt + this._autoVersionMinInterval - now
     if (this._autoVersionAt && wait > 0) { this._autoVersionDirty = true; this._armAutoVersion(wait); return null }
     // 先清脏标记再取正文：请求期间的新编辑会重新置脏，由 finally 决定是否补下一轮。
+    const scope = this._localVersionScope('canCreateVersion')
+    const isCurrent = () => {
+      try { scope.check(); return this.can('canEdit') }
+      catch (_) { return false }
+    }
+    const intent = this._autoVersionIntent
+    this._autoVersionIntent = null
+    const query = operationId => typeof scope.provider.queryOperation === 'function' && operationId
+      ? this._identityAction(() => scope.provider.queryOperation(operationId))
+      : null
     this._autoVersionDirty = false
     this._autoVersionRunning = true
     try {
-      const record = this.getDocumentRecord()
-      const signature = JSON.stringify(record.content === undefined ? null : record.content)
-      if (signature === this._autoVersionSignature) return null
-      const created = await this.createVersion({
+      const content = intent ? undefined : this.getDocumentRecord().content
+      const signature = intent ? null : JSON.stringify(content ?? null)
+      if (signature !== null && signature === this._autoVersionSignature) return null
+      const create = () => this.createVersion({
         ...meta,
         purpose: 'auto',
-        ...(record.content === undefined ? {} : { content: record.content }),
+        ...(content === undefined ? {} : { content }),
+        ...(intent ? { operationId: intent.operationId, expectedRevision: intent.revision,
+          expectedEpoch: intent.epoch, onAutoVersionSubmitted: intent.onSubmitted } : {}),
       })
-      this._autoVersionSignature = signature
+      let created = intent?.submitted ? await query(intent.operationId) : await create()
+      if (!isCurrent()) return null
       this._autoVersionAt = now
+      if (created?.status === 'unknown' && !intent?.submitted) {
+        const operationId = created.operationId
+        created = await query(operationId)
+        if (!isCurrent() || !created || created.operationId !== operationId ||
+          !['committed', 'unknown'].includes(created.status)) return null
+      }
+      if (intent && created?.status === 'unknown' && created.code === 'OPERATION_UNKNOWN' &&
+        created.operationId === intent.operationId) {
+        created = await create()
+        if (!isCurrent()) return null
+      }
+      if (created?.status === 'unknown') return null
+      if (!created) return null
+      if (intent) {
+        if (created.status !== 'committed' || created.operationId !== intent.operationId ||
+          created.sourceRevision !== intent.revision || created.sourceEpoch !== intent.epoch) return null
+        intent.onSettled?.()
+      }
+      if (signature !== null) this._autoVersionSignature = signature
       return created
     } catch (_) {
       // 失败也推后节流窗口：否则每次按键都会重试同一次失败，把接口打成靶子。
-      this._autoVersionAt = now
+      if (isCurrent()) this._autoVersionAt = now
       return null
     } finally {
       this._autoVersionRunning = false
@@ -152,12 +207,13 @@ export const versionMethods = {
   },
 
   /** 请求恢复版本；Provider 应把恢复实现为新的 revision。 */
-  async restoreVersion(versionId) {
+  async restoreVersion(versionId, options = {}) {
     if (!this.can('canRestoreVersion')) throw new Error('当前用户没有恢复版本的权限')
     const provider = this.providers.versioning
     if (!provider) throw new Error('未配置 versioning Provider')
     if (provider.isRemote || typeof provider.documentCodec?.encode !== 'function') {
-      return this._identityAction(() => provider.restore(versionId, { documentId: this.documentId }))
+      return this._identityAction(() => provider.restore(versionId, { documentId: this.documentId,
+        ...(options.expectedMetadataRevision === undefined ? {} : { expectedMetadataRevision: options.expectedMetadataRevision }) }))
     }
     const scope = this._localVersionScope('canRestoreVersion')
     if (this.mode === 'collaborative') throw new Error('协作文档须通过持久版本服务还原')
@@ -314,7 +370,18 @@ export const versionMethods = {
 
   diffVersions(fromVersionId, toVersionId) { const provider = this._conversionProvider('canView'); return this._identityAction(() => provider.diff(fromVersionId, toVersionId)) },
 
-  _resetVersions(reason) { this._conversionGeneration++; const port = this.providers.versioning; if (typeof port?.reset === 'function') port.reset(reason); else port?.resetConversions?.(reason) },
+  _resetVersions(reason) {
+    if (this._autoVersionIntent) {
+      this._autoVersionIntent = null
+      this._autoVersionDirty = false
+      clearTimeout(this._autoVersionTimer)
+      this._autoVersionTimer = null
+    }
+    this._conversionGeneration++
+    const port = this.providers.versioning
+    if (typeof port?.reset === 'function') port.reset(reason)
+    else port?.resetConversions?.(reason)
+  },
 
   async _conversionAction(method, input, capability) {
     const provider = this._conversionProvider(capability), generation = this._conversionGeneration

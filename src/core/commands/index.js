@@ -111,6 +111,7 @@ const COMMAND_FEATURES = {
   meegoDetail: 'insert',
   agenda: 'insert',
   subscribeArticle: 'insert',
+  blockBookmark: 'embed', blockWebEmbed: 'embed',
 }
 
 // 15 项内嵌网页共用一个 `embed` 开关（`LARK_DOC_FEATURES` 白名单里同名）：
@@ -131,14 +132,18 @@ export function commandFeatureOf(id) {
   return COMMAND_FEATURES[id] || 'blockStyle'
 }
 
-export function filterCommands(query, kind = 'slash', config = null, context = 'block') {
+export function filterCommands(query, kind = 'slash', config = null, context = 'block', belowBlock = false) {
   const phone = String(context).startsWith('phone')
   const cell = context === 'cell' || context === 'phone-cell'
   const needle = String(query || '').trim().toLocaleLowerCase()
   // LarkDoc keeps the column count picker behind the single “分栏” entry.
   // The count options are implementation ids for the secondary picker, not
   // independent slash commands.
-  const candidates = COMMANDS.filter((item) => {
+  const entries = kind === 'plus' && belowBlock ? COMMANDS.concat([
+    { id: 'blockBookmark', label: '网页卡片', category: '链接', glyph: '↗', tone: 'blue' },
+    { id: 'blockWebEmbed', label: '内嵌网页', category: '链接', glyph: '嵌', tone: 'blue' },
+  ]) : COMMANDS
+  const candidates = entries.filter((item) => {
     if (item.menu === false) return false
     if (/^columns[2-5]$/.test(item.id)) return false
     // Existing block-math documents stay readable; Feishu has one inline formula entry.

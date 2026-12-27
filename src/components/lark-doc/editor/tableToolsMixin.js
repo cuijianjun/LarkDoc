@@ -4,9 +4,9 @@
  * selectionPacingMixin 的 onSelectionUpdate 与主组件的 onDocumentScroll 会调用 updateTableBoundary/clearTableBoundaryHover。
  * 采用 mixin 而非子组件：表格边界 overlay 与工具条模板留在主 SFC，依赖 Vue 2 选项合并语义。
  */
-import { closeHistory } from '@tiptap/pm/history'
 import { selectedRect } from '@tiptap/pm/tables'
 import { TextSelection } from '@tiptap/pm/state'
+import { withIsolatedHistory } from '../../../core/editorHistory'
 import { tableActions } from './constants'
 
 function destroyTableClipObserver() {
@@ -414,12 +414,7 @@ export default {
       // excludes cells spanning from earlier rows and cannot locate the new cell.
       Object.assign(boundary, { rowIndex: rect.top, columnIndex: rect.left, rowSpan: rect.bottom - rect.top, columnSpan: rect.right - rect.left })
       this.clearTableBoundaryHover()
-      // 行/列操作要和相邻的表格变更分开记录，确保每次点击都对应一次撤销。
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.tableAction(id)
-      // Close the structural transaction after it is applied as well, so text typed
-      // into the newly created cell starts its own undo group.
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.$nextTick(() => {
         this.focusTableBoundaryCell(id, boundary)
         this.updateTableBoundary()
@@ -440,13 +435,14 @@ export default {
     },
     tableAction(id) {
       if (!this.writable() || !this.featureEnabled('tables')) return
-      if (['addRowBefore', 'addRowAfter', 'deleteRow', 'addColumnBefore', 'addColumnAfter', 'deleteColumn', 'mergeCells', 'splitCell', 'toggleHeaderRow', 'toggleHeaderColumn', 'clearCellContent', 'distributeColumns', 'deleteTable'].includes(id)) this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      const rect = this.editor.isActive('table') ? selectedRect(this.editor.state) : null
-      if (id === 'clearCellContent') this.clearCellContent()
-      else if (id === 'distributeColumns') this.distributeColumns()
-      else if (id === 'deleteRow' && (this.activeTableNode()?.childCount <= 1 || (rect && rect.top === 0 && rect.bottom === rect.map.height))) this.deleteActiveTable()
-      else if (id === 'deleteColumn' && (rect?.map.width <= 1 || (rect && rect.left === 0 && rect.right === rect.map.width))) this.deleteActiveTable()
-      else this.run(id)
+      withIsolatedHistory(this.editor, () => {
+        const rect = this.editor.isActive('table') ? selectedRect(this.editor.state) : null
+        if (id === 'clearCellContent') this.clearCellContent()
+        else if (id === 'distributeColumns') this.distributeColumns()
+        else if (id === 'deleteRow' && (this.activeTableNode()?.childCount <= 1 || (rect && rect.top === 0 && rect.bottom === rect.map.height))) this.deleteActiveTable()
+        else if (id === 'deleteColumn' && (rect?.map.width <= 1 || (rect && rect.left === 0 && rect.right === rect.map.width))) this.deleteActiveTable()
+        else this.run(id)
+      })
       if (id === 'deleteTable') { this.tableToolsOpen = false; this.tableBoundary.visible = false }
       this.$nextTick(() => this.updateTableBoundary())
     },

@@ -24,6 +24,7 @@
 import { iconNode } from './icon'
 import { createBlockHandleMenus } from './blockHandleMenus'
 import { bindHoverTips } from './hoverTips'
+import { createTooltip } from './tooltip'
 import { applyStyle, setAttr, syncChildren } from './dom'
 
 /**
@@ -44,6 +45,11 @@ export function createBlockHandle(options = {}) {
     const fn = handlers[name]
     return typeof fn === 'function' ? fn(...args) : undefined
   }
+  const callCommentAction = (name, ...args) => {
+    if (destroyed || !state.commentActionVisible || !commentAction.isConnected) return
+    const fn = handlers[name]
+    return typeof fn === 'function' ? fn(...args) : undefined
+  }
 
   // ————————————————— 状态（唯一真相） —————————————————
   // 由于 DOM 不再由 Vue 驱动，state 必须留在本模块里：`updateChrome` 只知道
@@ -51,6 +57,8 @@ export function createBlockHandle(options = {}) {
   // 子节点。合并到一份 state 上才不会互相踩。
   const state = {
     visible: false,
+    commentActionVisible: false,
+    commentActionStyle: null,
     style: null,
     menuOpen: false,
     alignOpen: false,
@@ -102,6 +110,34 @@ export function createBlockHandle(options = {}) {
   el.addEventListener('mouseenter', (event) => call('onHandleEnter', event))
   el.addEventListener('mouseleave', (event) => call('onHandleLeave', event))
 
+  // Feishu's row action is separate from the edit-only block handle so it remains
+  // available to users who can comment while the document is read-only.
+  const commentAction = preventMouseDown(document.createElement('button'))
+  commentAction.type = 'button'
+  commentAction.className = 'lark-doc-block-comment-action'
+  commentAction.setAttribute('aria-label', '评论')
+  commentAction.appendChild(iconNode('selection-comment', 18, 'lark-doc-block-comment-icon'))
+  commentAction.addEventListener('mouseenter', event => callCommentAction('onCommentActionEnter', event))
+  commentAction.addEventListener('mouseleave', event => callCommentAction('onCommentActionLeave', event))
+  commentAction.addEventListener('focus', event => callCommentAction('onCommentActionFocus', event))
+  commentAction.addEventListener('blur', event => callCommentAction('onCommentActionBlur', event))
+  commentAction.addEventListener('click', event => {
+    event.preventDefault()
+    event.stopPropagation()
+    callCommentAction('openHoveredBlockComment', event)
+  })
+  const commentTips = createTooltip({ host: host || el, placement: 'bottom' })
+  commentTips.bind(commentAction, () => ({ title: '评论' }))
+  const task = preventMouseDown(document.createElement('button'))
+  task.type = 'button'
+  task.className = 'lark-doc-block-comment-action lark-doc-task-sync'
+  task.setAttribute('aria-label', '同步至飞书任务')
+  task.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M1 6h6L4 3m3 3L4 9m2 5 1-3 7-7 2 2-7 7zm5 0 2 2 4-5"/></svg>'
+  task.onclick = () => { if (!destroyed && task.isConnected && !task.disabled) state.taskAction?.run?.() }
+  for (const [event, name] of [['mouseenter', 'Enter'], ['mouseleave', 'Leave'], ['focus', 'Focus'], ['blur', 'Blur']])
+    task.addEventListener(event, () => { if (task.isConnected) handlers['onCommentAction' + name]?.() })
+  commentTips.bind(task, () => ({ title: state.taskAction?.label || '同步至飞书任务' }))
+
   // 空段落：句柄换成「＋」，点开的是插入内容命令菜单（不是块菜单）。
   const emptyButton = preventMouseDown(document.createElement('button'))
   emptyButton.type = 'button'
@@ -146,6 +182,7 @@ export function createBlockHandle(options = {}) {
   const dotsNode = document.createElement('span')
   dotsNode.className = 'lark-doc-block-handle-dots'
   dotsNode.setAttribute('aria-hidden', 'true')
+  const desktopDots = iconNode('drag-handle', 14)
   const dots = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   dots.setAttribute('viewBox', '0 0 12 18'); dots.setAttribute('width', '12'); dots.setAttribute('height', '18'); dots.setAttribute('fill', 'currentColor')
   for (const cy of [4, 9, 14]) for (const cx of [4, 8]) {
@@ -248,6 +285,19 @@ export function createBlockHandle(options = {}) {
 
   alignMenu.setAttribute('aria-label', '缩进和对齐')
 
+  // 留出跨越触发行和浮层间隙的时间。子菜单的时钟不影响主菜单。
+  let submenuTimer
+  for (const element of [alignTrigger, colorTrigger, alignMenu, colorMenu]) {
+    element.addEventListener('mouseenter', () => clearTimeout(submenuTimer))
+    element.addEventListener('mouseleave', () => {
+      if (!state.paragraphMenu) return
+      clearTimeout(submenuTimer)
+      submenuTimer = setTimeout(() => {
+        if (state.paragraphMenu && state.menuOpen && !alignMenu.contains(document.activeElement)
+          && !colorMenu.contains(document.activeElement)) call('closeBlockSubmenus')
+      }, 120)
+    })
+  }
   const tips = bindHoverTips(menuEl)
   const menusVisible = () => !!(state.visible && (state.menuOpen || state.alignOpen || state.colorOpen))
   let menuReadyNotified = false
@@ -264,6 +314,16 @@ export function createBlockHandle(options = {}) {
 
   function renderRoot() {
     if (!state.menuOpen || !state.visible) tips.hide()
+    if (state.commentActionVisible && !commentAction.parentNode && host) host.insertBefore(commentAction, anchor || null)
+    if (commentAction.parentNode && !state.commentActionVisible) commentAction.remove()
+    if (!state.commentActionVisible && !state.taskAction) commentTips.hide()
+    if (state.taskAction && host) {
+      if (!task.parentNode) host.insertBefore(task, anchor || null)
+      applyStyle(task, { top: state.taskAction.top, right: state.commentActionVisible ? '56px' : '24px' })
+      task.disabled = !state.taskAction.run
+      task.setAttribute('aria-label', state.taskAction.label || '同步至飞书任务')
+    } else task.remove()
+    if (state.commentActionVisible) applyStyle(commentAction, state.commentActionStyle)
     if (!el.parentNode && state.visible && host) host.insertBefore(el, anchor || null)
     if (el.parentNode && !state.visible) el.parentNode.removeChild(el)
     if (secondary.parentNode && (!state.visible || !state.secondary)) secondary.remove()
@@ -281,6 +341,8 @@ export function createBlockHandle(options = {}) {
     }
     el.classList.toggle('is-menu-open', !!state.menuOpen)
     el.classList.toggle('is-mobile-handle', !!state.mobile)
+    const dragIcon = state.mobile || state.scope ? dots : desktopDots
+    if (dotsNode.firstChild !== dragIcon) dotsNode.replaceChildren(dragIcon)
     applyStyle(el, state.style)
     syncChildren(el, [
       { node: emptyButton, on: state.buttonKind === 'empty' },
@@ -350,8 +412,12 @@ export function createBlockHandle(options = {}) {
     get colorTrigger() { return colorTrigger },
     destroy() {
       destroyed = true; state.visible = false
+      clearTimeout(submenuTimer)
       tips.destroy()
+      task.remove()
+      commentTips.destroy()
       menus.destroy()
+      commentAction.remove()
       secondary.remove()
       if (el.parentNode) el.parentNode.removeChild(el)
     },

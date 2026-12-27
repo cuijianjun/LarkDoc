@@ -418,6 +418,9 @@
         "asyncState": {
           "default": null
         },
+        "backgroundColor": {
+          "default": null
+        },
         "blockId": {
           "default": null
         },
@@ -438,6 +441,9 @@
         },
         "numberingLevel": {
           "default": null
+        },
+        "numberingStandalone": {
+          "default": false
         },
         "textAlign": {
           "default": null
@@ -654,6 +660,9 @@
       "group": "block",
       "attrs": {
         "asyncState": {
+          "default": null
+        },
+        "backgroundColor": {
           "default": null
         },
         "blockId": {

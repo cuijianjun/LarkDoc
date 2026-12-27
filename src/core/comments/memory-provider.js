@@ -200,6 +200,7 @@ export function createMemoryCommentsProvider(options) {
     async resolve(threadId) {
       const thread = requireThread(store, threadId)
       const next = resolveThread(thread)
+      if (next !== thread) next.updatedAt = clock()
       store.set(next.id, next)
       return cloneThread(next)
     },

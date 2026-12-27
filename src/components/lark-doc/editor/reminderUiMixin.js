@@ -33,6 +33,7 @@ export default {
       if (!host) return
       this._reminderUi = createLazyView(() => import('../../../ui/reminder'), 'createReminder', {
         host,
+        onReady: () => { this.reminderModelRevision += 1; this.refreshReminder(); this.positionReminderPopover() },
         handlers: {
           onShiftMonth: (step) => this.shiftReminderMonth(step),
           onChooseDay: (cell) => this.chooseReminderDay(cell),
@@ -61,10 +62,10 @@ export default {
         hasTime: this.reminderHasTime,
         notify: this.reminderNotify,
         offsetsOpen: !!this.reminderOffsetsOpen,
-        offsetOptions: this.reminderOffsetOptions,
+        offsetOptions: this.reminderOffsetOptions || [],
         selectedOffset: this.reminderNotifyOffset,
         calendarMode: this.reminderCalendarMode,
-        periods: this.reminderPeriodCells,
+        periods: this.reminderPeriodCells || [],
         viewYear: this.reminderView.year,
         viewMonth: this.reminderView.month,
         tone: this.reminderTone,
@@ -73,12 +74,12 @@ export default {
         timesStyle: this.reminderTimesStyle,
         viewTitle: this.reminderViewTitle,
         weekdays: this.reminderWeekdays,
-        cells: this.reminderCells,
+        cells: this.reminderCells || [],
         selectedTime: this.reminderSelectedTime,
         timeDraft: this.reminderTimeDraft,
         repeatText: this.reminderRepeatText,
         user: this.reminderUser,
-        timeOptions: this.reminderTimeOptions,
+        timeOptions: this.reminderTimeOptions || [],
       }
     },
     refreshReminder() {

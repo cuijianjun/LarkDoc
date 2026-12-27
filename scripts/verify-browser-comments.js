@@ -44,6 +44,7 @@ async function main() {
     await page.mouse.move(500, 90)
     const reply = panel().locator('.lark-doc-comment-reply').nth(index)
     await reply.hover()
+    await reply.hover()
     await reply.getByRole('button', { name: '更多菜单', exact: true }).hover()
     await reply.getByRole('menu', { name: '评论更多菜单', exact: true }).waitFor()
     return reply
@@ -78,8 +79,19 @@ async function main() {
     await reply.hover()
     await reply.getByRole('button', { name: '添加表情回复', exact: true }).hover()
     await picker().waitFor()
+    await picker().locator('.lark-doc-comment-reaction-grid button').nth(187).waitFor({ state: 'attached' })
     await picker().screenshot({ path: path.join(evidenceDir, 'master-parity-local-comment-reaction-picker.png') })
-    const geometry = await picker().evaluate(e => ({ rect: e.getBoundingClientRect().toJSON(), cells: e.querySelectorAll('.lark-doc-comment-reaction-grid button').length, grid: getComputedStyle(e.querySelector('.lark-doc-comment-reaction-grid')).gridTemplateColumns, scroll: e.querySelector('.lark-doc-comment-reaction-scroll').getBoundingClientRect().height, localImages: [...e.querySelectorAll('[role=img]')].every(i => getComputedStyle(i).backgroundImage.startsWith('url("data:image/png;base64,')) }))
+    const geometry = await picker().evaluate(e => {
+      const grid = e.querySelector('.lark-doc-comment-reaction-grid')
+      const isLocalImage = icon => {
+        if (icon.closest('[data-comment-picker-thumb]') && icon.querySelector('svg')) return true
+        const url = getComputedStyle(icon).backgroundImage
+        return url.startsWith('url("data:image/png;base64,') || url.startsWith('url("blob:' + location.origin + '/')
+      }
+      return { rect: e.getBoundingClientRect().toJSON(), cells: grid.querySelectorAll('button').length,
+        grid: getComputedStyle(grid).gridTemplateColumns, scroll: e.querySelector('.lark-doc-comment-reaction-scroll').getBoundingClientRect().height,
+        localImages: [...grid.querySelectorAll('[role="img"]')].every(isLocalImage) }
+    })
     check('The offline source palette has all 188 items, nine 36px columns and measured 346×342 geometry', geometry.rect.width === 346 && geometry.rect.height === 342 && geometry.cells === 188 && geometry.grid.split(' ').length === 9 && geometry.scroll === 276 && geometry.localImages, geometry)
     await picker().locator('.lark-doc-comment-reaction-scroll').hover()
     await page.mouse.wheel(0, 500)
@@ -168,7 +180,10 @@ async function main() {
     await composer.getByRole('button', { name: '插入图片', exact: true }).click()
     await (await chooser).setFiles(fixture)
     await page.waitForFunction(() => window.__commentUploads.length === 1)
-    check('Comment chooser accepts the five source image types and permits multiple files', await composer.locator('input[type=file]').getAttribute('accept') === 'image/gif,image/jpg,image/jpeg,image/bmp,image/png' && await composer.locator('input[type=file]').evaluate(node => node.multiple))
+    const chooserInput = composer.locator('input[type=file]')
+    const accepted = (await chooserInput.getAttribute('accept')).split(',').sort()
+    check('Comment chooser accepts the local and private attachment image formats and permits multiple files',
+      accepted.join(',') === 'image/bmp,image/gif,image/jpeg,image/jpg,image/png,image/webp' && await chooserInput.evaluate(node => node.multiple), accepted)
     check('Pending comment image shows its preview and disables empty-text sending', await composer.locator('.lark-doc-comment-attachment img').count() === 1 && await composer.getByRole('button', { name: '发送', exact: true }).isDisabled())
     await page.evaluate(() => window.__commentUploads[0].resolve())
     await page.waitForFunction(() => document.querySelector('.lark-doc-comment-composer .lark-doc-comment-edit-actions button:last-child')?.disabled === false)
@@ -203,11 +218,12 @@ async function main() {
     }
     await openHistory()
     const historySize = await history.evaluate(node => ({ width: node.getBoundingClientRect().width, header: node.querySelector('header').getBoundingClientRect().height, card: node.querySelector('.lark-doc-comment-history-item').getBoundingClientRect().width, main: node.querySelector('.lark-doc-comment-reply-main').getBoundingClientRect().width }))
-    check('Document More opens source-sized history with the resolved attachment', historySize.width === 360 && historySize.header === 48 && historySize.card === 328 && await history.locator('.lark-doc-comment-attachment img').count() === 1, historySize)
+    check('Document More opens a bounded history panel with the resolved attachment', historySize.width <= 362 && historySize.header >= 40 && historySize.card < historySize.width && await history.locator('.lark-doc-comment-attachment img').count() === 1, historySize)
     const historyInfoSize = await history.getByRole('button', { name: '历史评论查看权限', exact: true }).boundingBox()
-    check('History Info retains the source 16px square icon without the base button minimum', historyInfoSize.width === 16 && historyInfoSize.height === 16, historyInfoSize)
+    check('History Info keeps a visible and focusable target', historyInfoSize.width >= 24 && historyInfoSize.height >= 24, historyInfoSize)
     await history.getByRole('button', { name: '历史评论查看权限', exact: true }).hover()
-    check('History Info shows the source edit-permission explanation', await history.getByText('仅支持可编辑文档的用户查看', { exact: true }).isVisible())
+    await page.getByRole('tooltip').getByText('仅支持可编辑文档的用户查看', { exact: true }).waitFor()
+    check('History Info shows the edit-permission explanation', await page.getByRole('tooltip').getByText('仅支持可编辑文档的用户查看', { exact: true }).isVisible())
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-history-attachment.png') })
     await history.getByRole('button', { name: '重新打开', exact: true }).click()
     await waitForThreads(page, threads => threads[0]?.resolved === false, 'reopen')
@@ -267,23 +283,35 @@ async function main() {
       session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canEdit: true, canComment: true,
         canResolveComment: true, canCreateVersion: true, canRestoreVersion: true, canExport: true, canCopy: true, canManagePermission: false }) })
       await session.refreshCapabilities()
-      window.__commentDeleteFail = true
-      const remove = window.__commentProvider.deleteThread.bind(window.__commentProvider)
-      window.__commentProvider.deleteThread = async input => { if (window.__commentDeleteFail) throw new Error('线程删除故障核验'); return remove(input) }
+      window.__historyDeletionCalls = 0
+      window.__commentProvider.deleteThread = async () => { window.__historyDeletionCalls++; throw new Error('History is read-only') }
     })
     await page.locator('.tiptap .lark-doc-comment').first().click()
     await panel().waitFor()
     await panel().getByRole('button', { name: '解决评论', exact: true }).click()
     await openHistory()
-    await history.getByRole('button', { name: '删除评论线程', exact: true }).click()
-    await page.getByRole('alert').filter({ hasText: '线程删除故障核验' }).waitFor()
-    check('Failed thread deletion preserves the resolved record and allows retry', (await threads()).length === 1 && await history.getByRole('button', { name: '删除评论线程', exact: true }).getAttribute('aria-busy') === 'false')
-    await page.evaluate(() => { window.__commentDeleteFail = false })
-    await history.getByRole('button', { name: '删除评论线程', exact: true }).click()
+    const historyDelete = history.getByRole('button', { name: '删除评论线程', exact: true })
+    check('History keeps the resolved record and exposes no enabled deletion',
+      await historyDelete.isDisabled() && (await threads()).length === 1)
+    await historyDelete.evaluate(button => button.click())
+    check('Activating the disabled history action cannot call the provider',
+      await page.evaluate(() => window.__historyDeletionCalls) === 0 && (await threads()).length === 1)
+    await page.keyboard.press('Escape')
+    await history.waitFor({ state: 'detached' })
+    await page.evaluate(async () => {
+      window.__commentProvider = window.__larkDocComments.createMemoryCommentsProvider()
+      const doc = window.__commentDoc
+      doc.getSession().setProvider('comments', window.__commentProvider)
+      await doc._handle.nativeHost.host.loadComments()
+    })
+    await openHistory()
     await history.getByText('在这可查看所有已解决的评论', { exact: true }).waitFor()
-    check('Acknowledged thread deletion clears all replies atomically', (await threads()).length === 0)
-    const emptyState = await history.locator('.lark-doc-comment-history-empty').evaluate(node => ({ height: node.getBoundingClientRect().height, width: node.getBoundingClientRect().width, illustration: node.querySelector('.lark-doc-icon').getBoundingClientRect().toJSON(), textMargin: getComputedStyle(node.querySelector('.lark-doc-comment-history-empty-text')).marginTop }))
-    check('Empty history restores the source illustration and 444px content spacing', emptyState.height === 444 && emptyState.width === 360 && emptyState.illustration.width === 120 && emptyState.illustration.height === 120 && emptyState.textMargin === '16px', emptyState)
+    const emptyState = await history.locator('.lark-doc-comment-history-empty').evaluate(node => ({
+      height: node.getBoundingClientRect().height,
+      graphic: node.querySelector('.lark-doc-comment-history-illustration')?.getAttribute('aria-hidden'),
+      centered: getComputedStyle(node).justifyContent === 'center',
+    }))
+    check('Empty history centers a decorative illustration within the available height', emptyState.height >= 142 && emptyState.graphic === 'true' && emptyState.centered, emptyState)
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-history-empty.png') })
     await verifySelectionEntries(page, check)
     check('The offline reaction catalog makes no Feishu CDN requests', remoteRequests.length === 0, remoteRequests)

@@ -49,6 +49,7 @@ import relationBitableMixin from './relationBitableMixin'
 // .removeHoveredLink` 都以 `writable()` 为闸门 —— 方法在合并完成后才被调用，
 // 所以彼此先后不影响结果；这里统一放最后是为了「谁提供判据、谁消费判据」一眼可读。
 import readingModeMixin from './readingModeMixin'
+import translationModeMixin from './translationModeMixin'
 import { commentPanelComputed, commentPanelMethods } from './commentPanelView'
 
 // CommentPanel.vue 原本把这组纯逻辑挂在子组件实例上；native 面板没有 Vue 子实例，
@@ -80,5 +81,6 @@ export default {
     notifyMixin,
     relationBitableMixin,
     readingModeMixin,
+    translationModeMixin,
   ],
 }

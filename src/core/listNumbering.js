@@ -15,6 +15,7 @@ import { nodeAtSafe } from './blockIndent'
  * 列表编号是「这一层自己的序号」。两者都由装饰层现算，不写进正文文本。
  */
 export const ORDERED_LIST_FORMATS = ['decimal', 'lower-alpha', 'lower-roman']
+const MAX_DISPLAY_INDEX = 9999
 const ALPHA_LABEL = 'abcdefghijklmnopqrstuvwxyz'
 const ROMAN_LABEL = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
 
@@ -42,7 +43,7 @@ export function romanListLabel(value) {
 
 /** 某一层第 index 项的编号文本（depth 从 1 开始）。 */
 export function formatOrderedIndex(value, depth = 1) {
-  const index = Math.max(1, Math.min(9999, Math.round(Number(value) || 1)))
+  const index = Math.max(1, Math.min(MAX_DISPLAY_INDEX, Math.round(Number(value) || 1)))
   const level = Math.max(1, Math.round(Number(depth) || 1))
   const format = ORDERED_LIST_FORMATS[(level - 1) % ORDERED_LIST_FORMATS.length]
   if (format === 'lower-alpha') return `${alphaListLabel(index)}.`
@@ -84,10 +85,12 @@ export function previousSiblingOrderedList(doc, pos) {
   if (!doc || !Number.isInteger(pos)) return null
   try {
     const $pos = doc.resolve(pos)
+    const siblings = doc.type.schema.cached.segmentSiblings?.(doc, $pos)
+    const parent = siblings || $pos.parent
     let previousPos = pos
-    for (let index = $pos.index() - 1; index >= 0; index -= 1) {
-      const previous = $pos.parent.child(index)
-      previousPos -= previous.nodeSize
+    for (let index = (siblings ? siblings.indexAt(pos) : $pos.index()) - 1; index >= 0; index -= 1) {
+      const previous = parent.child(index)
+      previousPos = siblings ? siblings.positionAt(index) : previousPos - previous.nodeSize
       if (previous.type.name === 'orderedList') return { node: previous, pos: previousPos }
       if (previous.type.name !== 'paragraph') return null
     }
@@ -147,22 +150,52 @@ export function canContinueListNumber(doc, pos) {
  */
 function eachList(doc, typeName, visit) {
   const walk = (parent, parentStart, depth) => {
+    const siblings = parent.type.schema.cached.segmentSiblings?.(parent)
+    parent = siblings || parent
     let pos = parentStart
     let previousPos = null
     for (let index = 0; index < parent.childCount; index += 1) {
       const child = parent.child(index)
+      const childPos = siblings ? siblings.positionAt(index) : pos
       const isSame = child.type.name === typeName
       if (isSame) {
-        visit(child, pos, depth + 1, previousPos)
-        previousPos = pos
+        visit(child, childPos, depth + 1, previousPos)
+        previousPos = childPos
       } else if (child.type.name !== 'paragraph') previousPos = null
       // 文本块只含行内内容，不可能藏有列表；跳过其正文，避免每次击键的
       // 两遍列表扫描都访问全文文本/marks。块容器与嵌套列表仍按原深度遍历。
-      if (!child.isTextblock && child.content.size) walk(child, pos + 1, isSame ? depth + 1 : depth)
+      if (!child.isTextblock && child.content.size) walk(child, childPos + 1, isSame ? depth + 1 : depth)
       pos += child.nodeSize
     }
   }
   walk(doc, 0, 0)
+}
+
+export function orderedListNumbersAt(doc, itemPos) {
+  const $item = doc.resolve(itemPos)
+  if ($item.parent.type.name !== 'orderedList' || $item.nodeAfter?.type.name !== 'listItem') return null
+  const numbers = computeOrderedListNumbers(doc)
+  const index = numbers.get(itemPos)?.index
+  if (index == null) return null
+  const nextPos = itemPos + $item.nodeAfter.nodeSize
+  const nextNumber = $item.index() + 1 < $item.parent.childCount ? numbers.get(nextPos)?.index : null
+  return { index, next: nextNumber == null ? null : { pos: nextPos + 1, number: nextNumber } }
+}
+
+export function preserveConvertedListNumbers(tr, blockPos, numbers) {
+  if (!numbers) return
+  const block = tr.doc.nodeAt(blockPos)
+  if (!block) return
+  if (block.type.name === 'heading') {
+    tr.setNodeMarkup(blockPos, undefined, { ...block.attrs, numbering: true, numberingStart: Math.min(MAX_DISPLAY_INDEX, numbers.index), numberingStandalone: true })
+  }
+  if (!numbers.next) return
+  // The selected item can lift several blocks. Follow the original next item through the split.
+  const $next = tr.doc.resolve(tr.mapping.map(numbers.next.pos))
+  const list = $next.node(-1)
+  if ($next.parent.type.name === 'listItem' && list.type.name === 'orderedList' && $next.index(-1) === 0) {
+    tr.setNodeMarkup($next.before($next.depth - 1), undefined, { ...list.attrs, start: Math.min(10000, numbers.next.number), continueFrom: false })
+  }
 }
 
 export function computeOrderedListNumbers(doc) {

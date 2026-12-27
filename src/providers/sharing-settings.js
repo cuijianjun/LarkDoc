@@ -1,8 +1,10 @@
-/* 四项文档分享策略的延迟端口；网络、会话、超时与CSRF沿用authorization的send。 */
+/* 分享策略的延迟端口，继续使用 authorization 的请求与会话。 */
 export function createSharingSettingsPort(context) {
   const { tenantId, docId, send, tenantUrl, requireCapability, operationId, error, contextChanged, decimal, digest, nextRevision } = context
-  const fields = ['collaborators', 'copy', 'duplicate', 'comment', 'visitorAvatar']
+  const switches = ['allowExternalSharing', 'externalSharingManagersOnly', 'collaboratorsOrganizationOnly']
+  const fields = ['collaborators', 'copy', 'duplicate', 'comment', 'visitorAvatar', ...switches]
   const codes = ['readers', 'editors', 'managers']
+  const allowedValues = key => switches.includes(key) ? [false, true] : key === 'comment' ? codes.slice(0, 2) : codes
   const records = new Map(), recoverable = new Map(), retired = new Set()
   const invalid = () => error('SHARING_SETTINGS_INVALID')
   const pending = () => [...records.values(), ...recoverable.values()].find(value => ['pending', 'unknown'].includes(value.status))
@@ -13,8 +15,8 @@ export function createSharingSettingsPort(context) {
       typeof raw.canManage !== 'boolean' || !raw.values || !raw.supported) throw invalid()
     const values = {}, supported = {}
     fields.forEach(key => {
-      if (key === 'visitorAvatar' && raw.supported[key] === undefined && raw.values[key] === undefined) return
-      const allowed = raw.supported[key], known = key === 'comment' ? codes.slice(0, 2) : codes
+      if ((key === 'visitorAvatar' || switches.includes(key)) && raw.supported[key] === undefined && raw.values[key] === undefined) return
+      const allowed = raw.supported[key], known = allowedValues(key)
       if (!Array.isArray(allowed) || !allowed.length || new Set(allowed).size !== allowed.length ||
         allowed.some(value => !known.includes(value)) || !allowed.includes(raw.values[key])) throw invalid()
       values[key] = raw.values[key]; supported[key] = allowed.slice()
@@ -74,7 +76,7 @@ export function createSharingSettingsPort(context) {
       if (recoverable.has(id)) throw error('SHARING_SETTINGS_QUERY_REQUIRED', 409)
       const changes = input.changes
       if (!decimal(input.expectedRevision) || !changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length ||
-        Object.keys(changes).some(key => !fields.includes(key) || !(key === 'comment' ? codes.slice(0, 2) : codes).includes(changes[key]))) throw invalid()
+        Object.keys(changes).some(key => !fields.includes(key) || !allowedValues(key).includes(changes[key]))) throw invalid()
       const body = { operationId: id, expectedRevision: input.expectedRevision,
         changes: Object.fromEntries(fields.filter(key => Object.prototype.hasOwnProperty.call(changes, key)).map(key => [key, changes[key]])) }
       const prior = records.get(id)

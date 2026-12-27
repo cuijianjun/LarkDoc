@@ -21,6 +21,7 @@
  * 更多操作按需加载；投票数据本地落库，真实协同交给宿主。
  */
 
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import {
   POLL_LIMITS, POLL_STATUS, canVote, defaultPoll, formatPercent, headerLabels, optionLabel,
@@ -53,7 +54,7 @@ function setToggle(element, className, on) {
   if (element.classList.contains(className) !== Boolean(on)) element.classList.toggle(className, Boolean(on))
 }
 
-export function createPollNodeView(props) {
+export function createPollNodeView(props, target) {
   const { node, extension, getPos } = props
   const options = (extension && extension.options) || {}
   const editor = props.editor || null
@@ -120,14 +121,14 @@ export function createPollNodeView(props) {
     return serializer
   }
 
-  const dom = (() => {
+  const dom = attachAtomDom(target, (() => {
     const rendered = getSerializer().serializeNode(currentNode)
     const element = rendered && rendered.nodeType === 1 ? rendered : createElement('div', 'lark-doc-poll')
     // 只留根节点：叶子内容全部由交互层重建（导出侧仍走 renderHTML，不受影响）。
     element.textContent = ''
     element.setAttribute('data-poll-view', 'editor')
     return element
-  })()
+  })())
 
   /* ---------- DOM 骨架 ---------- */
 

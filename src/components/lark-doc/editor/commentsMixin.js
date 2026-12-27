@@ -1,7 +1,7 @@
 /** 评论正文独立持久化；远端动作只有数据库原键确认后更新视图。 */
 import { COMMENT_MORE_MENU, COMMENT_REPLY_MENU } from '../../../core/blocks/comment'
 import { unreadCount } from '../../../core/comments/index'
-import { resolveAnchorCodec } from '../../../core/comments/binding'
+import { bindThreads, resolveAnchorCodec } from '../../../core/comments/binding'
 import { normalizeAuthor } from '../../../core/comments/thread'
 import { normalizeCommentMetadata } from '../../../core/comments/mentions'
 import { createCommentOperationId } from '../../../providers/comments'
@@ -23,6 +23,7 @@ const commentInteraction = createCommentInteraction({ documentMentionScope, comm
 export default {
   data() {
     return {
+      commentSummary: null,
       /** Provider 返回并经 `bindThreads` 绑过的线程（含 resolved，面板自己过滤）。 */
       commentThreads: [],
       commentSourceThreads: [],
@@ -34,6 +35,8 @@ export default {
       commentHistorical: false,
       commentComposerContext: null,
       commentCreateDraft: '',
+      commentCreateMentions: [],
+      commentCreateReferences: [],
       commentDocumentDraft: '',
       commentDocumentMentions: [],
       commentDocumentReferences: [],
@@ -62,6 +65,7 @@ export default {
       commentImageViewer: null,
       commentReactionContext: null,
       commentReactionCatalog: null,
+      commentReactionPending: null,
       commentReactionRecent: [],
       commentEditingReply: null,
       commentEditContent: '',
@@ -80,6 +84,7 @@ export default {
       commentDisposed: false,
       /** 点亮 / 展开输入的线程 id。飞书的面板只对一条线程展开输入区。 */
       commentActiveThreadId: '',
+      commentLinkTarget: null,
       commentMobileScope: 'document',
       commentMobileOpen: false,
       /** threadId → 草稿文本。Vue 2 加新键必须走 `$set`，见 `setCommentDraft`。 */
@@ -89,6 +94,8 @@ export default {
       /** threadId → 引用目标（点「引用回复」时记录），提交时随 payload 落到 `replyTo`。 */
       commentReplyTargets: {},
       commentMentionPicker: null,
+      commentMentionReadAccess: null,
+      commentMentionReadChoices: {},
       /** 已读线程 id：未读数按它与 `commentThreads` 做差集。 */
       commentReadIds: [],
       /** 本地Provider保留旧开关；远端使用服务端visibility。 */
@@ -106,6 +113,7 @@ export default {
       commentPanels: [],
       /** 飞书历史评论弹层（表格头「历史评论」）：锚点样式由触发元素算出。 */
       commentHistoryOpen: false,
+      commentHistoryStatus: '',
       commentHistoryStyle: {},
       /** threadId → 删除请求标记；同一条线程只允许一次删除在飞。 */
       commentDeleting: {},
@@ -121,10 +129,24 @@ export default {
 
 
     commentDocumentThreads() {
-      const mobile = this._mobileEditorMedia?.matches
-      return this.commentThreads.filter(thread => thread.scope === 'document' && !thread.tombstone && (!mobile || !thread.resolved))
+      const activeOnly = this.compactHeader || this._mobileEditorMedia?.matches
+      return this.commentThreads.filter(thread => thread.scope === 'document' && !thread.tombstone &&
+        (!activeOnly || !thread.resolved || (this.commentLinkTarget?.includeResolved && this.commentLinkTarget.id === thread.id && thread.id === this.commentActiveThreadId)))
     },
-    commentSelectionCount() { return this.commentThreads.filter(thread => thread.scope !== 'document' && !thread.tombstone && !thread.resolved && thread.anchorStatus !== 'orphaned').length },
+    commentDocumentCount() {
+      const activeOnly = this.compactHeader || this._mobileEditorMedia?.matches
+      return this.commentSummary?.filter(thread => thread.scope === 'document' && !thread.tombstone && (!activeOnly || !thread.resolved)).length ??
+        this.commentDocumentThreads.length
+    },
+    commentSelectionCount() {
+      const active = thread => thread.scope !== 'document' && !thread.tombstone && !thread.resolved && thread.anchorStatus !== 'orphaned'
+      const threads = this.commentThreads
+      if (!this.compactHeader || this._mobileEditorMedia?.matches) return (this.commentSummary || threads).filter(active).length
+      const selected = this.commentSummary
+        ? bindThreads(this.editor?.state.doc, this.commentSummary.filter(active), this.commentAnchorCodec)
+        : threads.filter(active)
+      return selected.filter(thread => thread.bound && thread.anchor?.length > 0).length
+    },
     commentRemote() { const provider = this.commentProvider(); return Boolean(provider && provider.isRemote) },
 
 
@@ -134,7 +156,7 @@ export default {
 
     /** 未解决且未读的条数（已解决线程不提醒，见 state.js 文件头）。 */
     commentUnread() {
-      return unreadCount(this.commentThreads, this.commentReadIds)
+      return unreadCount(this.commentSummary || this.commentThreads, this.commentReadIds)
     },
     /** 失联线程（块被删）：面板画不出位置，交给宿主提示「原引用已删除」。 */
     commentUnboundThreads() {
@@ -157,20 +179,21 @@ export default {
   },
   watch: {
     documentId() { this.retireImageViewers(); this.closeImageComments(null, false) },
-    commentBusy() { this.refreshPanels?.() },
+    commentBusy() { this.refreshPanels?.(true) },
     commentPendingOperation() { this.refreshPanels?.() },
     session: { sync: true, handler(next, previous) {
     // Native repaint invalidates object dependencies even when Session identity is unchanged.
     // Identity/capability resets have their own Session events; a repaint must retain drafts.
     if (next === previous && this._commentBoundProvider === this.commentProvider()) return
     this.resetCommentIdentityView(); this.bindCommentSession()
-    if (this.editor) void this.loadComments()
+    if (this.editor) this.loadCommentsAndOpenLink()
   } } },
   mounted() {
     this.bindCommentSession?.()
     document.addEventListener('pointerdown', this.onCommentReactionOutside, true)
     window.addEventListener('keydown', this.onCommentReactionKeydown, true)
     // 宿主的 `mounted` 在本钩子之后才建编辑器 —— 延一帧再拉评论、挂监听。
+    const initialLoad = this.commentLoadGeneration
     this.$nextTick(() => {
       const view = this.editor && !this.editor.isDestroyed ? this.editor.view : null
       if (!view?.dom) return
@@ -179,12 +202,13 @@ export default {
       if (typeof this.editor.on === 'function') {
         this.editor.on('transaction', this.onCommentTransaction)
         this.editor.on('update', this.refreshImportedComments)
-        this.loadComments?.().then(() => this.openCommentLink?.()).catch(() => {})
+        if (initialLoad === this.commentLoadGeneration) this.loadCommentsAndOpenLink()
       }
 
     })
     window.addEventListener('scroll', this.onCommentViewportChange, true)
     window.addEventListener('resize', this.onCommentViewportChange)
+    window.addEventListener('hashchange', this.onCommentLocationChange)
   },
   beforeDestroy() {
     this.retireImageViewers()
@@ -195,6 +219,8 @@ export default {
     this.resetCommentImages?.()
     this.closeCommentReaction?.()
     this.commentDisposed = true; this.commentLoadGeneration++
+    this._commentMentionConfirmation?.resolve(null)
+    this._commentMentionConfirmation = null
     if (this._commentStopCapabilities) this._commentStopCapabilities()
     if (this._commentStopProvider) this._commentStopProvider()
     if (this._commentStopReset) this._commentStopReset()
@@ -207,11 +233,27 @@ export default {
     }
     window.removeEventListener('scroll', this.onCommentViewportChange, true)
     window.removeEventListener('resize', this.onCommentViewportChange)
+    window.removeEventListener('hashchange', this.onCommentLocationChange)
     this._commentEditorDom?.removeEventListener?.('pointerdown', this.onCommentPointerDown)
     this._commentEditorDom = null
 
   },
   methods: {
+    onCommentLocationChange() {
+      this._commentLinkRequest = null
+      if (!this.editor || this.editor.isDestroyed || !window.location.hash.startsWith('#larkComment=')) return
+      const target = new URLSearchParams(window.location.hash.slice(1))
+      if (target.get('docId') === (this.session?.documentId ?? this.documentId)) void this.openCommentLink()
+    },
+    loadCommentsAndOpenLink() {
+      const current = this.commentOperationCurrent()
+      if (this.commentProvider()?.listSummary && window.location.hash.startsWith('#larkComment=')) return this.openCommentLink()
+      const loading = this.loadCommentOverview()
+      const generation = this.commentLoadGeneration
+      return loading.then(() => {
+        if (current() && generation === this.commentLoadGeneration) return this.openCommentLink?.()
+      }).catch(() => {})
+    },
     ...commentInteraction.methods,
     ...commentsSessionMethods,
     ...commentsCapabilityMethods,
@@ -219,35 +261,49 @@ export default {
     ...commentsLayoutMethods,
     /** 飞书历史评论弹层的门槛：有评论服务，且可查看且可编辑（方法而非 computed，调用方统一 `()`）。 */
     commentCanViewHistory() { return !this._mobileEditorMedia?.matches && !!this.commentProvider() && this.commentCan('canView') && this.commentCan('canEdit') },
-    /** 飞书「历史评论」弹层：贴着触发元素右下角开，最大高度贴底。 */
+    /** 历史评论从顶栏或通知入口下方展开。 */
     openCommentHistory(event) {
       if (!this.commentCanViewHistory()) return false
       this.closeCommentMenus()
+      this._commentHistoryTrigger = event?.currentTarget || this.$refs?.root?.querySelector('.lark-doc-more-btn') || null
+      this.commentHistoryStyle = {}
       this.commentHistoryOpen = true
-      const rect = event?.currentTarget?.getBoundingClientRect?.()
-      const top = Math.max(8, Math.min(window.innerHeight - 215, rect?.bottom || 47))
-      this.commentHistoryStyle = {
-        left: `${Math.max(8, Math.min(window.innerWidth - 368, (rect?.right || window.innerWidth - 16) - 360))}px`,
-        top: `${top}px`,
-        maxHeight: `${Math.max(80, window.innerHeight - top - 8)}px`,
-      }
+      if (this.commentProvider()?.isRemote) this.reloadCommentHistory()
       return true
     },
-    closeCommentHistory() { this.commentHistoryOpen = false },
-    /** 删除整条线程：只有历史弹层能给这个入口，权限与可编辑性同弹层门槛。 */
-    async deleteCommentThread(threadId) {
-      if (!threadId || !this.commentCanViewHistory() || !this.commentAllowed('remove') || this.commentDeleting?.[threadId]) return null
-      if (typeof this.commentProvider()?.deleteThread !== 'function') { this.commentMessage = '当前评论服务不支持删除线程'; return null }
+    closeCommentHistory() { this.commentHistoryOpen = false; this.commentHistoryStatus = ''; this._commentHistoryTrigger = null },
+    reloadCommentHistory() {
+      if (this.commentHistoryOpen && this.commentCanViewHistory()) void this.loadComments().catch(() => {})
+    },
+    commentCanDeleteThread(thread) {
+      const provider = this.commentProvider()
+      return this.commentHistoryOpen && this.commentCanViewHistory() && this.commentCan('canManagePermission') &&
+        typeof provider?.deleteThread === 'function' && !this.commentBusy && !this.commentPendingOperation &&
+        !!thread && !thread.tombstone && (thread.resolved || thread.anchorStatus === 'orphaned') &&
+        (!provider.isRemote || thread.capabilities?.canDeleteThread === true)
+    },
+    /** 只删除点击时所见的归档修订。 */
+    async deleteCommentThread(threadId, revision) {
+      const canDelete = () => {
+        const thread = this.commentThreads.find(item => item.id === threadId)
+        return this.commentCanDeleteThread(thread) && !this.commentDeleting?.[threadId] && thread.threadRevision === revision
+      }
+      if (!canDelete()) return null
+      const current = this.commentOperationCurrent(), provider = this.commentProvider()
+      const authorization = this.session?._authorizationGeneration
+      const confirmed = await this.confirmDialog({ title: '删除评论线程', body: '此操作将删除这条历史评论及其回复。', confirmText: '删除', focusCancel: true })
+      if (!confirmed || !current() || provider !== this.commentProvider() || authorization !== this.session?._authorizationGeneration || !canDelete()) return null
       const pending = Symbol('delete-comment-thread')
       if (!this.commentDeleting) this.commentDeleting = {}
       this.$set(this.commentDeleting, threadId, pending)
       try {
-        const result = await this.runCommentWrite('deleteThread', { threadId, author: this.commentAuthor }, 'deleteCommentThread')
-        if (this.commentDeleting[threadId] !== pending || !this.commentCanViewHistory() || !this.commentAllowed('remove')) return null
+        const result = await this.runCommentWrite('deleteThread', { threadId, expectedRevision: revision, author: this.commentAuthor }, 'deleteCommentThread')
+        if (this.commentDeleting[threadId] !== pending || !this.commentCanViewHistory() || !this.commentCan('canManagePermission')) return null
         if (result === true) {
           this.commentThreads = this.commentThreads.filter(thread => thread.id !== threadId)
           this.updateCommentPanels()
           this.clearCommentDraft(threadId)
+          this.commentMessage = '评论线程已删除。'
         }
         return result
       } finally {
@@ -261,6 +317,12 @@ export default {
     },
     /** 「查看原文」：撤掉译文展示，正文与 provider 记录都不动。 */
     cancelCommentTranslation(threadId, replyId) {
+      const result = this.commentTranslationState
+      if (result?.status === 'ready' && result.threadId === threadId && result.replyId === replyId) {
+        this.closeCommentTranslation()
+        if (this.commentMessage === this.commentTranslationMessage?.(result)) this.commentMessage = ''
+        return true
+      }
       const key = `${threadId}:${replyId}`
       if (!this.commentTranslations || !(key in this.commentTranslations)) return false
       this.commentDropKey(this.commentTranslations, key)

@@ -9,6 +9,7 @@ import { createLarkDocExtensions } from '../../src/components/lark-doc/extension
 import tableTools from '../../src/components/lark-doc/editor/tableToolsUiMixin'
 import linkTools from '../../src/components/lark-doc/editor/linkToolsUiMixin'
 import { createLinkTools } from '../../src/ui/linkTools'
+import { createDocumentSession } from '../../src/session/DocumentSession'
 import { serializeMarkdown } from '../../src/utils/export/markdown'
 import { sanitizeHTML, validateDocument } from '../../src/core/documentOperations'
 import toolbarMenus from '../../src/components/lark-doc/editor/toolbarMenusMixin'
@@ -25,6 +26,9 @@ import { createTooltip } from '../../src/ui/tooltip'
 import { createDiagramMenu } from '../../src/ui/diagramMenu'
 import viewModes from '../../src/components/lark-doc/editor/viewModesMixin'
 import { createSearchPanel } from '../../src/ui/searchPanel'
+import calloutColor from '../../src/components/lark-doc/editor/calloutColorMixin'
+import blockMenu from '../../src/components/lark-doc/editor/blockMenuMixin'
+import blockHandle from '../../src/components/lark-doc/editor/blockHandleMixin'
 
 const editors = []
 function editor(content, config, options = {}) {
@@ -33,6 +37,61 @@ function editor(content, config, options = {}) {
   return value
 }
 afterEach(() => editors.splice(0).forEach(value => value.destroy()))
+
+it('moves the current block with the advertised shortcuts and follows it with the caret', () => {
+  const ed = editor('<p>Alpha</p><p>Bravo</p><p>Charlie</p>')
+  const host = {
+    ...blockMenu.methods, ...blockHandle.methods,
+    editor: ed, writable: () => true, featureEnabled: () => true, closeBlockMenu() {},
+  }
+  ed.commands.setTextSelection(10)
+  const arrow = (key, options = {}) => {
+    const event = new KeyboardEvent('keydown', { key, ctrlKey: true, shiftKey: true, cancelable: true, ...options })
+    Object.defineProperty(event, 'target', { value: ed.view.dom })
+    commandMenu.methods.onEditorKeydown.call(host, event)
+    return event.defaultPrevented
+  }
+  expect(arrow('ArrowUp')).toBe(true)
+  expect(ed.state.doc.textContent).toBe('BravoAlphaCharlie')
+  expect(ed.state.selection.$from).toMatchObject({ parentOffset: 2 })
+  expect(ed.state.selection.$from.parent.textContent).toBe('Bravo')
+  expect(arrow('ArrowUp')).toBe(false)
+  expect(arrow('ArrowDown', { isComposing: true })).toBe(false)
+  expect(arrow('ArrowDown')).toBe(true)
+  expect(ed.state.doc.textContent).toBe('AlphaBravoCharlie')
+  expect(ed.state.selection.$from.parent.textContent).toBe('Bravo')
+  host.writable = () => false
+  expect(arrow('ArrowDown')).toBe(false)
+})
+
+it('toggles the last chosen background on the current text selection with the documented shortcut', () => {
+  const ed = editor('<p>alpha beta</p>')
+  const color = '#fbd0d0'
+  const host = {
+    ...calloutColor.methods,
+    editor: ed, writable: () => true, featureEnabled: () => true, bubbleHighlightAllowed: true,
+    appliedTextStyle: {}, colorPaletteOpen: 'textBackground', colorPaletteIsText: true,
+    rememberSelection() {}, addRecentTextColor() {},
+    run: (command, value) => ed.commands[command](value),
+  }
+  ed.commands.setTextSelection({ from: 1, to: 6 })
+  host.applyColorPalette(color)
+  ed.commands.setTextSelection({ from: 7, to: 11 })
+  const shortcut = (options = {}) => {
+    const event = new KeyboardEvent('keydown', { key: '˙', code: 'KeyH', metaKey: true, altKey: true, cancelable: true, ...options })
+    Object.defineProperty(event, 'target', { value: ed.view.dom })
+    commandMenu.methods.onEditorKeydown.call(host, event)
+    return event.defaultPrevented
+  }
+  expect(shortcut()).toBe(true)
+  expect(ed.isActive('textStyle', { backgroundColor: color })).toBe(true)
+  expect(shortcut()).toBe(true)
+  expect(ed.isActive('textStyle', { backgroundColor: color })).toBe(false)
+  expect(ed.state.selection).toMatchObject({ from: 7, to: 11 })
+  expect(shortcut({ isComposing: true })).toBe(false)
+  host.writable = () => false
+  expect(shortcut()).toBe(false)
+})
 
 it('search input preserves native Ctrl+Cmd+F while retaining single-modifier find shortcuts', () => {
   const host = document.createElement('div'), onTab = vi.fn()
@@ -61,15 +120,120 @@ function hostFor(ed) {
   return host
 }
 
+describe('正文应用引用悬浮预览', () => {
+  const sheet = 'https://tenant.feishu.cn/sheets/Abc123'
+  const base = 'https://www.feishu.cn/base/Def456?table=tbl123&view=vew123'
+  const ordinary = 'https://feishu.cn.example.test/sheets/Abc123'
+  const board = { status: 'ready', kind: 'board', columns: [{ title: '进行中', cards: ['核对库存'] }], updatedAt: '2026-11-28T02:30:00Z' }
+  const table = { status: 'ready', kind: 'table', headers: ['商品', '库存'], rows: [['商品甲', 0], ['<img src=x>', null]], updatedAt: '2026-11-28T03:00:00Z' }
+
+  async function withPreview(provider, run, config) {
+    const host = hostFor(editor(`<p><a href="${sheet}">任务看板</a> <a href="${base.replace('&', '&amp;')}">经营商品分析</a> <a href="${ordinary}">普通链接</a></p>`, config))
+    const panelHost = document.body.appendChild(document.createElement('div'))
+    host.$refs = { panelHost }
+    host.larkDocConfig = config
+    host.session = createDocumentSession({ tenantId: 'tenant', documentId: 'source', user: { id: 'reader' }, capabilities: { canView: true }, providers: { appPreview: provider } })
+    host.mountLinkTools()
+    const hover = index => host.onLinkMouseOver({ target: host.editor.view.dom.querySelectorAll('a')[index] })
+    const card = () => panelHost.querySelector('.lark-doc-app-link-preview')
+    try { await run({ host, panelHost, hover, card }) }
+    finally {
+      host.destroyLinkTools()
+      try { await host.session.dispose() }
+      finally { panelHost.remove() }
+    }
+  }
+
+  it('renders authorized board and table content with timestamps and preserves ordinary tools', async () => {
+    const provider = vi.fn(({ kind }) => kind === 'sheet' ? board : table)
+    await withPreview(provider, async ({ panelHost, hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('正在加载预览')
+      await vi.waitFor(() => expect(card().querySelector('li')?.textContent).toBe('核对库存'))
+      expect(card().querySelector('footer').textContent).toContain('最后更新时间：')
+      expect(provider).toHaveBeenCalledWith(expect.objectContaining({ url: sheet, kind: 'sheet', tenantId: 'tenant', documentId: 'source', principalId: 'reader' }))
+      hover(1)
+      await vi.waitFor(() => expect(card().querySelector('table tbody').rows).toHaveLength(2))
+      expect(card().querySelector('tbody').rows[0].cells[1].textContent).toBe('0')
+      expect(card().querySelector('img')).toBeNull()
+      expect(card().querySelector('a').href).toBe(base)
+      expect(provider).toHaveBeenLastCalledWith(expect.objectContaining({ url: base, kind: 'bitable' }))
+      hover(2)
+      expect(card()).toBeNull()
+      expect(panelHost.querySelector('button[aria-label="编辑链接"]').hidden).toBe(false)
+      expect(provider).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('distinguishes a missing provider, target permission denial and a stale request', async () => {
+    let resolve
+    const provider = vi.fn(({ kind }) => kind === 'sheet' ? new Promise(done => { resolve = done }) : { status: 'denied', columns: board.columns })
+    await withPreview(null, async ({ host, hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('暂无可用预览')
+      host.session.setProvider('appPreview', provider)
+      host.refreshLinkTools()
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+      hover(1)
+      expect(provider.mock.calls[0][0].signal.aborted).toBe(true)
+      resolve(board)
+      await vi.waitFor(() => expect(card().textContent).toContain('你没有权限查看此内容'))
+      expect(card().textContent).not.toContain('核对库存')
+      expect(card().querySelector('footer').hidden).toBe(true)
+      host.closeLinkTools()
+      expect(card()).toBeNull()
+    })
+  })
+
+  it('discards a pending response after the viewer changes and returns', async () => {
+    let resolve
+    const provider = vi.fn(() => new Promise(done => { resolve = done }))
+    await withPreview(provider, async ({ host, hover, card }) => {
+      hover(0)
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+      host.session.user = { id: 'other-reader' }
+      host.session.user = { id: 'reader' }
+      resolve(board)
+      await vi.waitFor(() => expect(card()).toBeNull())
+      expect(provider.mock.calls[0][0].signal.aborted).toBe(true)
+    })
+  })
+
+  it('keeps preview requests within the editor network policy', async () => {
+    const provider = vi.fn(() => board)
+    await withPreview(provider, async ({ hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('暂无可用预览')
+      expect(card().querySelector('a').href).toBe(sheet)
+      await Promise.resolve()
+      expect(provider).not.toHaveBeenCalled()
+    }, { network: { mode: 'offline' } })
+  })
+
+  it('clears existing content when the editor changes to offline mode', async () => {
+    const provider = vi.fn(() => board)
+    await withPreview(provider, async ({ host, hover, card }) => {
+      hover(0)
+      await vi.waitFor(() => expect(card().textContent).toContain('核对库存'))
+      host.larkDocConfig = { network: { mode: 'offline' } }
+      host.refreshLinkTools()
+      expect(card().textContent).toContain('暂无可用预览')
+      expect(card().textContent).not.toContain('核对库存')
+      expect(provider).toHaveBeenCalledOnce()
+    })
+  })
+})
+
 describe('公开LinkEmbed卡片元数据闭环', () => {
   const href = 'https://example.test/page'
   const meta = { title: '网站真实标题', desc: '网站摘要', favicon: 'https://images.example.test/icon.png', cover: 'https://images.example.test/cover.png' }
   const content = (attrs = {}) => ({ type: 'doc', content: [{ type: 'linkEmbed', attrs: { href, view: 'card', blockId: 'public_link_card', ...attrs } }] })
-  it('命令保留cardMeta，渲染缓存的标题摘要与媒体，HTML往返不丢失', () => {
+  it('命令保留cardMeta，渲染缓存的标题摘要与媒体，HTML往返不丢失', async () => {
     const ed = editor('<p></p>')
     const cardMeta = JSON.stringify(meta)
     expect(ed.commands.setLinkEmbed({ href, view: 'card', title: '原始链接文字', cardMeta })).toBe(true)
     expect(ed.state.doc.firstChild.attrs.cardMeta).toBe(cardMeta)
+    await vi.dynamicImportSettled()
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-title')?.textContent).toBe(meta.title)
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-summary')?.textContent).toBe(meta.desc)
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-icon')?.style.backgroundImage).toContain(meta.favicon)
@@ -92,8 +256,9 @@ describe('公开LinkEmbed卡片元数据闭环', () => {
     expect(restored.state.doc.firstChild.attrs.cardMeta).toBe(JSON.stringify(meta))
     expect(restored.state.doc.firstChild.childCount).toBe(0)
   })
-  it('缓存媒体逐项遵守离线策略，保留纯文字卡片', () => {
+  it('缓存媒体逐项遵守离线策略，保留纯文字卡片', async () => {
     const ed = editor(content({ cardMeta: JSON.stringify(meta) }), { network: { mode: 'offline' } })
+    await vi.dynamicImportSettled()
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-title')?.textContent).toBe(meta.title)
     expect(ed.view.dom.querySelector('[style*="images.example.test"]')).toBeNull()
     expect(ed.state.doc.firstChild.attrs.cardMeta).toBe(JSON.stringify(meta))
@@ -632,6 +797,22 @@ describe('v12e link and cell interactions', () => {
     ui.destroy()
   })
 
+  it('keeps the focused table button when its selection changes from a row to a column', () => {
+    const ui = createTableTools({ host: document.body })
+    const selection = { open: true, cellKind: 'line', canMergeCell: true }
+    ui.update({ ...selection, headerAxis: 'row' })
+    const more = ui.el.querySelector('[data-cmd="more"]')
+    const originalIcon = more.firstElementChild
+    more.focus()
+    expect(document.activeElement).toBe(more)
+
+    ui.update({ ...selection, headerAxis: 'column' })
+    expect(ui.el.querySelector('[data-cmd="more"]')).toBe(more)
+    expect(more.firstElementChild).toBe(originalIcon)
+    expect(document.activeElement).toBe(more)
+    ui.destroy()
+  })
+
   it('reads alignment from the current cells after formatting, switching cells, undo and mixed selection', () => {
     const ed = editor(tableHTML)
     const host = tableHost(ed)
@@ -727,6 +908,87 @@ describe('v12e link and cell interactions', () => {
     expect(host.deleteSelectedTableLine()).toBe(true)
     expect(ed.state.doc.firstChild.firstChild.childCount).toBe(1)
     expect(ed.state.doc.textContent).toBe('CF')
+  })
+
+  it('selects only cells contained in a row through a merged column and removes only that row', () => {
+    const ed = editor('<table><tr><td rowspan="3"><p>A</p></td><td><p>B</p></td><td><p>C</p></td></tr><tr><td><p>D</p></td><td><p>E</p></td></tr><tr><td><p>F</p></td><td><p>G</p></td></tr></table>')
+    const host = tableHost(ed)
+    const selected = () => {
+      const cells = []
+      ed.state.selection.forEachCell(node => cells.push(node.textContent))
+      return cells
+    }
+
+    host.onTableSelectLine('row', 0)
+    expect(selected()).toEqual(['B', 'C'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('line')
+    expect(host.tableCellLineFromRect(ed.state.selection)).toEqual({ axis: 'row', index: 0 })
+    expect(ed.commands.setCellAttribute('backgroundColor', '#fbd0d0')).toBe(true)
+    expect(selected()).toEqual(['B', 'C'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('line')
+
+    host.onTableSelectLine('row', 2, { shiftKey: true })
+    expect(selected()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+    host.onTableSelectLine('column', 0)
+    expect(selected()).toEqual(['A'])
+
+    host.onTableSelectLine('row', 0)
+    expect(host.deleteSelectedTableLine()).toBe(true)
+    const table = ed.state.doc.firstChild
+    expect(table.childCount).toBe(2)
+    expect(table.firstChild.firstChild.attrs.rowspan).toBe(2)
+    expect(table.textContent).toBe('ADEFG')
+  })
+
+  it('extends a clipped row selection to the geometric corners when the last corner starts above', () => {
+    const ed = editor('<table><tr><td rowspan="3"><p>A</p></td><td><p>B</p></td><td rowspan="2"><p>C</p></td></tr><tr><td><p>D</p></td></tr><tr><td><p>E</p></td><td><p>F</p></td></tr></table>')
+    const host = tableHost(ed)
+    host.onTableSelectLine('row', 0)
+    host.onTableSelectLine('row', 1, { shiftKey: true })
+    const cells = []
+    ed.state.selection.forEachCell(node => cells.push(node.textContent))
+    expect(cells).toEqual(['B', 'C', 'D'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('rows')
+  })
+
+  it('excludes an interior vertical merge from row selection, formatting, copy and clear', () => {
+    const ed = editor('<table><tr><td><p>A1</p></td><td rowspan="2"><p>B1B2</p></td><td><p>C1</p></td></tr><tr><td><p>A2</p></td><td><p>C2</p></td></tr></table>')
+    const host = tableHost(ed)
+    const selected = () => {
+      const cells = []
+      ed.state.selection.forEachCell(node => cells.push(node.textContent))
+      return cells
+    }
+
+    host.onTableSelectLine('row', 0)
+    expect(selected()).toEqual(['A1', 'C1'])
+    expect(ed.state.selection.content().content.textBetween(0, ed.state.selection.content().content.size)).toBe('A1C1')
+    expect(ed.commands.setCellAttribute('backgroundColor', '#fbd0d0')).toBe(true)
+    expect(ed.state.doc.firstChild.firstChild.child(1).attrs.backgroundColor).toBeNull()
+    expect(selected()).toEqual(['A1', 'C1'])
+
+    host.onTableSelectLine('row', 1, { shiftKey: true })
+    expect(selected()).toEqual(['A1', 'B1B2', 'C1', 'A2', 'C2'])
+    host.onTableSelectLine('row', 1)
+    expect(selected()).toEqual(['A2', 'C2'])
+    host.onTableSelectLine('row', 0)
+    const clearSelection = () => {
+      const event = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true })
+      Object.defineProperty(event, 'target', { value: ed.view.dom })
+      host.onTableDeleteKeyDown(event)
+    }
+    clearSelection()
+    expect(ed.state.doc.textContent).toBe('B1B2A2C2')
+    expect(ed.commands.undo()).toBe(true)
+    expect(selected()).toEqual(['A1', 'C1'])
+    clearSelection()
+    expect(ed.state.doc.textContent).toBe('B1B2A2C2')
+    expect(ed.view.pasteText('P', new Event('paste'))).toBe(true)
+    const table = ed.state.doc.firstChild
+    expect(table.textContent).toBe('PB1B2PA2C2')
+    expect(table.firstChild.child(1).attrs.rowspan).toBe(2)
+    expect(ed.view.pasteHTML('<table><tr><td>X</td><td>Y</td><td>Z</td></tr></table>', new Event('paste'))).toBe(true)
+    expect(ed.state.doc.firstChild.textContent).toBe('XB1B2ZA2C2')
   })
 
   it('averages only the selected logical columns and preserves other widths across a spanning cell', () => {

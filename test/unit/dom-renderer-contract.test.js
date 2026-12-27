@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { closeHistory } from '@tiptap/pm/history'
 import { Plugin } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -153,6 +154,7 @@ describe('源模板插入与更多模板闭环', () => {
     const outside = document.createElement('input'); document.body.append(outside)
     const tap = node => { const event = new MouseEvent('click', { bubbles: true, cancelable: true }); Object.defineProperty(event, 'pointerType', { value: 'touch' }); node.dispatchEvent(event); return event }
     try {
+      await vi.waitFor(() => expect(doc.getEditor().view.dom.querySelector('.lark-doc-bookmark-card')).not.toBeNull())
       doc.getEditor().commands.setNodeSelection(0)
       expect(tap(doc.getEditor().view.dom.querySelector('.lark-doc-bookmark-card')).defaultPrevented).toBe(true)
       expect(open).not.toHaveBeenCalled()
@@ -240,6 +242,17 @@ describe('源模板插入与更多模板闭环', () => {
       expect(doc.getJSON().content[2].attrs.continueFrom).toBe(false)
     } finally { doc.destroy(); element.remove() }
   })
+
+  it('does not apply an open number menu to the item that replaces its target', () => withTemplateDocument(async ({ doc, editor, element }) => {
+    doc.setContent('<ol><li><p>原操作项</p></li><li><p>后续项</p></li></ol>')
+    element.querySelector('.lark-doc-list-number').click()
+    const restart = () => [...element.querySelectorAll('.lark-doc-heading-number-menu [role="menuitem"]')]
+      .find(button => button.textContent.includes('重新开始编号'))
+    await vi.waitFor(() => expect(restart()).toBeTruthy())
+    editor.view.dispatch(editor.state.tr.delete(1, 1 + editor.state.doc.firstChild.firstChild.nodeSize))
+    restart()?.click()
+    expect(editor.state.doc.firstChild.firstChild.attrs.numberStart).toBeNull()
+  }))
 
   it('folds a converted heading section without changing body or block IDs and moves a hidden caret back', async () => {
     stubRangeLayout()
@@ -404,6 +417,144 @@ describe('源模板插入与更多模板闭环', () => {
     const before = doc.getJSON()
     expect(host.tableToolbarCommand('cell-bg', 'cellbg:#ffffff')).toBe(false)
     expect(doc.getJSON()).toEqual(before)
+  }))
+  it('错位跨行表格的 Shift 双向选区跳过跨出范围的合并格', () => withTemplateDocument(async ({ doc, host, editor }) => {
+    doc.setContent('<table><tr><td rowspan="2">A</td><td>B</td><td>C</td></tr><tr><td>D</td><td rowspan="2">E</td></tr><tr><td>F</td><td>G</td></tr></table>')
+    const table = { pos: 0, node: editor.state.doc.firstChild }
+    for (const [from, to, expected] of [[1, 2, 'DEFG'], [2, 1, 'DEFG'], [0, 1, 'ABCD'], [1, 0, 'ABCD']]) {
+      expect(host.selectTableLine('row', from, to, table)).toBe(true)
+      const selection = editor.state.selection
+      const cells = []
+      selection.forEachCell(cell => cells.push(cell.textContent))
+      expect(cells.join('')).toBe(expected)
+      expect(selection.ranges.map(range => editor.state.doc.textBetween(range.$from.pos, range.$to.pos)).sort().join('')).toBe(expected)
+      expect(selection.content().content.textBetween(0, selection.content().content.size)).toBe(expected)
+    }
+    expect(host.selectTableLine('row', 1, 2, table)).toBe(true)
+    host.onTableDeleteKeyDown({ key: 'Delete', target: editor.view.dom, preventDefault() {}, stopPropagation() {} })
+    expect(editor.state.doc.textContent).toBe('ABC')
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.firstChild.eq(table.node)).toBe(true)
+  }))
+
+  it('双侧跨行表格没有可用对角锚点时仍按同一区域高亮、复制和清格', () => withTemplateDocument(async ({ doc, host, editor }) => {
+    doc.setContent('<table><tr><td rowspan="2">A</td><td>B</td><td rowspan="2">C</td></tr><tr><td>D</td></tr><tr><td>E</td><td>F</td><td>G</td></tr></table>')
+    const table = { pos: 0, node: editor.state.doc.firstChild }
+    for (const [from, to, expected] of [[1, 2, 'DEFG'], [2, 1, 'DEFG'], [0, 1, 'ABCD'], [1, 0, 'ABCD'], [1, 1, 'D']]) {
+      expect(host.selectTableLine('row', from, to, table)).toBe(true)
+      const selected = editor.state.selection
+      const cells = []
+      selected.forEachCell(cell => cells.push(cell.textContent))
+      expect(cells.join('')).toBe(expected)
+      expect(selected.ranges.map(range => editor.state.doc.textBetween(range.$from.pos, range.$to.pos)).sort().join('')).toBe(expected)
+      const slice = selected.content()
+      expect(slice.content.textBetween(0, slice.content.size)).toBe(expected)
+      if (from + to === 3) {
+        expect(slice.content.childCount).toBe(2)
+        expect(slice.content.firstChild.childCount).toBe(3)
+      }
+    }
+    expect(host.selectTableLine('row', 1, 2, table)).toBe(true)
+    host.onTableDeleteKeyDown({ key: 'Backspace', target: editor.view.dom, preventDefault() {}, stopPropagation() {} })
+    expect(editor.state.doc.textContent).toBe('ABC')
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.firstChild.eq(table.node)).toBe(true)
+    const restored = []
+    editor.state.selection.forEachCell(cell => restored.push(cell.textContent))
+    expect(restored.join('')).toBe('DEFG')
+  }))
+
+  it('转置跨列表的删除按选中列区间执行，保留未选列并支持撤销', () => withTemplateDocument(async ({ doc, host, editor }) => {
+    doc.setContent('<table><tr><td colspan="2">A</td><td>E</td></tr><tr><td>B</td><td>D</td><td>F</td></tr><tr><td colspan="2">C</td><td>G</td></tr></table>')
+    const table = { pos: 0, node: editor.state.doc.firstChild }
+    expect(host.selectTableLine('column', 1, 2, table)).toBe(true)
+    const cells = []
+    editor.state.selection.forEachCell(cell => cells.push(cell.textContent))
+    expect(cells.sort().join('')).toBe('DEFG')
+    expect(host.tableToolbarCommand('merge-cell')).toBe(false)
+    expect(host.deleteSelectedTableLine()).toBe(true)
+    expect(editor.state.doc.textContent).toBe('ABC')
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.firstChild.eq(table.node)).toBe(true)
+  }))
+
+  it('148 飞书紧凑桌面实际添加封面按钮取第一张，图库仍可随机和移除', () => withTemplateDocument(async ({ host, element }) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const add = () => [...element.querySelectorAll('.lark-doc-paper-title-action')].find(item => item.textContent === '添加封面').click()
+    try {
+      await host.$nextTick()
+      add()
+      expect(host.coverValue.url).toBe('/lake.webp')
+      await host.$nextTick()
+      const ui = host._coverUi
+      ui.edit.click()
+      await host.$nextTick()
+      ui.menu.querySelector('[data-cover-item="pick"]').click()
+      await host.$nextTick()
+      expect(ui.store.textContent).toBe('官方图库')
+      ui.gallery.querySelector('.is-random').click()
+      expect(host.coverValue.url).toBe('/snow.webp')
+      host.removeCover()
+      await host.$nextTick()
+      add()
+      expect(host.coverValue.url).toBe('/lake.webp')
+    } finally { random.mockRestore() }
+  }, { themePreset: 'feishu', config: { layout: { compactHeader: true } }, onDocumentAction: Object.assign(() => {}, {
+    titleCoverPresets: [{ id: 'lake', name: '湖', url: '/lake.webp' }, { id: 'snow', name: '雪', url: '/snow.webp' }],
+  }) }))
+
+  it('141 飞书正文 Escape 只取消普通文字选择，输入法和样式菜单优先', () => withTemplateDocument(async ({ host, editor }) => {
+    host.$refs.root.dataset.themePreset = 'feishu'
+    editor.commands.setTextSelection({ from: 1, to: 3 })
+    const before = editor.getJSON()
+    const escape = (isComposing = false) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', keyCode: 27, bubbles: true, cancelable: true, isComposing,
+    }))
+    escape(true)
+    expect(editor.state.selection.empty).toBe(false)
+    host.bubbleHeadingOpen = true
+    escape()
+    expect(editor.state.selection.empty).toBe(false)
+    escape()
+    expect(editor.state.selection.empty).toBe(true)
+    expect(editor.state.selection.from).toBe(3)
+    expect(editor.getJSON()).toEqual(before)
+    editor.commands.setContent('<table><tr><td><p>单元格文字</p></td></tr></table>')
+    editor.commands.setTextSelection({ from: 4, to: 6 })
+    escape()
+    expect(editor.state.selection.empty).toBe(false)
+  }, { config: { layout: { compactHeader: true } } }))
+
+  it('桌面文本样式 Escape 保留选区，指针移回后恢复浮条', () => withTemplateDocument(async ({ host, editor }) => {
+    editor.commands.setTextSelection({ from: 1, to: 3 })
+    const before = editor.state.selection
+    host.bubbleHeadingOpen = true
+    host.bubbleVisible = true
+    host.onEditorRootEscape({ key: 'Escape', target: editor.view.dom })
+    expect(host.bubbleHeadingOpen).toBe(false)
+    expect(host.bubbleVisible).toBe(false)
+    expect(editor.state.selection.eq(before)).toBe(true)
+    const pointerPosition = vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    const hoverTable = vi.spyOn(host, 'updateTableBoundaryHover').mockImplementation(() => {})
+    try {
+      host.onEditorPointerMove({ pointerType: 'mouse', target: editor.view.dom.querySelector('p'), clientX: 20, clientY: 20 })
+      expect(host._dismissedBubbleSelection).toBeNull()
+    } finally { pointerPosition.mockRestore(); hoverTable.mockRestore() }
+  }, { config: { layout: { compactHeader: true } } }))
+  it('表格选中文字恢复默认色，同时保留单元格填充色', () => withTemplateDocument(async ({ doc, host, editor }) => {
+    doc.setContent('<table><tr><td><p>单元格文字</p></td><td><p>旁格</p></td></tr></table>')
+    let from
+    editor.state.doc.descendants((node, pos) => { if (node.isText && node.text === '单元格文字') from = pos })
+    editor.commands.setTextSelection({ from, to: from + '单元格文字'.length })
+    host.tableToolbarCommand('cell-bg', 'cellbg:#FFF2D1')
+    host.tableToolbarCommand('highlight', 'color:#1F2329')
+    host.tableToolbarCommand('highlight', 'bg:#FFE0E0')
+    const textStyle = () => editor.state.doc.nodeAt(from)?.marks.find(mark => mark.type.name === 'textStyle')
+    expect(textStyle()?.attrs.backgroundColor).toBe('#FFE0E0')
+    host.tableToolbarCommand('highlight', 'highlight:clear')
+    expect(textStyle()?.attrs.color).toBeFalsy()
+    expect(textStyle()?.attrs.backgroundColor).toBeFalsy()
+    expect(editor.state.doc.resolve(from).node(3).attrs.backgroundColor).toBe('#FFF2D1')
   }))
   it('keeps a declarative readonly lock until public patchProps releases it without rebuilding the editor', async () => {
     const element = document.createElement('div')
@@ -575,6 +726,153 @@ describe('源模板插入与更多模板闭环', () => {
       if (mode === 'accept') { expect(editor.state.doc.textContent).toBe('confirmed import'); editor.commands.undo(); expect(editor.state.doc.eq(before)).toBe(true) }
     } finally { nativeConfirm.mockRestore() }
   }))
+  it('六点颜色菜单为整段上底色，保留相邻块并可恢复默认', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    doc.setContent('<p>整段颜色</p><p>相邻段落</p>')
+    const open = async () => {
+      host.handleRange = host.rangeAt(1)
+      host.openBlockMenu()
+      host.openBlockColorMenuOnHover()
+      await vi.dynamicImportSettled()
+      return element.querySelector('.lark-doc-block-color-submenu')
+    }
+
+    let colors = await open()
+    const background = colors.querySelector('[aria-label="背景颜色 浅黄"]')
+    expect(background).not.toBeNull()
+    background.click()
+    expect(host.blockMenuOpen).toBe(false)
+    const first = () => editor.state.doc.firstChild
+    const backgroundColor = first().attrs.backgroundColor
+    expect(backgroundColor).toBeTruthy()
+    expect(editor.view.dom.querySelector('p').style.backgroundColor).toBeTruthy()
+    expect(editor.state.doc.child(1).attrs.backgroundColor).toBeNull()
+    expect(first().firstChild.marks).toHaveLength(0)
+    doc.setContent(doc.getHTML())
+    expect(first().attrs.backgroundColor).toBeTruthy()
+    colors = await open()
+    colors.querySelector('[aria-label="恢复默认颜色"]').click()
+    expect(first().attrs.backgroundColor).toBeNull()
+    expect(editor.view.dom.querySelector('p').style.backgroundColor).toBe('')
+    expect(editor.commands.undo()).toBe(true)
+    expect(first().attrs.backgroundColor).toBeTruthy()
+    host.contentTheme = 'dark'
+    colors = await open()
+    expect(colors.querySelector('[aria-label="背景颜色 墨绿"]')).not.toBeNull()
+    expect(colors.querySelector('[aria-label="背景颜色 白"]')).toBeNull()
+  }))
+
+  it('六点菜单可以把普通标题转为任务，再把已完成的单层任务转回正文', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<h2>切换内容</h2><p>邻段</p>')
+    host.handleRange = host.rangeAt(1)
+    expect(host.blockTypeAction('taskList')).toBe(true)
+    expect(editor.state.doc.firstChild.type.name).toBe('taskList')
+    const editorDom = editor.view.dom
+    editorDom.querySelector('input[type="checkbox"]').click()
+    expect(editor.state.doc.firstChild.firstChild.attrs.checked).toBe(true)
+    host.handleRange = host.rangeAt(3)
+    expect(host.blockTypeAction('paragraph')).toBe(true)
+    expect(editor.state.doc.firstChild.type.name).toBe('paragraph')
+    expect(editor.state.doc.firstChild.textContent).toBe('切换内容')
+    expect(editor.state.doc.child(1).textContent).toBe('邻段')
+    editor.commands.undo()
+    expect(editor.state.doc.firstChild.firstChild.attrs.checked).toBe(true)
+  }))
+
+  it.each([
+    ['六点菜单', '', 4],
+    ['划词工具栏', '', 4],
+    ['六点菜单', '<p>同项续段</p>', 4],
+    ['划词工具栏', '<p>同项续段</p>', 4],
+    ['起始序号达到上限', '', 10000],
+  ])('%s把有序列表项转为标题时保留当前编号和后续编号', (entry, detail, start) => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent(`<h1 data-numbering="true">原章</h1><ol start="${start}"><li><p>前项</p></li><li><p>中间项</p>${detail}</li><li><p>后项</p></li></ol><h2 data-numbering="true">原小节</h2><h1 data-numbering="true">下一章</h1>`)
+    const before = editor.state.doc
+    let from
+    before.descendants((node, pos) => { if (node.isText && node.text === '中间项') from = pos })
+    editor.commands.setTextSelection({ from, to: from + '中间项'.length })
+    if (entry === '划词工具栏') host.bubbleHeadingAction(2)
+    else { host.handleRange = host.rangeAt(from); host.blockTypeAction('heading2') }
+    const blocks = editor.state.doc.content.content
+    const heading = blocks.find(node => node.textContent === '中间项')
+    expect(heading.type.name).toBe('heading')
+    const visibleNumber = Math.min(9999, start + 1)
+    expect(heading.attrs).toMatchObject({ level: 2, numbering: true, numberingLevel: null, numberingStart: visibleNumber, numberingStandalone: true })
+    expect(blocks.find(node => node.textContent === '前项').attrs.start).toBe(start)
+    expect(blocks.find(node => node.textContent === '后项').attrs.start).toBe(Math.min(10000, start + 2))
+    const numberLabels = () => Array.from(editor.view.dom.querySelectorAll('h2 .lark-doc-heading-number'), marker => marker.textContent)
+    expect(numberLabels()).toEqual([`${visibleNumber}.`, '1.1'])
+    expect(Array.from(editor.view.dom.querySelectorAll('h1 .lark-doc-heading-number'), marker => marker.textContent)).toEqual(['1.', '2.'])
+    const html = doc.getHTML()
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.eq(before)).toBe(true)
+    doc.setContent(html)
+    expect(numberLabels()).toEqual([`${visibleNumber}.`, '1.1'])
+    let convertedPos
+    editor.state.doc.forEach((node, pos) => { if (node.textContent === '中间项') convertedPos = pos })
+    expect(editor.commands.setLarkDocHeadingNumber(convertedPos, { numberingStart: null })).toBe(true)
+    expect(numberLabels()).toEqual(['1.1', '1.2'])
+  }))
+
+  it('划词工具栏把单层任务转成标题并保留正文身份', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p data-block-id="task_text">任务内容</p></li></ul><p>邻段</p>')
+    const before = editor.state.doc
+    editor.commands.setTextSelection({ from: 3, to: 7 })
+    host.bubbleHeadingAction(2)
+    expect(editor.state.doc.firstChild.type.name).toBe('heading')
+    expect(editor.state.doc.firstChild.attrs.blockId).toBe('task_text')
+    expect(editor.state.doc.firstChild.textContent).toBe('任务内容')
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.eq(before)).toBe(true)
+  }))
+
+  it('任务勾选实时显示删除线，未完成的子任务保留独立状态', () => withTemplateDocument(async ({ doc, editor }) => {
+    const style = document.createElement('style')
+    const css = readFileSync(resolve(process.cwd(), 'src/components/lark-doc/lark-doc.css'), 'utf8')
+    style.textContent = css.split('\n').filter(line => line.startsWith('.lark-doc .ProseMirror ul[data-type="taskList"]')).join('\n')
+    document.head.appendChild(style)
+    try {
+      doc.setContent('<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>父任务</p><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>子任务</p></li></ul></li></ul>')
+      const directText = () => editor.view.dom.querySelector('ul[data-type="taskList"] > li > div > p')
+      const childText = () => editor.view.dom.querySelector('ul ul[data-type="taskList"] > li > div > p')
+      const checkbox = () => editor.view.dom.querySelector('input[type="checkbox"]')
+      expect(getComputedStyle(directText()).textDecorationLine).not.toBe('line-through')
+      checkbox().click()
+      expect(editor.state.doc.firstChild.firstChild.attrs.checked).toBe(true)
+      expect(getComputedStyle(directText()).textDecorationLine).toBe('line-through')
+      expect(getComputedStyle(childText()).textDecorationLine).not.toBe('line-through')
+      checkbox().click()
+      expect(getComputedStyle(directText()).textDecorationLine).not.toBe('line-through')
+    } finally { style.remove() }
+  }))
+
+  it('分栏空行的加号把插入位置留在命中的列内段落', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('innerWidth', 1280)
+    try {
+      doc.setContent({ type: 'doc', content: [{ type: 'columns', content: [
+        { type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第一栏' }] }] },
+        { type: 'column', content: [{ type: 'paragraph', content: [{ type: 'text', text: '第二栏' }] }, { type: 'paragraph' }] },
+      ] }] })
+      let cursor
+      editor.state.doc.descendants((node, pos, parent) => {
+        if (parent?.type.name === 'column' && node.type.name === 'paragraph' && !node.content.size) cursor = pos + 1
+      })
+      expect(editor.state.doc.resolve(cursor).node(2).textContent).toBe('第二栏')
+      editor.commands.setTextSelection(cursor)
+      vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 0, inside: -1 })
+      const row = editor.view.nodeDOM(cursor - 1)
+      const originalHitTest = document.elementFromPoint
+      document.elementFromPoint = () => row
+      try { row.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })) }
+      finally { document.elementFromPoint = originalHitTest }
+      await vi.dynamicImportSettled()
+      const plus = element.querySelector('.lark-doc-empty-block-insert')
+      expect(plus).not.toBeNull()
+      plus.click()
+      expect(host.menuOpen).toBe(true)
+      expect(host.savedSelection).toEqual({ from: cursor, to: cursor })
+    } finally { vi.unstubAllGlobals() }
+  }))
+
   it('任务行保留可打开菜单的块句柄且不改变勾选状态', () => withTemplateDocument(async ({ doc, editor, host }) => {
     doc.setContent('<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>任务回归</p></li></ul>')
     host.handleRange = host.rangeAt(3)
@@ -601,6 +899,21 @@ describe('源模板插入与更多模板闭环', () => {
     host.positionBlockHandle(range)
     expect(host.blockHandlePosition.top).toBe(182)
     expect(editor.state.doc).toBe(before)
+  }))
+  it('六点句柄为段首行内图标保留间距', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('innerWidth', 1200)
+    doc.setContent('<p>文档引用</p>')
+    const paragraph = editor.view.nodeDOM(0), icon = document.createElement('span')
+    icon.setAttribute('aria-hidden', 'true'); icon.className = 'test-leading-inline-icon'; paragraph.prepend(icon)
+    const box = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height, width, height })
+    const paper = element.querySelector('.lark-doc-paper')
+    vi.spyOn(paper, 'getBoundingClientRect').mockReturnValue(box(40, 20, 800, 800))
+    vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(box(100, 100, 600, 28))
+    vi.spyOn(icon, 'getBoundingClientRect').mockReturnValue(box(100, 100, 18, 22))
+    vi.spyOn(host, 'textContentBounds').mockReturnValue(box(122, 100, 90, 22))
+    vi.spyOn(host, 'firstLineInkBounds').mockReturnValue(box(122, 100, 90, 22))
+    const position = host.blockHandleGeometry({ from: 0, to: editor.state.doc.firstChild.nodeSize })
+    expect(position.left + 42 + 12).toBe(icon.getBoundingClientRect().left - paper.getBoundingClientRect().left)
   }))
   it('表格句柄锚定真实边框，双句柄大小切换不改变首行中线', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<table><tr><td><p>A1</p></td><td><p>B1</p></td></tr></table>')
@@ -631,6 +944,7 @@ describe('源模板插入与更多模板闭环', () => {
     let imagePos
     editor.state.doc.descendants((node, pos) => { if (node.type.name === 'image') imagePos = pos })
     const range = { from: imagePos, to: imagePos + 1 }, image = editor.view.nodeDOM(imagePos)
+    await vi.waitFor(() => expect(image.querySelector('.lark-doc-image-frame')).not.toBeNull())
     image.dispatchEvent(new MouseEvent('mouseenter'))
     host.handleRange = range; host.refreshBlockHandle()
     await vi.dynamicImportSettled()
@@ -691,6 +1005,28 @@ describe('源模板插入与更多模板闭环', () => {
     expect(editor.storage.larkDoc.handleHover).toMatchObject({ from: host.handleRange.from, to: host.handleRange.to })
     host.clearHandleHighlight()
     expect(editor.storage.larkDoc.handleHover).toBeNull()
+  }))
+  it('桌面光标移动不挂载句柄，离开命中块后后台重排也不会延长显示', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<h2>标题块</h2><p>正文块</p>')
+    editor.commands.setTextSelection(2)
+    host.runSelectionLayout()
+    expect(host.handleRange).toBeNull()
+    vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2 })
+    const heading = editor.view.dom.querySelector('h2')
+    const originalHitTest = document.elementFromPoint
+    document.elementFromPoint = () => heading
+    try { heading.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })) }
+    finally { document.elementFromPoint = originalHitTest }
+    expect(host.handleRange.from).toBe(0)
+    vi.useFakeTimers()
+    try {
+      host.onDocumentPointerMove({ target: host.$refs.paper })
+      vi.advanceTimersByTime(150)
+      host.updateHandleAndTable()
+      host.onDocumentPointerMove({ target: host.$refs.paper })
+      vi.advanceTimersByTime(71)
+      expect(host.handleRange).toBeNull()
+    } finally { vi.useRealTimers() }
   }))
   it('表格内块拥有独立范围和双句柄，删除段落不删除整表', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<p>前文</p><table><tbody><tr><td><p>A1</p><p>A-next</p></td><td><p>B1</p></td></tr><tr><td><p>A2</p></td><td><p>B2</p></td></tr></tbody></table><p>后文</p>')
@@ -793,6 +1129,20 @@ describe('源模板插入与更多模板闭环', () => {
     expect(host.dragging).toBeNull()
     expect(host.dropPosition).toBeNull()
   }))
+  it('discards the previous drop position when the current target has no DOM', () => withTemplateDocument(async ({ doc, editor, host }) => {
+    doc.setContent('<p>第一段</p><p>第二段</p><p>第三段</p>')
+    const before = editor.state.doc
+    const startOfSecond = before.firstChild.nodeSize
+    host.handleRange = { from: 0, to: startOfSecond }
+    host.startBlockDrag({})
+    host.dropPosition = before.content.size
+    const coordinates = vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: startOfSecond + 1, inside: startOfSecond })
+    const target = vi.spyOn(editor.view, 'nodeDOM').mockReturnValue(null)
+    try { host.onBlockDragOver({ clientX: 80, clientY: 40, preventDefault: vi.fn() }) }
+    finally { coordinates.mockRestore(); target.mockRestore() }
+    host.onBlockDrop({ preventDefault: vi.fn() })
+    expect(editor.state.doc).toBe(before)
+  }))
   it('副句柄焦点转交主句柄后按Enter仍操作整表', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
     doc.setContent('<table><tbody><tr><td><p>A1</p></td><td><p>B1</p></td></tr></tbody></table>')
     editor.commands.setTextSelection(4); host.positionBlockHandle(host.rangeAt(4))
@@ -869,6 +1219,206 @@ describe('源模板插入与更多模板闭环', () => {
     expect(editor.state.doc.content.content.map(node => node.type.name)).toEqual(['paragraph', 'codeBlock', 'paragraph'])
     expect(editor.state.doc.textContent).toBe('前文后文')
   }))
+
+  it('桌面下方添加只预览，校验会话换代，模板取消和落点均正确', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('min-width: 761px') }))
+    try {
+      doc.setContent('<p>前文</p><p>后文</p>')
+      const before = editor.state.doc
+      const hover = async (from, to) => {
+        host.handleRange = { from, to }; host.openBlockMenu()
+        await vi.dynamicImportSettled()
+        const add = element.querySelector('[title="在下方添加"]')
+        add.dispatchEvent(new MouseEvent('mouseenter'))
+        expect(host.menuOpen).toBe(true)
+        expect(editor.state.doc).toBe(before)
+      }
+      await hover(0, before.firstChild.nodeSize)
+      host.session._privateIdentityGeneration += 1
+      host.chooseCommand({ id: 'code' })
+      expect(host.menuOpen).toBe(false)
+      expect(editor.state.doc).toBe(before)
+      host.closeBlockMenu()
+      await hover(0, before.firstChild.nodeSize)
+      expect(host.chooseCommand({ id: 'template', templateLibrary: true })).toBe(true)
+      expect(editor.state.doc).toBe(before)
+      host.closeTemplateLibrary()
+      await hover(0, before.firstChild.nodeSize)
+      expect(host.chooseCommand({ id: 'template', templateLibrary: true })).toBe(true)
+      await vi.dynamicImportSettled()
+      element.querySelector('[data-template-id="reading"] .lark-doc-template-use').click()
+      const after = editor.state.doc
+      expect(after.firstChild.textContent).toBe('前文')
+      expect(after.lastChild.textContent).toBe('后文')
+      expect(after.textContent).toContain('基本信息')
+      expect(editor.commands.undo()).toBe(true)
+      expect(editor.state.doc.eq(before)).toBe(true)
+    } finally { vi.unstubAllGlobals() }
+  }))
+
+  it('块下网页入口用现有解析规则落在指定块后，取消和权限变化不写正文', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('min-width: 761px') }))
+    try {
+      doc.setContent('<p>前文</p><p>后文</p>')
+      const before = editor.state.doc
+      const open = async id => {
+        host.handleRange = { from: 0, to: before.firstChild.nodeSize }
+        host.openBlockMenu()
+        await vi.dynamicImportSettled()
+        element.querySelector('[title="在下方添加"]').dispatchEvent(new MouseEvent('mouseenter'))
+        const command = host.filteredCommands.find(item => item.id === id)
+        expect(command).toBeTruthy()
+        host.chooseCommand(command)
+        expect(host.embedDialog).toBe(id)
+        expect(editor.state.doc.eq(before)).toBe(true)
+      }
+      await open('blockBookmark')
+      host.closeEmbedDialog()
+      expect(editor.state.doc).toBe(before)
+      await open('blockWebEmbed')
+      host.session._authorizationGeneration += 1
+      host.setEmbedValue('https://www.figma.com/file/test/Test')
+      host.applyEmbedDialog()
+      expect(editor.state.doc).toBe(before)
+      host.closeEmbedDialog()
+      for (const [id, type] of [['blockBookmark', 'bookmark'], ['blockWebEmbed', 'webEmbed']]) {
+        await open(id)
+        host.setEmbedValue('https://www.figma.com/file/test/Test')
+        host.applyEmbedDialog()
+        expect(host.embedDialog, host.error).toBeNull()
+        expect(editor.state.doc.content.content.map(node => node.type.name)).toEqual(['paragraph', type, 'paragraph'])
+        expect(editor.state.doc.lastChild.textContent).toBe('后文')
+        expect(editor.commands.undo()).toBe(true)
+        expect(editor.state.doc.eq(before)).toBe(true)
+      }
+    } finally { vi.unstubAllGlobals() }
+  }))
+
+  it('桌面块下链接取消或授权更新不写正文，确认后落在目标块下并可一次撤销', () => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('min-width: 761px') }))
+    try {
+      doc.setContent('<p>前文</p><p>后文</p>')
+      let before = editor.state.doc
+      const href = 'https://example.com/block'
+      const open = async () => {
+        host.handleRange = { from: 0, to: before.firstChild.nodeSize }
+        host.openBlockMenu()
+        await vi.dynamicImportSettled()
+        element.querySelector('[title="在下方添加"]').dispatchEvent(new MouseEvent('mouseenter'))
+        host.chooseCommand({ id: 'link' })
+        await vi.dynamicImportSettled()
+        expect(host.linkDialog).toBe(true)
+        expect(editor.state.doc).toBe(before)
+      }
+      const cancel = () => element.querySelector('[aria-label="链接地址"]')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      const confirm = async () => {
+        host.setLinkText('块下链接')
+        host.setLinkValue(href)
+        const apply = element.querySelector('.lark-doc-link-dialog-apply')
+        await vi.waitFor(() => expect(apply.disabled).toBe(false))
+        apply.click()
+      }
+
+      await open()
+      cancel()
+      expect(host.linkDialog).toBe(false)
+      expect(editor.state.doc).toBe(before)
+
+      await open()
+      host.session._authorizationGeneration += 1
+      await confirm()
+      expect(editor.state.doc).toBe(before)
+      cancel()
+
+      await open()
+      await confirm()
+      expect(host.linkDialog, host.error).toBe(false)
+      expect(editor.state.doc.content.content.map(node => node.textContent)).toEqual(['前文', '块下链接', '后文'])
+      expect(editor.state.doc.child(1).firstChild.marks[0].attrs.href).toBe(href)
+      expect(editor.commands.undo()).toBe(true)
+      expect(editor.state.doc.eq(before)).toBe(true)
+
+      doc.patchProps({ config: { limits: { maxLength: 4 } } })
+      await host.$nextTick()
+      expect(host.effectiveMaxLength).toBe(4)
+      before = editor.state.doc
+      await open()
+      await confirm()
+      expect(editor.state.doc).toBe(before)
+      expect(host.linkDialog).toBe(true)
+      expect(host.error).toContain('长度限制')
+      expect(element.querySelector('[aria-label="链接地址"]').value).toBe(href)
+    } finally { vi.unstubAllGlobals() }
+  }))
+
+  it.each(['image', 'file'])('桌面块下打开 %s 选择器、取消或权限变化均不改正文', id => withTemplateDocument(async ({ doc, editor, host, element }) => {
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('min-width: 761px') }))
+    const standardInput = id === 'image' ? host.$refs.imageInput : host.$refs.fileInput
+    let clickedInput
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function () { clickedInput = this })
+    try {
+      doc.setContent('<p>前文</p><p>后文</p>')
+      const before = editor.state.doc
+      const open = async () => {
+        host.handleRange = { from: 0, to: before.firstChild.nodeSize }
+        host.openBlockMenu()
+        await vi.dynamicImportSettled()
+        element.querySelector('[title="在下方添加"]').dispatchEvent(new MouseEvent('mouseenter'))
+        await vi.dynamicImportSettled()
+        element.querySelector(`[data-command-id="${id}"]`).click()
+        expect(editor.state.doc).toBe(before)
+        expect(clickedInput).not.toBe(standardInput)
+        return clickedInput
+      }
+
+      const cancelled = await open()
+      cancelled.dispatchEvent(new Event('cancel', { bubbles: true }))
+      expect(cancelled.isConnected).toBe(false)
+      expect(click).toHaveBeenCalledOnce()
+      expect(editor.state.doc).toBe(before)
+
+      const input = await open()
+      host.executeCommand(id)
+      expect(clickedInput).toBe(standardInput)
+      host.session._authorizationGeneration += 1
+      const file = new File(['dummy'], id === 'image' ? 'image.png' : 'file.txt', {
+        type: id === 'image' ? 'image/png' : 'text/plain',
+      })
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.dynamicImportSettled()
+      expect(click).toHaveBeenCalledTimes(3)
+      expect(input.isConnected).toBe(false)
+      expect(editor.state.doc).toBe(before)
+    } finally { click.mockRestore(); vi.unstubAllGlobals() }
+  }))
+
+  it('协同块下链接单独撤销并保留插入前输入', async () => {
+    const { Yjs, createCollabExtensions, isRemoteTransaction } = await import('../../src/collab')
+    const ydoc = new Yjs.Doc({ gc: false })
+    vi.stubGlobal('matchMedia', query => ({ matches: query.includes('min-width: 761px') }))
+    try {
+      await withTemplateDocument(async ({ doc, editor, host, element }) => {
+        editor.commands.insertContent('已写')
+        const before = editor.state.doc
+        host.handleRange = { from: 0, to: before.firstChild.nodeSize }
+        host.openBlockMenu()
+        await vi.dynamicImportSettled()
+        element.querySelector('[title="在下方添加"]').dispatchEvent(new MouseEvent('mouseenter'))
+        host.chooseCommand({ id: 'link' })
+        host.setLinkText('后插链接')
+        host.setLinkValue('https://example.com/collaboration')
+        host.applyLink()
+        expect(editor.state.doc.textContent).toBe(`${before.textContent}后插链接`)
+        expect(editor.state.doc.lastChild.attrs.blockId).toBeTruthy()
+        doc.undo()
+        expect(editor.state.doc.textContent).toBe(before.textContent)
+        doc.redo()
+        expect(editor.state.doc.textContent).toBe(`${before.textContent}后插链接`)
+      }, { content: '<p></p>', collab: { extensions: createCollabExtensions({ ydoc }), isRemoteTransaction } })
+    } finally { vi.unstubAllGlobals(); ydoc.destroy() }
+  })
 
   it('块菜单评论接真实composer并指向句柄块，未配置服务时明确禁用', () => withTemplateDocument(async ({ editor, host, element }) => {
     host.handleRange = { from: 0, to: editor.state.doc.firstChild.nodeSize }; host.openBlockMenu()
@@ -1367,8 +1917,14 @@ describe('源模板插入与更多模板闭环', () => {
     const card = editor.view.dom.querySelector('.lark-doc-file-uploading.is-video')
     expect(card).toBeTruthy()
     expect(editor.state.doc).toBe(before)
-    context.onProgress({ loaded: 5 })
-    await vi.waitFor(() => expect(card.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('50'))
+    for (const [loaded, state] of [[0, 'idle'], [5, 'uploading'], [10, 'done']]) {
+      context.onProgress({ loaded })
+      const percent = loaded * 10
+      await vi.waitFor(() => expect(card.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe(String(percent)))
+      expect(card.dataset.state).toBe(state)
+      expect(card.querySelector('.lark-doc-file-uploading-meta').textContent).toBe(`上传中 ${percent}%`)
+      expect(card.querySelector('.lark-doc-file-uploading-fill').style.width || '0%').toBe(percent + '%')
+    }
     card.querySelector('button').click()
     await pending
     expect(context.signal.aborted).toBe(true)
@@ -2029,6 +2585,19 @@ describe('源模板插入与更多模板闭环', () => {
     expect(doc.getText()).toBe('one\n\ntwothree\n\nfour')
     expect(editor.commands.undo()).toBe(true)
     expect(doc.getJSON()).toEqual(before)
+  }))
+  it('continues a numbered list across adjacent paged view segments', () => withTemplateDocument(async ({ doc, editor }) => {
+    await doc.setContentAsync('<ol><li><p>A</p></li><li><p>B</p></li></ol><p>隔段</p><ol><li><p>C</p></li></ol>',
+      { pagedView: true, pageBlocks: 2, yieldToMain: async () => {} })
+    const stateDoc = editor.state.doc, listPositions = []
+    stateDoc.descendants((node, pos) => { if (node.type.name === 'orderedList') listPositions.push(pos) })
+    expect(listPositions).toHaveLength(2)
+    const [first, second] = listPositions.map(pos => stateDoc.resolve(pos).parent)
+    expect(second.type.name).toBe('documentSegment')
+    expect(first).not.toBe(second)
+    const continueAt = listPositions[1] + 1
+    expect(editor.commands.continueLarkDocListNumber(continueAt)).toBe(true)
+    expect(editor.storage.larkDoc.pagedView.readAnalysis(editor.state.doc).orderedListNumbers.get(continueAt)?.label).toBe('3.')
   }))
   it.each(['toggleBulletList', 'toggleBlockquote'])('分页视图跨页 %s 保留选区内所有块并可撤销', name => withTemplateDocument(async ({ doc, editor }) => {
     await doc.setContentAsync(Array.from({ length: 12 }, (_, i) => `<p>row${i}</p>`).join(''), { pagedView: true, pageBlocks: 2, yieldToMain: async () => {} })
@@ -2720,6 +3289,7 @@ describe('public reference content and asynchronous comments', () => {
       await host.$nextTick(); await host.loadComments()
       editor.commands.setNodeSelection(3)
       editor.view.nodeDOM(3).querySelector('img').click()
+      await vi.dynamicImportSettled()
       const viewer = element.querySelector('[aria-label="图片预览"]')
       expect(viewer).not.toBeNull()
       const toggle = viewer.querySelector('[data-viewer-action="comment"]')
@@ -2769,6 +3339,7 @@ describe('public reference content and asynchronous comments', () => {
       await host.$nextTick(); await host.loadComments()
       await beforePreview?.({ doc, editor, host })
       editor.commands.setNodeSelection(3); editor.view.nodeDOM(3).querySelector('img').click()
+      await vi.dynamicImportSettled()
       const viewer = element.querySelector('[aria-label="图片预览"]'), toggle = viewer.querySelector('[data-viewer-action="comment"]')
       expect(toggle).not.toBeNull()
       return await run({ doc, editor, host, comments, viewer, toggle })
@@ -2861,6 +3432,7 @@ describe('public reference content and asynchronous comments', () => {
     if (action === 'crop') editor.commands.updateAttributes('image', { crop: [0, 0, .5, 1] })
     const pos = host.commentBlockPos('image_a')
     editor.commands.setNodeSelection(pos); editor.view.nodeDOM(pos).querySelector('img').click()
+    await vi.dynamicImportSettled()
     const current = editor.view.dom.closest('.lark-doc').querySelector('[aria-label="图片预览"]')
     expect(current).not.toBeNull()
     current.querySelector('[data-viewer-action="comment"]').click(); await vi.dynamicImportSettled()
@@ -3439,6 +4011,37 @@ describe('public reference content and asynchronous comments', () => {
     } finally { doc.destroy(); element.remove() }
   })
 
+  it('055 正文提及接收编辑器已拦截的方向键、确认键，分类取消后 Enter 正常分段', async () => {
+    stubRangeLayout()
+    const element = document.body.appendChild(document.createElement('div'))
+    const mentionSource = ['甲', '乙'].map(name => ({ id: name, name, kind: 'user' }))
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p></p>', mentionSource })
+    try {
+      const host = doc._handle.nativeHost.host, editor = doc.getEditor()
+      const key = (node, key, shiftKey = false) => node.dispatchEvent(new KeyboardEvent('keydown', {
+        key, keyCode: { Enter: 13, Tab: 9, ArrowDown: 40, Escape: 27 }[key], shiftKey, bubbles: true, cancelable: true,
+      }))
+      const open = async () => {
+        host.startMention('mentionUser')
+        await vi.waitFor(() => expect(element.querySelectorAll('.lark-doc-mention-row')).toHaveLength(2))
+      }
+      await open()
+      key(editor.view.dom, 'ArrowDown')
+      expect(host.mentionActiveIndex).toBe(1)
+      key(editor.view.dom, 'Enter')
+      expect(doc.getHTML()).toContain('乙')
+      editor.commands.insertContent(' ')
+      await open()
+      key(editor.view.dom, 'Tab', true)
+      expect(document.activeElement.getAttribute('role')).toBe('tab')
+      key(document.activeElement, 'Escape')
+      expect(host.mentionOpen).toBe(false)
+      const count = editor.state.doc.childCount
+      key(editor.view.dom, 'Enter')
+      expect(editor.state.doc.childCount).toBe(count + 1)
+    } finally { doc.destroy(); element.remove() }
+  })
+
   it('passes host directories and actions through the real facade to candidates and node views', async () => {
     stubRangeLayout()
     const element = document.createElement('div')
@@ -3467,12 +4070,14 @@ describe('public reference content and asynchronous comments', () => {
         .toEqual({ open: true, loading: false, events: [expect.objectContaining({ eventId: event.eventId })] }))
       await vi.waitFor(() => expect(element.querySelector('.lark-doc-calendar-search-row')?.textContent).toBe(event.title))
       element.querySelector('.lark-doc-calendar-search-row').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      await vi.waitFor(() => expect(element.querySelector('.lark-doc-calendar-join')).not.toBeNull())
       element.querySelector('.lark-doc-calendar-join').click()
       expect(onCalendarEventJoin).toHaveBeenCalledWith({ eventId: event.eventId, title: event.title })
       const extensions = doc.getEditor().extensionManager.extensions
       expect(extensions.find(extension => extension.name === 'calendar_event').options.refetch).toBe(calendarEventRefetch)
       expect(extensions.find(extension => extension.name === 'isv').options.onCatalogJump).toBe(onIsvCatalogJump)
       doc.getEditor().commands.setIsv({ kind: 'button', action: 'follow_page', buttonText: 'Follow' })
+      await vi.waitFor(() => expect(element.querySelector('.docx-button-component')).not.toBeNull())
       element.querySelector('.docx-button-component').click()
       expect(onIsvButtonAction).toHaveBeenCalledWith('follow_page', expect.objectContaining({ buttonText: 'Follow' }))
     } finally { doc.destroy(); element.remove() }
@@ -4405,6 +5010,38 @@ describe('图表菜单交互', () => {
     expect(host.embedDialog).toBeNull()
   })
 
+  it.each(['open', 'closed'])('内嵌表单在 %s ShadowRoot 内可输入并识别外点', async mode => {
+    stubRangeLayout()
+    const wrapper = document.body.appendChild(document.createElement('div'))
+    const root = wrapper.attachShadow({ mode })
+    const element = root.appendChild(document.createElement('div'))
+    const outside = root.appendChild(document.createElement('button'))
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p>保留正文</p><p></p>' })
+    try {
+      const { host } = doc._handle.nativeHost
+      const editor = doc.getEditor()
+      const before = editor.state.doc
+      const pointer = target => target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }))
+      editor.commands.setTextSelection(before.content.size - 1)
+      editor.commands.insertContent('/figma')
+      await vi.dynamicImportSettled()
+      const item = element.querySelector('[data-command-id="figma"]')
+      pointer(item)
+      expect(host.menuOpen).toBe(true)
+      item.click()
+      await vi.dynamicImportSettled()
+      const input = element.querySelector('.lark-doc-embed-dialog-input')
+      pointer(input)
+      expect(host.embedDialog).toBe('figma')
+      input.value = 'https://example.com/preview'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(host.embedValue).toBe(input.value)
+      pointer(outside)
+      expect(host.embedDialog).toBeNull()
+      expect(editor.state.doc.eq(before)).toBe(true)
+    } finally { doc.destroy(); wrapper.remove() }
+  })
+
   it('链接取消同步归还正文焦点且不提交草稿', async () => {
     const { root, host, editor } = fixture()
     host.openLinkDialog(); await vi.dynamicImportSettled()
@@ -4415,6 +5052,50 @@ describe('图表菜单交互', () => {
     expect(host.linkDialog).toBe(false)
     expect(editor.state.doc).toBe(before)
     expect(document.activeElement).toBe(editor.view.dom)
+  })
+
+  it.each([
+    [{ from: 1, to: 3 }, '链接地址', '原文'],
+    [2, '链接文本', ''],
+  ])('按选区决定新链接表单的初始焦点（%j）', async (selection, focusedLabel, text) => {
+    const { root, host, editor } = fixture({ initialContent: '<p>原文</p>' })
+    editor.commands.setTextSelection(selection)
+    host.openLinkDialog()
+    await vi.dynamicImportSettled()
+    expect(root.querySelector('[aria-label="链接文本"]').value).toBe(text)
+    expect(document.activeElement).toBe(root.querySelector(`[aria-label="${focusedLabel}"]`))
+  })
+
+  it('划词链接保留正文，点外部丢弃地址草稿，确认仅添加链接', async () => {
+    const { root, host, editor } = fixture({ initialContent: '<p><strong>原文</strong>后缀</p>' })
+    const selected = { from: 1, to: 3 }
+    const href = 'https://example.com/selection'
+    const address = () => root.querySelector('.lark-doc-link-dialog.is-only-link [aria-label="链接地址"]')
+    editor.commands.setTextSelection(selected)
+    const before = editor.state.doc
+    host.openLinkDialog(false); await vi.dynamicImportSettled()
+    expect(document.activeElement).toBe(address())
+    host.setLinkValue(href)
+    root.dispatchEvent(new Event('pointerdown', { bubbles: true, composed: true }))
+    expect(host.linkDialog).toBe(false)
+    expect(editor.state.doc).toBe(before)
+    await vi.waitFor(() => expect(address()).toBeNull())
+    editor.commands.setTextSelection(selected)
+    host.openLinkDialog(false)
+    await vi.waitFor(() => expect(address()).not.toBeNull())
+    expect(address().value).toBe('')
+    address().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true }))
+    expect(host.linkDialog).toBe(true)
+    address().value = href
+    address().dispatchEvent(new Event('input', { bubbles: true }))
+    const confirm = root.querySelector('.lark-doc-link-dialog-apply')
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false))
+    confirm.click()
+    expect(host.linkDialog).toBe(false)
+    expect(editor.getText()).toBe('原文后缀')
+    expect(editor.getJSON().content[0].content[0].marks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'bold' }), expect.objectContaining({ type: 'link', attrs: expect.objectContaining({ href }) }),
+    ]))
   })
 
   it('插入搜索框取消同步归还正文焦点且保留选区', async () => {
@@ -4710,6 +5391,66 @@ afterEach(() => {
   localStorage.clear()
 })
 
+it('only mounts the desktop outline and its controls for meaningful body headings', async () => {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const doc = new LarkDoc({ element, storage: 'none', independentTitle: true, title: '文档名',
+    content: '<p><strong>普通正文</strong></p><h2>&nbsp;</h2>',
+    config: { layout: { headerVisible: false, toolbarVisible: true } } })
+  const panel = () => element.querySelector('.lark-doc-outline[aria-label="文档目录"]')
+  const launcher = () => element.querySelector('.lark-doc-outline-reopen')
+  const toolbarButton = () => element.querySelector('.lark-doc-toolbar button[aria-label="目录"]')
+  try {
+    expect(panel()).toBeNull()
+    expect(launcher()).toBeNull()
+    expect(toolbarButton()).toBeNull()
+    doc.setContent('<p>正文里第一节</p>')
+    const editor = doc.getEditor()
+    editor.commands.setTextSelection(1)
+    editor.commands.setHeading({ level: 2 })
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('正文里第一节'))
+    expect(toolbarButton()).not.toBeNull()
+    expect(launcher()).toBeNull()
+    doc.setReadonly(true)
+    await doc._handle.nativeHost.host.$nextTick()
+    expect(panel()).not.toBeNull()
+    doc.setReadonly(false)
+    panel().querySelector('button[aria-label="收起目录"]').click()
+    await vi.waitFor(() => expect(launcher()).not.toBeNull())
+    expect(launcher().querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 18 18')
+    expect(launcher().querySelector('svg')?.getAttribute('width')).toBe('18')
+    expect(launcher().querySelectorAll('svg path')).toHaveLength(1)
+    expect(panel()).toBeNull()
+    editor.view.dispatch(closeHistory(editor.state.tr))
+    editor.commands.setParagraph()
+    await vi.waitFor(() => expect(launcher()).toBeNull())
+    expect(panel()).toBeNull()
+    expect(toolbarButton()).toBeNull()
+    editor.commands.undo()
+    await vi.waitFor(() => expect(launcher()).not.toBeNull())
+    launcher().click()
+    await vi.waitFor(() => expect(panel()?.textContent).toContain('正文里第一节'))
+    editor.commands.redo()
+    await vi.waitFor(() => expect(panel()).toBeNull())
+    expect(launcher()).toBeNull()
+  } finally { doc.destroy(); element.remove() }
+})
+
+it('shows the current document title as the first desktop outline row', async () => {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const doc = new LarkDoc({ element, storage: 'none', title: '验收文档',
+    content: '<h2>正文里第一节</h2><h3>小节</h3>', config: { layout: { compactHeader: true } } })
+  const titleRow = () => element.querySelector('.lark-doc-outline-item[data-outline-document-title] button')
+  try {
+    await vi.waitFor(() => expect(titleRow()?.textContent).toBe('验收文档'))
+    expect(titleRow().getAttribute('aria-current')).toBe('location')
+    expect(element.querySelector('.lark-doc-outline [aria-expanded="true"] svg')?.getAttribute('viewBox')).toBe('0 0 10 10')
+    doc.setTitle('改名后的文档')
+    await vi.waitFor(() => expect(titleRow()?.textContent).toBe('改名后的文档'))
+  } finally { doc.destroy(); element.remove() }
+})
+
 function expectContract(renderer) {
   expect(Object.keys(renderer).filter(key => typeof renderer[key] === 'function')).toEqual(ACTIONS)
   ACTIONS.forEach(action => expect(typeof renderer[action]).toBe('function'))
@@ -4787,13 +5528,17 @@ describe('迁移期 DOM renderer 契约', () => {
       doc.patchProps({ config: { modes: { ...modes, visible: true } } })
       await vi.waitFor(() => expect(root.querySelector('.lark-doc-mode-select')).not.toBeNull())
       const select = root.querySelector('.lark-doc-mode-select')
-      select.querySelector('[role="combobox"]').click()
-      expect(select.querySelectorAll('[role="option"]')).toHaveLength(3)
-      expect(select.querySelectorAll('.lark-doc-select-item-label')[2].textContent).toBe('预览')
+      const combobox = select.querySelector('[role="combobox"]')
+      combobox.click()
+      const menuId = combobox.getAttribute('aria-controls')
+      const menu = root.querySelector(`#${menuId}`)
+      expect(menu.getAttribute('role')).toBe('listbox')
+      expect(menu.querySelectorAll('[role="option"]')).toHaveLength(3)
+      expect(menu.querySelectorAll('.lark-doc-select-item-label')[2].textContent).toBe('预览')
       doc.patchProps({ config: { modes } })
       await vi.waitFor(() => expect(root.querySelector('.lark-doc-mode-select')).toBeNull())
       expect(select.parentNode).toBeNull()
-      expect(select.querySelector('[role="listbox"]')).toBeNull()
+      expect(root.querySelector(`#${menuId}`)).toBeNull()
       expect(host.buildTopBarState().modeVisible).toBe(false)
       expect(host.mode).toBe(mode)
       expect(editor.isEditable).toBe(editable)
@@ -4824,7 +5569,7 @@ describe('迁移期 DOM renderer 契约', () => {
 
     for (const [index, label] of [[1, '修订'], [2, '阅读'], [0, '编辑']]) {
       root.querySelector('.lark-doc-mode-select [role="combobox"]').click()
-      root.querySelectorAll('.lark-doc-mode-select [role="option"]')[index].click()
+      root.querySelectorAll('.lark-doc-mode-menu [role="option"]')[index].click()
       await vi.waitFor(() => expect(toast.querySelector('.lark-doc-mode-toast-text')?.textContent).toBe(`已切换为${label}模式`))
       expect(toast.hidden).toBe(false)
       expect(toast.querySelector('.lark-doc-mode-toast-icon')).toBe(icon)
@@ -4966,6 +5711,33 @@ describe('迁移期 DOM renderer 契约', () => {
     handle.requestRender()
     await Promise.resolve()
     expect(renderer.getRoot(handle)).toBeNull()
+  })
+
+  it('keeps a surviving long-document outline and removes the last heading before the background scan finishes', async () => {
+    const renderer = createDomRenderer()
+    const handle = mountRenderer(renderer, { element: document.createElement('div'),
+      props: { initialContent: '<h2>末尾要移除的标题</h2><p>' + 'x'.repeat(500001) + '</p>', independentTitle: true } })
+    const host = handle.nativeHost.host, editor = handle.editor
+    host.updateHandleAndTable = () => {}
+    host.selectionBatcher().dispose()
+    const panel = () => renderer.getRoot(handle).querySelector('.lark-doc-outline')
+    try {
+      await vi.waitFor(() => {
+        expect(host.outlinePending).toBe(false)
+        expect(panel()?.textContent).toContain('末尾要移除的标题')
+      }, { timeout: 6000 })
+      vi.spyOn(host._derivedStatsReader, 'read').mockImplementation(() => new Promise(() => {}))
+      editor.view.dispatch(editor.state.tr.insertText('正文更改', editor.state.doc.firstChild.nodeSize + 1))
+      await host.$nextTick()
+      expect(host.outlinePending).toBe(true)
+      expect(panel()?.textContent).toContain('末尾要移除的标题')
+      editor.commands.setTextSelection(1)
+      editor.commands.setParagraph()
+      await host.$nextTick()
+      expect(host.outlinePending).toBe(true)
+      expect(panel()).toBeNull()
+      expect(renderer.getRoot(handle).querySelector('.lark-doc-outline-reopen')).toBeNull()
+    } finally { renderer.destroy(handle) }
   })
 
   it('运行时正文跨过大文档阈值时刷新滚动优化类，缩回后也会清除', async () => {
@@ -5308,12 +6080,12 @@ describe('v12e card keyboard editing', () => {
 
 
 describe('最终补全：文本与表格AI真实编辑器闭环', () => {
-  function chatFixture(content = '<p>前文</p><p>需要改写的文字</p>') {
+  function chatFixture(content = '<p>前文</p><p>需要改写的文字</p>', config) {
     stubRangeLayout()
     const requests = [], cancel = vi.fn()
     const aiProvider = { contentFormat: 'text', stream: args => { requests.push(args); return { cancel } } }
     const renderer = createDomRenderer()
-    const handle = mountRenderer(renderer, { element: document.createElement('div'), props: { initialContent: content, aiProvider, storage: 'none' } })
+    const handle = mountRenderer(renderer, { element: document.createElement('div'), props: { initialContent: content, aiProvider, config, storage: 'none' } })
     return { renderer, handle, root: renderer.getRoot(handle), editor: handle.editor, workspace: handle.workspaceController, requests, cancel }
   }
   it('工具栏 AI 入口直接按动作进结果面板，不再先开问答', async () => {
@@ -5368,6 +6140,45 @@ describe('最终补全：文本与表格AI真实编辑器闭环', () => {
     expect(editor.getText()).toContain('需要改写的文字')
     expect(original.content[1].content[0].text).toBe('需要改写的文字')
   })
+  it('AI 面板按 Escape 关闭，输入法组合键留给当前输入', async () => {
+    const { handle, root, workspace } = chatFixture()
+    handle.nativeHost.host.$emit('ai-request', { action: 'chat' })
+    await vi.waitFor(() => expect(root.querySelector('#lark-doc-ai-prompt')).not.toBeNull())
+    const prompt = root.querySelector('#lark-doc-ai-prompt')
+    prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }))
+    expect(workspace.state.aiOpen).toBe(true)
+    expect(prompt.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))).toBe(false)
+    expect(workspace.state.aiOpen).toBe(false)
+  })
+  it.each(['常驻按钮', '折叠菜单'])('宿主可从桌面%s先开 AI 问答，保留选区且等用户发送', (entryKind) => {
+    const { handle, editor, root, requests, workspace } = chatFixture(undefined, { layout: { aiToolbarOpensChat: true } })
+    const start = editor.state.doc.firstChild.nodeSize + 1
+    editor.commands.setTextSelection({ from: start, to: start + '需要改写'.length })
+    const activate = entryKind === '常驻按钮'
+      ? () => root.querySelector('button[aria-label="AI 助手"]').click()
+      : () => handle.nativeHost.host.toolbarSections.find(section => section.id === 'insert').items
+        .find(item => item.label === 'AI 助手').run()
+    activate()
+    expect(workspace.state.aiSelectionChat).toBe(true)
+    expect(workspace.state.aiReference?.text).toBe('需要改写')
+    activate()
+    expect(workspace.state.aiOpen).toBe(false)
+    expect(requests).toHaveLength(0)
+  })
+  it('按住 AI 标题栏时保持停靠，超过拖动距离才固定面板', async () => {
+    const { handle, root } = chatFixture()
+    handle.nativeHost.host.$emit('ai-request', { action: 'chat' })
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-ai-panel')).not.toBeNull())
+    const panel = root.querySelector('.lark-doc-ai-panel')
+    const input = (target, type, clientX) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, button: 0 }))
+    input(panel.querySelector('h2'), 'pointerdown', 80)
+    input(window, 'pointermove', 82)
+    expect(panel.hasAttribute('data-panel-pinned')).toBe(false)
+    input(window, 'pointermove', 84)
+    expect(panel.hasAttribute('data-panel-pinned')).toBe(true)
+    expect(panel.style.position).toBe('fixed')
+    input(window, 'pointerup', 84)
+  })
   it('矩形选区只引用选中格；表格回复只能插入表后，不能破坏未选单元格', async () => {
     const rows = Array.from({ length: 3 }, (_, r) => `<tr>${Array.from({ length: 3 }, (_, c) => `<td><p>R${r}C${c}</p></td>`).join('')}</tr>`).join('')
     const { editor, workspace, requests } = chatFixture('<table>' + rows + '</table><p>后文</p>')
@@ -5387,6 +6198,30 @@ describe('最终补全：文本与表格AI真实编辑器闭环', () => {
     expect(workspace.acceptAI('insert')).toBe(true)
     expect(editor.getJSON().content.find(node => node.type === 'table')).toEqual(before)
     expect(editor.getText()).toContain('表格分析回复')
+  })
+  it('生成及重新生成预览沿用已引用的跨行合并单元格', async () => {
+    const table = '<table><tr><td rowspan="2"><p>A</p></td><td><p>B</p></td><td rowspan="2"><p>C</p></td></tr>' +
+      '<tr><td><p>D</p></td></tr><tr><td><p>E</p></td><td><p>F</p></td><td><p>G</p></td></tr></table>'
+    const { editor, root, workspace, requests } = chatFixture(table)
+    const cells = []
+    editor.state.doc.descendants((node, pos) => { if (node.type.name === 'tableCell') cells.push(pos) })
+    editor.view.dispatch(editor.state.tr.setSelection(CellSelection.create(editor.state.doc, cells[1], cells[6])))
+    workspace.openSelectionAI()
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-ai-panel')).not.toBeNull())
+    const generate = [...root.querySelectorAll('button')].find(button => button.textContent === '生成预览')
+    generate.click()
+    expect(requests[0].context.kind).toBe('table')
+    expect(requests[0].text).toBe('B\nC\nD\nF\nG')
+    expect(requests[0].context.ranges).toHaveLength(5)
+    requests[0].onDone()
+    workspace.regenerateAI()
+    expect(requests[1].text).toBe(requests[0].text)
+    expect(workspace.state.aiSelectionChat).toBe(true)
+    requests[1].onDone()
+    editor.commands.insertContentAt(cells[1] + 2, '修改')
+    expect(workspace.state.aiReference).toBe(null)
+    generate.click()
+    expect(requests).toHaveLength(2)
   })
   it('缺provider保持配置状态；撤销编辑权限后拒绝旧流回复与应用', async () => {
     const { workspace, editor, requests, cancel } = chatFixture()

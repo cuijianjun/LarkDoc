@@ -10,9 +10,31 @@ const authenticated = (extra = {}) => ({ status: 'authenticated', principalId: '
 const response = (status, data) => ({ status, headers: { get: name => name.toLowerCase() === 'content-type' ? 'application/json' : null }, json: async () => data })
 const held = () => { let release; const promise = new Promise(resolve => { release = resolve }); return { promise, release } }
 const owned = new Set()
-const client = request => { const provider = createHttpIdentityProvider({ baseUrl: '/api', tenantId: 'tenant', docId: 'doc', request }); owned.add(provider); return provider }
+const client = (request, options) => { const provider = createHttpIdentityProvider({ baseUrl: '/api', tenantId: 'tenant', docId: 'doc', request, ...options }); owned.add(provider); return provider }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(100000); vi.stubGlobal('crypto', webcrypto) })
 afterEach(async () => { for (const value of Array.from(owned).reverse()) await value.dispose(); owned.clear(); vi.unstubAllGlobals(); vi.useRealTimers() })
+
+it('低频会话在服务端建议的时点只续期一次', async () => {
+  const request = vi.fn().mockResolvedValue(response(200, authenticated({ expiresInMs: 45000, refreshAfterMs: 15000 })))
+  const port = client(request)
+  await port.login({ operationId, loginCode: code })
+  await vi.advanceTimersByTimeAsync(14999)
+  expect(request).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls[1][0]).toMatch(/\/sessions\/current$/)
+})
+
+it('刷新只读验证原 Cookie，长租约临近到期才写会话', async () => {
+  const request = vi.fn().mockResolvedValue(response(200, authenticated({ expiresInMs: 45000, refreshAfterMs: 15000 })))
+  const port = client(request, { readOnlyResume: true, renewNearExpiry: true })
+  await expect(port.resumeCurrentSession({ csrfToken: csrf })).resolves.toMatchObject({ principalId: 'alice' })
+  expect(request.mock.calls[0]).toMatchObject(['/api/editor/v1/tenants/tenant/sessions/current?docId=doc', { method: 'GET', headers: { 'X-CSRF-Token': csrf } }])
+  await vi.advanceTimersByTimeAsync(34999)
+  expect(request).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(request.mock.calls[1]).toMatchObject(['/api/editor/v1/tenants/tenant/sessions/current', { method: 'POST' }])
+})
 
 describe('显式恢复公共链接Cookie会话', () => {
   it('正常已认证身份必须先取得代际绑定许可，期间不刷新Cookie；成功仍只信服务器/current', async () => {
@@ -148,7 +170,7 @@ describe('production identity client original-key and short-lease lifecycle', ()
     await expect(pending).resolves.toMatchObject({ status: 'unknown', requiresLogin: true }); expect(port.getCsrfToken()).toBeNull(); expect(request).toHaveBeenCalledOnce()
   })
   it.each([
-    { expiresInMs: undefined }, { expiresInMs: 999 }, { expiresInMs: 4001 }, { expiresInMs: 1000, refreshAfterMs: 334 }, { refreshAfterMs: 249 },
+    { expiresInMs: undefined }, { expiresInMs: 999 }, { expiresInMs: 60001 }, { expiresInMs: 1000, refreshAfterMs: 334 }, { refreshAfterMs: 249 },
     { principalId: 'other\n' }, { csrfToken: 'fake' }, { canCreate: true }, { accessToken: 'never-store' },
   ])('strict authenticated DTO rejects old/malformed fields %j without emitting an identity', async extra => {
     const value = authenticated(extra); if (extra.expiresInMs === undefined && Object.prototype.hasOwnProperty.call(extra, 'expiresInMs')) delete value.expiresInMs

@@ -30,6 +30,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -79,7 +80,8 @@ const measureFab = () => {
       ariaHaspopup: button.getAttribute('aria-haspopup'),
       // ⚠️ 这里要的是「属性存在 + 取值」，`null` 就是违约（不是 undefined 的等价物）
       ariaExpanded: button.getAttribute('aria-expanded'),
-      text: button.textContent.trim(),
+      icon: button.querySelector('.lark-doc-icon svg')?.getAttribute('viewBox'),
+      iconWidth: button.querySelector('.lark-doc-icon svg')?.getBoundingClientRect().width,
       // 除 class / type / aria-* 之外不许有别的东西
       extraAttrs: [...button.attributes].map((a) => a.name)
         .filter((name) => name !== 'class' && name !== 'type' && name.indexOf('aria-') !== 0),
@@ -190,11 +192,11 @@ const clickMenuItem = async (page, label) => {
     idle.button ? JSON.stringify(idle.button.ariaExpanded) : '没渲染')
 
   // ——————————————————— ② 结构 ———————————————————
-  record('[结构] 圆钮 = button.lark-doc-help-fab[type=button][aria-label=帮助][aria-haspopup=menu]，文案 `?`',
+  record('[结构] 圆钮 = button.lark-doc-help-fab[type=button][aria-label=帮助][aria-haspopup=menu]，包含 24 视图的 SVG',
     !!idle.button && idle.button.tag === 'button' && idle.button.type === 'button' &&
       idle.button.classes.length === 1 && idle.button.classes[0] === 'lark-doc-help-fab' &&
-      idle.button.ariaLabel === '帮助' && idle.button.ariaHaspopup === 'menu' && idle.button.text === '?',
-    idle.button ? `${idle.button.tag}[${idle.button.classes.join('.')}] ${JSON.stringify(idle.button.text)}` : '没渲染')
+      idle.button.ariaLabel === '帮助' && idle.button.ariaHaspopup === 'menu' && idle.button.icon === '0 0 24 24',
+    idle.button ? `${idle.button.tag}[${idle.button.classes.join('.')}] ${JSON.stringify(idle.button.icon)}` : '没渲染')
 
   record('[结构] 圆钮上除 class / type / aria-* 之外**没有多余属性**（不许悄悄挂 role / data-*）',
     !!idle.button && idle.button.extraAttrs.length === 0,
@@ -206,9 +208,9 @@ const clickMenuItem = async (page, label) => {
       idle.button.radius === '50%' && idle.button.display === 'grid' && idle.button.placeItems === 'center',
     idle.button ? `${idle.button.width}×${idle.button.height} ${idle.button.radius} ${idle.button.display}/${idle.button.placeItems}` : '没渲染')
 
-  record('[版式] 圆钮字号 16px（`?` 是 16px 字，不是图标）',
-    !!idle.button && idle.button.fontSize === '16px',
-    idle.button ? idle.button.fontSize : '没渲染')
+  record('[版式] 圆钮内图标宽 16px',
+    !!idle.button && idle.button.iconWidth === 16,
+    idle.button ? idle.button.iconWidth : '没渲染')
 
   record('[版式] 圆钮有投影（var(--ld-shadow-tooltip) → 非 none）',
     !!idle.button && idle.button.shadow && idle.button.shadow !== 'none',

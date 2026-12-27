@@ -47,6 +47,51 @@ function changeContext(ctx, change) {
 const changes = ['session', 'document', 'account', 'account-id', 'provider', 'permission', 'destroy', 'session-dispose']
 
 describe('通知 UI 的可选 Provider 接线（不导入 SFC）', () => {
+  it('过滤过期和失效的 AI 回复，并保留已读的通知跳转', async () => {
+    const items = [
+      { id: 'expired', type: 'ai-reply', status: 'expired' }, { id: 'deleted', type: 'ai-reply', status: 'deleted' },
+      { id: 'live', type: 'ai-reply', targetKind: 'comment', threadId: 't', read: true },
+    ]
+    const target = { kind: 'comment', documentId: 'doc-1', threadId: 't', replyId: 'reply' }
+    const provider = host({ list: async () => ({ items, unreadCount: 2 }), openTarget: vi.fn().mockResolvedValue(target) })
+    const ctx = context(provider)
+    ctx.openNotificationTarget = vi.fn().mockResolvedValue(true)
+    await ctx.loadNotifications()
+    expect(ctx.notifyItems.map(item => item.id)).toEqual(['live'])
+    expect(ctx.notifyUnreadCount).toBe(0)
+    expect(await ctx.openNotification('live')).toBe(true)
+    expect(ctx.openNotificationTarget).toHaveBeenCalledExactlyOnceWith(target, expect.any(Function))
+    provider.openTarget.mockResolvedValue({ ...target, documentId: 'foreign' })
+    expect(await ctx.openNotification('live')).toBe(null)
+    expect(ctx.openNotificationTarget).toHaveBeenCalledTimes(1)
+  })
+
+  it('只在宿主支持结构化跳转时，才允许已解决的通知打开评论历史', async () => {
+    const provider = host({ list: async () => [{ id: 'done', threadId: 't', targetKind: 'comment-history', read: true, status: 'resolved' }], openThread: vi.fn() })
+    const ctx = context(provider)
+    await ctx.loadNotifications()
+    expect(await ctx.openNotification('done')).toBeNull()
+    expect(ctx.notifyActionError).toBe('该条评论已被解决')
+    expect(provider.openThread).not.toHaveBeenCalled()
+  })
+
+  it('关闭并重新打开通知后，作废上一次定位回执', async () => {
+    const pending = deferred()
+    const provider = host({ list: async () => [{ id: 'body', read: true, targetKind: 'body' }], openTarget: () => pending.promise })
+    const ctx = context(provider)
+    await ctx.loadNotifications()
+    ctx._notifyOpenContext = ctx.notificationContext()
+    ctx.openNotificationTarget = vi.fn()
+    const opening = ctx.openNotification('body')
+    ctx.closeNotify()
+    ctx._notifyOpenContext = ctx.notificationContext()
+    expect(ctx.notifyOpeningId).toBe('')
+    pending.resolve({ kind: 'body', documentId: 'doc-1', blockId: 'p' })
+    expect(await opening).toBeNull()
+    expect(ctx.openNotificationTarget).not.toHaveBeenCalled()
+    expect(ctx.notifyOpeningId).toBe('')
+  })
+
   it('无 Provider 保留宿主注入、本地已读和静音事件', async () => {
     const ctx = context()
     ctx.setNotifications([{ id: 'host', readAt: null }])
@@ -76,6 +121,19 @@ describe('通知 UI 的可选 Provider 接线（不导入 SFC）', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('未读通知在历史分页中时仍可全部标为已读', async () => {
+    const items = [{ id: 'latest', read: true }]
+    const provider = host({ list: vi.fn(async () => ({ items, unreadCount: 2 })) })
+    const ctx = context(provider)
+    await ctx.loadNotifications()
+    expect(ctx.notifyUnreadCount).toBe(2)
+    expect(ctx.notifyAllReadDisabled).toBe(false)
+    provider.list.mockResolvedValueOnce({ items, unreadCount: 0 })
+    expect(await ctx.markAllNotifyRead()).toBe(true)
+    expect(provider.markAllRead).toHaveBeenCalledTimes(1)
+    expect(ctx.notifyAllReadDisabled).toBe(true)
   })
 
   it('读取失败后恢复仍保留未恢复的订阅故障，重新绑定后才清除', async () => {

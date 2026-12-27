@@ -11,10 +11,8 @@ import { createCellPlusTools } from '../ui/cellPlusTools'
 import { createLinkTools } from '../ui/linkTools'
 import { createBubbleBar } from '../ui/bubbleBar'
 import { createCalloutTools } from '../ui/calloutTools'
-import { createTopBarMenus } from '../ui/topBarMenus'
 import { createBlockHandleMenus } from '../ui/blockHandleMenus'
 import { createTablePresentation } from '../components/lark-doc/editor/tablePresentation'
-import { createExportInteraction } from '../components/lark-doc/editor/exportInteraction'
 import { createBlockInteraction } from '../components/lark-doc/editor/blockInteraction'
 
 export const uiCoreFactories = {
@@ -23,7 +21,7 @@ export const uiCoreFactories = {
   createLinkTools,
   // 宿主把 host 混在 options 里传进来，这里还原成 bubbleBar 自己的签名。
   createBubbleBar: options => createBubbleBar(options.host, options),
-  createCalloutTools, createTopBarMenus, createBlockHandleMenus,
+  createCalloutTools, createBlockHandleMenus,
   createTablePresentation,
-  createExportInteraction, createBlockInteraction,
+  createBlockInteraction,
 }

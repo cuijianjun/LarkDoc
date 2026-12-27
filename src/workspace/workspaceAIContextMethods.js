@@ -4,6 +4,7 @@
  * 事务映射与锚点维护、会话作用域快照与校验、选区 / 图片引用、上下文摘要。
  * 只做「引用还成不成立」的判定，不发起请求。
  */
+import { evaluateOutputPolicy } from '../core/policy/output'
 import { CellSelection } from '@tiptap/pm/tables'
 import { mapAnchor, createContextSnapshot } from '../components/lark-doc/mockAI'
 import { normalizeImageCrop } from '../core/media/image-crop'
@@ -54,6 +55,7 @@ export const aiContextMethods = {
       && this.writable() && this.featureEnabled('ai') && this.getEditor() === scope.editor
       && session === scope.session && session?.documentId === scope.sessionDocumentId && this.props.documentId === scope.documentId
       && (typeof session?.can !== 'function' || (session.can('canView') && session.can('canEdit')))
+      && (!scope.documentChat || (session?.can?.('canCopy') !== false && evaluateOutputPolicy(scope.security?.policy, 'copy').allowed))
       && (typeof session?._identityCurrent !== 'function' || session._identityCurrent())
       && session?.user?.id === scope.actor && this.props.user?.id === scope.user && session?._identityGeneration === scope.identity
       && session?._privateIdentityGeneration === scope.privateIdentity && session?._authorizationGeneration === scope.authorization
@@ -79,12 +81,23 @@ export const aiContextMethods = {
     return adapter
   },
 
-  openSelectionAI() {
+  documentAIAllowed() {
+    const adapter = this.getAIChatAdapter(), session = this.getSession()
+    return adapter?.protocol !== 'openai' && (adapter?.supportsDocumentContext === true || adapter?.config?.supportsDocumentContext === true) &&
+      session?.can?.('canCopy') === true && evaluateOutputPolicy(session.getProvider?.('security')?.policy, 'copy').allowed
+  },
+
+  openSelectionAI(documentChat = false) {
+    if (documentChat && this.state.aiDocumentChat && this.state.aiOpen && this.aiChatScopeValid(this._aiChatScope)) {
+      this.host.focusImageAI?.()
+      return true
+    }
     const scope = this.createAIChatScope()
+    scope.documentChat = documentChat
     if (!this.aiChatScopeValid(scope)) return false
     const selection = scope.editor.state.selection
     let reference = null
-    if (!selection.empty) {
+    if (!documentChat && !selection.empty) {
       const cells = []
       if (selection instanceof CellSelection) selection.forEachCell((node, pos) => cells.push({ node, pos }))
       cells.sort((a, b) => a.pos - b.pos)
@@ -96,8 +109,13 @@ export const aiContextMethods = {
     this._aiSelectionReference = reference
     this.state.aiOpen = true
     this.state.aiSelectionChat = true
+    this.state.aiDocumentChat = documentChat
     this.state.aiReference = reference ? { kind: reference.kind, text: reference.text, replaceable: reference.replaceable, label: reference.kind === 'table' ? '[表格选区]' : reference.text || '[选区]' } : null
     this.state.aiContextSummary = reference ? `${reference.kind === 'table' ? '所选单元格' : '当前选区'} · ${reference.text.length} 字` : '无上下文'
+    if (documentChat && this.documentAIAllowed() && (scope.sessionDocumentId || scope.documentId)) {
+      this.state.aiReference = { kind: 'document', label: this.state.title || '当前文档' }
+      this.state.aiContextSummary = '当前文档'
+    }
     this.state.aiPrompt = ''
     this.state.aiPreview = ''
     this.state.aiMessages = []
@@ -143,6 +161,11 @@ export const aiContextMethods = {
   },
 
   selectionAIContext() {
+    if (this.state.aiDocumentChat && this.state.aiReference?.kind === 'document' && this.documentAIAllowed()) {
+      const scope = this._aiChatScope
+      return { scope: 'document', from: 0, to: 0, source: '', text: '', summary: '当前文档',
+        docContext: { token: scope.sessionDocumentId || scope.documentId, title: this.state.aiReference.label } }
+    }
     const reference = this._aiSelectionReference
     if (!reference) return { scope: 'none', from: 0, to: 0, source: '', text: '', summary: '无上下文' }
     const selection = reference.bookmark.resolve(this.getEditor().state.doc)
@@ -195,7 +218,11 @@ export const aiContextMethods = {
     if (this._aiOwnerScope && !this.aiChatScopeValid(this._aiOwnerScope)) { this._retireAIResult(); return }
     if (this.state.aiSelectionChat) {
       if (!this.aiChatScopeValid(this._aiChatScope)) this.closeAI(false)
-      else if (!this.selectionAIReferenceValid()) this.removeAIReference('引用的内容已改变，请重新选择后提问。')
+      else if (this.state.aiDocumentChat && this.state.aiReference?.kind === 'document') {
+        const label = this.state.title || '当前文档'
+        if (!this.documentAIAllowed()) this.removeAIReference('文档引用已不可用，请核对后重新提问。')
+        else if (label !== this.state.aiReference.label) this.state.aiReference = { kind: 'document', label }
+      } else if (!this.selectionAIReferenceValid()) this.removeAIReference('引用的内容已改变，请重新选择后提问。')
       return
     }
     if (!this.state.aiImageChat || !this._aiImageScope) return
@@ -219,7 +246,10 @@ export const aiContextMethods = {
 
   currentAIContext() {
     const editor = this.getEditor()
-    return editor ? createContextSnapshot(editor, this.state.aiContextScope, 4000) : { scope: this.state.aiContextScope, from: 0, to: 0, source: '', text: '', summary: '无上下文', truncated: false, budgetExceeded: false, blockCount: 0 }
+    const scope = this.state.aiContextScope
+    if (!editor) return { scope, from: 0, to: 0, source: '', text: '', summary: '无上下文', truncated: false, budgetExceeded: false, blockCount: 0 }
+    const limit = scope === 'document' ? this.getAIAdapter()?.config?.maxDocumentContextChars : undefined
+    return createContextSnapshot(editor, scope, Number.isSafeInteger(limit) && limit > 0 ? limit : 4000)
   },
 
   resetAIPreview() {

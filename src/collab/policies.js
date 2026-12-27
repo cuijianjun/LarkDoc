@@ -37,6 +37,10 @@ export function uiStateKey(documentId) {
   return `${UI_STATE_PREFIX}${String(documentId || '')}`
 }
 
+function readStorage(storage, key) {
+  try { return storage ? storage.getItem(key) : null } catch (error) { return null }
+}
+
 export function offlineKey(documentId) {
   return `${OFFLINE_PREFIX}${String(documentId || '')}`
 }
@@ -78,37 +82,28 @@ export function toggleCollapsed(collapsed, blockId, folded) {
 /**
  * UI 状态仓库（B22）。
  *
- * storage 不可用（隐私模式 / 配额满 / 单测里没有 localStorage）时退回**内存 Map**：
+ * storage 不可用（隐私模式 / 配额满 / 单测里没有 localStorage）时保留内存副本：
  * 本次会话有效，不报错、不提示 —— 折叠状态丢了不值得打扰用户。
  *
  * `schedule` 默认 setTimeout，测试里换成手动触发器就不用等 300ms。
  */
 export function createUiStateStore(options = {}) {
-  const documentId = options.documentId
+  const key = uiStateKey(options.documentId)
   const now = options.now || (() => Date.now())
   const schedule = options.schedule || ((fn, ms) => setTimeout(fn, ms))
   const cancel = options.cancel || ((handle) => clearTimeout(handle))
-  const memory = new Map()
   const storage = resolveStorage(options.storage)
-  let timer = null
+  let timer = null, memory
   let state = read()
 
   function read() {
-    const key = uiStateKey(documentId)
-    if (memory.has(key)) return normalizeUiState(memory.get(key))
-    try {
-      return normalizeUiState(storage ? storage.getItem(key) : null)
-    } catch (error) {
-      return defaultUiState()
-    }
+    return normalizeUiState(memory === undefined ? readStorage(storage, key) : memory)
   }
 
   function flush() {
     timer = null
-    const key = uiStateKey(documentId)
-    const payload = JSON.stringify(state)
-    memory.set(key, payload)
-    try { if (storage) storage.setItem(key, payload) } catch (error) { /* 配额满：内存那份还在 */ }
+    memory = JSON.stringify(state)
+    try { if (storage) storage.setItem(key, memory) } catch (error) { /* 配额满：内存那份还在 */ }
   }
 
   function write(patch, immediate) {
@@ -149,11 +144,11 @@ export function createUiStateStore(options = {}) {
  *   3. 序列化后超 512KB **放弃本次写入**并置 `skipped`，不截断。
  */
 export function createOfflineSnapshot(options = {}) {
-  const documentId = options.documentId
+  const key = offlineKey(options.documentId)
   const now = options.now || (() => Date.now())
   const schedule = options.schedule || ((fn, ms) => setInterval(fn, ms))
   const cancel = options.cancel || ((handle) => clearInterval(handle))
-  const serialize = options.serialize || ((value) => JSON.stringify(value))
+  const serialize = options.serialize || JSON.stringify
   const storage = resolveStorage(options.storage)
   /** 现序列化的来源：宿主传 `() => editor.getJSON()`，不在本模块里缓存整份 JSON。 */
   const snapshot = options.snapshot || (() => null)
@@ -180,7 +175,7 @@ export function createOfflineSnapshot(options = {}) {
       return false
     }
     try {
-      if (storage) storage.setItem(offlineKey(documentId), text)
+      if (storage) storage.setItem(key, text)
       lastWriteAt = now()
       return true
     } catch (error) {
@@ -192,7 +187,6 @@ export function createOfflineSnapshot(options = {}) {
     /** 进入 disconnected：立刻写一次，然后开表。 */
     start() {
       if (timer) return
-      changed = true
       writeOnce()
       changed = false
       timer = schedule(() => {
@@ -209,14 +203,12 @@ export function createOfflineSnapshot(options = {}) {
       timer = null
       changed = false
       skipped = false
-      try { if (storage) storage.removeItem(offlineKey(documentId)) } catch (error) { /* 清不掉也不致命 */ }
+      try { if (storage) storage.removeItem(key) } catch (error) { /* 清不掉也不致命 */ }
     },
     /** 供 UI 提示条：「本次离线改动过大，未保存草稿」。 */
     get skipped() { return skipped },
     /** 重连后读一次：**不自动合并**，只给宿主提供「下载离线副本」。 */
-    read() {
-      try { return storage ? storage.getItem(offlineKey(documentId)) : null } catch (error) { return null }
-    },
+    read: () => readStorage(storage, key),
     write: writeOnce,
     get active() { return timer !== null },
     get lastWriteAt() { return lastWriteAt },

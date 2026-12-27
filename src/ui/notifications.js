@@ -2,6 +2,9 @@ import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { NOTIFY_BRAND_BLUE, NOTIFY_CARD, NOTIFY_CARD_LINE, NOTIFY_DEEP_BLUE, NOTIFY_ON_BRAND, NOTIFY_TEAL } from './palette'
 import { NOTIFY_TITLE } from '../components/lark-doc/editor/notifyMixin'
+import { isCommentReactionId, isReactionEmoji } from '../core/comments/reaction-ids'
+import { loadReactionCatalog } from '../core/comments/reactionCatalog'
+import { reactionIcon } from './panelShared'
 
 /**
  * 通知动作文案表 —— 逐条对应飞书 `307-19777.9ceae05a.js` 的 `getText()`
@@ -20,7 +23,8 @@ export const NOTIFY_ACTIONS = Object.freeze({
   comment: '评论了你编辑的内容',
   mention: '在文档中提及了你',
   'mention-comment': '在评论中提及了你',
-  reply: '回复了你的评论',
+  reply: '添加了一条评论回复',
+  'comment-thread': '评论有更新',
   'whole-comment': '发表了全文评论',
   reaction: '对你的评论添加了表情回复',
   'content-reaction': '对你的内容添加了表情回复',
@@ -31,6 +35,9 @@ export const NOTIFY_ACTIONS = Object.freeze({
   suggestion: '提出了建议',
   'suggestion-accepted': '采纳了你的建议',
   'suggestion-rejected': '未采纳你的建议',
+  'ai-reply': 'AI 回复了你的评论',
+  'comment-report-result': '评论举报已审核',
+  'document-update': '更新了文档',
   deleted: '删除了评论',
   share: '分享文档给你',
   permission: '更新了文档权限',
@@ -44,7 +51,7 @@ const MINUTE = 60 * 1000
 
 /**
  * 时间行文案（14px 下面是 12px 灰字）。飞书用 `He.Tf(notice_time)`，
- * 形态是「刚刚 / N 分钟前 / HH:mm / 昨天 HH:mm / M月D日 / YYYY年M月D日」。
+ * 同年的历史通知保留日期与时间，方便识别同日内的多条回复。
  * @param {number|string|Date} value 毫秒时间戳或可解析的时间值
  * @param {number} [now] 便于测试注入「当前时间」
  */
@@ -62,7 +69,7 @@ export function formatNotifyTime(value, now = Date.now()) {
   if (sameDay) return clock
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
   if (at.getFullYear() === yesterday.getFullYear() && at.getMonth() === yesterday.getMonth() && at.getDate() === yesterday.getDate()) return `昨天 ${clock}`
-  if (at.getFullYear() === today.getFullYear()) return `${at.getMonth() + 1}月${at.getDate()}日`
+  if (at.getFullYear() === today.getFullYear()) return `${at.getMonth() + 1}月${at.getDate()}日 ${clock}`
   return `${at.getFullYear()}年${at.getMonth() + 1}月${at.getDate()}日`
 }
 
@@ -84,21 +91,47 @@ export function presentNotification(item = {}) {
   const actor = actorOf(item)
   const action = item.action || NOTIFY_ACTIONS[item.type] || ''
   const explicit = typeof item.title === 'string' && item.title !== ''
-  const title = explicit ? item.title : [actor.name, action].filter(Boolean).join(' ') || (action || '文档有新动态')
-  const excerpt = String(item.excerpt || item.summary || item.body || item.text || '')
+  const reportResult = item.type === 'comment-report-result'
+  let title = explicit ? item.title : item.type === 'ai-reply' || reportResult ? action : [actor.name, action].filter(Boolean).join(' ') || '文档有新动态'
+  // A resolver need not be the original author, including in grouped cards.
+  let excerptAuthor = String(item.excerptAuthor || item.commentAuthor || '')
+  if (item.type === 'resolved') {
+    excerptAuthor = excerptAuthor.trim()
+    if (excerptAuthor && excerptAuthor === item.actor?.id) excerptAuthor = actor.name || excerptAuthor
+    if (!explicit && !item.action) title = excerptAuthor ? excerptAuthor + '添加的评论已被解决' : '该评论已被解决'
+  } else if (!excerptAuthor) excerptAuthor = actor.name
+  const excerpt = reportResult ? (item.reviewStatus === 'upheld' ? '举报成立' : '举报未成立') : String(item.excerpt || item.summary || item.body || item.text || '')
   const quote = String(item.quote || '')
   const restCount = Number(item.restCount || item.remaining || 0) || 0
+  const resolutionPreview = item.type === 'resolved' && !restCount && !!quote && !!excerpt
+  const flatReply = item.type === 'reply' && !restCount && !item.excerptAuthor && !item.commentAuthor && !item.excerptAvatar && !item.commentAvatar
+  const ai = item.type === 'ai-reply'
+  const suggestion = ['suggestion', 'suggestion-accepted', 'suggestion-rejected'].includes(item.type)
+    ? String(item.suggestionText || excerpt) : ''
+  const reactions = ['reaction', 'content-reaction'].includes(item.type)
+    ? (Array.isArray(item.reactions) ? item.reactions : [{ glyph: item.reaction }]).slice(0, 10)
+      .filter(value => isReactionEmoji(value?.glyph))
+      .map(value => ({ glyph: value.glyph, count: Number.isSafeInteger(value.count) && value.count > 1 ? value.count : null })) : []
+  const plain = resolutionPreview || flatReply || item.type === 'mention' || item.type === 'whole-comment' || ai || reportResult || !!suggestion || reactions.length > 0
   const time = item.time ?? item.noticeTime ?? item.createdAt ?? item.created_at ?? null
   return {
     avatar: actor.avatar,
-    initial: (actor.name || '?').slice(0, 1),
+    initial: reportResult ? '审' : (actor.name || '?').slice(0, 1),
+    flatReply,
+    resolutionPreview,
+    ai,
+    plain,
+    reactions,
+    suggestion,
+    suggestionKind: item.suggestionKind === 'delete' ? 'delete' : 'insert',
+    replyInitial: /^[\p{Script=Han}]+$/u.test(actor.name) ? Array.from(actor.name).slice(-2).join('') : Array.from(actor.name)[0]?.toLocaleUpperCase() || '?',
     title,
     suffix: String(item.suffix || ''),
     // 评论类通知：引用与正文都进灰卡；其余通知的引用直接挂在标题下（飞书同款分叉）。
     excerpt,
     quote,
-    quoteInCard: !!excerpt,
-    excerptAuthor: String(item.excerptAuthor || item.commentAuthor || actor.name || ''),
+    quoteInCard: !!excerpt && !plain,
+    excerptAuthor,
     excerptAvatar: String(item.excerptAvatar || item.commentAvatar || ''),
     restCount,
     time: time == null ? '' : formatNotifyTime(time),
@@ -133,9 +166,12 @@ function avatarNode(className, initial, src, size) {
 /** 通知只负责渲染；Provider 回执、回读及上下文隔离仍由 notifyMixin 持有。 */
 export function createNotifications(options = {}) {
   const handlers = options.handlers || {}
-  let wasOpen = false, restoreAction = null
+  let wasOpen = false, restoreAction = null, loadingReactionIcons = false, motion = null
   const el = node('div', 'lark-doc-notify-popover')
   el.tabIndex = -1
+  const supportsInert = 'inert' in el
+  const win = el.ownerDocument.defaultView
+  const motionQuery = win?.matchMedia?.('(min-width: 761px) and (prefers-reduced-motion: no-preference)')
   setAttr(el, 'role', 'dialog')
   setAttr(el, 'aria-label', NOTIFY_TITLE)
   const nested = node('div', 'lark-doc-notify-loading-nested')
@@ -157,20 +193,16 @@ export function createNotifications(options = {}) {
     header.appendChild(button)
     return button
   }
-  /**
-   * 飞书真身（截图 970×1264，面板 801 device = 400 CSS）逐像素实测：
-   * 标题 ink 14..95、铃铛 ink 102.5..112（16 框）**紧贴标题右侧**，然后才是右侧两颗**纯文字**按钮
-   * （「关闭通知」ink 255.5..309，无图标）。所以铃铛挂在标题后，承静音开关态。
-   */
-  const status = node('span', 'lark-doc-notify-status')
-  setAttr(status, 'aria-hidden', 'true')
-  header.appendChild(status)
   const mute = action('lark-doc-notify-mute', 'onToggleMute')
+  const muteIcon = node('span', 'lark-doc-notify-action-icon')
+  setAttr(muteIcon, 'aria-hidden', 'true')
   const muteText = node('span', 'lark-doc-notify-mute-text')
-  mute.appendChild(muteText)
+  mute.append(muteIcon, muteText)
   const readAll = action('lark-doc-notify-readall', 'onMarkAllRead')
+  const readIcon = iconNode('check-circle', 16, 'lark-doc-notify-action-icon')
+  setAttr(readIcon, 'aria-hidden', 'true')
   const readAllText = node('span', 'lark-doc-notify-readall-text', '全部已读')
-  readAll.append(readAllText)
+  readAll.appendChild(readAllText)
 
   const empty = node('div', 'lark-doc-notify-empty')
   const image = node('span', 'lark-doc-notify-empty-img')
@@ -205,7 +237,12 @@ export function createNotifications(options = {}) {
   error.appendChild(node('p', 'lark-doc-notify-empty-title', '通知读取失败'))
   const errorText = node('p', 'lark-doc-notify-empty-sub')
   error.appendChild(errorText)
+  const feed = node('div', 'lark-doc-notify-feed')
   const list = node('ul', 'lark-doc-notify-list')
+  const end = node('div', 'lark-doc-notify-feed-end')
+  setAttr(end, 'aria-hidden', 'true')
+  const loadingHistory = node('p', 'lark-doc-notify-page-status', '正在加载更早的通知…')
+  setAttr(loadingHistory, 'role', 'status')
   const more = node('button', 'lark-doc-notify-more', '加载更多通知')
   more.type = 'button'
   more.addEventListener('click', () => { if (!more.disabled) handlers.onLoadMore?.() })
@@ -214,38 +251,56 @@ export function createNotifications(options = {}) {
   const feedback = node('p', 'lark-doc-notify-empty-sub')
   setAttr(feedback, 'role', 'alert')
   const rows = new Map()
+  let lastMuted, observingEnd = false
+  const Observer = el.ownerDocument.defaultView?.IntersectionObserver
+  const observer = Observer && new Observer(entries => {
+    if (observingEnd && el.isConnected && entries.some(entry => entry.isIntersecting)) handlers.onLoadMore?.()
+  }, { root: feed })
   container.appendChild(content)
   nested.appendChild(container)
   el.appendChild(nested)
   el.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     event.preventDefault(); event.stopPropagation(); handlers.onClose?.(true)
   })
 
-  /**
-   * 单条渲染（飞书 `nc-feed-message_wrapper` 的 DOM 复刻）：
-   *   [头像 32 (+未读红点 11)] [标题 14/500 + 后缀 + 引用/灰卡 + 时间 12]
-   * 灰卡里是「引用 + 小头像 16 + 作者: 正文 + 查看剩余 N 条评论」。
-   *
-   * 例外是**系统通知**（权限变更 / 关联资源更新这类没有正文的）：飞书真身里它们是
-   * 无头像的单行灰字（截图 970×1264：ink 距面板左 12..14，行距 50，不带时间），
-   * 走 `is-line` 分支，不套 feed-message 结构。
-   */
-  function buildRow(item) {
-    const view = presentNotification(item)
-    const line = !view.excerpt && !view.quote && view.restCount === 0
+  function buildRow(item, view, line, signature) {
     const row = node('li', 'lark-doc-notify-item')
     row.classList.toggle('is-line', line)
+    row.classList.toggle('is-flat-reply', view.flatReply)
     const button = node('button', 'lark-doc-notify-item-action')
     button.type = 'button'
-    const avatar = avatarNode('lark-doc-notify-item-avatar', view.initial, view.avatar)
+    const avatar = avatarNode('lark-doc-notify-item-avatar', view.ai ? '' : view.flatReply ? view.replyInitial : view.initial, view.ai ? '' : view.avatar)
+    if (view.ai) {
+      avatar.classList.add('is-ai')
+      avatar.appendChild(iconNode('sparkle', 19))
+    }
+    setAttr(avatar, 'aria-hidden', 'true')
     avatar.appendChild(node('span', 'lark-doc-notify-item-badge'))
     const body = node('span', 'lark-doc-notify-item-content')
     body.appendChild(node('span', 'lark-doc-notify-item-title', view.title))
     const suffix = node('span', 'lark-doc-notify-item-suffix', view.suffix)
     if (view.suffix) body.appendChild(suffix)
     if (view.quote && !view.quoteInCard) body.appendChild(node('span', 'lark-doc-notify-item-quote', view.quote))
-    if (view.excerpt || (view.quote && view.quoteInCard)) {
+    if (view.reactions.length) {
+      const reactions = node('span', 'lark-doc-notify-item-reactions')
+      view.reactions.forEach(({ glyph, count }) => {
+        const badge = node('span', 'lark-doc-notify-item-reaction')
+        if (isCommentReactionId(glyph)) {
+          const placeholder = node('span', '', '表情')
+          placeholder.dataset.reactionId = glyph
+          badge.appendChild(placeholder)
+        } else {
+          badge.append(glyph)
+        }
+        if (count) badge.append(` ${count}`)
+        reactions.appendChild(badge)
+      })
+      body.appendChild(reactions)
+    }
+    if (view.suggestion) body.appendChild(node(view.suggestionKind === 'delete' ? 'del' : 'ins', 'lark-doc-notify-item-suggestion', view.suggestion))
+    else if (view.plain && view.excerpt) body.appendChild(node('span', 'lark-doc-notify-item-reply', view.excerpt))
+    else if (view.excerpt || (view.quote && view.quoteInCard)) {
       const card = node('span', 'lark-doc-notify-item-card')
       if (view.quote && view.quoteInCard) card.appendChild(node('span', 'lark-doc-notify-item-quote', view.quote))
       if (view.excerpt) {
@@ -257,19 +312,6 @@ export function createNotifications(options = {}) {
         block.appendChild(message)
         card.appendChild(block)
       }
-      if (view.restCount > 0) {
-        const rest = node('span', 'lark-doc-notify-item-rest-node')
-        rest.appendChild(node('span', 'lark-doc-notify-item-rest', `查看剩余 ${view.restCount} 条评论`))
-        const caret = node('span', 'lark-doc-notify-item-rest-caret')
-        caret.appendChild(iconNode('caretRight', 12))
-        rest.appendChild(caret)
-        rest.addEventListener('click', event => {
-          // 行本身是 button，不能嵌 button；飞书这颗也是 div + onClick 并 stopPropagation。
-          event.stopPropagation()
-          if (typeof handlers.onOpenHistory === 'function') handlers.onOpenHistory(event)
-        })
-        card.appendChild(rest)
-      }
       body.appendChild(card)
     }
     const timeNode = node('span', 'lark-doc-notify-item-time', view.time)
@@ -277,19 +319,71 @@ export function createNotifications(options = {}) {
     button.append(...(line ? [body] : [avatar, body]))
     button.addEventListener('click', () => { if (!button.disabled) handlers.onOpenItem?.(item.id) })
     row.appendChild(button)
+    if (view.restCount > 0) {
+      const rest = node('button', 'lark-doc-notify-item-rest-node')
+      rest.type = 'button'
+      rest.append(node('span', 'lark-doc-notify-item-rest', `查看剩余 ${view.restCount} 条评论`),
+        iconNode('caretRight', 12, 'lark-doc-notify-item-rest-caret'))
+      rest.addEventListener('click', event => {
+        if (item.targetKind === 'comment-history') handlers.onOpenItem?.(item.id)
+        else handlers.onOpenHistory?.(event)
+      })
+      row.appendChild(rest)
+    }
     row.classList.toggle('is-unread', view.unread)
     // 复用判定只看**结构**：标题/正文/引用/剩余条数这些决定「有哪些节点」的字段。
     // 已读、时间、忙碌态都是原地改（`is-unread` / setText / disabled）—— 它们一变就换节点的话，
     // 外部持有的行引用（焦点、测试里的 item）全成孤儿，滚动位置也会跳。
-    row.dataset.signature = JSON.stringify([view.title, view.suffix, view.quote, view.quoteInCard,
-      view.excerpt, view.excerptAuthor, view.excerptAvatar, view.restCount, view.avatar, view.initial, view.time && !line])
+    row.dataset.signature = signature
     return row
   }
 
+  function settleMotion() {
+    motion?.cancel()
+    motion = null
+    motionQuery?.removeEventListener?.('change', settleMotion)
+    if (!wasOpen) el.remove()
+  }
+
+  function animate(open) {
+    if (!motionQuery?.matches || typeof el.animate !== 'function' || !supportsInert || !el.isConnected) {
+      settleMotion()
+      return
+    }
+    const shown = { transform: 'scale(1)', opacity: 1 }
+    const hidden = { transform: 'scale(0.7)', opacity: 0 }
+    let start = open ? hidden : shown
+    if (motion) {
+      const { transform, opacity } = win.getComputedStyle(el)
+      start = { transform, opacity }
+      motion.cancel()
+    }
+    const animation = el.animate([start, open ? shown : hidden], { duration: 200, easing: 'cubic-bezier(.34,.69,.1,1)', fill: 'both' })
+    motion = animation
+    motionQuery.addEventListener?.('change', settleMotion)
+    animation.onfinish = () => { if (motion === animation) settleMotion() }
+  }
+
   function update(state = {}) {
-    mountNode(options.host, el, !!state.open)
-    if (!state.open) { wasOpen = false; restoreAction = null; return }
-    applyStyle(el, { left: `${state.style.left}px`, top: `${state.style.top}px` })
+    const previouslyOpen = wasOpen
+    wasOpen = !!state.open
+    if (!state.open) {
+      observer?.disconnect()
+      observingEnd = false
+      restoreAction = null
+      if (supportsInert) el.inert = true
+      setAttr(el, 'aria-hidden', 'true')
+      if (!state.animateClose) settleMotion()
+      else if (previouslyOpen) animate(false)
+      return
+    }
+    mountNode(options.host, el, true)
+    if (supportsInert) el.inert = false
+    setAttr(el, 'aria-hidden', null)
+    const { left, top, maxHeight } = state.style
+    applyStyle(el, { left: `${left}px`, top: `${top}px`,
+      transformOrigin: state.above ? 'bottom right' : 'top right',
+      maxHeight: maxHeight == null ? '' : `min(${maxHeight}px, max(0px, calc(100dvh - ${top}px - 8px)))` })
     const busy = !!(state.loading || state.writing || state.historyLoading || state.openingId)
     if (busy && el.contains(el.ownerDocument.activeElement) && el.ownerDocument.activeElement !== el) {
       restoreAction = el.ownerDocument.activeElement
@@ -298,9 +392,11 @@ export function createNotifications(options = {}) {
     setAttr(el, 'aria-busy', String(busy))
     const muted = typeof state.muted === 'boolean' ? state.muted : state.muteLabel === '开启通知'
     setText(muteText, state.muteLabel || (muted ? '开启通知' : '关闭通知'))
-    status.replaceChildren(iconNode(muted ? 'bell-off' : 'bell', 16))
+    if (muted !== lastMuted) { muteIcon.replaceChildren(iconNode(muted ? 'bell' : 'bell-off', 16)); lastMuted = muted }
     mute.disabled = busy
     readAll.disabled = !!state.allReadDisabled || busy
+    if (readAll.disabled) readIcon.remove()
+    else if (!readIcon.parentNode) readAll.prepend(readIcon)
     setAttr(mute, 'aria-disabled', String(mute.disabled))
     setAttr(readAll, 'aria-disabled', String(readAll.disabled))
     readAll.classList.toggle('is-disabled', readAll.disabled)
@@ -309,40 +405,70 @@ export function createNotifications(options = {}) {
     const alive = new Set()
     const slots = items.map(item => {
       alive.add(item.id)
-      const next = buildRow(item)
-      const previous = rows.get(item.id)
-      const keep = previous && previous.dataset.signature === next.dataset.signature
-      const row = keep ? previous : next
       const view = presentNotification(item)
+      const line = !view.excerpt && !view.quote && !view.ai && !view.suggestion && !view.reactions.length && view.restCount === 0
+      const signature = JSON.stringify([view.title, view.suffix, view.quote, view.quoteInCard,
+        view.excerpt, view.excerptAuthor, view.excerptAvatar, view.restCount, view.avatar, view.initial, view.flatReply, view.replyInitial,
+        view.ai, view.plain, view.reactions, view.suggestion, view.suggestionKind, item.targetKind, !!view.time && !line])
+      const previous = rows.get(item.id)
+      const keep = previous && previous.dataset.signature === signature
+      const row = keep ? previous : buildRow(item, view, line, signature)
       row.classList.toggle('is-unread', view.unread)
+      row.classList.toggle('is-resolution', item.type === 'resolved' || item.type === 'whole-resolved')
+      row.classList.toggle('is-resolution-preview', view.resolutionPreview)
       const timeNode = row.querySelector('.lark-doc-notify-item-time')
       if (timeNode) setText(timeNode, view.time)
       row.firstElementChild.disabled = busy || item.actionable === false || typeof handlers.onOpenItem !== 'function'
+      const rest = row.querySelector('.lark-doc-notify-item-rest-node')
+      if (rest) rest.disabled = busy || (item.targetKind === 'comment-history'
+        ? row.firstElementChild.disabled : typeof handlers.onOpenHistory !== 'function')
       rows.set(item.id, row)
       return { node: row, on: true }
     })
     rows.forEach((_row, id) => { if (!alive.has(id)) rows.delete(id) })
     syncChildren(list, slots)
+    if (!loadingReactionIcons && list.querySelector('[data-reaction-id]')) {
+      loadingReactionIcons = true
+      void loadReactionCatalog().then(catalog => {
+        el.style.setProperty('--ld-comment-reaction-sprite', `url("${catalog.sprite}")`)
+        list.querySelectorAll('[data-reaction-id]').forEach(placeholder => {
+          placeholder.replaceWith(reactionIcon(catalog, placeholder.dataset.reactionId, 18, 'var(--ld-comment-reaction-sprite)'))
+        })
+      }).catch(() => {
+        // Keep the label and count if the lazy asset cannot load.
+      }).finally(() => { loadingReactionIcons = false })
+    }
     const failed = !!state.loadError && !state.loading && items.length === 0
     more.disabled = busy
     query.disabled = busy
     setText(more, state.historyLoading ? '正在加载…' : state.historyError ? '重试加载更多通知' : '加载更多通知')
     setText(feedback, state.actionError || state.historyError || '')
+    const autoPage = !!observer && !failed && !state.empty && !!state.hasMore && !state.historyError && !busy
+    syncChildren(feed, [
+      { node: list, on: true },
+      { node: loadingHistory, on: !!state.historyLoading },
+      { node: more, on: !!state.historyError || (!observer && !!state.hasMore && !state.historyLoading) },
+      { node: end, on: !!state.hasMore },
+    ])
     syncChildren(content, [
       { node: header, on: true },
       { node: error, on: failed },
       { node: empty, on: !failed && !!state.empty },
-      { node: list, on: !failed && !state.empty },
       { node: feedback, on: !!(state.actionError || state.historyError) },
-      { node: more, on: !!state.hasMore || !!state.historyError },
+      { node: feed, on: !failed && !state.empty || !!state.historyError },
       { node: query, on: !!state.pendingId },
     ])
-    if (!wasOpen || el.ownerDocument.activeElement === el) {
+    if (autoPage !== observingEnd) {
+      observingEnd = autoPage
+      if (autoPage) observer.observe(end)
+      else observer?.disconnect()
+    }
+    if ((!previouslyOpen && state.focusOnOpen !== false) || el.ownerDocument.activeElement === el) {
       const target = restoreAction?.isConnected && !restoreAction.disabled ? restoreAction : mute
       ;(busy ? el : target).focus({ preventScroll: true })
       if (!busy) restoreAction = null
     }
-    wasOpen = true
+    if (!previouslyOpen) animate(true)
   }
-  return { el, update, destroy() { el.remove(); rows.clear() } }
+  return { el, update, destroy() { observer?.disconnect(); wasOpen = false; settleMotion(); rows.clear() } }
 }

@@ -1,5 +1,6 @@
 /* global globalThis */
 const methods = ['login', 'queryLogin', 'refresh', 'logout', 'getState', 'getCsrfToken', 'subscribe', 'dispose']
+export const MAX_IDENTITY_LIFETIME_MS = 60000
 export function createIdentityProvider(provider) {
   if (provider == null) return null
   const missing = methods.filter(key => typeof provider[key] !== 'function')
@@ -69,7 +70,7 @@ export function createHttpIdentityProvider(options = {}) {
     if (result.length !== 32) throw fail('IDENTITY_CRYPTO_REQUIRED')
     return 'sha256:' + Array.from(result, byte => byte.toString(16).padStart(2, '0')).join('')
   }
-  async function send(path, body, token, currentEpoch) {
+  async function send(path, body, token, currentEpoch, readOnly = false) {
     const controller = new AbortController(); controllers.add(controller)
     const started = { wall: Date.now(), mono: monotonic() }
     let timer, response
@@ -80,13 +81,22 @@ export function createHttpIdentityProvider(options = {}) {
     cancelled.catch(() => {})
     const stage = async work => { guard(currentEpoch); const value = await Promise.race([work(), cancelled]); guard(currentEpoch); return value }
     try {
-      response = await stage(() => request(root + path, { method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal,
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(token ? { 'X-CSRF-Token': token } : {}) }, body: JSON.stringify(body) }))
+      const init = { credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal }
+      const headers = { Accept: 'application/json', ...(token ? { 'X-CSRF-Token': token } : {}) }
+      if (readOnly) {
+        response = await stage(() => request(root + path + '?' + new URLSearchParams({ docId }),
+          { ...init, method: 'GET', headers }))
+      }
+      if (!readOnly || [404, 405].includes(response?.status)) {
+        if (response?.body) await response.body.cancel().catch(() => {})
+        response = await stage(() => request(root + path, { ...init, method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
+      }
       if (!response || !Number.isInteger(response.status) || response.redirected || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(response.headers?.get?.('Content-Type') || '')) throw fail('IDENTITY_RESULT_UNKNOWN', body.operationId)
       const data = await stage(() => response.json())
       if (response.status === 200 && data?.status === 'authenticated' && exact(data, ['status', 'principalId', 'canCreate', 'csrfToken', 'refreshAfterMs', 'expiresInMs']) && principal(data.principalId) && data.canCreate === false &&
-        typeof data.csrfToken === 'string' && /^[A-Za-z0-9_-]{43}(?![\s\S])/.test(data.csrfToken) && Number.isInteger(data.expiresInMs) && data.expiresInMs >= 1000 && data.expiresInMs <= 4000 &&
-        Number.isInteger(data.refreshAfterMs) && data.refreshAfterMs >= 250 && data.refreshAfterMs <= Math.min(1000, Math.floor(data.expiresInMs / 3)) && path !== '/logout') return { data, started }
+        typeof data.csrfToken === 'string' && /^[A-Za-z0-9_-]{43}(?![\s\S])/.test(data.csrfToken) && Number.isInteger(data.expiresInMs) && data.expiresInMs >= 1000 && data.expiresInMs <= MAX_IDENTITY_LIFETIME_MS &&
+        Number.isInteger(data.refreshAfterMs) && data.refreshAfterMs >= 250 && data.refreshAfterMs <= Math.floor(data.expiresInMs / 3) && path !== '/logout') return { data, started }
       if (response.status === 503 && data?.status === 'unknown' && ['IDENTITY_UNKNOWN', 'COMMIT_UNKNOWN'].includes(data.code) &&
         exact(data, ['status', 'code', ...(data.operationId === undefined ? [] : ['operationId'])]) &&
         (data.operationId === undefined || body.operationId && data.operationId === body.operationId)) return { data, started }
@@ -111,12 +121,14 @@ export function createHttpIdentityProvider(options = {}) {
     status = 'authenticated'; principalId = data.principalId; csrf = lastCsrf = data.csrfToken; code = null; refreshAfterMs = data.refreshAfterMs
     leaseWall = wall; leaseMono = mono; leaseStarted = started.wall; requiresLogin = false
     expiryTimer = setTimeout(expire, remaining())
-    refreshTimer = setTimeout(() => { if (!disposed) void refresh().catch(() => {}) }, Math.min(refreshAfterMs, Math.max(1, Math.floor(remaining() / 3))))
+    const delay = options.renewNearExpiry && remaining() > 12000 ? remaining() - 10000 :
+      Math.min(refreshAfterMs, Math.max(1, Math.floor(remaining() / 3)))
+    refreshTimer = setTimeout(() => { if (!disposed) void refresh().catch(() => {}) }, delay)
     notify(); guard(currentEpoch); return state()
   }
-  async function execute(path, body, token, currentEpoch, record, query = false) {
+  async function execute(path, body, token, currentEpoch, record, query = false, readOnly = false) {
     try {
-      const { data, started } = await send(path, body, token, currentEpoch); guard(currentEpoch)
+      const { data, started } = await send(path, body, token, currentEpoch, readOnly); guard(currentEpoch)
       if (record) record.status = data.status
       if (data.status === 'authenticated') return accept(data, started, query, currentEpoch)
       clear(data.status, data.code || null, record ? record.operationId : operationId)
@@ -208,7 +220,7 @@ export function createHttpIdentityProvider(options = {}) {
       typeof input.csrfToken !== 'string' || !/^[A-Za-z0-9_-]{43}(?![\s\S])/.test(input.csrfToken)) return Promise.reject(fail('IDENTITY_CSRF_REQUIRED'))
     if (shareAccess || ['authenticated', 'authenticating'].includes(status) || hasLoginPending()) return Promise.reject(fail('IDENTITY_ORIGINAL_KEY_REQUIRED'))
     requiresLogin = false; leaseWall = leaseMono = 0; clear('authenticating', null, null)
-    return execute('/current', { docId }, input.csrfToken, epoch)
+    return execute('/current', { docId }, input.csrfToken, epoch, undefined, false, options.readOnlyResume === true)
   }
   function refresh() {
     expire()

@@ -16,6 +16,7 @@
  * 🔴 抓取失败**不是错误态**：飞书实测就是一张「URL + 域名标题」的简卡，
  * 无文案、无重试、无 toast（02 §24 ③-ter）。所以这里失败只做一件事 —— 收起骨架。
  */
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { NodeSelection } from '@tiptap/pm/state'
 import { BOOKMARK_VARIANT, readBookmark, renderBookmarkCard } from '../embed/bookmark'
@@ -33,7 +34,7 @@ function clearChildren(element) {
   while (element.firstChild) element.removeChild(element.firstChild)
 }
 
-export function createBookmarkNodeView(props) {
+export function createBookmarkNodeView(props, target) {
   const { node, extension } = props
   const options = (extension && extension.options) || {}
   const host = props.editor || (extension && extension.editor) || null
@@ -210,7 +211,7 @@ export function createBookmarkNodeView(props) {
     result.then(settle, () => { if (!destroyed && token === fetchToken) showReady() })
   }
 
-  const dom = renderElement() || document.createElement('div')
+  const dom = attachAtomDom(target, renderElement() || document.createElement('div'))
   syncAsyncBlockDomState(dom, currentNode.attrs && currentNode.attrs.asyncState)
   if (dom && typeof dom.addEventListener === 'function') {
     dom.addEventListener('click', onClick)

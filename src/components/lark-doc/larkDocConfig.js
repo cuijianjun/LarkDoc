@@ -30,6 +30,7 @@ export const LARK_DOC_IMPORT_FORMATS = Object.freeze([
   Object.freeze({ value: 'html', extensions: Object.freeze(['html', 'htm']), label: 'HTML' }),
   Object.freeze({ value: 'json', extensions: Object.freeze(['json']), label: 'JSON' }),
   Object.freeze({ value: 'md', extensions: Object.freeze(['md', 'markdown', 'mark', 'txt']), label: 'Markdown' }),
+  Object.freeze({ value: 'confluence', extensions: Object.freeze(['zip']), label: 'Confluence HTML' }),
   Object.freeze({ value: 'docx', extensions: Object.freeze(['doc', 'docx']), label: 'Word' }),
 ])
 
@@ -96,6 +97,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     // 标题栏隐藏时，header-actions 由兼容工具栏的「⋯」或独立操作行承接。
     headerVisible: true,
     compactHeader: false,
+    aiToolbarOpensChat: false,
   },
   /**
    * 文档三态（编辑 / 修订 / 阅读）—— 顶栏「编辑」下拉、工具栏「阅读模式」按钮、
@@ -153,6 +155,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     // 两个入口分别显隐：只留导出（`importEnabled:false`）或只留导入都可以。
     importEnabled: true,
     exportEnabled: true,
+    browserOnlyExport: false,
     // 按钮文案，可整体改写（多语言 / 业务口径）。
     importLabel: '导入',
     exportLabel: '导出',
@@ -252,6 +255,7 @@ export function createLarkDocConfig(overrides = {}) {
   config.layout.toolbarVisible = config.layout.toolbarVisible !== false
   config.layout.headerVisible = config.layout.headerVisible !== false
   config.layout.compactHeader = config.layout.headerVisible && config.layout.compactHeader === true
+  config.layout.aiToolbarOpensChat = config.layout.aiToolbarOpensChat === true
   config.toolbar.marksAllow = Array.isArray(config.toolbar.marksAllow) ? config.toolbar.marksAllow.filter((id) => typeof id === 'string') : null
   config.network.mode = ['offline', 'allowlist', 'open'].includes(config.network.mode) ? config.network.mode : DEFAULT_LARK_DOC_CONFIG.network.mode
   config.network.allowlist = Array.isArray(config.network.allowlist)
@@ -281,6 +285,7 @@ export function createLarkDocConfig(overrides = {}) {
   /* —— 导入 / 导出 —— */
   config.importExport.importEnabled = config.importExport.importEnabled !== false
   config.importExport.exportEnabled = config.importExport.exportEnabled !== false
+  config.importExport.browserOnlyExport = config.importExport.browserOnlyExport === true
   config.importExport.importLabel = normalizeLabel(config.importExport.importLabel, DEFAULT_LARK_DOC_CONFIG.importExport.importLabel)
   config.importExport.exportLabel = normalizeLabel(config.importExport.exportLabel, DEFAULT_LARK_DOC_CONFIG.importExport.exportLabel)
   config.importExport.importFormats = normalizeFormatList(config.importExport.importFormats, LARK_DOC_IMPORT_FORMATS, DEFAULT_LARK_DOC_CONFIG.importExport.importFormats)

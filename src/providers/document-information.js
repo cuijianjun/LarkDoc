@@ -2,12 +2,14 @@
 export function createDocumentInformationPort(context) {
   const { tenantId, docId, send, tenantUrl, requireCapability, operationId, error, contextChanged, decimal, digest, nextRevision } = context
   const records = new Map(), recovery = new Map(), retired = new Set()
-  let knownGeneration = '0', likeRevision = '0', informationRevision = '0'
+  let knownGeneration = '0', likeRevision = '0', informationRevision = '0', panelProjection = true
   const invalid = () => error('DOCUMENT_INFORMATION_INVALID')
   const id = value => typeof value === 'string' && value.length > 0 && value.length <= 256
   const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
   const compare = (a, b) => a.length === b.length ? (a < b ? -1 : a === b ? 0 : 1) : a.length < b.length ? -1 : 1
   const categories = ['all', 'share', 'duplicate', 'download', 'settings']
+  const categoryKinds = { share: ['permissions'], duplicate: ['duplicate', 'template-enable', 'template-disable'],
+    download: ['download'], settings: ['sharing-settings'] }
   function fresh(value) {
     if (!value || !decimal(value.privacyGeneration)) throw invalid()
     if (compare(value.privacyGeneration, knownGeneration) < 0) throw error('DOCUMENT_INFORMATION_STALE')
@@ -28,10 +30,14 @@ export function createDocumentInformationPort(context) {
       (!categories.includes(value.category) || !Array.isArray(value.supportedCategories) || !value.supportedCategories.includes('all') ||
         !value.supportedCategories.includes(value.category) || value.supportedCategories.some(item => !categories.includes(item)) || new Set(value.supportedCategories).size !== value.supportedCategories.length)) throw invalid()
     if (kind === 'operations' && value.category !== undefined && value.category !== 'all' &&
-      value.items.some(row => row.kind !== ({ share: 'permissions', duplicate: 'duplicate', download: 'download', settings: 'sharing-settings' })[value.category])) throw invalid()
+      value.items.some(row => !categoryKinds[value.category].includes(row.kind))) throw invalid()
     if (kind === 'information' && ([value.ownerId, value.creatorId].some(item => item !== null && !id(item)) ||
+      (value.editorIds !== undefined && (!Array.isArray(value.editorIds) || value.editorIds.length > 100 ||
+        value.editorIds.some(item => !id(item)) || new Set(value.editorIds).size !== value.editorIds.length)) ||
       [value.createdAt, value.updatedAt].some(item => item !== null && !date(item)) || !value.interaction ||
-      ['visitors', 'visits', 'todayVisits', 'comments'].some(key => !decimal(value.interaction[key])) || (value.interaction.likes !== null && !decimal(value.interaction.likes)) || !value.coverage || (value.interaction.likes !== null && value.coverage.likes !== 'current-document') ||
+      ['visitors', 'visits', 'todayVisits', 'comments'].some(key => !decimal(value.interaction[key])) ||
+      ['todayVisitors', 'todayComments', 'todayLikes'].some(key => value.interaction[key] !== undefined && !decimal(value.interaction[key])) ||
+      (value.interaction.likes !== null && !decimal(value.interaction.likes)) || !value.coverage || (value.interaction.likes !== null && value.coverage.likes !== 'current-document') ||
       (value.informationRevision !== undefined && !decimal(value.informationRevision)))) throw invalid()
     if (kind === 'information' && value.informationRevision !== undefined) {
       if (compare(value.informationRevision, informationRevision) < 0) throw error('DOCUMENT_INFORMATION_STALE')
@@ -54,6 +60,10 @@ export function createDocumentInformationPort(context) {
       current(record); requireCapability('canView')
       if (!querying && result.status >= 400 && result.status < 500) throw error(result.data?.code || 'DOCUMENT_INFORMATION_REJECTED', result.status)
       const wrapper = result.data, value = querying && record.kind !== 'like' ? wrapper?.result : wrapper
+      if (querying && record.kind === 'privacy' && result.status === 200 && wrapper?.status === 'unknown' &&
+        wrapper.code === 'OPERATION_UNKNOWN' && wrapper.operationId === record.operationId) {
+        record.retryable = true
+      }
       if (wrapper?.status === 'unknown' && wrapper.operationId === record.operationId && wrapper.requestHash !== undefined) {
         if (!digest(wrapper.requestHash) || (record.requestHash && wrapper.requestHash !== record.requestHash)) throw invalid()
         record.requestHash = wrapper.requestHash
@@ -80,22 +90,35 @@ export function createDocumentInformationPort(context) {
     } catch (cause) {
       current(record)
       const httpStatus = cause.status
-      record.status = !querying && httpStatus >= 400 && httpStatus < 500 ? 'rejected' : 'unknown'
+      // Privacy POST can commit before a subsequent admission check masks the result.
+      const masked = record.kind === 'privacy' && [401, 403, 404].includes(httpStatus) && cause.code !== 'CSRF_DENIED'
+      record.status = !querying && !masked && httpStatus >= 400 && httpStatus < 500 ? 'rejected' : 'unknown'
+      if (record.status === 'rejected') recovery.delete(record.operationId)
       throw Object.assign(cause, { operationId: record.operationId, httpStatus, status: record.status })
     }
   }
   return {
-    async read(input) {
+    async read(input, panel = false) {
       requireCapability('canView')
       const object = input && typeof input === 'object' && !Array.isArray(input)
       if (!object && typeof input !== 'string' || object && (Object.keys(input).length !== 2 || Object.keys(input).some(key => !['kind', 'category'].includes(key)) || input.kind !== 'operations' || !categories.includes(input.category))) throw invalid()
       const kind = object ? input.kind : input, category = object ? input.category : kind === 'operations' ? 'all' : null
       if (!Object.prototype.hasOwnProperty.call(paths, kind)) throw invalid()
       const path = paths[kind] + (object && category ? '?category=' + encodeURIComponent(category) : kind === 'information' ? '?timeZone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') : '')
-      const value = await send(path); requireCapability('canView')
+      let value
+      if (panel && panelProjection && (kind === 'information' || kind === 'operations')) {
+        try { value = await send(path + (path.includes('?') ? '&' : '?') + 'projection=panel') }
+        catch (cause) {
+          if (cause.status !== 400 || cause.code !== 'INVALID_REQUEST') throw cause
+          panelProjection = false
+          value = await send(path)
+        }
+      } else value = await send(path)
+      requireCapability('canView')
       if (kind === 'operations' && category && value?.category !== undefined && value.category !== category) throw invalid()
       return snapshot(kind, value)
     },
+    readPanel(input) { return this.read(input, true) },
     request(input) {
       requireCapability('canView')
       const kind = input?.kind
@@ -128,11 +151,19 @@ export function createDocumentInformationPort(context) {
       let record = records.get(id) || recovery.get(id)
       if (!record) { if (retired.has(id)) throw contextChanged(id); throw error('DOCUMENT_INFORMATION_OPERATION_NOT_FOUND') }
       if (!records.has(id)) { record = { ...record }; records.set(id, record) }
+      record.retryable = false
       return execute(record, true)
+    },
+    retry(id) {
+      const record = records.get(id)
+      if (record?.kind !== 'privacy' || record.status !== 'unknown' || record.retryable !== true) throw invalid()
+      record.retryable = false; record.status = 'pending'
+      return execute(record, false)
     },
     operation(kind) {
       const value = pending(kind)
-      return value ? { operationId: value.operationId, status: value.status, kind: value.kind } : null
+      return value ? { operationId: value.operationId, status: value.status, kind: value.kind,
+        ...(value.retryable ? { retryable: true } : {}) } : null
     },
     canRecover: id => recovery.has(id),
     observeInformationRevision(value) { if (!decimal(value)) throw invalid(); if (compare(value, informationRevision) > 0) informationRevision = value },
@@ -141,7 +172,8 @@ export function createDocumentInformationPort(context) {
       const keep = reason === 'authorization-required'
       if (!keep) { recovery.forEach((_, id) => retired.add(id)); recovery.clear() }
       records.forEach((record, id) => {
-        if (keep && ['pending', 'unknown', 'committed'].includes(record.status)) recovery.set(id, { ...record, status: record.status === 'committed' ? 'committed' : 'unknown' })
+        if (keep && ['pending', 'unknown', 'committed'].includes(record.status)) recovery.set(id, { ...record, retryable: false,
+          status: record.status === 'committed' ? 'committed' : 'unknown' })
         else retired.add(id)
       }); records.clear()
     },

@@ -6,7 +6,7 @@
  * `commentsMixin.js` 仍把公开的五个重新导出，对外签名不变。
  */
 
-export const documentMentionScope = scope => scope === 'document' || (typeof scope === 'string' && /^edit\/[^/]+\/[^/]+$/.test(scope))
+export const documentMentionScope = scope => ['document','selection'].includes(scope) || (typeof scope === 'string' && /^edit\/[^/]+\/[^/]+$/.test(scope))
 
 
 
@@ -72,12 +72,24 @@ export function commentLauncher(ed, imageScope) {
   const style = header && win?.getComputedStyle(header)
   const visibleHeader = header && rect.height > 0 && !header.hidden && style?.display !== 'none' && style?.visibility !== 'hidden'
   const desktop = !ed._mobileEditorMedia?.matches
+  const compactDesktop = desktop && ed.compactHeader === true && !(win?.innerWidth <= 760)
+  const content = compactDesktop && root?.querySelector('.lark-doc-body')?.getBoundingClientRect()
   const toolbar = desktop && root?.querySelector('.lark-doc-toolbar')
+  const toolbarBounds = toolbar?.getBoundingClientRect?.()
+  const available = !imageScope && ed.commentCan?.('canView') === true && ed.featureEnabled?.('comments') !== false &&
+    !!ed.commentProvider?.() && !ed.versionPreviewPageId && (!ed.slides || ed.presentationMode === 'document')
+  // fixed 定位的视口右缘不含经典滚动条。
+  const viewportRight = root?.ownerDocument.documentElement?.clientWidth || win?.innerWidth || 0
+  const right = Math.max(0, viewportRight - (content?.right ?? bounds?.right ?? viewportRight))
   return {
     desktop,
-    visible: !imageScope && ed.commentCan?.('canView') === true && ed.featureEnabled?.('comments') !== false && !!ed.commentProvider?.(),
-    top: Math.max(0, toolbar?.getBoundingClientRect?.().bottom || 0, visibleHeader ? rect.bottom : bounds?.top || 0),
-    right: Math.max(0, (win?.innerWidth || 0) - (bounds?.right || win?.innerWidth || 0)),
+    available,
+    visible: available && (!compactDesktop || ed.commentSelectionCount > 0),
+    top: Math.max(0, content?.top || 0, toolbarBounds?.height ? toolbarBounds.bottom : 0,
+      visibleHeader ? rect.bottom : bounds?.top || 0),
+    right,
+    railRight: right,
+    bottom: content ? Math.max(0, (win?.innerHeight || 0) - content.bottom) : 0,
   }
 }
 

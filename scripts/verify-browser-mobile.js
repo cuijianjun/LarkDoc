@@ -8,6 +8,7 @@ const { chromium, devices } = require('playwright-core')
 const BASE = process.argv[2] || 'http://127.0.0.1:54189/lark-doc'
 const ROOT = path.resolve(__dirname, '..')
 function executable() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library/Caches/ms-playwright')
   for (const dir of fs.readdirSync(cache).filter(n => /^chromium-\d+$/.test(n)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))) {
     for (const suffix of ['chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {
@@ -147,6 +148,9 @@ async function main() {
         const record = { id: 'mobile-version', label: 'Mobile saved version', createdAt: Date.now(), author: { id: 'account-b', name: 'Second account' }, kind: 'manual', blockCount: 1, payload: new Uint8Array([1, 2, 3]) }
         window.__mobileRestoreCalls = 0
         vm.session.setProvider('versioning', { list: async () => [record], get: async () => record, createSnapshot: async () => { throw new Error('Write must not be called') }, restore: async () => { window.__mobileRestoreCalls++; throw new Error('Restore must not be called') } })
+        if (await vm.openVersionPanel() !== false) throw new Error('Read-only identity opened restricted edit history')
+        vm.session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canEdit: true, canRestoreVersion: false, canCreateVersion: false }) })
+        await vm.session.refreshCapabilities()
         await vm.openVersionPanel()
         await vm.selectVersion(record.id)
       })

@@ -21,13 +21,23 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createIsvNodeView } from '../nodeviews/isv'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import {
   ISV_KINDS,
   safeIsvAppId, safeIsvInstanceId, safeIsvAlign, safeIsvKind, safeIsvHeight,
   safeButtonText, safeButtonColor, safeButtonAction, safeIsvLink,
-  normalizeIsv, validateIsvButton,
+  normalizeIsv, readIsv, validateIsvButton,
 } from '../embed/isv'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/isv'), 'createIsvNodeView', 'div', {
+  className: 'block docx-isv-block',
+  height(node) {
+    const view = readIsv(node.attrs)
+    // The catalog's reserved frame and the 29px trailing selection area are
+    // part of document layout before the interactive iframe can mount.
+    return view?.kind === ISV_KINDS.catalog ? view.height + 29 : 0
+  },
+})
 
 /**
  * 常量与判定函数的唯一出处是判定层 `core/embed/isv.js`（块定义 / NodeView / 面板三点
@@ -210,7 +220,7 @@ const Isv = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('isv') || createIsvNodeView },
+  addNodeView() { return getNodeView('isv') || renderNodeView },
 })
 
 export { Isv }

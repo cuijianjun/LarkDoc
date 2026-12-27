@@ -8,9 +8,16 @@
 import { bindThreads } from '../../../core/comments/binding'
 import { encodeAnchor, decodeAnchor } from '../../../core/comments/anchor'
 import { loadReactionCatalog } from '../../../core/comments/reactionCatalog'
+import { isCommentThumbsUp } from '../../../core/comments/reaction-ids'
 import { createCommentOperationId } from '../../../providers/comments'
 import { projectCapabilityUi } from '../../../core/policy/capability'
 import { commentGate, commentDraftText } from './commentMixinShared'
+
+function newerCommentThread(candidate, current) {
+  const next = candidate?.threadRevision, previous = current?.threadRevision
+  return typeof next === 'string' && typeof previous === 'string' &&
+    (next.length > previous.length || next.length === previous.length && next > previous)
+}
 
 export const commentsCapabilityMethods = {
   // —— 闸门与 Provider ——
@@ -85,7 +92,8 @@ export const commentsCapabilityMethods = {
       })
       if (!scope.current()) return false
       if (result?.status !== 'committed' || !result.like) throw new Error('unconfirmed')
-      this.commentDocumentLike = { snapshot: result.like, busy: false, pending: '', error: '' }
+      this.commentDocumentLike = { snapshot: result.like, busy: false, pending: '', error: '',
+        celebrate: !state.pending && state.snapshot?.liked === false && result.like.liked === true }
       return true
     } catch (error) {
       if (scope.current()) this.commentDocumentLike = { ...state, busy: false,
@@ -103,81 +111,162 @@ export const commentsCapabilityMethods = {
   },
 
   // —— 读取与绑定 ——
-  async loadComments() {
+  loadCommentOverview(fresh = false) {
+    if (!this.commentProvider()?.listSummary || this._commentDetailsRequested || this.commentSidebarOpen ||
+      this.commentHistoryOpen || this.commentComposerOpen || this._commentReconcileAfterAuthorization) return this.loadComments()
+    return this.loadComments(fresh ? 'fresh' : 'summary')
+  },
+  async loadComments(summary = false) {
     const generation = ++this.commentLoadGeneration
+    const source = this.commentSourceThreads
     const current = this.commentOperationCurrent()
     const provider = this.commentProvider()
     if (!provider || !this.commentCan('canView')) {
       this.resetCommentImages(true)
+      this.commentSummary = null
       this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []
       this.refreshCommentDecorations()
       return []
     }
+    if (!summary && provider.listSummary) this._commentDetailsRequested = true
+    const ownsLoad = () => current() && generation === this.commentLoadGeneration &&
+      provider === this.commentProvider() && this.commentCan('canView')
+    if (!summary && this.commentHistoryOpen) this.commentHistoryStatus = 'loading'
     try {
-      const threads = this.session && typeof this.session.listComments === 'function'
-        ? await this.session.listComments() : await provider.list({ documentId: this.session && this.session.documentId })
-      if (!current() || generation !== this.commentLoadGeneration || provider !== this.commentProvider() || !this.commentCan('canView')) return []
-      const visible = provider.isRemote ? threads : threads.filter(thread => thread.scope !== 'document' || thread.visibility !== 'private'
+      let threads = summary ? await this.session.listCommentSummary(summary === 'fresh') :
+        this.session?.listComments ? await this.session.listComments() : await provider.list({ documentId: this.session?.documentId })
+      if (!ownsLoad()) return []
+      if (summary) {
+        this.commentSummary = threads
+        this.installCommentDecorations()
+        this.refreshCommentDecorations()
+        this.updateCommentPanels()
+        // 有有效选区时才补读详情，右缘数字需要可见发言数量。
+        if (!this.compactHeader || this.isNarrowViewport || !this.commentSelectionCount) return threads
+        threads = await this.session.listComments()
+        if (!ownsLoad()) return []
+        this._commentDetailsRequested = true
+      }
+      this.commentSummary = null
+      let visible = provider.isRemote ? threads : threads.filter(thread => thread.scope !== 'document' || thread.visibility !== 'private'
         || thread.author?.id === this.commentAuthor.id || thread.participants?.includes(this.commentAuthor.id))
+      // A live invalidation read may have started before our write committed.
+      if (provider.isRemote && source !== this.commentSourceThreads) {
+        const live = new Map(this.commentSourceThreads.map(thread => [thread.id, thread]))
+        visible = visible.map(thread => newerCommentThread(live.get(thread.id), thread) ? live.get(thread.id) : thread)
+      }
       this.commentSourceThreads = visible
       this.commentThreads = bindThreads(this.editor ? this.editor.state.doc : null, visible, this.commentAnchorCodec)
-      // 列表里已有表情回复时预取目录，否则重开文档的 chip 只能退化成文字。
-      if (!this.commentReactionCatalog && this.commentThreads.some(thread => thread.replies.some(reply => reply.reactions?.length))) {
-        try {
-          const catalog = await loadReactionCatalog()
-          if (!current() || generation !== this.commentLoadGeneration || provider !== this.commentProvider() || !this.commentCan('canView')) return this.commentThreads || []
+      this.syncCommentImages()
+      if (!this.commentReactionCatalog && this.commentThreads.some(thread => !thread.tombstone && thread.replies.some(reply => !reply.tombstone && (
+        reply.reactions?.some(item => !isCommentThumbsUp(item.emoji)) ||
+        this.commentSidebarOpen && !this._mobileEditorMedia?.matches && this.commentAllowed('react', thread.id, reply.id)
+      )))) {
+        void loadReactionCatalog().then(catalog => {
+          if (!ownsLoad()) return
           this.commentReactionCatalog = catalog
-        } catch (_) { /* Replies stay readable if an optional icon chunk cannot be loaded. */ }
+        }).catch(() => { /* Replies stay readable if an optional icon chunk cannot be loaded. */ })
       }
       if (this.commentParticipantThread && !this.commentAllowed('participants', this.commentParticipantThread)) this.resetCommentParticipants()
       if (this.commentReactionContext && !this.commentAllowed('react', this.commentReactionContext.threadId, this.commentReactionContext.replyId)) this.closeCommentReaction()
       if (this.commentTranslationState && !this.commentTranslationIsCurrent(this.commentTranslationState)) this.commentTranslationState = null
-      this.syncCommentImages()
       this.installCommentDecorations()
       this.refreshCommentDecorations()
       this.updateCommentPanels()
       return this.commentThreads
     } catch (error) {
-      if (!current() || generation !== this.commentLoadGeneration || provider !== this.commentProvider() || !this.commentCan('canView')) return []
+      if (!ownsLoad()) return []
       if (!this.commentDisposed && generation === this.commentLoadGeneration) {
+        if (!summary && this.commentHistoryOpen) this.commentHistoryStatus = 'error'
+        if ([401, 403, 404].includes(error.httpStatus || error.status)) this.commentSummary = null
         this.resetCommentImages(true)
         this.closeCommentReaction()
         this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []
-        this.commentMessage = error.code || error.message
+        if (!this.commentHistoryOpen || summary) this.commentMessage = error.code || error.message
         this.refreshCommentDecorations()
       }
       throw error
+    } finally {
+      if (ownsLoad() && !summary && this.commentHistoryStatus === 'loading') this.commentHistoryStatus = ''
     }
+  },
+  applyCommentThreadReceipt(input, thread, sending) {
+    if (!thread || thread.id !== input.threadId || !Array.isArray(thread.replies)) return false
+    const changedReply = sending
+      ? thread.replies.find(reply => reply.id && !sending.existingReplies.has(reply.id) && !reply.tombstone &&
+        reply.author?.id === input.author?.id && reply.content === input.content)
+      : thread.replies.find(reply => reply.id === input.replyId)
+    if (!changedReply) return false
+    const latest = this.commentSourceThreads?.find(item => item.id === thread.id)
+    if (!latest || this.commentSummary) return false
+    if (newerCommentThread(latest, thread)) return true
+    if (latest.threadRevision === thread.threadRevision) {
+      return sending ? !!latest.replies?.some(reply => reply.id === changedReply.id)
+        : newerCommentThread(thread, { threadRevision: input.expectedRevision })
+    }
+    if (!newerCommentThread(thread, latest)) return false
+    this.commentSourceThreads = this.commentSourceThreads.map(item => item.id === thread.id ? thread : item)
+    this.updateCommentPanels()
+    if (sending) {
+      this.syncCommentImages()
+      this.refreshCommentDecorations()
+    }
+    return true
   },
   async runCommentWrite(method, input, sessionMethod) {
     if (this.commentBusy || this.commentPendingOperation) return null
     const provider = this.commentProvider()
     if (!provider || typeof provider[method] !== 'function') return null
     const current = this.commentOperationCurrent()
-    const capability = ['resolve', 'reopen'].includes(method) ? 'canResolveComment' : 'canComment'
+    const authorizationGeneration = this.session?._authorizationGeneration
+    const capability = method === 'deleteThread' ? 'canManagePermission' : ['resolve', 'reopen'].includes(method) ? 'canResolveComment' : 'canComment'
+    const priorReplies = method === 'reply' ? this.commentSourceThreads?.find(thread => thread.id === input.threadId)?.replies : null
+    const sending = method === 'reply' ? { threadId: input.threadId, current,
+      existingReplies: priorReplies && new Set(priorReplies.map(reply => reply.id)) } : null
+    if (sending) this._commentReplySending = sending
     this.commentBusy = true; this.commentMessage = ''
+    const reaction = method === 'react' && provider.isRemote
+    if (reaction) this.commentReactionPending = { threadId: input.threadId, replyId: input.replyId, emoji: input.emoji, active: input.active }
     try {
       // resolve/reopen keep their string threadId contract; only object
       // inputs can safely receive the remote idempotency field.
-      if (provider.isRemote && input && typeof input === 'object' && input.operationId === undefined) input = { ...input, operationId: createCommentOperationId() }
+      if (provider.isRemote && input && typeof input === 'object' && input.operationId === undefined) input = { ...input, operationId: createCommentOperationId(input) }
       const result = this.session && typeof this.session[sessionMethod] === 'function'
         ? await this.session[sessionMethod](input) : await provider[method](input)
       if (!current() || !this.commentCan('canView') || !this.commentCan(capability) || provider !== this.commentProvider()) return null
-      await this.loadComments().catch(() => { if (current()) this.commentMessage = '评论已提交，列表暂时无法刷新。' })
+      const useReplyReceipt = sending?.existingReplies && provider.isRemote && authorizationGeneration === this.session?._authorizationGeneration
+      if (!(reaction || useReplyReceipt) || !this.applyCommentThreadReceipt(input, result, sending)) {
+        await this.loadComments().catch(() => { if (current()) this.commentMessage = '评论已提交，列表暂时无法刷新。' })
+      }
       return current() && this.commentCan('canView') && this.commentCan(capability) && provider === this.commentProvider() ? result : null
     } catch (error) {
       if (!current()) return null
+      if (reaction) this.commentReactionPending = null
       await this.clearUnavailableCommentView(error)
       if (!current()) return null
+      if ((method === 'deleteThread' || method === 'react') && error.code === 'PG_COMMENT_CONFLICT') await this.loadComments().catch(() => {})
       if (error.status === 'unknown' && error.operationId) {
         this.commentPendingOperation = error.operationId; this._commentPendingProvider = provider
         this._commentReconcileAfterAuthorization = ['COMMENT_CONTEXT_CHANGED', 'COMMENT_TRANSLATION_INVALIDATED'].includes(error.code)
+        // A successful grant can rotate credentials before the comment response arrives.
+        // Let the original composer handle confirmed success after the receipt is read.
+        if (input?.grantMentionRead && this._commentReconcileAfterAuthorization) {
+          this.commentMessage = '正在确认评论和阅读权限…'
+          return new Promise(resolve => { this._commentMentionConfirmation = { id: error.operationId, resolve } })
+        }
       }
       if (current() && this.commentCan('canView')) {
         this.commentMessage = error.status === 'unknown' ? '评论结果尚未确认，请查询原操作。草稿已保留。' : ({ PG_COMMENT_REACTION_LIMIT: '此条评论的表情种类已达上限。', PG_COMMENT_CONFLICT: '评论已更新，请按最新内容重试。', PG_ASSET_NOT_FOUND: '图片已不可用，请重新选择。' }[error.code] || error.code || error.message)
       }
       return null
-    } finally { if (current()) { this.commentBusy = false; void this.recoverCommentAfterAuthorization() } }
+    } finally {
+      if (sending && this._commentReplySending === sending) this._commentReplySending = null
+      if (current()) {
+        if (reaction) this.commentReactionPending = null
+        this.commentBusy = false
+        void this.recoverCommentAfterAuthorization()
+      }
+    }
   },
   recoverCommentAfterAuthorization() {
     if (!this._commentReconcileAfterAuthorization || !this.commentPendingOperation || this.commentBusy || !this.commentCan('canView')) return Promise.resolve(null)
@@ -201,7 +290,13 @@ export const commentsCapabilityMethods = {
       this._commentPendingProvider = null
       // 未确认时保留的草稿不自动再次发送；用户可核对已提交内容后自行清理。
       await this.loadComments().catch(() => { if (current()) this.commentMessage = '评论已提交，列表暂时无法刷新。' })
-      return current() && this.commentCan('canView') ? result : null
+      const confirmed = current() && this.commentCan('canView') ? result : null
+      if (this._commentMentionConfirmation?.id === id) {
+        const confirmation = this._commentMentionConfirmation
+        this._commentMentionConfirmation = null
+        confirmation.resolve(confirmed)
+      }
+      return confirmed
     } catch (error) {
       if (!current()) return null
       await this.clearUnavailableCommentView(error)
@@ -210,8 +305,10 @@ export const commentsCapabilityMethods = {
     } finally { if (current()) this.commentBusy = false }
   },
   async createCommentFromSelection(content, visibility = 'document') {
-    if (!this.commentAllowed('create') || !this.editor) return null
-    const text = typeof content === 'string' ? content.trim() : ''
+    if (!this.commentAllowed('create') || !this.editor || this.commentHasUnfinishedPrivateImages('selection')) return null
+    const mentions = content === this.commentCreateDraft ? this.commentCreateMentions : undefined
+    const references = content === this.commentCreateDraft ? this.commentCreateReferences : undefined
+    const text = typeof content === 'string' ? (mentions?.length || references?.length ? content : content.trim()) : ''
     const captured = this.commentComposerContext
     const range = captured || this.commentSelectionRange()
     const imageScope = this._imageCommentScope
@@ -238,9 +335,11 @@ export const commentsCapabilityMethods = {
     } catch (error) { this.commentMessage = error.code || error.message; return null }
     if (!provider.isRemote && (range.invalid || this.commentBlockPos(range.blockId) < 0)) return null
     const submittedImages = this.submittedCommentImageIds('selection')
+    const mentionPayload = this.commentMentionReadPayload('selection', mentions?.length ? mentions : undefined, visibility === 'private')
+    if (!mentionPayload || (captured && this.commentComposerContext !== captured)) return null
     this._commentSubmittingRange = range
     const thread = await this.runCommentWrite('createThread', {
-      scope: 'selection', visibility, ...(this.commentDraftImages('selection').length ? { assetIds: this.commentDraftAssetIds('selection'), ...(provider.isRemote ? {} : { attachments: this.commentDraftAttachments('selection') }) } : {}), blockId: range.blockId, author: this.commentAuthor, content: text, anchor, quote: range.text,
+      scope: 'selection', visibility, ...mentionPayload, ...(references?.length ? { references } : {}), ...(this.commentDraftImages('selection').length ? { assetIds: this.commentDraftAssetIds('selection'), ...(provider.isRemote ? {} : { attachments: this.commentDraftAttachments('selection') }) } : {}), blockId: range.blockId, author: this.commentAuthor, content: text, anchor, quote: range.text,
     }, 'createCommentThread')
     if (this._commentSubmittingRange === range) this._commentSubmittingRange = null
     if (imageScope && (this._imageCommentScope !== imageScope || !this.imageCommentCurrent(imageScope))) return null
@@ -257,14 +356,15 @@ export const commentsCapabilityMethods = {
       const ownsComposer = !previous && this.commentComposerContext === captured
       if (previous && previous.commentComposerContext === captured) {
         previous.images = previous.images.filter(image => !submittedImages.includes(image.id))
-        if (previous.commentCreateDraft === text) {
-          previous.commentCreateDraft = ''; previous.commentComposerOpen = false; previous.commentComposerContext = null
+        if (previous.commentCreateDraft === text && previous.commentCreateReferences === references) {
+          previous.commentCreateDraft = ''; previous.commentCreateMentions = []; previous.commentCreateReferences = []; previous.commentComposerOpen = false; previous.commentComposerContext = null
+          previous.mentionReadChoice = ''
           previous.commentSidebarOpen = true; previous.commentActiveThreadId = thread.id
         }
       } else if (ownsComposer) {
         this.clearCommentDraftImages('selection', submittedImages)
-        if (this.commentCreateDraft === text) {
-          this.commentCreateDraft = ''; this.commentComposerOpen = false; this.commentComposerContext = null; this.commentSidebarOpen = true
+        if (this.commentCreateDraft === text && (!references || this.commentCreateReferences === references)) {
+          this.commentCreateDraft = ''; this.commentCreateMentions = []; this.commentCreateReferences = []; this.$set(this.commentMentionReadChoices, 'selection', ''); this.commentComposerOpen = false; this.commentComposerContext = null; this.commentSidebarOpen = true
         }
       }
       if (!provider.isRemote && !range.blockOnly) {
@@ -280,21 +380,26 @@ export const commentsCapabilityMethods = {
     return thread
   },
   async createDocumentComment(content, visibility = 'document', participants = [], mentions, references) {
-    if (!this.commentDocumentCanSubmit()) return null
-    const result = await this.runCommentWrite('createThread', { scope: 'document', visibility, participants, content, ...(mentions === undefined ? {} : { mentions }), ...(references === undefined ? {} : { references }), ...(this.commentDraftImages('document').length ? { assetIds: this.commentDraftAssetIds('document'), ...(this.commentProvider()?.isRemote ? {} : { attachments: this.commentDraftAttachments('document') }) } : {}), author: this.commentAuthor,
+    if (!this.commentDocumentCanSubmit() || this.commentHasUnfinishedPrivateImages('document')) return null
+    const mentionPayload = this.commentMentionReadPayload('document', mentions, visibility === 'private')
+    if (!mentionPayload) return null
+    const result = await this.runCommentWrite('createThread', { scope: 'document', visibility, participants, content, ...mentionPayload, ...(references === undefined ? {} : { references }), ...(this.commentDraftImages('document').length ? { assetIds: this.commentDraftAssetIds('document'), ...(this.commentProvider()?.isRemote ? {} : { attachments: this.commentDraftAttachments('document') }) } : {}), author: this.commentAuthor,
       blockId: null, anchor: null }, 'createCommentThread')
     if (result) this.activateComment(result.id)
     return result
   },
   async submitCommentDraft(threadId) {
-    if (!this.commentAllowed('reply', threadId)) return null
+    if (!this.commentAllowed('reply', threadId) || this.commentHasUnfinishedPrivateImages(threadId)) return null
     const mentions = this.commentDraftMentions[threadId] || [], references = this.commentDraftReferences[threadId] || []
     const draft = commentDraftText(this.commentDrafts, threadId)
     const text = mentions.length || references.length ? draft : draft.trim()
     if (!text.trim() && !this.commentDraftImages(threadId).length) return null
     const replyTo = this.commentReplyTargets[threadId]
     const submittedImages = this.submittedCommentImageIds(threadId)
-    const result = await this.runCommentWrite('reply', { threadId, author: this.commentAuthor, content: text, ...(mentions.length ? { mentions } : {}), ...(references.length ? { references } : {}), ...(this.commentDraftImages(threadId).length ? { assetIds: this.commentDraftAssetIds(threadId), ...(this.commentProvider()?.isRemote ? {} : { attachments: this.commentDraftAttachments(threadId) }) } : {}), ...(replyTo && draft.startsWith(`@${replyTo.authorName} `) ? { replyTo } : {}) }, 'replyToComment')
+    const privateComment = this.commentThreads?.find(thread => thread.id === threadId)?.visibility === 'private'
+    const mentionPayload = this.commentMentionReadPayload(`reply/${threadId}`, mentions.length ? mentions : undefined, privateComment)
+    if (!mentionPayload) return null
+    const result = await this.runCommentWrite('reply', { threadId, author: this.commentAuthor, content: text, ...mentionPayload, ...(references.length ? { references } : {}), ...(this.commentDraftImages(threadId).length ? { assetIds: this.commentDraftAssetIds(threadId), ...(this.commentProvider()?.isRemote ? {} : { attachments: this.commentDraftAttachments(threadId) }) } : {}), ...(replyTo && draft.startsWith(`@${replyTo.authorName} `) ? { replyTo } : {}) }, 'replyToComment')
     if (result) {
       if (this.commentDraftOf(threadId) === draft && (this.commentDraftMentions[threadId] || mentions) === mentions &&
         (this.commentDraftReferences[threadId] || references) === references && this.commentReplyTargets[threadId] === replyTo) {
@@ -306,13 +411,26 @@ export const commentsCapabilityMethods = {
   async resolveComment(threadId) {
     if (!this.commentAllowed('resolve', threadId)) return null
     const result = await this.runCommentWrite('resolve', threadId, 'resolveComment')
-    if (result) this.syncCommentMarkState()
+    if (result) {
+      this.syncCommentMarkState()
+      const root = this.$refs?.root
+      if (root?.dataset?.themePreset === 'feishu') {
+        const rail = root.querySelector('.lark-doc-comment-layer.is-desktop-sidebar')
+        if (rail) rail.scrollTop = 0
+      }
+    }
     return result
   },
   async reopenComment(threadId) {
     if (!this.commentAllowed('reopen', threadId)) return null
     const result = await this.runCommentWrite('reopen', threadId, 'reopenComment')
-    if (result) this.syncCommentMarkState()
+    if (result) {
+      this.syncCommentMarkState()
+      if (this.commentSidebarOpen && this.commentHistory && this.commentActiveThreadId === threadId &&
+          this.commentThreads.some(thread => thread.id === threadId && thread.bound && !thread.resolved && !thread.tombstone)) {
+        this.setCommentHistory(false)
+      }
+    }
     return result
   },
   async deleteCommentReply(threadId, commentId) {

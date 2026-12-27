@@ -2,9 +2,12 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN, safeUrl } from '../documentOperations'
 import { validateAttribute } from './shared'
-import { readBookmarkMeta, safeLinkCardMeta } from '../embed/bookmark'
+import { LINK_EMBED_DEFAULT_VIEW, LINK_EMBED_VIEWS, readBookmarkMeta, safeLinkCardMeta } from '../embed/bookmark'
 import { getNodeView } from '../nodeviews/registry'
-import { createLinkEmbedNodeView, LINK_EMBED_VIEWS, LINK_EMBED_DEFAULT_VIEW } from '../nodeviews/link-embed'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/link-embed'), 'createLinkEmbedNodeView',
+  node => node.attrs.view === 'preview' ? 'figure' : 'div')
 
 const safeHref = (value) => typeof value === 'string' && value.length <= 100000 && value !== '' && safeUrl(value)
 const safeTitle = (value) => value === null || value === undefined || (typeof value === 'string' && value.length <= 100000 && !value.includes('\u0000'))
@@ -138,7 +141,7 @@ const LinkEmbed = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('linkEmbed') || createLinkEmbedNodeView },
+  addNodeView() { return getNodeView('linkEmbed') || renderNodeView },
 })
 
 export { LinkEmbed }

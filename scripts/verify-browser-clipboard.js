@@ -8,6 +8,7 @@ const { chromium } = require('playwright-core')
 const BASE = process.argv[2] || 'http://127.0.0.1:54189/lark-doc'
 const MIME = 'application/vnd.lark-doc.blocks+json'
 function executable() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library/Caches/ms-playwright')
   for (const dir of fs.readdirSync(cache).filter(n => /^chromium-\d+$/.test(n)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))) {
     for (const suffix of ['chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium']) {

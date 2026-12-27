@@ -117,7 +117,12 @@ describe('P6b · 浮层容器', () => {
       expect(overlaysRenderer).toContain(`attr(${control}, 'data-capability', '${capability}')`)
       expect(overlaysRenderer).toContain(`attr(${control}, 'aria-disabled',`)
     }
-    expect(overlaysUi).toContain("shareCanManagePermission: this.shareCan('canManagePermission')")
+    expect(overlaysUi).toContain("const shareCanManagePermission = this.shareCan('canManagePermission')")
+    expect(overlaysUi).toContain("const manageShare = shareCanManagePermission && this.shareCan('canView')")
+    expect(overlaysUi).toContain('shareCanManagePermission,')
+    expect(overlaysUi).toContain('permissionDialogOpen: this.permissionDialogOpen && manageShare')
+    expect(overlaysUi).toContain('collaboratorManageOpen: this.collaboratorManageOpen && manageShare')
+    expect(overlaysUi).toContain('collaboratorAddOpen: this.collaboratorAddOpen && manageShare')
     expect(overlaysUi).toContain('exportCanExport: this.exportCanExport')
     expect(overlaysUi).toContain('exportSubmitDisabled: this.exportSubmitDisabled')
   })

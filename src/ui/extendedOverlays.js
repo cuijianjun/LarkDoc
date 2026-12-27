@@ -11,16 +11,19 @@ export function createExtendedOverlays({ host, handlers = {}, refs = {} }) {
     if (text !== undefined) setText(el, text)
     return el
   }
-  const button = (className, handler, text, eventType = 'click') => {
+  const button = (className, handler, text, eventType = 'click', useClick) => {
     const el = node('button', className, text)
     el.type = 'button'
     el.addEventListener(eventType, event => {
-      if (eventType === 'mousedown') event.preventDefault()
+      if (eventType === 'mousedown') {
+        if (useClick?.()) return
+        event.preventDefault()
+      }
       if (!el.disabled) call(handler)
     })
     // 保留鼠标按下不丢选区的行为，同时允许键盘/辅助技术激活按钮。
     if (eventType === 'mousedown') el.addEventListener('click', event => {
-      if (event.detail === 0 && !el.disabled) call(handler)
+      if ((event.detail === 0 || useClick?.()) && !el.disabled) call(handler)
     })
     return el
   }
@@ -89,8 +92,16 @@ export function createExtendedOverlays({ host, handlers = {}, refs = {} }) {
   const confirmExtraText = node('span', '')
   confirmExtra.append(confirmCheckbox, confirmExtraText)
   const confirmFooter = node('footer', 'lark-doc-confirm-footer')
-  const cancelConfirm = button('lark-doc-confirm-btn is-plain', 'closeConfirm', undefined, 'mousedown')
-  const acceptConfirm = button('lark-doc-confirm-btn is-primary', 'acceptConfirm', undefined, 'mousedown')
+  let modalConfirmControls = false
+  const useModalClick = () => modalConfirmControls
+  const cancelConfirm = button('lark-doc-confirm-btn is-plain', 'closeConfirm', undefined, 'mousedown', useModalClick)
+  const acceptConfirm = button('lark-doc-confirm-btn is-primary', 'acceptConfirm', undefined, 'mousedown', useModalClick)
+  confirm.addEventListener('keydown', event => {
+    if (!modalConfirmControls || event.key !== 'Tab' || event.isComposing) return
+    event.preventDefault()
+    const focused = confirm.getRootNode().activeElement
+    ;(focused === cancelConfirm ? acceptConfirm : cancelConfirm).focus()
+  })
   confirmFooter.append(cancelConfirm, acceptConfirm)
   confirmSection.appendChild(confirmContent)
   confirm.append(confirmMask, confirmSection)
@@ -207,7 +218,10 @@ export function createExtendedOverlays({ host, handlers = {}, refs = {} }) {
       { node: confirmHeader, on: true }, { node: confirmBody, on: true },
       { node: confirmExtra, on: !!state.confirmExtra }, { node: confirmFooter, on: true },
     ])
+    const focusCancel = state.confirmOpen && state.confirmFocusCancel && (!confirm.isConnected || !modalConfirmControls)
+    modalConfirmControls = !!(state.confirmOpen && state.confirmFocusCancel)
     mountNode(host, confirm, !!state.confirmOpen)
+    if (focusCancel) cancelConfirm.focus({ preventScroll: true })
 
     const tableStep = state.relationStep === 'table'
     setText(relationTitle, tableStep ? '选择数据表' : '关联已有多维表格')

@@ -13,7 +13,15 @@ export const aiRunMethods = {
     if (!AI_ACTIONS.some(item => item.value === action) || this.state.aiAction === action || this.state.aiRunning) return
     this.state.aiAction = action
     this.resetAIPreview()
-    if (this.state.aiOpen && !this.state.aiSelectionChat && !this.state.aiImageChat) this.startAI(action)
+    if (this.state.aiOpen && !this.state.aiSelectionChat && !this.state.aiImageChat && !this._aiExplicitSubmit) this.startAI(action)
+  },
+
+  generateAIPreview(prompt = this.state.aiPrompt) {
+    if (!this.state.aiSelectionChat) return this.startAI(this.state.aiAction)
+    this.syncImageAI()
+    const reference = this._aiSelectionReference
+    if (!this.state.aiOpen || !reference || !this.aiChatScopeValid(this._aiChatScope)) return
+    return this.startAI(this.state.aiAction, { context: this.selectionAIContext(), chatScope: this._aiChatScope, prompt })
   },
 
   startAI(action = 'rewrite', options = {}) {
@@ -32,8 +40,10 @@ export const aiRunMethods = {
     this._aiOwnerOffs.push(() => ownerScope.editor.off?.('editableUpdate', checkOwner), () => ownerScope.editor.off?.('destroy', retireEditor))
     const allowed = AI_ACTIONS.some(item => item.value === action)
     const previewAction = action === 'chat' ? 'chat' : (allowed ? action : 'rewrite')
+    const prompt = options.prompt ?? this.state.aiPrompt
     if (previewAction !== 'chat') this.state.aiAction = previewAction
     this._aiPreviewAction = previewAction
+    this._aiPreviewPrompt = prompt
     const context = options.context || this.currentAIContext()
     this._aiContext = context
     this.state.aiBudgetExceeded = Boolean(context.budgetExceeded)
@@ -41,12 +51,17 @@ export const aiRunMethods = {
     this.state.aiContextSummary = context.summary
     this._aiAnchor = context.kind === 'table' ? null : { from: context.from, to: context.to, source: context.source, valid: true }
     this.state.aiOpen = true
-    this.state.aiRunning = true
+    this.state.aiRunning = !options.openOnly
     this.state.aiPreview = ''
     this.state.aiError = ''
-    this.state.aiStatus = '准备生成…'
+    this.state.aiStatus = options.openOnly ? '' : '准备生成…'
     this.state.aiReviewIssues = []
     this.state.aiProposal = null
+    if (options.openOnly) {
+      this._aiExplicitSubmit = options.explicitSubmit === true
+      if (this._aiExplicitSubmit) this.host.focusImageAI?.()
+      return
+    }
     const generation = this._aiGeneration
     let settled = false
     const chatScope = options.chatScope
@@ -58,6 +73,8 @@ export const aiRunMethods = {
       if (chatScope && reference && !this.selectionAIReferenceValid(reference)) { this.removeAIReference('引用的内容已改变，请重新选择后提问。'); return false }
       return true
     }
+    const adapter = this.getAIAdapter()
+    const requireTerminal = adapter?.config?.requireTerminal === true
     const callbacks = {
       onStart: () => { if (current()) this.state.aiStatus = '生成中…' },
       onChunk: chunk => { if (current()) { this.state.aiPreview += chunk; this.state.aiStatus = '生成中…' } },
@@ -70,17 +87,29 @@ export const aiRunMethods = {
         if (this._aiPreviewAction === 'outline') this.state.aiProposal = createToolProposal(context, this._aiAnchor)
         if (this._aiPreviewAction === 'chat' && options.appendMessage) this.state.aiMessages.push({ id: `ai-${Date.now()}`, role: 'assistant', text: this.state.aiPreview })
       },
-      onCancelled: () => { if (current()) { settled = true; this.state.aiRunning = false; this.state.aiStatus = '已停止' } },
-      onError: error => { if (current()) { settled = true; this.state.aiRunning = false; this.state.aiError = error?.message || 'AI 生成失败'; this.state.aiStatus = '失败' } },
+      onCancelled: () => {
+        if (!current()) return
+        settled = true
+        if (requireTerminal) this.state.aiPreview = ''
+        this.state.aiRunning = false
+        this.state.aiStatus = '已停止'
+      },
+      onError: error => {
+        if (!current()) return
+        settled = true
+        if (requireTerminal) this.state.aiPreview = ''
+        this.state.aiRunning = false
+        this.state.aiError = error?.message || 'AI 生成失败'
+        this.state.aiStatus = '失败'
+      },
     }
-    const adapter = this.getAIAdapter()
     this.state.aiContentFormat = adapter ? adapter.contentFormat : 'text'
     if (adapter) {
       try {
         const handle = adapter.stream({
           action: this._aiPreviewAction,
           text: context.text,
-          prompt: options.prompt || this.state.aiPrompt,
+          prompt,
           language: this.state.aiLanguage,
           range: { from: context.from, to: context.to, source: context.source },
           context,
@@ -97,13 +126,15 @@ export const aiRunMethods = {
       callbacks.onError(new Error('请先配置 AI 服务。'))
     } else {
       this._aiStream = streamMock(this._aiPreviewAction, context.text, {
-        prompt: options.prompt || this.state.aiPrompt,
+        prompt,
         language: this.state.aiLanguage,
         delay: 16,
         ...callbacks,
       })
     }
-    logger.info('ai', 'lark-doc.mock.started', { action: previewAction, status: 'local' })
+    if (adapter || !options.requireProvider) {
+      logger.info('ai', adapter ? 'lark-doc.provider.started' : 'lark-doc.mock.started', { action: previewAction, status: adapter ? 'provider' : 'local' })
+    }
   },
 
   async sendAIChat(options = {}) {
@@ -119,6 +150,9 @@ export const aiRunMethods = {
       }
       const image = this.state.aiImage
       if (image && !this.imageAIValid(image)) { this.removeAIImage(); this.state.aiError = '引用的图片已改变，请重新添加图片。'; return }
+      const byReference = image && adapter.config?.imageReferences === true
+      if (byReference && !image.blockId) { this.state.aiError = '图片没有可验证的正文引用，请重新插入。'; return }
+      if (byReference && image.crop) { this.state.aiError = '裁剪图片暂不能用于此 AI 服务。'; return }
       this.stopAI()
       const generation = this._aiGeneration
       const abort = this._aiImageAbort = new AbortController()
@@ -126,7 +160,7 @@ export const aiRunMethods = {
       this.state.aiError = ''
       this.state.aiStatus = image ? '正在准备图片…' : '准备生成…'
       try {
-        const images = image ? [await this.prepareAIImage(image, abort.signal)] : []
+        const images = image && !byReference ? [await this.prepareAIImage(image, abort.signal)] : []
         this.syncImageAI()
         if (this._disposed || generation !== this._aiGeneration || !this.state.aiOpen || (image && !this.imageAIValid())) {
           if (generation === this._aiGeneration) this.stopAI()
@@ -135,7 +169,7 @@ export const aiRunMethods = {
         this._aiImageAbort = null
         if (!options.retry) this.state.aiMessages.push({ id: `user-${Date.now()}`, role: 'user', text: image ? `[图片]\n${prompt}` : prompt })
         this._aiLastChat = { prompt }
-        this.startAI('chat', { prompt, appendMessage: true, images, requireProvider: true, chatScope: this._aiImageScope, context: { scope: 'image', from: 0, to: 0, source: '', text: '', summary: image ? '引用的图片' : '无上下文' } })
+        this.startAI('chat', { prompt, appendMessage: true, images, requireProvider: true, chatScope: this._aiImageScope, context: { scope: 'image', from: 0, to: 0, source: '', text: '', summary: image ? '引用的图片' : '无上下文', ...(byReference ? { imageBlockId: image.blockId } : {}) } })
         this.state.aiPrompt = ''
       } catch (error) {
         if (generation === this._aiGeneration && !this._disposed) { this.state.aiRunning = false; this.state.aiError = error.message || '图片准备失败'; this.state.aiStatus = '失败' }
@@ -144,7 +178,9 @@ export const aiRunMethods = {
     }
     if (this.state.aiSelectionChat) {
       const reference = this._aiSelectionReference
+      const documentReference = this.state.aiReference?.kind === 'document'
       this.syncImageAI()
+      if (documentReference && !this.state.aiReference) return
       if (!this.state.aiOpen || !this.aiChatScopeValid(this._aiChatScope)) return
       if (reference && reference !== this._aiSelectionReference) return
       if (!this.getAIChatAdapter()) { this.state.aiError = '请先配置当前网络策略允许的 AI 服务。'; return }
@@ -163,6 +199,9 @@ export const aiRunMethods = {
 
   regenerateAI() {
     if (this.state.aiRunning) return
+    if (this.state.aiSelectionChat && this._aiPreviewAction && this._aiPreviewAction !== 'chat') {
+      return this.generateAIPreview(this._aiPreviewPrompt)
+    }
     if (this.state.aiImageChat || this.state.aiSelectionChat) {
       if (!this._aiLastChat) return
       this.state.aiPrompt = this._aiLastChat.prompt
@@ -173,6 +212,7 @@ export const aiRunMethods = {
   },
 
   stopAI() {
+    if (this.state.aiRunning && this.getAIAdapter()?.config?.requireTerminal === true) this.state.aiPreview = ''
     this._aiGeneration += 1
     this._aiImageAbort?.abort()
     this._aiImageAbort = null
@@ -198,6 +238,7 @@ export const aiRunMethods = {
     this.state.aiOpen = false
     this.state.aiImageChat = false
     this.state.aiImage = null
+    this.state.aiDocumentChat = false
     this.state.aiSelectionChat = false
     this.state.aiReference = null
     this._aiSelectionReference = null
@@ -206,6 +247,8 @@ export const aiRunMethods = {
     this._aiImageScope = null
     this._aiAnchor = null
     this._aiPreviewAction = null
+    this._aiPreviewPrompt = null
+    this._aiExplicitSubmit = false
     this._aiContext = null
     this.state.aiBudgetExceeded = false
     this.state.aiGeneratedAction = null
@@ -238,6 +281,11 @@ export const aiRunMethods = {
       const editor = this.getEditor(), reference = this._aiSelectionReference
       const selection = reference?.bookmark.resolve(editor.state.doc)
       if (mode !== 'insert' && (!reference?.replaceable || !this.aiSelectionReplaceable(selection) || this.state.aiBudgetExceeded)) { this.state.aiError = '当前回复可插入正文；替换需要有效且不跨单元格的文字选区。'; return false }
+      if (mode !== 'insert' && this._aiPreviewAction === 'title') {
+        this.state.title = this.state.aiPreview.trim()
+        this.closeAI()
+        return true
+      }
       let applied
       if (mode === 'insert' || !selection) {
         const target = this.aiChatInsertionPoint(selection || editor.state.selection, !reference?.replaceable)
@@ -245,7 +293,8 @@ export const aiRunMethods = {
           applied = editor.chain().focus().insertContentAt(target.pos, { type: 'paragraph', content: [{ type: 'text', text: this.state.aiPreview }] }).run()
         } else applied = this.insertAIResult(editor, target.pos, target.pos)
       } else {
-        applied = this.insertAIResult(editor, selection.from, selection.to)
+        const from = this._aiPreviewAction === 'continue' ? selection.to : selection.from
+        applied = this.insertAIResult(editor, from, selection.to)
       }
       if (applied === false) { this.state.aiError = '回复未写入，请检查正文长度限制或编辑权限。'; return false }
       this.closeAI()

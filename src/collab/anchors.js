@@ -20,7 +20,7 @@
  * 边界：本文件可以 import yjs（它活在 collab 子入口里），core 一律不 import。
  */
 
-import * as Y from 'yjs'
+import { createAbsolutePositionFromRelativePosition, createRelativePositionFromTypeIndex, decodeRelativePosition, encodeRelativePosition, getItem } from 'yjs'
 import { ySyncPluginKey, absolutePositionToRelativePosition, relativePositionToAbsolutePosition } from '@tiptap/y-tiptap'
 import { COLLAB_CONTENT_FIELD, isRecord } from './protocol'
 
@@ -45,21 +45,21 @@ export function createCommentAnchors(options = {}) {
   return {
     /** 绝对 index → 可编码的相对位置（落库的是它，不是数字）。 */
     encode(index, type) {
-      return Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(type || defaultType, index))
+      return encodeRelativePosition(createRelativePositionFromTypeIndex(type || defaultType, index))
     },
     /** 相对位置 → 当前绝对位置 `{ type, index }`；`null` = 解不出来。 */
     decode(encoded) {
       if (!encoded) return null
       try {
-        const relative = Y.decodeRelativePosition(encoded)
+        const relative = decodeRelativePosition(encoded)
         if (relative.tname != null && ydoc.share.get(relative.tname) !== expectedRoot) return null
         for (const id of [relative.item, relative.type]) {
-          if (id && Y.getItem(ydoc.store, id).deleted) return null
+          if (id && getItem(ydoc.store, id).deleted) return null
         }
-        const absolute = Y.createAbsolutePositionFromRelativePosition(relative, ydoc)
+        const absolute = createAbsolutePositionFromRelativePosition(relative, ydoc)
         if (!absolute) return null
         return rootOf(absolute.type) === expectedRoot ? { type: absolute.type, index: absolute.index } : null
-      } catch { return null }
+      } catch (_) { return null }
     },
   }
 }
@@ -156,7 +156,7 @@ export function createEditorCommentAnchorCodec({ editor, ydoc }) {
     return state && state.binding && state.binding.mapping
   }
   const engine = createCommentAnchors({ ydoc, type })
-  const absolute = position => relativePositionToAbsolutePosition(ydoc, type, Y.createRelativePositionFromTypeIndex(position.type, position.index), mapping())
+  const absolute = position => relativePositionToAbsolutePosition(ydoc, type, createRelativePositionFromTypeIndex(position.type, position.index), mapping())
   const locate = position => {
     const resolved = editor.state.doc.resolve(position)
     for (let depth = resolved.depth; depth > 0; depth--) {
@@ -179,7 +179,7 @@ export function createEditorCommentAnchorCodec({ editor, ydoc }) {
       // PM选区可以跨段落/inline atom；两端分别转换，不能在起点Y.XmlText上累加长度。
       const start = absolutePositionToRelativePosition(from, type, mapping())
       const end = absolutePositionToRelativePosition(from + anchor.length, type, mapping())
-      return { kind: 'y', ...base, from: Y.encodeRelativePosition(start), to: Y.encodeRelativePosition(end) }
+      return { kind: 'y', ...base, from: encodeRelativePosition(start), to: encodeRelativePosition(end) }
     },
     decode(payload) {
       if (!payload || payload.kind !== 'y') return decodePlainAnchor(payload)

@@ -20,6 +20,7 @@
  *      这里是「不复刻飞书反而能白赚」的第二处（第一处是纯 DOM 的语义镜像不需要补）。
  */
 
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import {
   galleryItems, ganttBars, ganttScale, gridRows, gridWidths, isRelationReady,
@@ -221,7 +222,7 @@ const BODY_BUILDERS = {
 /** 方向键 / Home / End 在 tab 之间移动（WAI-ARIA tablist 的键盘惯例）。 */
 const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
 
-export function createBitableNodeView(props) {
+export function createBitableNodeView(props, target) {
   const { node, extension, getPos } = props
   const options = (extension && extension.options) || {}
   const editor = props.editor || null
@@ -264,11 +265,11 @@ export function createBitableNodeView(props) {
 
   /* ---------- 序列化底子 ---------- */
 
-  const dom = (() => {
+  const dom = attachAtomDom(target, (() => {
     if (!serializer) serializer = DOMSerializer.fromSchema(currentNode.type.schema)
     const rendered = serializer.serializeNode(currentNode)
     return rendered && rendered.nodeType === 1 ? rendered : createElement('div', 'lark-doc-bitable')
-  })()
+  })())
 
   /* ---------- DOM 骨架：工具栏 / 视图体 / footer ---------- */
 

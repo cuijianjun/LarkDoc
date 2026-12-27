@@ -96,6 +96,7 @@ describe('无SFC Vue2 options 薄适配器', () => {
     await Promise.resolve()
     const host = handle.nativeHost.host
     host.editor.commands.setIsv({ kind: 'button', action: 'follow_page', buttonText: 'Follow' })
+    await vi.waitFor(() => expect(handle.root.querySelector('.docx-button-component')).not.toBeNull())
     handle.root.querySelector('.docx-button-component').click()
     expect(nextAction).toHaveBeenCalledOnce()
     expect(oldAction).not.toHaveBeenCalled()

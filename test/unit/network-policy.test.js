@@ -232,8 +232,18 @@ describe('离线产物检查只豁免经证明的导航链接', () => {
   const start = source.indexOf('function remoteResourceHrefCount(')
   const finish = source.indexOf('// 1. 样式入口', start)
   const count = new Function('acorn', source.slice(start, finish) + '; return remoteResourceHrefCount')(acorn)
+  const minifiedFactory = 'function t(e,n,r){const o=document.createElement(e);return n&&(o.className=n),void 0!==r&&(o.textContent=r),o}'
   it.each([
     ["const a=document.createElement('a');a.href='https://help.example/doc'", 0],
+    [minifiedFactory + ";const a=t('a','help');a.href='https://help.example/doc'", 0],
+    ["function t(tag,c,v){const node=document.createElement(tag);if(c)node.className=c;if(v!==undefined)node.textContent=v;return node}const a=t('a','help');a.href='https://help.example/doc'", 0],
+    [minifiedFactory + ";const a=t('link','help');a.href='https://outside/x.css'", 1],
+    [minifiedFactory + ";function f(t){const a=t('a');a.href='https://outside/x.css'}", 1],
+    [minifiedFactory + ";[t]=[()=>document.createElement('link')];const a=t('a');a.href='https://outside/x.css'", 1],
+    ["function t(){return document.createElement('link')}switch((()=>{const a=t('a');a.href='https://outside/x.css'})()){default:" + minifiedFactory + "}", 1],
+    [minifiedFactory + ";function change(){eval(\"t=()=>document.createElement('link')\")}change();const a=t('a');a.href='https://outside/x.css'", 1],
+    ["function f(document){" + minifiedFactory + ";const a=t('a');a.href='https://outside/x.css'}", 1],
+    ["function t(e){const a=document.createElement('link');return a}const a=t('a');a.href='https://outside/x.css'", 1],
     ["const a=document.createElement('link');a.href='https://cdn.example/style.css'", 1],
     ["const a=document.createElement('a');function f(a){a.href='https://cdn.example/style.css'}", 1],
     ["var a=document.createElement('a');a.href='https://cdn.example/style.css'", 1],

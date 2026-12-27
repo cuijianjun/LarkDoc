@@ -48,6 +48,7 @@ const TEMPLATE_BASE = templateUrl.href
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -93,7 +94,7 @@ const measureOutline = () => {
     const jump = kids[1] || null
     const arrow = toggle ? toggle.querySelector('.lark-doc-outline-arrow') : null
     return {
-      paddingLeft: item.style.paddingLeft,
+      paddingLeft: getComputedStyle(item).paddingLeft,
       toggle: toggle ? {
         expanded: toggle.getAttribute('aria-expanded'),
         label: toggle.getAttribute('aria-label'),
@@ -562,9 +563,8 @@ const installCommentsProvider = () => {
 const installVersioningProvider = () => {
   const session = window.__larkDoc.getWorkspace().getSession()
   const documentId = session && session.documentId ? session.documentId : ''
-  const now = Date.now()
-  const today = now - 60 * 1000
-  const yesterday = now - 26 * 3600 * 1000
+  const today = new Date(2026, 10, 20, 12).getTime()
+  const yesterday = new Date(2026, 10, 19, 12).getTime()
   const records = [
     // 前两条同组（飞书 `major_history[0]` + 2 条 `minor_history`）：用来验三角与折叠。
     // 第三条不给 `groupId` = 自成一组、没有三角（飞书 `type 1/3` 的形态）。
@@ -792,9 +792,8 @@ const vueCall = (page, body) => page.evaluate((source) => {
   // 空态
   await resetTo(page, '<p>只有正文没有标题</p>')
   const emptyOutline = await page.evaluate(measureOutline)
-  record('[目录] 没有标题 → 空态文案「添加标题后自动生成目录」且零条目',
-    !!emptyOutline && emptyOutline.emptyText === '添加标题后自动生成目录' && emptyOutline.items.length === 0,
-    emptyOutline ? `${emptyOutline.emptyText}/${emptyOutline.items.length}` : '没渲染')
+  record('[目录] 没有标题时收起目录侧栏及空壳入口',
+    !emptyOutline && !await open(page, 'button.lark-doc-outline-reopen'))
 
   /* ═══════════════════ ② 历史记录（无 provider 降级态） ═══════════════════ */
 
@@ -1105,9 +1104,9 @@ const vueCall = (page, body) => page.evaluate((source) => {
       saveDialog.dialog.flexDirection === 'column',
     saveDialog && saveDialog.dialog ? `${saveDialog.dialog.role}/${saveDialog.dialog.ariaLabel}` : '没渲染')
 
-  record('[另存为版本] 420 × 242、圆角 8、头部 420 × 72',
+  record('[另存为版本] 420 × 242、圆角 12、头部 420 × 72',
     !!saveDialog && !!saveDialog.dialog && saveDialog.dialog.w === 420 && saveDialog.dialog.h === 242 &&
-      saveDialog.dialog.radius === '8px' && !!saveDialog.dialog.header &&
+      saveDialog.dialog.radius === '12px' && !!saveDialog.dialog.header &&
       saveDialog.dialog.header.w === 420 && saveDialog.dialog.header.h === 72,
     saveDialog && saveDialog.dialog ? `${saveDialog.dialog.w}x${saveDialog.dialog.h} header=${JSON.stringify(saveDialog.dialog.header)}` : '没渲染')
 

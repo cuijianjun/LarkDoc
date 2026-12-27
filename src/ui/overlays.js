@@ -24,11 +24,10 @@ export function createDocumentOverlays(options = {}) {
   let destroyed = false
   const host = options.host || null
   const handlers = options.handlers || {}
-  const share = createShareView({ handlers, host })
+  const el = text('div', 'lark-doc-p6b-layer')
+  const share = createShareView({ handlers, host, mount: layer => el.prepend(layer) })
   const exportView = createExportView({ handlers })
   const imageShare = createImageShareView(handlers)
-  const el = text('div', 'lark-doc-p6b-layer')
-  el.appendChild(share.el)
   el.appendChild(exportView.el)
   function update(state) {
     if (destroyed) return

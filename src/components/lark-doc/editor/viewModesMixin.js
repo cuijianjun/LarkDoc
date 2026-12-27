@@ -5,9 +5,11 @@
  * 采用 mixin 而非子组件：模板结构保持不变，依赖 Vue 2 的 data/computed/methods 合并语义。
  */
 import { findTextMatches, foldedRange, isPageHeading, replaceText } from '../documentOperations'
+import { literalSearchPattern } from '../../../core/documentTextEdits'
 import { closeHistory } from '@tiptap/pm/history'
 import { createTrailingDebounce, SEARCH_DEBOUNCE_MS } from '../../../core/pacing'
 import { getTransactionMetadata, TRANSACTION_ORIGINS } from '../../../core/transactionMetadata'
+import { verticalScrollRoot } from '../../../ui/dom'
 import { DEFAULT_MODES_CONFIG, MODE_ICONS, MODE_STORAGE_KEY, MODE_TOAST_MS, isDocMode, isEditableTarget, modeFromShortcut, modeMeta, modeToastText, normalizeModesConfig, resolveModeOptions } from './docModes'
 
 function scrollDocumentPosition(editor, match) {
@@ -33,7 +35,7 @@ export default {
     // `outlinePending`：目录是**水合的占位值**时的闸门（见 hydrateOutline）。为 true 时
     // 面板照常显示，但不允许按目录跳转 —— 正文还没灌进去，`pos` 指向的是空文档。
     maxHeadingLevel: 0, outlineOpen: window.innerWidth > 760, outline: [], outlinePending: false, outlineCollapsed: new Set(), activeHeading: -1, folded: new Set(), wordCount: 0,
-    searchOpen: false, searchQuery: '', replacement: '', searchMatches: [], searchIndex: 0, slideIndex: 0,
+    searchOpen: false, searchQuery: '', replacement: '', searchMatches: [], searchTitleMatches: [], searchIndex: 0, slideIndex: 0,
     // P4-05 查找替换浮层：tab 决定面板高度（find 186 / replace 286，04 §3.2）；
     // pos 是拖拽后的 fixed 坐标，null 表示用 CSS 默认位（右上角）。
     searchTab: 'find', searchPanelPos: null,
@@ -61,6 +63,13 @@ export default {
     modeOptions() { return resolveModeOptions(this.modesConfig) },
     // `allow` 只剩一项时按钮退化成静态文字：点它弹一个「只有当前项」的菜单没有意义。
     modeSwitchable() { return this.modeOptions.length > 1 },
+    outlineEnabled() {
+      return this.featureEnabled('outline') && this.larkDocConfig.layout.outlineVisible !== false
+        && (!this.session || this.session.can?.('canView') === true)
+    },
+    outlineAvailable() {
+      return this.outlineEnabled && !this.versionPreviewPageId && this.outline.length > 0
+    },
     outlineItems() {
       const hiddenLevels = []
       return this.outline.reduce((items, item, index) => {
@@ -150,21 +159,56 @@ export default {
      * `revealLarkDocMatch` 各发一个 transaction，而每个 transaction 都会连带
      * 折叠同步、句柄遮罩、表格裁剪整圈重测 —— 不值得为一个「什么都没变」重跑。
      */
+    activeDocumentView() {
+      return this.versionPreviewPageId ? this._versionPageEditor : this.editor
+    },
     updateSearch() {
-      if (!this.editor || !this.featureEnabled('search')) return
-      if (this.editor.storage?.larkDoc?.pagedView?.isDocument(this.editor.state.doc)) return this.editor.storage.larkDoc.pagedView.updateSearch(this)
-      const doc = this.editor.state.doc, signature = `${this.searchQuery}\u0000${this.searchIndex}`
+      const editor = this.activeDocumentView()
+      if (!editor || !this.featureEnabled('search')) return
+      if (editor.storage?.larkDoc?.pagedView?.isDocument(editor.state.doc)) return editor.storage.larkDoc.pagedView.updateSearch(this)
+      const doc = editor.state.doc, signature = this.searchSignature()
       if (this._searchDoc === doc && this._searchSignature === signature) return
-      this.searchMatches = findTextMatches(doc, this.searchQuery)
+      this.applySearchMatches(editor, findTextMatches(doc, this.searchQuery))
+    },
+    searchableTitle() {
+      return this.searchQuery && !this.versionPreviewPageId && this._topBarUi?.hasPaperTitle?.() ? String(this.localTitle ?? '') : ''
+    },
+    searchSignature() {
+      return JSON.stringify([this.searchQuery, this.searchIndex, this.searchableTitle()])
+    },
+    applySearchMatches(editor, bodyMatches) {
+      const revealTitle = this._searchNeedsInitialTitleScroll
+      this._searchNeedsInitialTitleScroll = false
+      const title = this.searchableTitle()
+      const titleMatches = title ? Array.from(title.matchAll(literalSearchPattern(this.searchQuery)), match => (
+        { title: true, from: match.index, to: match.index + match[0].length }
+      )) : []
+      this.searchTitleMatches = titleMatches
+      this.searchMatches = titleMatches.length ? [...titleMatches, ...bodyMatches] : bodyMatches
       this.searchIndex = Math.min(this.searchIndex, Math.max(0, this.searchMatches.length - 1))
-      this._searchDoc = doc; this._searchSignature = `${this.searchQuery}\u0000${this.searchIndex}`
-      if (this.searchMatches.length) { const match = this.searchMatches[this.searchIndex]; this.editor.commands.revealLarkDocMatch(match.from, match.to) }
-      this.editor.commands.setLarkDocSearch(this.searchQuery, this.searchIndex)
+      this._searchDoc = editor.state.doc; this._searchSignature = this.searchSignature()
+      this.presentSearchMatch(editor)
+      if (revealTitle && this.searchMatches[this.searchIndex]?.title) this._topBarUi?.scrollToPaperTitle?.()
+    },
+    presentSearchMatch(editor, navigate = false) {
+      const match = this.searchMatches[this.searchIndex]
+      const titleMatches = this.searchTitleMatches
+      this._topBarUi?.showTitleSearch?.(this.searchableTitle(), titleMatches, this.searchIndex)
+      if (match && !match.title) editor.commands.revealLarkDocMatch(match.from, match.to)
+      editor.commands.setLarkDocSearch(this.searchQuery, this.searchIndex - titleMatches.length)
+      if (!navigate || !match) return
+      if (match.title) {
+        this._topBarUi?.scrollToPaperTitle?.()
+        return
+      }
+      if (match.attribute) editor.commands.setNodeSelection(match.from)
+      else editor.commands.setTextSelection(match)
+      return scrollDocumentPosition(editor, match)
     },
 
     /** 去抖入口：连续输入 / 连续编辑只留最后一次。`$timers` 是单测注入的假时钟。 */
     scheduleSearchUpdate() {
-      if (!this.editor || !this.featureEnabled('search')) return
+      if (!this.activeDocumentView() || !this.featureEnabled('search')) return
       if (!this._searchDebounce) {
         this._searchDebounce = createTrailingDebounce({ delay: SEARCH_DEBOUNCE_MS, timers: this.$timers })
       }
@@ -176,43 +220,46 @@ export default {
       // 输入框刚改完、去抖还没到点就按了 Enter：先把待办 flush 掉，
       // 否则跳的是上一轮命中的位置。
       this.flushSearchUpdate()
+      const editor = this.activeDocumentView()
       const pending = this.updateSearch(), generation = this._searchGeneration
-      if (pending) return pending.then(() => { if (generation === this._searchGeneration) this.nextMatch(step) })
-      if (!this.searchMatches.length) return
+      if (pending) return pending.then(() => {
+        if (generation === this._searchGeneration && editor === this.activeDocumentView()) this.nextMatch(step)
+      })
+      if (!editor || !this.searchMatches.length) return
       this.searchIndex = (this.searchIndex + step + this.searchMatches.length) % this.searchMatches.length
-      const match = this.searchMatches[this.searchIndex]
-      this.editor.commands.revealLarkDocMatch(match.from, match.to)
-      this.editor.commands.setLarkDocSearch(this.searchQuery, this.searchIndex)
-      if (match.attribute) this.editor.commands.setNodeSelection(match.from)
-      else this.editor.commands.setTextSelection(match)
-      return scrollDocumentPosition(this.editor, match)
+      return this.presentSearchMatch(editor, true)
     },
     replace(all) {
-      if (!this.writable() || !this.featureEnabled('search') || !this.searchQuery) return
+      if (this.versionPreviewPageId || !this.writable() || !this.featureEnabled('search') || !this.searchQuery) return
       this.flushSearchUpdate()
+      const editor = this.editor, doc = editor?.state.doc, replacement = this.replacement
       const pending = this.updateSearch(), generation = this._searchGeneration
-      if (pending) return pending.then(() => { if (generation === this._searchGeneration) this.replace(all) })
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      if (all) { replaceText(this.editor, this.searchQuery, this.replacement, true, this.searchMatches) } else {
-        // A query change or document update may still be waiting for the debounce.
-        // Resolve the current range before changing document text.
-        this.updateSearch()
-        const match = this.searchMatches[this.searchIndex]
-        if (!match) return
-        replaceText(this.editor, this.searchQuery, this.replacement, false, [match])
+      if (pending) return pending.then(() => {
+        if (generation === this._searchGeneration && this.editor === editor && editor.state.doc === doc && this.replacement === replacement) this.replace(all)
+      })
+      const matches = (all ? this.searchMatches : [this.searchMatches[this.searchIndex]]).filter(match => match && !match.title)
+      if (!matches.length) return
+      this.stopCollaborationUndoCapture?.(editor)
+      editor.view.dispatch(closeHistory(editor.state.tr))
+      try {
+        replaceText(editor, this.searchQuery, replacement, all, matches)
+      } finally {
+        this.stopCollaborationUndoCapture?.(editor)
+        editor.view.dispatch(closeHistory(editor.state.tr))
       }
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.updateSearch()
     },
     // P4-05：关闭时把 tab 归位到「查找」（下次打开不带上次痕迹），拖拽位置刻意保留。
     closeSearch() {
-      this.searchOpen = false; this.searchQuery = ''; this.searchMatches = []; this.searchTab = 'find'
+      this.searchOpen = false; this.searchQuery = ''; this.searchMatches = []; this.searchTitleMatches = []; this.searchTab = 'find'
+      this._topBarUi?.showTitleSearch?.('', [], -1)
       // 挂起的去抖必须取消：否则关面板 120ms 后还会拿空查询再全量扫一遍文档。
       if (this._searchDebounce) this._searchDebounce.cancel()
       this._searchDoc = null; this._searchSignature = ''
       this._searchGeneration = (this._searchGeneration || 0) + 1; this._searchPending = null
-      this.editor?.commands.setLarkDocSearch('')
-      this.focus()
+      this.activeDocumentView()?.commands.setLarkDocSearch('')
+      if (this.versionPreviewPageId) this.$refs.root?.querySelector('.lark-doc-topbar-search')?.focus()
+      else this.focus()
     },
     // P4-06 第 2 条：三态模式切换（07 §1 / §1.1 / §12.1）。入口只有两个 ——
     // 顶栏「编辑」下拉与下面的键位；「更多」菜单里**刻意没有**修订入口（07 §12.1 实测）。
@@ -281,21 +328,37 @@ export default {
     // （面板是常驻浮层，不销毁重建，所以 mounted 的聚焦不会再来一次）。
     openSearch(tab) {
       if (!this.featureEnabled('search')) return
-      this.searchTab = tab === 'replace' ? 'replace' : 'find'
+      if (this.versionPreviewPageId && (!this._versionPageEditor || this.session?.can?.('canView') === false)) return
+      this.searchTab = tab === 'replace' && !this.versionPreviewPageId ? 'replace' : 'find'
       if (!this.searchOpen) { this.searchOpen = true; return }
       this.$nextTick(() => this.focusSearchPanel())
     },
-    setSearchTab(tab) { this.searchTab = tab === 'replace' ? 'replace' : 'find' },
+    setSearchTab(tab) { this.searchTab = tab === 'replace' && !this.versionPreviewPageId ? 'replace' : 'find' },
     setSearchPanelPos(pos) { this.searchPanelPos = pos },
     jumpDocumentStart() {
-      const main = this.$refs.root?.querySelector('.lark-doc-main')
-      main?.scrollTo?.({ top: 0, behavior: 'smooth' })
+      const root = this.$refs.root
+      const content = this.editor?.view.dom
+      if (!root || !content) return
+      const scroll = verticalScrollRoot(content)
+      const documentScroll = scroll === root.ownerDocument.scrollingElement || scroll === root.ownerDocument.documentElement
+      const viewportTop = documentScroll ? 0 : scroll.getBoundingClientRect().top + scroll.clientTop
+      const top = root.contains(scroll) ? 0 : scroll.scrollTop + root.getBoundingClientRect().top - viewportTop
+      scroll.scrollTo?.({ top, behavior: 'instant' })
       this.activeHeading = -1
     },
-    toggleOutlineOpen() { this.outlineOpen = !this.outlineOpen },
+    toggleOutlineOpen() { if (this.outlineAvailable) this.outlineOpen = !this.outlineOpen },
     toggleHelpOpen() { this.helpOpen = !this.helpOpen },
     setWidthMode(v) { this.widthMode = v },
-    setSearchQuery(v) { this.searchQuery = v },
+    setSearchQuery(v) {
+      if (this.searchQuery === v) return
+      this._searchGeneration = (this._searchGeneration || 0) + 1
+      this._searchSignature = ''
+      this._searchNeedsInitialTitleScroll = true
+      this.searchQuery = v
+      this.searchIndex = 0
+      this.searchTitleMatches = []
+      this.searchMatches = []
+    },
     setReplacement(v) { this.replacement = v },
     async toggleFullscreen() {
       const root = this.$refs.root, owner = root?.ownerDocument
@@ -325,18 +388,20 @@ export default {
       else if (scope.enteredFullscreen) this.exitSlides(false)
     },
     presentationCurrent(scope = this._presentation) {
-      return !!scope && !scope.closed && this.slides && this.editor === scope.editor && !scope.editor.isDestroyed
+      return !!scope && !scope.closed && this.slides && this.activeDocumentView() === scope.editor && !scope.editor.isDestroyed
         && this.session === scope.session && this.documentId === scope.documentId
         && this.session?.documentId === scope.sessionDocumentId && this.session?.can?.('canView') !== false
     },
     toggleSlides() {
       if (this.slides) return this.exitSlides()
-      const editor = this.editor, root = this.$refs.root
+      const editor = this.activeDocumentView(), root = this.$refs.root
       if (!editor || editor.isDestroyed || !root || this.session?.can?.('canView') === false) return false
       const owner = root.ownerDocument
       const scope = { editor, root, session: this.session, documentId: this.documentId,
         sessionDocumentId: this.session?.documentId, mode: this.mode, bookmark: editor.state.selection.getBookmark(),
-        focus: owner.activeElement, enteredFullscreen: owner.fullscreenElement === root,
+        focus: owner.activeElement,
+        fallbackFocus: owner.activeElement?.closest?.('.lark-doc-topbar-more') ? this._topbarMoreTrigger : null,
+        enteredFullscreen: owner.fullscreenElement === root,
         alreadyFullscreen: owner.fullscreenElement === root, closed: false }
       this._presentation = scope
       this.slides = true
@@ -396,10 +461,15 @@ export default {
           if (!selection.eq(scope.editor.state.selection)) scope.editor.view.dispatch(scope.editor.state.tr.setSelection(selection).setMeta('addToHistory', false))
         } catch (_) { /* A remotely removed selection has no surviving bookmark. */ }
         this.$nextTick(() => {
-          if (this._presentation || this.editor !== scope.editor || this.session !== scope.session
+          if (this._presentation || this.activeDocumentView() !== scope.editor || this.session !== scope.session
             || this.documentId !== scope.documentId || this.session?.documentId !== scope.sessionDocumentId || scope.editor.isDestroyed) return
           if (scope.focus?.isConnected) scope.focus.focus?.({ preventScroll: true })
-          else scope.editor.view.focus()
+          else {
+            scope.editor.view.focus()
+            if (owner?.activeElement === owner?.body && scope.fallbackFocus?.isConnected) {
+              scope.fallbackFocus.focus({ preventScroll: true })
+            }
+          }
         })
       }
       return true

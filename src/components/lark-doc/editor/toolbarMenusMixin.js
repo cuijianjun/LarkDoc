@@ -23,7 +23,7 @@ export default {
     headingOpen: false, headingStyle: {},
     // 顶栏及隐藏顶栏的工具栏共用「⋯」文档操作菜单。
     headerMenuOpen: false, headerMenuStyle: {},
-    linkDialog: false, linkValue: '', linkText: '', linkInsertMode: false, linkEditing: false, linkDialogAnchor: null,
+    linkDialog: false, linkValue: '', linkText: '', linkInsertMode: false, linkEditing: false, linkOnlyAddress: false, linkDialogAnchor: null,
     // P3-07：内嵌网页「粘贴链接」浮层。embedDialog 存的是**菜单项 id**（null = 关闭），
     // 文案与 placeholder 由 EMBED_MENU_ITEMS 现查，不另存一份字符串（否则 15 份文案会漂移）。
     embedDialog: null, embedValue: '', embedDialogRejected: false, embedDialogPos: { left: '0px', top: '0px' },
@@ -53,8 +53,8 @@ export default {
       const app = appPreviewOf(this.embedDialog)
       return app ? { ...app, dialogTitle: `插入${app.label}预览`, placeholder: '粘贴应用的 http(s) 链接' } : EMBED_MENU_ITEMS.find((item) => item.id === this.embedDialog) || null
     },
-    embedDialogTitle() { return this.embedDialogItem ? this.embedDialogItem.dialogTitle : '' },
-    embedDialogPlaceholder() { return this.embedDialogItem ? this.embedDialogItem.placeholder : '' },
+    embedDialogTitle() { return /^block(?:Bookmark|WebEmbed)$/.test(this.embedDialog || '') ? '粘贴链接' : this.embedDialogItem?.dialogTitle || '' },
+    embedDialogPlaceholder() { return /^block(?:Bookmark|WebEmbed)$/.test(this.embedDialog || '') ? '请输入网页链接' : this.embedDialogItem?.placeholder || '' },
   },
   methods: {
     /** hover 弹窗公共：取消延迟关闭 / 离开后延迟关闭（进入弹层会取消）。 */
@@ -180,22 +180,27 @@ export default {
       if (anchor) this.headerMenuStyle = placeMenu(menu, anchor, 8, { align: 'end', maxWidth: 280 })
 
     },
-    openLinkDialog(allowEmpty = true) {
+    openLinkDialog(allowEmpty = true, block = null) {
       if (!this.writable() || !this.featureEnabled('marks') || (!allowEmpty && this.editor.state.selection.empty)) return
       if (this.linkCommandEnabled?.() === false) return
       this._linkDialogTarget = null
+      this._linkBlockInsert = block
       this.linkEditing = false
-      const { from, to } = this.editor.state.selection
-      const selected = this.editor.state.selection.node
-      const dom = selected && ['bookmark', 'linkEmbed'].includes(selected.type.name)
-        ? this.editor.view.nodeDOM(from) : this.editor.view.domAtPos(from).node
-      const element = dom.nodeType === 1 ? dom : dom.parentElement
-      const target = this.linkTargetAt?.(element)
-      if (target) { this._linkTarget = target; this.editHoveredLink(); return }
-      this.rememberSelection(true)
+      const { selection } = this.editor.state
+      const from = block?.range.to ?? selection.from
+      if (!block) {
+        const selected = selection.node
+        const dom = selected && ['bookmark', 'linkEmbed'].includes(selected.type.name)
+          ? this.editor.view.nodeDOM(from) : this.editor.view.domAtPos(from).node
+        const element = dom.nodeType === 1 ? dom : dom.parentElement
+        const target = this.linkTargetAt?.(element)
+        if (target) { this._linkTarget = target; this.editHoveredLink(); return }
+        this.rememberSelection(true)
+      }
       this._linkInsertDoc = this.editor.state.doc
       this.linkInsertMode = true
-      this.linkText = this.editor.state.doc.textBetween(from, to, ' ')
+      this.linkText = block ? '' : this.editor.state.doc.textBetween(from, selection.to, ' ')
+      this.linkOnlyAddress = !allowEmpty && !!this.linkText.trim()
       this.linkValue = ''
       try {
         const { left, right, top, bottom } = this.editor.view.coordsAtPos(from)
@@ -210,14 +215,38 @@ export default {
       if (!this.writable() || !href) { this.error = '链接地址无效，仅支持 http、https、mailto、tel 或 # 锚点'; return }
       const attrs = { href, target: '_blank', rel: 'noopener noreferrer' }
       if (this.linkInsertMode && this._linkInsertDoc && this._linkInsertDoc !== this.editor.state.doc) { this.error = '正文已变化，请重新插入链接'; return }
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      if (this.linkInsertMode) {
-        const text = this.linkText.trim() ? this.linkText : href
-        this.restoreSelection(true)
-        const { from, to, empty } = this.editor.state.selection
-        if (!empty && this.editor.state.doc.textBetween(from, to, ' ') === text) this.editor.chain().focus().setLink(attrs).run()
-        else this.editor.chain().focus().insertContent({ type: 'text', text, marks: [{ type: 'link', attrs }] }).run()
-      } else this.run('setLink', attrs)
+      const block = this._linkBlockInsert
+      const text = this.linkText.trim() ? this.linkText : href
+      if (block) {
+        if (!this.blockInsertCurrent(block)) { this.error = '原位置已变化，请重新插入链接'; return }
+        const editor = this.editor
+        const { schema, state, view } = editor
+        const tr = closeHistory(state.tr)
+        if (!this.placeParagraphBelow(tr, block.range.to, schema.text(text, [schema.marks.link.create(attrs)]))) {
+          this.error = '无法在原位置插入链接'
+          return
+        }
+        if (this.effectiveMaxLength > 0 && editor.storage.characterCount.characters({ node: tr.doc }) > this.effectiveMaxLength) {
+          this.error = '链接未插入，正文已超过长度限制'
+          return
+        }
+        this.assignInsertedBlockIds(tr)
+        this.stopCollaborationUndoCapture(editor)
+        view.dispatch(tr)
+        this.stopCollaborationUndoCapture(editor)
+        if (editor.state.doc === state.doc) {
+          this.error = '链接未插入，请检查正文长度或当前编辑权限'
+          return
+        }
+      } else {
+        this.editor.view.dispatch(closeHistory(this.editor.state.tr))
+        if (this.linkInsertMode) {
+          this.restoreSelection(true)
+          const { from, to, empty } = this.editor.state.selection
+          if (!empty && this.editor.state.doc.textBetween(from, to, ' ') === text) this.editor.chain().focus().setLink(attrs).run()
+          else this.editor.chain().focus().insertContent({ type: 'text', text, marks: [{ type: 'link', attrs }] }).run()
+        } else this.run('setLink', attrs)
+      }
       this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.linkDialog = false
       this.linkInsertMode = false
@@ -240,8 +269,9 @@ export default {
      * 所以取光标当前**视口**坐标换算（浮层是 position: fixed），算不出就退回视口居中。
      */
     removeLink() { if (this._linkDialogTarget) return this.removeHoveredLink(this._linkDialogTarget); if (this.writable() && !this.linkInsertMode) { this.run('unsetLink'); this.linkDialog = false } },
-    openEmbedDialog(embedId) {
+    openEmbedDialog(embedId, block = null) {
       if (!this.writable()) return
+      this._embedBlockInsert = block
       this.embedDialog = embedId
       this.embedValue = ''
       this.embedDialogRejected = false
@@ -259,7 +289,7 @@ export default {
       const view = this.editor && this.editor.view
       if (view && view.state) {
         try {
-          const coords = view.coordsAtPos(view.state.selection.from)
+          const coords = view.coordsAtPos(this._embedBlockInsert?.range.to ?? view.state.selection.from)
           if (coords && Number.isFinite(coords.left) && Number.isFinite(coords.bottom)) {
             left = Math.round(coords.left)
             top = Math.round(coords.bottom + 8)
@@ -274,7 +304,7 @@ export default {
     },
     // 模板经 ed. 调用（同 setLinkValue），避免 vue/no-mutating-props；重输即复位拒绝态。
     setEmbedValue(value) { this.embedValue = value; this.embedDialogRejected = false },
-    closeEmbedDialog() { this.embedDialog = null; this.embedValue = ''; this.embedDialogRejected = false; this._embedDialogDoc = null },
+    closeEmbedDialog() { this.embedDialog = null; this.embedValue = ''; this.embedDialogRejected = false; this._embedDialogDoc = null; this._embedBlockInsert = null },
     /**
      * 「确认」。04 §4.3 ⑤ 三条实测行为：
      * - 合法链接 → 浮层消失 + 落块；
@@ -288,15 +318,30 @@ export default {
       if (!this.writable()) return
       const app = appPreviewOf(this.embedDialog)
       if (app && !isCommandEnabled(this.larkDocConfig, app.id, 'insert')) return
+      const block = this._embedBlockInsert
+      if (block && (!this.blockInsertCurrent(block) || !isCommandEnabled(this.larkDocConfig, this.embedDialog, 'embed'))) {
+        this.error = '原位置已变化，请重新插入网页链接'
+        return
+      }
       if (this._embedDialogDoc && this._embedDialogDoc !== this.editor.state.doc) { this.error = '正文已变化，请重新插入链接预览'; return }
       const url = String(this.embedValue || '').trim()
       // 与 resolve.js 共用同一个 host 口径：readHost 为 null 就是「这压根不是一个链接」。
       if (!url || !readHost(url)) { this.embedDialogRejected = true; return }
-      const { kind, attrs } = resolveEmbed(url)
+      const { kind, attrs } = this.embedDialog === 'blockBookmark' ? { kind: 'bookmark', attrs: { src: url } } : resolveEmbed(url)
       // 各块命令负责规范化 URL / recordId 和协议校验，不能把解析层的 src 直接当书签属性。
       const command = kind === 'iframe' ? 'setWebEmbed' : 'setBookmark'
-      if (!this.editor.can()[command](attrs) || !this.run(command, attrs)) { this.embedDialogRejected = true; return }
+      const args = block ? [attrs, block.range.to] : [attrs]
+      const editor = this.editor
+      if (!editor.can()[command](...args)) { this.embedDialogRejected = true; return }
+      if (block) {
+        this.stopCollaborationUndoCapture(editor)
+        const chain = editor.chain().command(({ tr }) => { closeHistory(tr); return true })
+        const inserted = chain[command](...args).run()
+        this.stopCollaborationUndoCapture(editor)
+        if (!inserted || editor.state.doc === block.doc) { this.embedDialogRejected = true; return }
+      } else if (!this.run(command, ...args)) { this.embedDialogRejected = true; return }
       this.closeEmbedDialog()
+      if (block) editor.view.focus()
     },
     /**
      * 「如何获取链接」/「查看示例」。两个按钮打开**同一篇**帮助文档，差别只在关不关浮层：

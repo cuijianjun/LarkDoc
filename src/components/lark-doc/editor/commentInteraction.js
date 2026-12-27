@@ -1,22 +1,92 @@
 /** Private interactions that are reachable from the mounted comment UI. */
 import { loadReactionCatalog } from '../../../core/comments/reactionCatalog'
 
+function startMentionPicker(vm, target, value, caret, allowed) {
+  if (!allowed() || typeof value !== 'string' || !vm.commentRemote) return vm.commentMentionPicker = null
+  const to = Number.isInteger(caret) ? Math.max(0, Math.min(caret, value.length)) : value.length
+  const prefix = value.slice(0, to)
+  const person = /[@＠]([^\s@＠]*)$/u.exec(prefix)
+  const reference = /\[\[([^[\]\n]*)$/u.exec(prefix)
+  const mention = person && (!reference || person.index > reference.index)
+  const match = mention ? person : reference
+  const session = vm.session, provider = session?.getProvider?.('authorization'), handler = vm.onDocumentAction
+  if (!match || (mention && !target.scope && typeof session?.resolveMentions !== 'function')) return vm.commentMentionPicker = null
+  const identity = session?._privateIdentityGeneration, authorization = session?._authorizationGeneration
+  const doc = session?.documentId, actor = session?.user?.id, edit = vm.commentEditingReply
+  vm.commentMentionPicker = { ...target, kind: mention ? 'mention' : 'reference', query: match[1],
+    from: to - match[0].length, to, candidates: [], index: 0, status: 'loading', operationId: null }
+  const token = vm.commentMentionPicker
+  const current = () => vm.commentMentionPicker === token && vm.session === session && provider === session?.getProvider?.('authorization') &&
+    session?._privateIdentityGeneration === identity && session?._authorizationGeneration === authorization &&
+    vm.commentRemote && !session?._destroyed && session?.documentId === doc && session?.user?.id === actor &&
+    (!target.scope?.startsWith('edit/') || edit === vm.commentEditingReply) &&
+    allowed() && (!!mention || handler === vm.onDocumentAction)
+  token.canInsert = (draft, candidate) => current() && draft === value && token.candidates.some(item =>
+    item.docId === candidate.docId && item.principalId === candidate.principalId && item.displayName === candidate.displayName && item.name === candidate.name)
+  const resolve = original => resolveMentionPicker(token, () => resolveCommentCandidates(token, session, provider, handler, original), current)
+  token.retry = () => token.status === 'error' || (['unknown', 'blocked'].includes(token.status) && token.operationId) ? resolve(!!token.operationId) : null
+  return resolve(false)
+}
+
+function resolveCommentCandidates(token, session, provider, host, retry) {
+  const documents = async () => {
+    if (typeof provider?.searchDocuments !== 'function') return null
+    const result = await provider.searchDocuments({ query: token.query })
+    return { status: 'resolved', items: result.items }
+  }
+  if (token.kind === 'reference') {
+    return Promise.resolve(host?.({ action: 'resolve-document-references', query: token.query, sourceDocumentId: session?.documentId || null, actorId: session?.user?.id || null }))
+      .then(result => result?.status ? result : documents())
+  }
+  const people = () => retry && token.operationId
+    ? session.queryMentionResolution({ operationId: token.operationId })
+    : session.resolveMentions({ query: token.query })
+  if (!provider?.searchDocuments) return people()
+  return Promise.allSettled([people(), documents()]).then(([directory, pages]) => {
+    const result = directory.value
+    const documents = (pages.value?.items || []).filter(item => item?.docId).slice(0, 8)
+    const unresolved = directory.status === 'rejected' ? directory.reason : result
+    if (['unknown', 'blocked'].includes(unresolved?.status)) {
+      return { status: unresolved.status, operationId: unresolved.operationId, documents }
+    }
+    const candidates = result?.status === 'resolved' ? (result.candidates || []).filter(item => item?.principalId).slice(0, documents.length ? 6 : 8) : []
+    candidates.push(...documents)
+    if (candidates.length) return { status: 'resolved', candidates, operationId: unresolved?.operationId }
+    if (directory.status === 'rejected') throw directory.reason
+    if (pages.status === 'rejected' && result?.status === 'resolved') throw pages.reason
+    return result
+  })
+}
+
 async function resolveMentionPicker(token, request, current) {
   if (!current()) return null
   token.status = 'loading'; token.candidates = []
   try {
     const result = await request()
     if (!current()) return null
+    if (token.operationId && result?.operationId !== token.operationId) {
+      token.status = 'unknown'
+      return token
+    }
     if (token.kind !== 'reference') token.operationId = result?.operationId || token.operationId
     if (result?.status === 'resolved') {
-      token.candidates = (result.candidates || result.items || []).filter(item => item && (token.kind === 'reference' ? item.docId : item.principalId)).slice(0, 8)
+      token.candidates = (result.candidates || result.items || []).filter(item => item && (item.docId || token.kind !== 'reference' && item.principalId)).slice(0, 14)
       token.index = token.candidates.length ? 0 : -1; token.status = token.candidates.length ? 'ready' : 'empty'
-    } else token.status = result?.status === 'blocked' ? 'blocked' : 'error'
+    } else {
+      if (result?.status === 'rejected') token.operationId = null
+      token.status = ['blocked', 'unknown'].includes(result?.status) ? result.status : 'error'
+      token.candidates = result?.documents || []
+      token.index = token.candidates.length ? 0 : -1
+    }
   } catch (error) {
     if (!current()) return null
+    if (token.operationId && error?.operationId !== token.operationId) {
+      token.status = 'unknown'
+      return token
+    }
     if (token.kind !== 'reference') token.operationId = error?.operationId || token.operationId
     if (error?.status === 'rejected') token.operationId = null
-    token.status = error?.status === 'unknown' && token.operationId ? 'unknown' : 'error'
+    token.status = ['blocked', 'unknown'].includes(error?.status) ? error.status : 'error'
   }
   return token
 }
@@ -24,12 +94,27 @@ async function resolveMentionPicker(token, request, current) {
 export function createCommentInteraction(dependencies) {
   const { documentMentionScope, commentDraftText, COMMENT_MORE_MENU, COMMENT_REPLY_MENU, normalizeCommentMetadata, COMMENT_VIEWPORT_MARGIN, createCommentOperationId } = dependencies
   const methods = {
-    beginDocumentCommentReply(threadId, replyId) {
+    beginDocumentCommentReply(threadId, replyId, { mention = false } = {}) {
       if (!this.commentCan('canView') || !this.commentAllowed('create')) return false
-      const reply = this.commentThreads.find(thread => thread.id === threadId)?.replies.find(item => item.id === replyId && !item.tombstone)
+      const thread = this.commentThreads.find(item => item.id === threadId && !item.tombstone)
+      const reply = thread?.replies.find(item => item.id === replyId && !item.tombstone)
       if (!reply?.author?.id) return false
-      this.commentDocumentReplyTarget = { principalId: reply.author.id, displayName: reply.author.name || reply.author.id,
-        visibility: this.commentThreads.find(thread => thread.id === threadId).visibility }
+      const target = { principalId: reply.author.id, displayName: reply.author.name || reply.author.id, visibility: thread.visibility }
+      if (mention) {
+        const prior = this.commentDocumentReplyTarget, draft = this.commentDocumentDraft || ''
+        const mentions = this.commentDocumentMentions || [], references = this.commentDocumentReferences || []
+        const prefix = `@${target.displayName} `, oldPrefix = prior?.mentionPrefix
+        const replace = oldPrefix && draft.startsWith(oldPrefix) && mentions.some(item =>
+          item.from === 0 && item.to === oldPrefix.length - 1 && item.principalId === prior.principalId) ? oldPrefix.length : 0
+        const shift = item => ({ ...item, from: item.from + prefix.length - replace, to: item.to + prefix.length - replace })
+        this.setCommentDocumentDraft(prefix + draft.slice(replace), [
+          { principalId: target.principalId, from: 0, to: prefix.length - 1, displayName: target.displayName },
+          ...mentions.filter(item => item.from >= replace).map(shift),
+        ], references.filter(item => item.from >= replace).map(shift))
+        if (thread.visibility !== 'private' && !this.currentCommentMentionReadAccess?.()?.readers) this.loadCommentMentionReadAccess?.('document')
+        target.mentionPrefix = prefix
+      }
+      this.commentDocumentReplyTarget = target
       return true
     },
     quoteDocumentComment(threadId, replyId) {
@@ -73,18 +158,22 @@ export function createCommentInteraction(dependencies) {
       // 带 status=ready 才会被 `commentDraftAssetIds` 收进本次提交。
       this.$set(this.commentImageDrafts, 'edit/' + threadId + '/' + replyId, (reply.attachments || []).map((asset, index) => ({
         ...asset, id: asset.assetId || (asset.attchId != null ? 'attch-' + asset.attchId : 'saved-' + index), status: 'ready',
-        previewUrl: this.commentImageUrl(thread, reply, asset),
+        previewUrl: this.commentImageUrl(thread, reply, asset), previewOwned: false,
       })))
       let metadata = { mentions: [], references: [] }
       try { metadata = normalizeCommentMetadata(reply.content, reply.mentions || [], reply.references || [], true) } catch { /* Invalid legacy ranges remain plain text. */ }
       this.commentEditGeneration = (this.commentEditGeneration || 0) + 1
       this.commentEditingReply = { threadId, replyId, generation: this.commentEditGeneration, originalReplyRevision: reply.replyRevision, originalAssets: (reply.attachments || []).map(asset => asset.assetId), ...(reply.references?.length ? { originalReferences: true } : {}) }
       this.setCommentEditContent(reply.content, metadata.mentions, metadata.references)
+      if (metadata.mentions.length && thread.visibility !== 'private' && !this.currentCommentMentionReadAccess?.()?.readers) {
+        this.loadCommentMentionReadAccess?.(`edit/${threadId}/${replyId}`)
+      }
     },
     async saveEditedComment() {
       const value = this.commentEditingReply
       if (!value || !this.commentAllowed('edit', value.threadId, value.replyId)) return null
       const scope = 'edit/' + value.threadId + '/' + value.replyId
+      if (this.commentHasUnfinishedPrivateImages(scope)) return null
       const content = this.commentEditContent, draftMentions = this.commentEditMentions, draftReferences = this.commentEditReferences
       const draftImages = this.commentImageDrafts?.[scope]
       const assetIds = this.commentDraftAssetIds(scope), remote = this.commentProvider()?.isRemote
@@ -95,7 +184,10 @@ export function createCommentInteraction(dependencies) {
       const attachmentPayload = remote ? (assetIds.length || cleared ? { assetIds } : {})
         : (local.length ? { attachments: local, ...(assetIds.length ? { assetIds } : {}) } : cleared ? { attachments: [] } : {})
       const { mentions, references } = normalizeCommentMetadata(content, draftMentions, draftReferences)
-      const result = await this.runCommentWrite('editReply', { threadId: value.threadId, replyId: value.replyId, content, mentions, ...(remote ? {} : { author: this.commentAuthor }), ...(references.length || value.originalReferences ? { references } : {}), ...attachmentPayload }, 'editCommentReply')
+      const privateComment = this.commentThreads?.find(thread => thread.id === value.threadId)?.visibility === 'private'
+      const mentionPayload = this.commentMentionReadPayload(scope, mentions, privateComment)
+      if (!mentionPayload) return null
+      const result = await this.runCommentWrite('editReply', { threadId: value.threadId, replyId: value.replyId, content, ...mentionPayload, ...(remote ? {} : { author: this.commentAuthor }), ...(references.length || value.originalReferences ? { references } : {}), ...attachmentPayload }, 'editCommentReply')
       if (result && this.commentEditingReply === value && this.commentEditContent === content &&
         this.commentEditMentions === draftMentions && this.commentEditReferences === draftReferences &&
         this.commentImageDrafts?.[scope] === draftImages) this.cancelCommentEdit()
@@ -105,37 +197,14 @@ export function createCommentInteraction(dependencies) {
       if (!this.commentAllowed('participants', threadId)) return null
       return this.runCommentWrite('setParticipants', { threadId, participants, ...(expectedRevision === undefined ? {} : { expectedRevision }) }, 'setCommentParticipants')
     },
-    async updateCommentMentionPicker(threadId, value, caret = value?.length) {
-      if (!threadId || !this.commentAllowed('reply', threadId) || typeof value !== 'string') return this.commentMentionPicker = null
-      const end = Number.isInteger(caret) ? Math.max(0, Math.min(caret, value.length)) : value.length
-      const prefix = value.slice(0, end), match = /[@＠]([^\s@＠]*)$/u.exec(prefix)
-      if (!match || !this.commentRemote || typeof this.session?.resolveMentions !== 'function') return this.commentMentionPicker = null
-      const query = match[1], from = end - query.length - 1
-      this.commentMentionPicker = { threadId, query, from, to: end, candidates: [], index: 0, status: 'loading', operationId: null }
-      const token = this.commentMentionPicker
-      const session = this.session, identity = session._privateIdentityGeneration, authorization = session._authorizationGeneration
-      const current = () => this.commentMentionPicker === token && this.session === session && session._privateIdentityGeneration === identity && session._authorizationGeneration === authorization && this.commentAllowed('reply', threadId)
-      const resolve = original => resolveMentionPicker(token, () => original && token.operationId ? session.queryMentionResolution({ operationId: token.operationId }) : session.resolveMentions({ query }), current)
-      token.retry = () => token.status === 'loading' ? null : resolve(!!token.operationId)
-      return resolve(false)
+    async updateCommentMentionPicker(threadId, value, caret) {
+      return startMentionPicker(this, { threadId }, value, caret, () => threadId && this.commentAllowed('reply', threadId))
     },
-    async updateDocumentMentionPicker(scope, value, caret = value?.length) {
-      if (!documentMentionScope(scope) || typeof value !== 'string' || !this.commentCan('canComment')) return this.commentMentionPicker = null
-      const end = Number.isInteger(caret) ? Math.max(0, Math.min(caret, value.length)) : value.length
-      const prefix = value.slice(0, end), mention = /[@＠]([^\s@＠]*)$/u.exec(prefix), reference = /\[\[([^\]]*)$/u.exec(prefix)
-      const kind = mention ? 'mention' : reference ? 'reference' : ''
-      if (!kind || this.commentRemote !== true) return this.commentMentionPicker = null
-      const match = mention || reference, markerLength = kind === 'mention' ? 1 : 2
-      const edit = scope.startsWith('edit/') ? scope.split('/') : []
-      this.commentMentionPicker = { scope, kind, threadId: edit[1] || '', replyId: edit[2] || '', query: match[1], from: end - match[1].length - markerLength, to: end, candidates: [], index: 0, status: 'loading', operationId: null }
-      const token = this.commentMentionPicker
-      const session = this.session, handler = this.onDocumentAction, identity = session?._privateIdentityGeneration, authorization = session?._authorizationGeneration
-      const current = () => this.commentMentionPicker === token && this.session === session && session?._privateIdentityGeneration === identity && session?._authorizationGeneration === authorization && this.commentCan('canComment') && (kind === 'mention' || handler === this.onDocumentAction)
-      const resolve = original => resolveMentionPicker(token, () => kind === 'mention'
-        ? (original && token.operationId ? session.queryMentionResolution({ operationId: token.operationId }) : session.resolveMentions({ query: token.query }))
-        : handler?.({ action: 'resolve-document-references', query: token.query, sourceDocumentId: session?.documentId || null, actorId: session?.user?.id || null }), current)
-      token.retry = () => token.status === 'loading' ? null : resolve(!!token.operationId)
-      return resolve(false)
+    async updateDocumentMentionPicker(scope, value, caret) {
+      if (!documentMentionScope(scope)) return this.commentMentionPicker = null
+      const [, threadId = '', replyId = ''] = scope.split('/')
+      return startMentionPicker(this, { scope, threadId, replyId }, value, caret, () =>
+        this.commentCan('canComment') && (!scope.startsWith('edit/') || this.commentAllowed('edit', threadId, replyId)))
     },
     retryCommentMentionPicker(scope) {
       const token = this.commentMentionPicker
@@ -150,25 +219,29 @@ export function createCommentInteraction(dependencies) {
         const size = picker.candidates.length
         if (!size) return true
         picker.index = (picker.index + (key === 'ArrowDown' ? 1 : -1) + size) % size
-        this.$set(this, 'commentMentionPicker', { ...picker }); return true
+        return true
       }
       if (key === 'Enter' && picker.candidates[picker.index]) { this.chooseDocumentMention(picker.candidates[picker.index]); return true }
       return false
     },
     chooseDocumentMention(candidate) {
       const picker = this.commentMentionPicker
-      if (!picker || !documentMentionScope(picker.scope) || (picker.kind === 'reference' ? !candidate?.docId : !candidate?.principalId)) return false
-      const edit = picker.scope.startsWith('edit/'), content = edit ? this.commentEditContent : this.commentDocumentDraft
+      if (!picker || !documentMentionScope(picker.scope) || (!candidate?.docId && (picker.kind === 'reference' || !candidate?.principalId))) return false
+      const edit = picker.scope.startsWith('edit/'), selection = picker.scope === 'selection'
+      const content = edit ? this.commentEditContent : selection ? this.commentCreateDraft : this.commentDocumentDraft
+      if (picker.canInsert && !picker.canInsert(content, candidate)) return false
       const label = candidate.displayName || candidate.name || candidate.principalId || candidate.docId
-      const marker = picker.kind === 'reference' ? '' : '@', inserted = marker + label, next = content.slice(0, picker.from) + inserted + content.slice(picker.to)
+      const inserted = candidate.docId ? label : '@' + label, next = content.slice(0, picker.from) + inserted + content.slice(picker.to)
       const shift = inserted.length - (picker.to - picker.from)
-      const priorMentions = (edit ? this.commentEditMentions : this.commentDocumentMentions) || [], mentions = [...priorMentions.filter(item => item.to <= picker.from), ...priorMentions.filter(item => item.from >= picker.to).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))]
-      const priorReferences = (edit ? this.commentEditReferences : this.commentDocumentReferences) || [], references = [...priorReferences.filter(item => item.to <= picker.from), ...priorReferences.filter(item => item.from >= picker.to).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))]
-      if (picker.kind === 'reference') references.push({ docId: candidate.docId, from: picker.from, to: picker.from + inserted.length, displayName: label, readable: candidate.readable !== false })
+      const priorMentions = (edit ? this.commentEditMentions : selection ? this.commentCreateMentions : this.commentDocumentMentions) || [], mentions = [...priorMentions.filter(item => item.to <= picker.from), ...priorMentions.filter(item => item.from >= picker.to).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))]
+      const priorReferences = (edit ? this.commentEditReferences : selection ? this.commentCreateReferences : this.commentDocumentReferences) || [], references = [...priorReferences.filter(item => item.to <= picker.from), ...priorReferences.filter(item => item.from >= picker.to).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))]
+      if (candidate.docId) references.push({ docId: candidate.docId, from: picker.from, to: picker.from + inserted.length, displayName: label, readable: candidate.readable !== false })
       else mentions.push({ principalId: candidate.principalId, from: picker.from, to: picker.from + inserted.length })
       mentions.sort((left, right) => left.from - right.from); references.sort((left, right) => left.from - right.from)
       if (edit) this.setCommentEditContent(next, mentions, references)
+      else if (selection) this.setCommentCreateDraft(next, mentions, references)
       else this.setCommentDocumentDraft(next, mentions, references)
+      if (!candidate.docId) this.loadCommentMentionReadAccess?.(picker.scope)
       this.commentMentionPicker = null; return true
     },
     commentMentionKeydown(threadId, key) {
@@ -179,7 +252,6 @@ export function createCommentInteraction(dependencies) {
         const size = picker.candidates.length
         if (!size) return true
         picker.index = (picker.index + (key === 'ArrowDown' ? 1 : -1) + size) % size
-        this.$set(this, 'commentMentionPicker', { ...picker })
         return true
       }
       if (key === 'Enter' && picker.candidates[picker.index]) { this.chooseCommentMention(picker.candidates[picker.index]); return true }
@@ -187,16 +259,25 @@ export function createCommentInteraction(dependencies) {
     },
     chooseCommentMention(candidate) {
       const picker = this.commentMentionPicker
-      if (!picker || picker.scope || !candidate?.principalId || picker.threadId === undefined) return false
-      const content = commentDraftText(this.commentDrafts, picker.threadId), label = candidate.displayName || candidate.name || candidate.principalId
-      const next = content.slice(0, picker.from) + '@' + label + content.slice(picker.to)
-      const shift = ('@' + label).length - (picker.to - picker.from)
+      if (!picker || picker.scope || (!candidate?.principalId && !candidate?.docId) || picker.threadId === undefined) return false
+      const content = commentDraftText(this.commentDrafts, picker.threadId)
+      if (picker.canInsert && !picker.canInsert(content, candidate)) return false
+      const label = candidate.displayName || candidate.name || candidate.principalId || candidate.docId
+      const inserted = candidate.docId ? label : '@' + label
+      const next = content.slice(0, picker.from) + inserted + content.slice(picker.to)
+      const shift = inserted.length - (picker.to - picker.from)
       const prior = (this.commentDraftMentions[picker.threadId] || []).filter(item => item.to <= picker.from).map(item => ({ ...item }))
       const suffix = (this.commentDraftMentions[picker.threadId] || []).filter(item => item.from >= picker.to).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))
-      const mention = { principalId: candidate.principalId, from: picker.from, to: picker.from + ('@' + label).length, displayName: label }
       const references = (this.commentDraftReferences[picker.threadId] || []).filter(item => item.to <= picker.from || item.from >= picker.to)
         .map(item => item.from >= picker.to ? { ...item, from: item.from + shift, to: item.to + shift } : { ...item })
-      this.setCommentDraft(picker.threadId, next, [...prior, mention, ...suffix], references)
+      const range = { from: picker.from, to: picker.from + inserted.length, displayName: label }
+      if (candidate.docId) {
+        references.push({ ...range, docId: candidate.docId, readable: candidate.readable !== false })
+        references.sort((left, right) => left.from - right.from)
+      }
+      else prior.push({ ...range, principalId: candidate.principalId })
+      this.setCommentDraft(picker.threadId, next, [...prior, ...suffix], references)
+      if (!candidate.docId) this.loadCommentMentionReadAccess?.(`reply/${picker.threadId}`)
       this.commentMentionPicker = null
       return true
     },
@@ -273,31 +354,30 @@ export function createCommentInteraction(dependencies) {
       const doc = this.$el?.ownerDocument
       const view = doc?.defaultView || (typeof window !== 'undefined' ? window : null)
       const anchor = event && event.currentTarget
-      // 与基线一致：板子贴在锚点上方，本地与远端同一套视口坐标（fixed 定位）。
       const rect = anchor?.getBoundingClientRect?.() || this.$el?.getBoundingClientRect?.()
+      const below = rect && view && rect.top < 358 && view.innerHeight - rect.bottom > rect.top
       const position = rect && view ? {
         left: Math.max(8, Math.min(view.innerWidth - 354, rect.right - 346)),
-        top: Math.max(8, Math.min(view.innerHeight - 350, rect.top - 350)),
+        top: Math.max(8, Math.min(view.innerHeight - 350, below ? rect.bottom + 8 : rect.top - 350)),
+        ...(below ? { below: true } : {}),
       } : null
       this.closeCommentMenus()
       this._commentReactionAnchor = anchor
       this.commentReactionContext = { threadId, replyId, position }
       const context = this.commentReactionContext
-      // 目录近 1MB：第一次开板才拉，拉到再进 state，板子自己按目录建网格。
       if (!this.commentReactionCatalog) {
         void loadReactionCatalog().then((catalog) => {
           if (this.commentReactionContext !== context) return
           this.commentReactionCatalog = catalog
-        }, (error) => {
+        }, () => {
           if (this.commentReactionContext !== context) return
-          this.closeCommentReaction()
-          this.error = error?.message || '表情加载失败，请重试'
+          this.commentReactionContext = { ...context, catalogFailed: true }
         })
       }
       // Native DOM hosts do not always flush Vue-style watchers for this
       // transient state. Refresh immediately so a mobile tap mounts the
       // picker before a subsequent pointer/scroll event can dismiss it.
-      this.refreshPanels?.()
+      this.refreshPanels?.(true)
     },
     commentFollowAllowed(threadId) {
       return this.commentCan('canView') && Boolean(this.commentFollowPreference(threadId)) && !this.commentFollowBusy && !this.commentPendingFollowOperation
@@ -351,7 +431,7 @@ export function createCommentInteraction(dependencies) {
         return null
       } finally { if (current()) this.commentFollowBusy = false }
     },
-    beginCommentTranslation(threadId, replyId) {
+    beginCommentTranslation(threadId, replyId, language) {
       if (!this.commentCan('canView') || this.commentTranslationBusy) return
       const thread = this.commentThreads.find(item => item.id === threadId && !item.tombstone)
       const reply = thread && thread.replies.find(item => item.id === replyId && !item.tombstone)
@@ -360,14 +440,14 @@ export function createCommentInteraction(dependencies) {
       // 长任务链路（远端 requestTranslation + 待确认查询）仍走下面的独立面板。
       const provider = this.commentProvider()
       const mobile = this._mobileEditorMedia?.matches
-      const targetLanguage = mobile ? this._preferredTranslationLanguage || 'en' : undefined
+      const targetLanguage = language || (mobile ? this._preferredTranslationLanguage || 'en' : undefined)
       if (typeof provider?.translateReply === 'function' && provider.isRemote !== true) return this.translateCommentReply(threadId, replyId, targetLanguage)
       if (this.commentPendingTranslationOperation) { this.commentMessage = '请先查询原翻译请求，避免替换未确认的来源。'; return }
       if (typeof reply.replyRevision !== 'string') return
       this.commentTranslationContext = { threadId, replyId, sourceRevision: reply.replyRevision }
       this.commentTranslationLanguage = targetLanguage || 'zh-CN'
       this.commentTranslationState = null
-      if (mobile && typeof provider?.requestTranslation === 'function') return this.submitCommentTranslation()
+      if ((mobile || language) && typeof provider?.requestTranslation === 'function') return this.submitCommentTranslation()
     },
     async translateCommentReply(threadId, replyId, targetLanguage) {
       const provider = this.commentProvider(), current = this.commentOperationCurrent()

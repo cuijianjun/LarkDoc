@@ -9,7 +9,7 @@
  * 与飞书的偏差：没有远端光标（awareness 需要 provider，纯 doc 对 doc 没有 awareness 通道），
  * C6 因此只验「只读端仍收更新、本地不可输入」，不验光标可见性。
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   blockIds, countOf, createNetwork, createPeer, insertBlock, typeAt,
 } from '../helpers/collab-harness'
@@ -435,7 +435,7 @@ describe('C9 嵌入块协同边界', () => {
     attrs: { src, title, height: 400 },
   })
 
-  it('两端同时插入同一嵌入块 → attrs 收敛，iframe 各自独立', () => {
+  it('两端同时插入同一嵌入块 → attrs 收敛，iframe 各自独立', async () => {
     const [a, b] = pair()
     network.setOnline(false)
     insertBlock(a, embedNode('https://example.com/a', 'A的'))
@@ -453,6 +453,7 @@ describe('C9 嵌入块协同边界', () => {
     expect(attrsOf(a).title).toBe(attrsOf(b).title)
 
     // 每个客户端自己建 iframe（iframe 里的运行时归那个 app，不由对端驱动）。
+    await vi.dynamicImportSettled()
     const frameA = a.editor.view.dom.querySelector('iframe')
     const frameB = b.editor.view.dom.querySelector('iframe')
     expect(frameA).toBeTruthy()

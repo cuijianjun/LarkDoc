@@ -1,3 +1,4 @@
+import '../styles/overlay-actions.css'
 import { registerFeature } from '../core/features/registry'
 import { openTemplateSave } from '../editor/templateSave'
 import { createImportConfirmation } from '../ui/dialogs'

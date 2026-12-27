@@ -30,7 +30,7 @@ export function formatDocumentCommentTime(at, now = Date.now()) {
 }
 
 /** This navigation helper is also called by the synchronous top-bar controller. */
-export async function openCommentDocumentTarget(ed, docId, { reportError = true } = {}) {
+export async function openCommentDocumentTarget(ed, docId, { reportError = true, newTab, blockId } = {}) {
   if (typeof docId !== 'string' || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(docId) || !ed.commentCan('canView')) return false
   const session = ed.session, current = ed.commentOperationCurrent(), auth = session?._authorizationGeneration,
     identity = session?._privateIdentityGeneration, principal = session?.user?.id, sourceDoc = session?.documentId,
@@ -38,18 +38,21 @@ export async function openCommentDocumentTarget(ed, docId, { reportError = true 
   const owns = () => current() && session === ed.session && auth === session?._authorizationGeneration && identity === session?._privateIdentityGeneration &&
     principal === session?.user?.id && sourceDoc === session?.documentId && authorization === session?.getProvider?.('authorization') && ed.commentCan('canView')
   try {
-    const raw = provider?.getDocumentUrl?.(docId)
+    const raw = newTab === undefined ? provider?.getDocumentUrl?.(docId) : provider?.getDocumentUrl?.(docId, { newTab })
     if (raw) {
       if (typeof raw !== 'string') return false
       const url = new URL(raw, window.location.href), here = new URL(window.location.href)
       if (!['https:', 'http:'].includes(url.protocol) || url.origin !== here.origin || url.username || url.password ||
         /^\/editor\/(?:v1|integration)\//.test(url.pathname) || (docId !== sourceDoc && url.href === here.href) ||
         !owns() || provider !== session?.getProvider?.('documentBusiness')) return false
-      window.open(url.href, '_blank', 'noopener'); return true
+      if (blockId) url.hash = 'share-' + blockId
+      if (newTab !== false) window.open(url.href, '_blank', 'noopener')
+      else window.location.assign(url.href)
+      return true
     }
     if (typeof handler === 'function' && owns()) {
       const result = await handler(Object.freeze({ action: 'open-document-reference', target: 'document', documentId: docId,
-        sourceDocumentId: sourceDoc ?? null, actorId: principal ?? null }))
+        sourceDocumentId: sourceDoc ?? null, actorId: principal ?? null, ...(newTab === undefined ? {} : { newTab }), ...(blockId ? { blockId } : {}) }))
       if (reportError && owns() && handler === ed.onDocumentAction && result !== true) ed.commentMessage = '暂时无法打开此文档。'
       return owns() && handler === ed.onDocumentAction && result === true
     }

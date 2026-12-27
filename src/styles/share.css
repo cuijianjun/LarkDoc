@@ -59,7 +59,7 @@
  * 包含块（同 `lark-doc-reminder-layer` 的踩坑）。
  */
 
-.lark-doc-share-btn-filled {
+.lark-doc .lark-doc-share-btn-filled {
   width: 80px;
   height: 32px;
   padding: 4px 11px;
@@ -71,7 +71,7 @@
   cursor: pointer;
 }
 
-.lark-doc-share-btn-outlined {
+.lark-doc .lark-doc-share-btn-outlined {
   width: 80px;
   height: 32px;
   padding: 4px 11px;

@@ -33,7 +33,7 @@ const removed = [
 
 const shareHandlers = [
   'onRequestAccess', 'onToggleSharePopover', 'onOpenPermissionDialog', 'onSetShareInviteQuery',
-  'onSetShareLinkPerm', 'onCopyShareLink', 'onClosePermissionDialog', 'onTogglePermissionValue',
+  'onSetShareLinkPerm', 'onCopyShareLink', 'onClosePermissionDialog', 'onLoadSharePolicy',
   'onSetPermissionValue', 'onToggleAdvancedSettings', 'onToggleSecureLink', 'onCopyLinkAndPassword',
   'onOpenPasswordDialog', 'onCancelSecureLinkConfirm', 'onConfirmSecureLink', 'onClosePasswordDialog',
   'onSetPasswordDraft', 'onRandomizePasswordDraft', 'onSaveSharePassword',
@@ -87,7 +87,7 @@ describe('阶段7浮层批次 · 分享与权限 SFC 收口', () => {
   it('覆盖加密链接、密码、Esc 层级、toast 与导出路径的状态接线', () => {
     [
       'secureLinkEnabled', 'secureLinkPassword', 'secureLinkConfirmOpen', 'passwordDialogOpen',
-      'passwordDraft', 'sharePasswordRules', 'shareToast', 'shareDialogScopeText',
+      'passwordDraft', 'sharePasswordRules', 'shareToast', 'shareScopeText',
       'exportOpen', 'exportToast', 'exportPanelTitle', 'exportScopeOptions', 'exportScopeValue',
       'exportCanExport', 'exportSubmitDisabled',
     ].forEach((key) => expect(overlaysUi).toContain(key))
@@ -107,10 +107,10 @@ describe('阶段7浮层批次 · 分享与权限 SFC 收口', () => {
     expect(exportInteraction).toContain('dispatchExport(format, scope, fileName, context)')
   })
 
-  it('补齐 renderer 对动态协作者和二级 scope 的刷新监听', () => {
-    expect(overlaysUi).toContain('shareCollaborators: { deep: true')
-    expect(overlaysUi).toContain('shareDialogLinkPerm()')
-    expect(overlaysUi).toContain('shareCollaboratorInitial: this.shareCollaboratorInitial')
-    expect(overlaysUi).toContain('shareDialogScopeText: this.shareDialogScopeText')
+  it('原生 renderer 随成员、目录及权限策略刷新', () => {
+    expect(overlaysUi).toContain('shareMembers: deepRefresh')
+    expect(overlaysUi).toContain('shareDirectory: deepRefresh')
+    expect(overlaysUi).toContain('sharePolicy: refresh')
+    expect(overlaysUi).toContain('sharePolicy: this.sharePolicy')
   })
 })

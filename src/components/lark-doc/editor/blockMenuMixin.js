@@ -6,12 +6,13 @@
  */
 import { closeHistory } from '@tiptap/pm/history'
 import { TextSelection } from '@tiptap/pm/state'
-import { BLOCK_ID_PATTERN, clampBlockIndent, maxIndentAt, moveBlockRange, nodeAtSafe, safeUrl, stepBlockIndent } from '../documentOperations'
+import { BLOCK_ID_PATTERN, clampBlockIndent, maxIndentAt, moveBlockRange, nodeAtSafe, safeColor, safeUrl, stepBlockIndent } from '../documentOperations'
 import { isBlockActionEnabled } from '../larkDocConfig'
 import { normalizeAIProvider } from '../ai'
 import { aiNetworkAllows, createNetworkPolicy } from '../../../core/policy/network'
 import { wrapContainerAllowed } from '../../../core/blocks/container-depth'
 import { loadFeature, readFeature } from '../../../core/features/registry'
+import { dispatchIsolatedHistory, stopCollaborationUndoCapture } from '../../../core/editorHistory'
 
 import { blockActions, blockTypeActions } from './constants'
 import { createBlockInteraction } from './blockInteraction'
@@ -26,7 +27,8 @@ export function blockAiAllowed(ed) {
     createNetworkPolicy(ed.larkDocConfig?.network), root?.ownerDocument?.defaultView?.location?.href)))
 }
 
-const blockInteraction = createBlockInteraction({ closeHistory, isBlockActionEnabled, nodeAtSafe, wrapContainerAllowed, TextSelection, blockAiAllowed, moveBlockRange, BLOCK_ID_PATTERN, safeUrl, stepBlockIndent })
+const blockInteraction = createBlockInteraction({ closeHistory, isBlockActionEnabled, nodeAtSafe, wrapContainerAllowed, TextSelection,
+  blockAiAllowed, moveBlockRange, BLOCK_ID_PATTERN, safeColor, safeUrl, stepBlockIndent, dispatchIsolatedHistory, stopCollaborationUndoCapture })
 
 export default {
   data() { return {
@@ -147,6 +149,8 @@ export default {
     },
     applyBlockAttribute(target, name, value) {
       if (!this.writable() || !target?.node || value === null || value === undefined) return false
+      // 透明沿用 schema 的 null 默认值，空串不能通过文档重载校验。
+      if (name === 'backgroundColor' && value === '') value = null
       const attrs = { ...target.node.attrs, [name]: name === 'indent' ? clampBlockIndent(value, this.maxBlockIndent) : value }
       const tr = this.editor.state.tr.setNodeMarkup(target.pos, target.node.type, attrs)
       if (!tr.docChanged) return false
@@ -189,7 +193,12 @@ export default {
       this.blockColorMenuStyle = {}
       this.refreshHandleHighlight()
     },
+    isFeishuParagraphMenu() {
+      return this.$refs?.root?.dataset?.themePreset === 'feishu' && typeof window !== 'undefined' && window.innerWidth > 760
+        && !this._tableHandleContext && this.handleBlockNode?.()?.type.name === 'paragraph'
+    },
     scheduleBlockMenuClose() {
+      if (this.isFeishuParagraphMenu?.()) return
       this.clearBlockMenuCloseTimer()
       this.blockMenuCloseTimer = setTimeout(() => {
         this.blockMenuCloseTimer = null
@@ -203,6 +212,7 @@ export default {
       this.refreshHandleHighlight()
     },
     onBlockHandleLeave(event) {
+      if (!this.blockMenuOpen) this.clearBlockMenuCloseTimer()
       if (event?.relatedTarget?.closest?.('.lark-doc-block-menu')) return
       // 表格开关会让表格重渲染，浏览器对着句柄派生一次假 mouseleave（鼠标其实没动）：
       // 短窗口内忽略，等真离开时再正常调度关闭。
@@ -228,6 +238,7 @@ export default {
     },
     onBlockMenuFocusOut(event) {
       if (event.relatedTarget && this.$refs.root?.querySelector('.lark-doc-block-handle')?.contains(event.relatedTarget)) return
+      if (this._blockInsertContext && this._commandMenuUi?.el?.contains(event.relatedTarget)) return
       if (this.blockMenuOpen && !this.handlePressed) this.scheduleBlockMenuClose()
     },
     positionBlockMenu(selector) {
@@ -241,29 +252,66 @@ export default {
         const contentRect = content?.getBoundingClientRect?.() || handleRect
         const otherRect = this.$refs.root?.querySelector('.lark-doc-block-handle-secondary')?.getBoundingClientRect()
         const viewportGap = 8
-        const headerRect = this.$refs.root?.querySelector('.lark-doc-topbar')?.getBoundingClientRect()
+        const header = this.$refs.root?.querySelector('.lark-doc-topbar')
+        const headerRect = header?.getBoundingClientRect()
         const viewportTop = Math.max(viewportGap, headerRect?.height > 0 ? headerRect.bottom + viewportGap : viewportGap)
         const menuWidth = menuRect.width || 230
         const maxViewportLeft = Math.max(viewportGap, window.innerWidth - menuWidth - viewportGap)
-        const preferredViewportLeft = (otherRect ? Math.min(contentRect.left, handleRect.left, otherRect.left) : contentRect.left) - menuWidth - viewportGap
-        const menuViewportLeft = preferredViewportLeft >= viewportGap && preferredViewportLeft <= maxViewportLeft
-          ? preferredViewportLeft
-          : Math.min(Math.max(viewportGap, Math.max(handleRect.right, otherRect?.right || handleRect.right) + viewportGap), maxViewportLeft)
-        const top = handleRect.top
-        const below = Math.max(0, window.innerHeight - top - 40)
-        const above = Math.max(0, top - viewportGap - viewportTop)
-        const useAbove = below < menu.scrollHeight && above > below
-        const available = Math.max(32, useAbove ? above : below)
+        const viewportBottom = window.innerHeight - viewportGap
+        const height = Math.ceil(Math.max(menuRect.height, menu.scrollHeight + menu.offsetHeight - menu.clientHeight))
+
+        if (window.innerWidth > 760 && !otherRect && header?.classList.contains('is-compact-header')
+          && handle.querySelector('.lark-doc-block-handle-main:not([data-block-scope])')) {
+          const gap = 4
+          // 给紧凑标题下的操作留出空间，短窗菜单自身滚动。
+          const above = handleRect.top - Math.max(viewportTop, headerRect.bottom + 34) - gap
+          const below = viewportBottom - handleRect.bottom - gap
+          const menuHeight = Math.min(height, 489)
+          const useAbove = below < menuHeight && above > below + 1
+          const available = Math.floor(Math.min(menuHeight, useAbove ? above : below))
+          if (available >= 32) {
+            const left = Math.min(Math.max(viewportGap, handleRect.left), maxViewportLeft)
+            this.blockMenuStyle = {
+              left: `${left - handleRect.left}px`,
+              top: `${useAbove ? -available - gap : handleRect.height + gap}px`,
+              maxHeight: `${available}px`,
+            }
+            return
+          }
+        }
+
+        const left = Math.min(contentRect.left, handleRect.left, otherRect?.left ?? handleRect.left) - menuWidth - viewportGap
+        const right = Math.max(handleRect.right, otherRect?.right ?? handleRect.right) + viewportGap
+        const fitsLeft = left >= viewportGap && left <= maxViewportLeft
+        const menuViewportLeft = fitsLeft ? left : Math.min(Math.max(viewportGap, right), maxViewportLeft)
+        const below = Math.max(0, viewportBottom - handleRect.bottom - viewportGap)
+        const above = Math.max(0, handleRect.top - viewportGap - viewportTop)
+        const useSide = window.innerWidth > 760 && Math.max(above, below) < height && (fitsLeft || right <= maxViewportLeft)
+        const useAbove = below < height && above > below
+        const available = Math.max(32, Math.min(height, useSide ? viewportBottom - viewportTop : useAbove ? above : below))
+        const top = useSide
+          ? Math.max(viewportTop, Math.min(viewportBottom - available, (handleRect.top + handleRect.bottom - available) / 2))
+          : useAbove ? handleRect.top - available - viewportGap : handleRect.bottom + viewportGap
         this.blockMenuStyle = {
           left: `${Math.round(menuViewportLeft - handleRect.left)}px`,
-          top: useAbove ? `${-Math.min(menu.scrollHeight, available) - 8}px` : '32px',
+          top: `${top - handleRect.top}px`,
           maxHeight: `${available}px`,
         }
       })
     },
-    openBlockMenuOnHover() {
+    openBlockMenuOnHover(event) {
       if (!this.writable() || this.handleIsEmptyParagraph) return
       this.handleHovering = true
+      if (event?.type === 'mouseenter' && this.isFeishuParagraphMenu?.()) {
+        if (this.blockMenuOpen || event.sourceCapabilities?.firesTouchEvents) return
+        this.clearBlockMenuCloseTimer()
+        const range = this.handleRange
+        this.blockMenuCloseTimer = setTimeout(() => {
+          this.blockMenuCloseTimer = null
+          if (this.handleHovering && this.handleRange === range && !this.dragging && !this.handlePressed && this.isFeishuParagraphMenu()) this.openBlockMenu()
+        }, 1000)
+        return
+      }
       this.openBlockMenu()
     },
     toggleBlockTypeMenu() { this.openBlockMenu() },
@@ -340,11 +388,11 @@ export default {
       const selection = TextSelection.between(doc.resolve(range.from), doc.resolve(range.to))
       return selection.from >= range.from && selection.to <= range.to ? { from: selection.from, to: selection.to } : null
     },
-    blockTypeActive(id) {
-      if (!this.editor || !this.handleRange) return false
-      const node = nodeAtSafe(this.editor?.state?.doc, this.handleRange?.from)
+    blockTypeActive(id, range = this.handleRange) {
+      if (!this.editor || !range) return false
+      const node = nodeAtSafe(this.editor.state.doc, range.from)
       if (!node) return false
-      const type = ['taskItem', 'listItem'].includes(node.type.name) ? this.editor.state.doc.resolve(this.handleRange.from).parent.type.name : node.type.name
+      const type = ['taskItem', 'listItem'].includes(node.type.name) ? this.editor.state.doc.resolve(range.from).parent.type.name : node.type.name
       if (id === 'paragraph') return node.type.name === 'paragraph'
       if (/^heading[1-9]$/.test(id)) return node.type.name === 'heading' && Number(node.attrs?.level) === Number(id.slice(-1))
       // heading 上的「有序列表」代表标题编号是否开启

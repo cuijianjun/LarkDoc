@@ -8,18 +8,11 @@ import { applyStyle, setAttr, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { DRAWER_GROUPS } from './shortcutGroups'
 import { normalizeLinkUrl } from '../core/documentOperations'
+import { TRANSLATION_LANGUAGES } from './translationLanguages'
 
 /** 表格选择器网格：9 列 × 9 行（对应 SFC 的 `v-for="n in 81"`）。 */
 const GRID_COLUMNS = 9
 const GRID_ROWS = 9
-
-// 真机翻译语种页顺序；展示名称与 Provider 的目标语言 code 分开。
-const TRANSLATION_LANGUAGES = [
-  ['zh-CN', '简体中文'], ['en', '英语'], ['ja', '日语'], ['th', '泰语'], ['hi', '印地语'], ['id', '印度尼西亚语'],
-  ['zh-TW', '繁体中文'], ['fr', '法语'], ['es', '西班牙语'], ['pt', '葡萄牙语'], ['ko', '韩语'], ['vi', '越南语'],
-  ['ru', '俄语'], ['de', '德语'], ['it', '意大利语'], ['ar', '阿拉伯语'], ['pl', '波兰语'], ['fil', '菲律宾语'],
-  ['ms', '马来语'], ['tr', '土耳其语'], ['hu', '匈牙利语'], ['my', '缅甸语'], ['bn', '孟加拉语'], ['km', '高棉文'],
-]
 
 /**
  * `:value` —— 与 Vue 一致走 DOM property，且**只在真的变了才写**。
@@ -214,6 +207,74 @@ export function createImportConfirmation({ host, message, fileName }) {
   return { result, destroy: () => close(false) }
 }
 
+/**
+ * FR-642 打印前防误触层：单一模态单选 `仅打印正文`（默认）/ `打印正文及评论`，
+ * 确认才返回范围；取消 / 关闭 / Escape / 点遮罩解析 `null`，调用方不得打印。
+ * 返回 Promise 形态与 `createImportConfirmation` 一致，不阻塞渲染队列。
+ */
+export function createPrintOptionsDialog({ host }) {
+  const owner = host.ownerDocument, previous = owner.activeElement
+  let settle, settled = false
+  const result = new Promise(resolve => { settle = resolve })
+  const close = value => {
+    if (settled) return
+    settled = true
+    el.remove()
+    if (previous?.isConnected) previous.focus({ preventScroll: true })
+    settle(value)
+  }
+  const { backdrop: el, section } = createDialogShell('打印选项', () => close(null))
+  section.classList.add('lark-doc-print-options-dialog')
+  const { header, button: dismiss } = createDialogHeader({ title: '打印选项', closeLabel: '关闭打印选项', iconSize: 20, onClose: () => close(null) })
+  dismiss.classList.add('lark-doc-print-options-close')
+  const group = owner.createElement('div')
+  group.className = 'lark-doc-print-options-group'
+  group.setAttribute('role', 'radiogroup')
+  group.setAttribute('aria-label', '打印范围')
+  const options = [['contentOnly', '仅打印正文'], ['withComments', '打印正文及评论']]
+  let selected = 'contentOnly'
+  const radios = options.map(([value, label], index) => {
+    const row = owner.createElement('label')
+    row.className = 'lark-doc-print-options-option'
+    const input = owner.createElement('input')
+    input.type = 'radio'
+    input.name = 'lark-doc-print-options-scope'
+    input.value = value
+    input.checked = index === 0
+    input.addEventListener('change', () => { if (input.checked) selected = value })
+    const text = owner.createElement('span')
+    text.textContent = label
+    row.append(input, text)
+    group.appendChild(row)
+    return input
+  })
+  const footer = owner.createElement('footer')
+  footer.className = 'lark-doc-print-options-footer'
+  const actions = owner.createElement('div')
+  actions.className = 'lark-doc-print-options-actions'
+  const cancel = owner.createElement('button'), confirm = owner.createElement('button')
+  cancel.type = confirm.type = 'button'
+  cancel.textContent = '取消'; cancel.className = 'lark-doc-print-options-cancel'
+  confirm.textContent = '确认'; confirm.className = 'primary lark-doc-print-options-confirm'
+  cancel.addEventListener('click', () => close(null))
+  confirm.addEventListener('click', () => close(selected))
+  actions.append(confirm, cancel)
+  footer.appendChild(actions)
+  section.append(header, group, footer)
+  const controls = [dismiss, ...radios, cancel, confirm]
+  el.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(null) }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      const index = controls.indexOf(owner.activeElement)
+      controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus()
+    }
+  })
+  host.appendChild(el)
+  radios[0].focus({ preventScroll: true })
+  return { result, destroy: () => close(null) }
+}
+
 function bindNameDialogKeys(backdrop, section, input, submit, close) {
   const owner = backdrop.ownerDocument
   backdrop.addEventListener('keydown', event => {
@@ -232,6 +293,143 @@ function bindNameDialogKeys(backdrop, section, input, submit, close) {
   })
 }
 
+export function createChatCard({ host, chat, close, join }) {
+  const { backdrop, section } = createDialogShell('群名片', close)
+  const { header, button } = createDialogHeader({ title: '群名片', closeLabel: '关闭群名片', onClose: close })
+  const note = document.createElement('p'), footer = document.createElement('footer')
+  const action = document.createElement('button')
+  note.setAttribute('role', 'status')
+  note.textContent = chat.name
+  action.type = 'button'
+  action.disabled = chat.canJoin !== true || chat.joined === true
+  action.textContent = chat.pending ? '加入结果待确认' : chat.joined === true ? '已加入' : chat.canJoin === true ? '加入群聊' : '不可加入'
+  action.addEventListener('click', async () => {
+    if (action.disabled) return
+    action.disabled = true
+    action.textContent = await join() ? '已加入' : '加入结果待确认'
+  })
+  footer.append(action)
+  section.append(header, note, footer)
+  section.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); close() }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      if (event.target === button && !action.disabled) action.focus()
+      else button.focus()
+    }
+  })
+  host.append(backdrop)
+  button.focus()
+  return () => backdrop.remove()
+}
+
+export function createDocumentAppsDialog({ host, close, search, change, available }) {
+  const owner = host.ownerDocument
+  const { backdrop, section } = createDialogShell('文档应用', close)
+  section.classList.add('lark-doc-widget-dialog', 'lark-doc-template-save-dialog')
+  const { header, button: dismiss } = createDialogHeader({ title: '文档应用', closeLabel: '关闭文档应用', onClose: close })
+  const input = owner.createElement('input'), note = owner.createElement('p')
+  input.type = 'search'; input.placeholder = '搜索应用名称'; input.setAttribute('aria-label', input.placeholder)
+  input.disabled = !available
+  note.textContent = '添加后，文档应用可根据权限对文档进行自动化操作'
+  const list = owner.createElement('div'), status = owner.createElement('p')
+  list.className = 'lark-doc-widget-list'; status.setAttribute('role', 'status')
+  let composing = false, timer, confirm = null
+  const submit = () => { clearTimeout(timer); if (!composing) search(input.value) }
+  const queue = () => {
+    clearTimeout(timer)
+    if (!composing) timer = setTimeout(submit, 180)
+  }
+  input.addEventListener('compositionstart', () => { composing = true; clearTimeout(timer) })
+  input.addEventListener('compositionend', () => { composing = false; queue() })
+  input.addEventListener('input', queue)
+  bindNameDialogKeys(backdrop, section, input, submit, close)
+  section.append(header, input, note, list, status)
+  host.appendChild(backdrop); (available ? input : dismiss).focus({ preventScroll: true })
+  return {
+    update(items, message, canChange, busy) {
+      if (list.contains(owner.activeElement)) input.focus({ preventScroll: true })
+      input.readOnly = busy
+      status.textContent = message
+      list.replaceChildren()
+      confirm = null
+      for (const item of items) {
+        const row = owner.createElement('div'), text = owner.createElement('div'), name = owner.createElement('strong')
+        const description = owner.createElement('p'), button = owner.createElement('button')
+        name.textContent = item.name
+        description.textContent = [item.provider, item.description].filter(Boolean).join(' · ')
+        const verb = item.installed ? '移除' : '添加'
+        button.type = 'button'; button.disabled = !canChange(item)
+        button.textContent = verb
+        button.setAttribute('aria-label', verb + item.name)
+        button.addEventListener('click', () => {
+          if (confirm === button) { change(item); return }
+          confirm?.reset()
+          confirm = button
+          button.textContent = '确认' + verb
+          button.setAttribute('aria-label', '确认' + verb + item.name)
+          button.reset = () => { button.textContent = verb; button.setAttribute('aria-label', verb + item.name) }
+        })
+        text.append(name, description); row.append(text, button); list.append(row)
+      }
+    },
+    destroy() { clearTimeout(timer); backdrop.remove() },
+  }
+}
+
+export function createDocumentMentionsDialog({ host, close, request }) {
+  const owner = host.ownerDocument
+  const { backdrop, section } = createDialogShell('提及的人', close)
+  section.classList.add('lark-doc-widget-dialog', 'lark-doc-template-save-dialog')
+  const { header, button: dismiss } = createDialogHeader({ title: '提及的人', closeLabel: '关闭提及的人', onClose: close })
+  const navigation = owner.createElement('div'), list = owner.createElement('div'), status = owner.createElement('p')
+  navigation.className = 'lark-doc-widget-navigation'; list.className = 'lark-doc-widget-list'
+  status.setAttribute('role', 'status')
+  let rows = [], sent = false, single = false, batch = false
+  const button = (text, click) => {
+    const node = owner.createElement('button')
+    node.type = 'button'; node.textContent = text; node.addEventListener('click', click)
+    return node
+  }
+  const tabs = ['未通知', '已通知'].map((label, index) => button(label, () => { sent = !!index; paint() }))
+  const waiting = () => rows.filter(row => row.notified === false && row.notifyable).map(row => row.id)
+  const all = button('全部通知', () => request({ users: waiting() }))
+  function paint() {
+    const restore = list.contains(owner.activeElement) || owner.activeElement === all
+    tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(sent === !!index)))
+    const count = rows.filter(row => row.notified === false).length
+    tabs[0].textContent = count ? '未通知 (' + count + ')' : '未通知'
+    all.disabled = sent || !batch || !waiting().length
+    list.replaceChildren()
+    const visible = rows.filter(row => (row.notified === true) === sent)
+    if (!visible.length) list.textContent = sent ? '暂无已通知的人' : '暂无未通知的人'
+    for (const { id, name, notified, notifyable } of visible) {
+      const row = owner.createElement('div'), label = owner.createElement('span')
+      label.textContent = name
+      row.append(label)
+      if (notified === undefined) row.append('状态待确认')
+      if (notified === false) {
+        const send = button('通知', () => request({ single: true, users: [id] }))
+        send.setAttribute('aria-label', '通知' + name); send.disabled = !single || !notifyable
+        row.append(send)
+      }
+      list.append(row)
+    }
+    if (restore) tabs[Number(sent)].focus({ preventScroll: true })
+  }
+  bindNameDialogKeys(backdrop, section, null, null, close)
+  navigation.append(...tabs, all); section.append(header, navigation, list, status)
+  host.appendChild(backdrop); dismiss.focus({ preventScroll: true })
+  return {
+    update(items, message, canNotify, canNotifyAll) {
+      rows = items; single = canNotify; batch = canNotifyAll
+      status.textContent = message
+      paint()
+    },
+    destroy() { backdrop.remove() },
+  }
+}
+
 /** 模板保存只在宿主确认落盘后关闭；取消会由桥接层中止未完成的请求。 */
 export function createTemplateSaveDialog({ host, name = '', handlers = {} }) {
   const owner = host.ownerDocument
@@ -241,11 +439,13 @@ export function createTemplateSaveDialog({ host, name = '', handlers = {} }) {
   section.classList.add('lark-doc-template-save-dialog')
   const { header } = createDialogHeader({ title: '保存为模板', closeLabel: '取消保存模板', onClose: close })
   const label = owner.createElement('label'), input = owner.createElement('input')
-  label.textContent = '模板名称'
-  input.setAttribute('aria-label', '模板名称'); input.maxLength = 100; input.value = name
+  const desktop = host.closest('[data-theme-preset="feishu"]') && owner.defaultView.innerWidth > 760
+  label.textContent = desktop ? '模板名' : '模板名称'
+  if (desktop) input.placeholder = '请输入模板名'
+  input.setAttribute('aria-label', label.textContent); input.maxLength = 100; input.value = name
   label.appendChild(input)
   const description = owner.createElement('p')
-  description.textContent = '将当前区块保存为模板，正文保持不变。模板由当前应用保存和管理。'
+  description.textContent = desktop ? '此模板可作为部分内容插入到文档，提升编辑效率' : '将当前区块保存为模板，正文保持不变。模板由当前应用保存和管理。'
   const error = owner.createElement('p'); error.setAttribute('role', 'alert')
   const footer = owner.createElement('footer'), cancel = owner.createElement('button'), save = owner.createElement('button')
   cancel.type = save.type = 'button'; cancel.textContent = '取消'; save.textContent = '保存'
@@ -289,7 +489,7 @@ export function createTemplateSaveDialog({ host, name = '', handlers = {} }) {
  * `cls: "ud__dialog__content ud__modal save-version-dialog"`），所以这里不另写一份壳，
  * 只把标题与关闭钮的读屏文案开成入参。
  */
-export function createSaveVersionDialog({ host, name, title, maxLength, handlers, dismissLabel = '关闭另存为版本' }) {
+export function createSaveVersionDialog({ host, name, title, maxLength, handlers, dismissLabel = '关闭另存为版本', disableUnchanged = false }) {
   const owner = host.ownerDocument
   let destroyed = false, busy = false
   const close = () => { if (!busy) handlers.onClose?.() }
@@ -357,7 +557,8 @@ export function createSaveVersionDialog({ host, name, title, maxLength, handlers
     if (busy && owner.activeElement === save) input.focus({ preventScroll: true })
     cancel.disabled = dismiss.disabled = busy
     input.readOnly = Boolean(busy || pending)
-    save.disabled = busy || !input.value.trim() || Boolean(pending && handlers.canQuery?.() !== true)
+    const label = input.value.trim()
+    save.disabled = busy || !label || (disableUnchanged && label === name.trim()) || Boolean(pending && handlers.canQuery?.() !== true)
     save.textContent = busy ? (pending ? '查询中…' : '保存中…') : pending ? '查询原操作' : '确定'
   }
   const submit = async () => {
@@ -379,7 +580,7 @@ export function createSaveVersionDialog({ host, name, title, maxLength, handlers
   bindNameDialogKeys(backdrop, section, input, submit, close)
   section.append(header, body, footer)
   host.appendChild(backdrop); sync(); input.focus()
-  input.setSelectionRange(input.value.length, input.value.length)
+  input.select()
   return { destroy() { destroyed = true; backdrop.remove() } }
 }
 
@@ -608,7 +809,8 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
   const close = () => { if (state.open) handlers.onClose?.() }
   function input(label, name, placeholder, onInput) {
     const row = document.createElement('label')
-    row.textContent = label
+    const caption = document.createElement('span')
+    caption.textContent = label
     const field = document.createElement('input')
     field.setAttribute('aria-label', name)
     field.placeholder = placeholder
@@ -618,7 +820,7 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
       if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return
       event.preventDefault(); submit()
     })
-    row.appendChild(field)
+    row.append(caption, field)
     el.appendChild(row)
     return field
   }
@@ -636,7 +838,7 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
   remove.addEventListener('click', () => { if (state.open && !remove.disabled && !remove.hidden) handlers.onRemove?.() })
   actions.append(remove, cancel, apply); el.appendChild(actions)
   el.addEventListener('keydown', event => {
-    if (!state.open || event.key !== 'Escape') return
+    if (!state.open || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
     event.preventDefault()
     event.stopPropagation()
     close()
@@ -646,6 +848,7 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
     update(patch) {
       Object.assign(state, patch)
       if (!state.open) { el.remove(); return }
+      el.classList.toggle('is-only-link', !!state.onlyAddress)
       if (host && el.parentNode !== host) host.appendChild(el)
       setInputValue(textInput, state.text)
       setInputValue(valueInput, state.value)
@@ -658,7 +861,7 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
       el.style.left = `${Math.max(8, Math.min(anchor.left, win.innerWidth - rect.width - 8))}px`
       el.style.top = `${Math.max(8, anchor.bottom + rect.height + 4 <= win.innerHeight ? anchor.bottom + 4 : anchor.top - rect.height - 4)}px`
     },
-    focusFirstField() { if (el.parentNode) (state.insertMode ? textInput : valueInput).focus() },
+    focusFirstField() { if (el.parentNode) (!state.onlyAddress && state.insertMode && !textInput.value.trim() ? textInput : valueInput).focus() },
     destroy() { state.open = false; el.remove() },
   }
 }
@@ -674,21 +877,26 @@ export function createLinkDialog({ host, handlers = {} } = {}) {
 export function createHelpDrawer(options = {}) {
   const handlers = options.handlers || {}
   const host = options.host || null
+  const win = host?.ownerDocument.defaultView || document.defaultView
   const call = (name, ...args) => {
     const fn = handlers[name]
     return typeof fn === 'function' ? fn(...args) : undefined
   }
 
-  const state = { open: false }
+  const state = { open: false, docked: false }
+  let motion
 
   const onClose = () => call('onClose')
   const el = document.createElement('div')
   el.className = 'lark-doc-drawer-mask'
   el.addEventListener('click', (event) => {
-    if (event.target === el) onClose()
+    if (event.target === el && !state.docked) onClose()
   })
 
   const drawer = document.createElement('aside')
+  const motionQuery = 'inert' in drawer
+    ? win.matchMedia?.('(min-width: 761px) and (prefers-reduced-motion: no-preference)')
+    : null
   drawer.className = 'lark-doc-drawer lark-doc-help-drawer'
   drawer.setAttribute('role', 'dialog')
   drawer.setAttribute('aria-modal', 'true')
@@ -708,7 +916,13 @@ export function createHelpDrawer(options = {}) {
 
   const body = document.createElement('div')
   body.className = 'lark-doc-drawer-body'
-  DRAWER_GROUPS.forEach((group) => {
+  const shortcutIcons = {
+    编辑模式: 'mode-edit', 修订模式: 'mode-suggest', 阅读模式: 'mode-read', 撤销: 'undo', 重做: 'redo',
+    高级搜索: 'workspace-search-filter', 查找: 'search', 查找和替换: 'refresh', 提及和插入: 'plus',
+    评论: 'selection-comment', 复制选区链接: 'link', 新建文档: 'library-document', 加粗: 'mark-bold',
+    斜体: 'mark-italic', 删除线: 'mark-strike', 下划线: 'mark-underline', 插入链接: 'link', 代码: 'inlineCode',
+  }
+  function renderGroup(group, feishu) {
     const section = document.createElement('section')
     section.className = 'lark-doc-kbd-group'
     const groupTitle = document.createElement('h4')
@@ -723,31 +937,135 @@ export function createHelpDrawer(options = {}) {
       name.textContent = row[0]
       const key = document.createElement('kbd')
       key.className = 'lark-doc-kbd-key'
-      key.textContent = row[1]
+      key.textContent = feishu ? row[1].replace(/Ctrl/g, 'Control') : row[1]
+      if (feishu) {
+        const glyph = iconNode(shortcutIcons[row[0]] || 'help-keyboard', 16)
+        glyph.setAttribute('aria-hidden', 'true')
+        rowEl.append(glyph)
+      }
       rowEl.appendChild(name)
       rowEl.appendChild(key)
       section.appendChild(rowEl)
     })
     body.appendChild(section)
-  })
+  }
+
+  function renderShortcuts() {
+    body.replaceChildren()
+    if (!host?.closest('.lark-doc[data-theme-preset="feishu"]')) {
+      DRAWER_GROUPS.forEach(group => renderGroup(group, false))
+      return
+    }
+    const markdown = DRAWER_GROUPS[DRAWER_GROUPS.length - 1]
+    const rows = DRAWER_GROUPS.slice(0, -1).flatMap(group => group.items)
+    const order = ['编辑模式', '修订模式', '阅读模式', '撤销', '重做', '高级搜索', '查找', '查找和替换', '提及和插入', '评论', '复制选区链接', '查看快捷键', '新建文档', '加粗', '斜体']
+    const rank = name => order.includes(name) ? order.indexOf(name) : order.length
+    rows.sort((a, b) => rank(a[0]) - rank(b[0]))
+    renderGroup({ title: '键盘快捷键', items: rows }, true)
+    renderGroup(markdown, true)
+  }
+  renderShortcuts()
 
   drawer.appendChild(head)
   drawer.appendChild(body)
 
+  function positionDock(event) {
+    if (event?.target?.nodeType && drawer.contains(event.target)) return
+    const header = options.getHeader?.()?.getBoundingClientRect()
+    const bounds = header?.width ? header : host?.closest('.lark-doc')?.getBoundingClientRect()
+    const right = Math.max(0, Math.min(win.innerWidth, bounds?.right ?? win.innerWidth))
+    const width = Math.max(0, right - Math.max(0, bounds?.left ?? 0))
+    el.style.top = `${Math.max(0, Math.min(header?.bottom || 0, win.innerHeight))}px`
+    el.style.right = `${win.innerWidth - right}px`
+    drawer.style.maxWidth = `min(92vw, ${width}px)`
+  }
+
+  function unwatchDock() {
+    win.removeEventListener('resize', positionDock)
+    win.removeEventListener('scroll', positionDock, true)
+    motionQuery?.removeEventListener?.('change', settleOnPreferenceChange)
+    el.style.top = ''
+    el.style.right = ''
+    drawer.style.maxWidth = ''
+  }
+
+  function cancelMotion() {
+    motion?.cancel()
+    motion = null
+  }
+
+  function detachDrawer() {
+    cancelMotion()
+    unwatchDock()
+    el.remove()
+  }
+
+  function canAnimate() {
+    return state.docked && el.isConnected && typeof drawer.animate === 'function' && motionQuery?.matches
+  }
+
+  function settleMotion() {
+    if (state.open) cancelMotion()
+    else detachDrawer()
+  }
+
+  function settleOnPreferenceChange() {
+    if (motion && !canAnimate()) settleMotion()
+  }
+
+  function animateDrawer(open) {
+    const shown = { transform: 'translateX(0)', opacity: 1 }
+    const hidden = { transform: 'translateX(100%)', opacity: 0 }
+    let start = open ? hidden : shown
+    if (motion) {
+      const { transform, opacity } = win.getComputedStyle(drawer)
+      start = { transform, opacity }
+      cancelMotion()
+    }
+    const animation = drawer.animate([start, open ? shown : hidden], {
+      duration: open ? 300 : 200,
+      easing: 'cubic-bezier(0.34, 0.69, 0.1, 1)',
+      fill: 'both',
+    })
+    motion = animation
+    animation.onfinish = () => {
+      if (motion === animation) settleMotion()
+    }
+  }
+
   function update(patch) {
+    const wasOpen = state.open
     Object.assign(state, patch || {})
     if (!state.open) {
-      if (el.parentNode) el.parentNode.removeChild(el)
+      if (!wasOpen) return
+      drawer.inert = true
+      if (canAnimate()) animateDrawer(false)
+      else detachDrawer()
       return
     }
     if (host && el.parentNode !== host) host.appendChild(el)
+    drawer.inert = false
+    el.classList.toggle('is-docked', state.docked)
+    setAttr(drawer, 'aria-modal', state.docked ? null : 'true')
+    if (state.docked) {
+      win.addEventListener('resize', positionDock)
+      win.addEventListener('scroll', positionDock, true)
+      motionQuery?.addEventListener?.('change', settleOnPreferenceChange)
+      positionDock()
+    } else unwatchDock()
+    if (!canAnimate()) cancelMotion()
+    else if (!wasOpen) animateDrawer(true)
   }
 
   return {
     el,
     update,
-    focusClose() { if (el.parentNode) closeBtn.focus() },
-    destroy() { if (el.parentNode) el.parentNode.removeChild(el) },
+    focusClose(previous) {
+      if (!el.parentNode) return
+      const active = el.getRootNode().activeElement || el.ownerDocument.activeElement
+      if (previous === undefined || previous === active) closeBtn.focus({ preventScroll: true })
+    },
+    destroy() { state.open = false; detachDrawer() },
   }
 }
 

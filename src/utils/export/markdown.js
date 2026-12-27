@@ -452,7 +452,7 @@ function serializeTable(node, indent) {
     if (row.length) rows.push(row)
   }
   if (!rows.length) return ''
-  const columnCount = rows[0].length
+  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
   const lines = []
   for (let i = 0; i < rows.length; i += 1) {
     const cells = []
@@ -477,7 +477,7 @@ function serializeTableRow(node) {
     const parts = []
     const blocks = childrenOf(kid)
     for (let b = 0; b < blocks.length; b += 1) {
-      const text = serializeInline(childrenOf(blocks[b]))
+      const text = blocks[b].type === 'image' ? serializeImage(blocks[b]) : serializeInline(childrenOf(blocks[b]))
       if (text !== '') parts.push(text)
     }
     cells.push(parts.join('<br>'))

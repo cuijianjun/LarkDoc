@@ -19,6 +19,7 @@
 .lark-doc .lark-doc-code-highlight { position: absolute; inset: 0; color: var(--ld-code-text); pointer-events: none; }
 .lark-doc .lark-doc-code-input { position: relative; color: transparent; caret-color: var(--ld-code-caret); }
 .lark-doc .lark-doc-code-input code { color: transparent; }
+.lark-doc .lark-doc-code.is-loading-controls .lark-doc-code-input { color: var(--ld-code-text); }
 .lark-doc .lark-doc-code-input ::selection { background: var(--ld-code-selection); }
 
 /* Source code controls keep the project's code palette and the measured geometry. */
@@ -94,4 +95,21 @@
   .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-actions { flex: 0 0 100%; min-width: 0; width: 100%; justify-content: space-between; gap: 8px; margin-left: 0; }
   .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-actions > .lark-doc-code-language { flex: 1 1 0; min-width: 0; justify-content: flex-start; }
   .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-language > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram) {
+    border-color: transparent;
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram):is(:hover, :focus-within, :has(.lark-doc-code-actions [aria-expanded="true"])) {
+    border-color: var(--ld-feishu-active-border);
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram, .is-collapsed, :hover, :focus-within, :has(.lark-doc-code-actions [aria-expanded="true"])) {
+    .lark-doc-code-caption::placeholder { color: var(--ld-text-secondary); }
+    :is(.lark-doc-code-fold-wrap, .lark-doc-code-actions) { opacity: 0; pointer-events: none; }
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code-language:not([aria-expanded="true"]):is(:hover,:focus-visible)::after {
+    content: '切换代码语言'; position: absolute; top: 100%; z-index: 3; white-space: nowrap;
+    padding: 2px 6px; border-radius: 4px; color: var(--ld-text-inverse); background: var(--ld-bg-tooltip);
+  }
 }

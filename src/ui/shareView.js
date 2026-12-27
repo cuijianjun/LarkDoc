@@ -1,37 +1,37 @@
 /**
- * 分享浮层（原 SharePopover.vue 的渲染层）：分享对象、链接权限、服务入口与二维码面板。
- *
- * 从 `ui/overlays.js` 原样搬出，函数体、类名、aria 一行未改。
+ * 分享浮层：邀请、链接权限、分享入口与二维码面板。
  */
 import { applyStyle, setAttr, setText, syncChildren } from './dom'
-import { iconNode } from './icon'
+import { iconNode, setIcon } from './icon'
+import { MENU_ICON_MARKUP } from './commandIcons'
 import { attr, button, callHandler, setInputValue, svgIcon, text } from './overlayShared'
 import { createSelect } from './select'
 import { createPermissionView } from './permissionView'
-import { createManageView, createAddView } from './collaboratorView'
+import { contactLabel, createManageView, createAddView, createInvitationOptions } from './collaboratorView'
 import { createShareQrView } from './shareQrView'
 
-/**
- * 链接范围四档（飞书 `linkShareScope`，文案见 279-33888 的 `Lf()/Mf()`）。
- * `tenant` / `partner` 需要密级与关联组织能力，本库协议层 `organizationBypass`
- * 恒为 unavailable，所以只置灰不隐藏 —— 与飞书「能力不足时禁用」的形态一致。
- */
 const SHARE_SCOPE_OPTIONS = Object.freeze([
-  { value: 'collaborators', label: '仅协作者' },
-  { value: 'tenant', label: '本组织', disabled: true },
+  { value: 'collaborators', label: '未开启' },
+  { value: 'tenant', label: '本组织' },
   { value: 'public', label: '互联网获得链接的人' },
-  { value: 'partner', label: '本组织及关联组织', disabled: true },
+  { value: 'partner', label: '本组织及关联组织' },
 ])
 const SHARE_PERM_OPTIONS = Object.freeze([
   { value: '可阅读', label: '可阅读' },
   { value: '可编辑', label: '可编辑' },
 ])
 const SHARE_SCOPE_UNSET = Object.freeze([{ value: '', label: '未配置', disabled: true }])
+const desktopShareOpenedClass = 'has-opened-desktop-share'
 
 function createShareView(options) {
   const handlers = options.handlers || {}
   const layer = text('div', 'lark-doc-share-layer')
   const state = {}
+  let contactPickerTrigger = null
+  function openAdd(trigger) {
+    if (state.shareInviteOptions?.browse === true) contactPickerTrigger = trigger
+    if (callHandler(handlers, 'onOpenCollaboratorAdd') === false) contactPickerTrigger = null
+  }
 
   const popover = text('div', 'lark-doc-share-popover')
   attr(popover, 'role', 'dialog')
@@ -39,17 +39,17 @@ function createShareView(options) {
   const popoverInner = text('div', 'lark-doc-share-popover-inner')
   const shareHeader = text('div', 'lark-doc-share-header')
   const shareTitle = text('h3', 'lark-doc-share-header-title', '分享文档')
-  const shareHelp = text('span', 'lark-doc-share-header-help')
-  const shareHelpText = '可邀请协作者或复制链接；访问范围以文档权限为准'
-  attr(shareHelp, 'role', 'img'); attr(shareHelp, 'aria-label', shareHelpText)
-  shareHelp.title = shareHelpText; shareHelp.tabIndex = 0
+  const shareHelp = text('a', 'lark-doc-share-header-help')
+  attr(shareHelp, 'aria-label', '分享文档帮助')
+  shareHelp.href = 'https://www.feishu.cn/hc/zh-CN/articles/360049067490'
+  shareHelp.target = '_blank'; shareHelp.rel = 'noopener noreferrer'
   shareHelp.appendChild(svgIcon('MaybeOutlined', 14)); shareTitle.appendChild(shareHelp)
   shareHeader.appendChild(shareTitle)
   const headerActions = text('div', 'lark-doc-share-header-actions')
   const permissionButton = button('lark-doc-share-perm-btn')
   attr(permissionButton, 'aria-label', '权限设置')
   attr(permissionButton, 'data-capability', 'canManagePermission')
-  permissionButton.appendChild(svgIcon('SettingOutlined'))
+  permissionButton.appendChild(svgIcon('SettingOutlined', 16))
   permissionButton.appendChild(text('span', '', '权限设置'))
   permissionButton.addEventListener('click', () => callHandler(handlers, 'onOpenPermissionDialog'))
   headerActions.appendChild(permissionButton)
@@ -65,22 +65,20 @@ function createShareView(options) {
     else callHandler(handlers, 'onOpenCollaboratorManage')
   })
   attr(avatars, 'aria-label', '查看协作者')
-  /**
-   * 真身是一颗**整块浅蓝胶囊**（50×30、圆角 5、底 #E0E9FF）：里面左侧是 26 的
-   * 品牌蓝圆（白字「我」），右侧是三级灰的右向实心三角（ink 4.5×7）。
-   * 不是「圆头像 + 独立灰胶囊 +N」那种拼装 —— 见 2× 截图量取：
-   * 胶囊 x936..1035 / 圆 x936..987 / 三角 ink x1008..1016 y243..256（device）。
-   */
-  avatars.appendChild(text('span', 'lark-doc-share-avatar', '我'))
+  const actorAvatar = text('span', 'lark-doc-share-avatar')
+  const collaboratorAvatars = attr(text('span', 'lark-doc-share-avatar-group'), 'aria-hidden', 'true')
+  avatars.append(actorAvatar, collaboratorAvatars)
   const membersChevron = text('span', 'lark-doc-share-members-chevron')
-  membersChevron.appendChild(iconNode('caretRight', 14))
+  membersChevron.appendChild(svgIcon('ExpandRightFilled', 10))
   avatars.appendChild(membersChevron)
   memberRow.appendChild(avatars)
   popoverInner.appendChild(memberRow)
 
   const invite = text('div', 'lark-doc-share-invite')
+  invite.appendChild(attr(iconNode('search', 16, 'lark-doc-share-invite-icon'), 'aria-hidden', 'true'))
   const inviteInput = document.createElement('input')
   attr(inviteInput, 'aria-label', '邀请协作者')
+  attr(inviteInput, 'autocomplete', 'off')
   inviteInput.placeholder = '搜索用户、群组、部门、用户组或智能体'
   inviteInput.addEventListener('input', (event) => {
     if (!popover.isConnected || !state.sharePopoverOpen) return
@@ -88,15 +86,19 @@ function createShareView(options) {
     if (isMobile()) setPage('invite')
   })
   invite.appendChild(inviteInput)
-  // 飞书这一格是输入框内的「+」：桌面端把焦点送回输入框（候选列表跟着输入出现），
-  // 手机端才走整页路由。
   const inviteEntry = attr(button('lark-doc-share-org-entry', '', () => {
     if (!popover.isConnected || !state.sharePopoverOpen) return
     if (isMobile()) setPage('invite')
-    else inviteInput.focus()
+    else openAdd(inviteEntry)
   }), 'aria-label', '添加协作者')
   inviteEntry.appendChild(svgIcon('AddOutlined', 16)); invite.appendChild(inviteEntry)
-  popoverInner.appendChild(invite)
+  const inviteSuggestions = text('div', 'lark-doc-share-invite-suggestions')
+  const inviteResults = text('div')
+  const inviteStatus = text('p', 'lark-doc-share-invite-status')
+  attr(inviteStatus, 'role', 'status')
+  inviteSuggestions.append(inviteResults, inviteStatus)
+  popoverInner.append(invite, inviteSuggestions)
+  const inviteRows = new Map()
 
   const lower = text('div', 'lark-doc-share-lower')
   const linkCard = text('div', 'lark-doc-share-link-card')
@@ -113,25 +115,18 @@ function createShareView(options) {
   linkHead.append(linkHeadMain, passwordLink)
   linkCard.appendChild(linkHead)
   const linkBody = text('div', 'lark-doc-share-link-body')
-  const linkIcon = text('span', 'lark-doc-share-link-icon')
-  // 飞书这一格是蓝色圆底 + 白色地球（不是链环）。图形见 icons.js 的 share-globe。
-  // 地球墨迹实测 12.5 CSS（圆盘 30），20 的图标画出来是 15.5，偏大。
-  linkIcon.appendChild(iconNode('share-globe', 16))
+  const linkIcon = attr(text('span', 'lark-doc-share-link-icon'), 'aria-hidden', 'true')
+  const scopeIcon = iconNode('share-group', 14)
+  linkIcon.appendChild(scopeIcon)
   linkBody.appendChild(linkIcon)
   const linkMain = text('div', 'lark-doc-share-link-main')
-  /**
-   * 范围下拉。飞书桌面 V3 是 `linkShareScope` 四档（仅协作者 / 组织内 / 互联网 / 关联组织，
-   * 见 279-33888 的 `Lf()`），不是 7 项那份扁平列表（`ZH()` 是另一处 UI 用的）。
-   * 后两档要 securityLevel 与关联组织能力：本库 share-links 协议把 `organizationBypass`
-   * 固定成 unavailable，所以只能置灰，不假装可写。
-   */
   const scopeSelect = createSelect({
     ariaLabel: '链接范围',
     className: 'lark-doc-share-scope-select',
     menuMinWidth: 240,
-    caret: 'caretWide',
-    caretSize: 16,
+    caret: 'share-expand-down',
     options: SHARE_SCOPE_OPTIONS,
+    onEscape: closeDesktopShareOnEscape,
     onChange: (value) => {
       if (!popover.isConnected || !state.sharePopoverOpen || !state.shareLinkWritable) return
       callHandler(handlers, 'onSetShareLinkAudience', value)
@@ -145,9 +140,9 @@ function createShareView(options) {
     ariaLabel: '链接权限',
     className: 'lark-doc-share-perm-select',
     menuMinWidth: 120,
-    caret: 'caretWide',
-    caretSize: 16,
+    caret: 'share-expand-down',
     options: SHARE_PERM_OPTIONS,
+    onEscape: closeDesktopShareOnEscape,
     onChange: (value) => {
       if (!popover.isConnected || !state.sharePopoverOpen || !state.shareLinkWritable) return
       callHandler(handlers, 'onSetShareLinkPerm', value)
@@ -166,10 +161,7 @@ function createShareView(options) {
   const copyRow = text('div', 'lark-doc-share-copy-row')
   const copyLink = button('lark-doc-share-copy-link', '', () => { if (popover.isConnected && state.sharePopoverOpen) callHandler(handlers, 'onCopyShareLink') })
   const copyLabel = text('span', '', '复制链接')
-  copyLink.append(iconNode('link', 14), copyLabel); copyRow.appendChild(copyLink)
-  // 飞书真实渠道行：wechat/qrcode=面板、passwordSetting=密码面板（web-scripts/279-33888.b3a2968c.js）；
-  // data-share-channel 供验收定位。用户口径（截图红框）只保留后三枚：飞书会话 logo 与
-  // 订阅号紫星连同功能一并去掉，不再渲染。
+  copyLink.append(attr(iconNode('link', 14, '', MENU_ICON_MARKUP), 'aria-hidden', 'true'), copyLabel); copyRow.appendChild(copyLink)
   const onChannel = (event) => {
     if (popover.isConnected && state.sharePopoverOpen) {
       callHandler(handlers, 'onShareChannel', event.currentTarget.dataset.shareChannel)
@@ -181,10 +173,9 @@ function createShareView(options) {
     attr(channel, 'data-share-channel', channelId)
     channel.appendChild(svgIcon(icon, size)); copyRow.appendChild(channel)
   }
-  // 灰条挂在面板内层而不是链接卡里：飞书这条是**贴面板左右边的通栏**（480 宽），
-  // 链接卡自带 16px 内衬，挂进去会右移 16、底下再白留 16（实测 335 → 343）。
   lower.appendChild(linkCard)
-  popoverInner.append(lower, copyRow)
+  const limitedInfo = text('p', 'lark-doc-share-limited-info', '获得链接的人仍需有此文档的访问权限。')
+  popoverInner.append(lower, limitedInfo, copyRow)
   popover.appendChild(popoverInner)
 
   // Mobile routes reuse the same guarded business actions as the desktop view.
@@ -216,7 +207,8 @@ function createShareView(options) {
   const mobileInput = document.createElement('input')
   mobileInput.placeholder = inviteInput.placeholder; attr(mobileInput, 'aria-label', '搜索协作者')
   mobileInput.addEventListener('input', event => callHandler(handlers, 'onSetShareInviteQuery', event.target.value))
-  mobileSearch.append(mobileInput)
+  const mobileBrowse = button('lark-doc-share-mobile-retry', '选择联系人', () => openAdd(mobileBrowse))
+  mobileSearch.append(mobileInput, mobileBrowse)
   const mobileResults = text('div', 'lark-doc-share-mobile-results'); mobileSearch.append(mobileResults)
   const mobileSearchRetry = button('lark-doc-share-mobile-retry', '重试搜索', () => callHandler(handlers, 'onSearchShareDirectory')); mobileSearch.append(mobileSearchRetry)
   const mobileMemberPage = text('div', 'lark-doc-share-mobile-members')
@@ -238,18 +230,19 @@ function createShareView(options) {
   const mobileSend = button('lark-doc-share-mobile-send', '发送', () => callHandler(handlers, 'onSubmitShareInvitation'))
   const mobileQuery = button('lark-doc-share-mobile-retry', '查询原邀请操作', () => callHandler(handlers, 'onQueryShareInvitation'))
   const mobileReselect = button('lark-doc-share-mobile-retry', '重新选择协作者', () => callHandler(handlers, 'onCancelShareInvitation'))
-  mobileConfirm.append(mobileRecipient, mobileRoleLabel, mobileInviteFeedback, mobileSend, mobileQuery, mobileReselect); mobileSearch.append(mobileConfirm)
+  const mobileInviteOptions = createInvitationOptions(handlers)
+  mobileConfirm.append(mobileRecipient, mobileRoleLabel, mobileInviteOptions.el, mobileInviteFeedback, mobileSend, mobileQuery, mobileReselect); mobileSearch.append(mobileConfirm)
   mobile.append(mobileIndex, mobileSearch, mobileMemberPage)
   popover.prepend(mobile)
   const mobileMask = text('div', 'lark-doc-share-mobile-mask')
   mobileMask.addEventListener('click', closeMobile)
   popover.addEventListener('keydown', event => {
-    if (!mobileVisible || state.permissionDialogOpen) return
+    if (!mobileVisible || hasPermissionLayer()) return
     if (event.key === 'Escape') {
-      event.preventDefault(); event.stopPropagation()
-      if (mobilePage !== 'index') { setPage('index'); inviteInput.focus() } else closeMobile()
+      if (state.shareQr) return
+      closeShareOnEscape(event)
     } else if (event.key === 'Tab') {
-      const nodes = [...popover.querySelectorAll('button,input,select')].filter(node => !node.disabled && !node.closest('[hidden]'))
+      const nodes = [...popover.querySelectorAll('a[href],button,input,select,textarea')].filter(node => !node.disabled && !node.closest('[hidden]'))
       const first = nodes[0], last = nodes[nodes.length - 1], active = layer.ownerDocument.activeElement
       if (event.shiftKey && active === first || !event.shiftKey && active === last) { event.preventDefault(); (event.shiftKey ? last : first)?.focus() }
     }
@@ -262,10 +255,35 @@ function createShareView(options) {
   const shareQr = createShareQrView(handlers)
 
   const childStates = {}, childFocus = new Map()
+  let desktopShareTrigger = null
+  const hasPermissionLayer = () => state.permissionDialogOpen || state.passwordSettingsOpen
+  function closeDesktopShareOnEscape(event) {
+    if (event.defaultPrevented || isMobile() || !state.sharePopoverOpen || state.shareQr || hasPermissionLayer() || !popover.contains(event.target)) return false
+    closeShareOnEscape(event)
+    return true
+  }
+  function closeShareOnEscape(event) {
+    event.preventDefault(); event.stopPropagation()
+    if (mobileVisible && mobilePage !== 'index') {
+      setPage('index')
+      inviteInput.focus()
+    } else closeMobile()
+  }
+  popover.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229
+      || !state.sharePopoverOpen || state.shareQr || hasPermissionLayer()) return
+    const select = [scopeSelect, permSelect].find(item => item.el.contains(event.target))
+    // 下拉原语在收起后仍会截住 Escape。只有已收起的下拉可把按键交给分享层。
+    if (select && !select.isOpen()) closeShareOnEscape(event)
+  }, true)
+  const currentPermissionDialog = () => permissionLayer.el.querySelector(state.passwordDialogOpen ? '.lark-doc-share-password'
+    : state.secureLinkConfirmOpen ? '.lark-doc-share-confirm' : state.passwordSettingsOpen ? '.lark-doc-share-password-settings' : '.lark-doc-permission-dialog')
   layer.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && state.shareQr) {
+    if (event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape' && state.shareQr && !hasPermissionLayer()) {
       event.preventDefault(); event.stopPropagation()
-      callHandler(handlers, 'onCloseShareQrCode'); return
+      if (!shareQr.cancelConfirm?.()) callHandler(handlers, 'onCloseShareQrCode')
+      return
     }
     if (event.key === 'Escape' && state.collaboratorAddOpen) {
       event.preventDefault(); event.stopPropagation()
@@ -273,16 +291,23 @@ function createShareView(options) {
     }
     if (event.key === 'Escape' && state.collaboratorManageOpen) {
       event.preventDefault(); event.stopPropagation()
-      callHandler(handlers, 'onCloseCollaboratorManage'); return
+      callHandler(handlers, 'onBackFromCollaboratorManage'); return
     }
-    if (!mobileVisible || !state.permissionDialogOpen || !permissionLayer.el.contains(event.target)) return
-    const dialog = permissionLayer.el.querySelector(state.passwordDialogOpen ? '.lark-doc-share-password' : state.secureLinkConfirmOpen ? '.lark-doc-share-confirm' : '.lark-doc-permission-dialog')
+    if (event.key === 'Escape' && !event.defaultPrevented && state.sharePopoverOpen && !hasPermissionLayer() && popover.contains(event.target)) {
+      closeShareOnEscape(event)
+      return
+    }
+    const active = layer.ownerDocument.activeElement
+    if (!hasPermissionLayer() || (!permissionLayer.el.contains(event.target) && !permissionLayer.el.contains(active))) return
+    const dialog = currentPermissionDialog()
+    if (!dialog) return
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation()
-      callHandler(handlers, state.passwordDialogOpen ? 'onClosePasswordDialog' : state.secureLinkConfirmOpen ? 'onCancelSecureLinkConfirm' : 'onClosePermissionDialog')
+      callHandler(handlers, state.passwordDialogOpen ? 'onClosePasswordDialog' : state.secureLinkConfirmOpen ? 'onCancelSecureLinkConfirm'
+        : state.passwordSettingsOpen ? 'onClosePasswordSettings' : 'onClosePermissionDialog')
     } else if (event.key === 'Tab') {
-      const nodes = [...dialog.querySelectorAll('button,input,select,[tabindex="0"]')].filter(node => !node.disabled && !node.closest('[hidden]'))
-      const first = nodes[0], last = nodes[nodes.length - 1], active = layer.ownerDocument.activeElement
+      const nodes = [...dialog.querySelectorAll('a[href],button,input,select,[tabindex="0"]')].filter(node => !node.disabled && !node.closest('[hidden]'))
+      const first = nodes[0], last = nodes[nodes.length - 1]
       if (event.shiftKey && active === first || !event.shiftKey && active === last) { event.preventDefault(); (event.shiftKey ? last : first)?.focus() }
     }
   })
@@ -292,30 +317,47 @@ function createShareView(options) {
   layer.appendChild(addLayer.el)
 
   function render(next) {
+    const shareWasOpen = state.sharePopoverOpen
+    const shareFocusOwned = popover.contains(layer.ownerDocument.activeElement)
+    const permissionFocusOwned = permissionLayer.el.contains(layer.ownerDocument.activeElement)
     const inviteFocusOwned = mobileSearch.contains(layer.ownerDocument.activeElement)
+    const manageWasOpen = state.collaboratorManageOpen
+    const addWasOpen = state.collaboratorAddOpen
+    const addFocusOwned = addLayer.el.contains(layer.ownerDocument.activeElement)
+    const previousQr = state.shareQr
     Object.assign(state, next || {})
     const restoreChildren = [], openingChildren = []
-    for (const key of ['permissionDialogOpen', 'secureLinkConfirmOpen', 'passwordDialogOpen']) {
+    for (const key of ['permissionDialogOpen', 'passwordSettingsOpen', 'secureLinkConfirmOpen', 'passwordDialogOpen']) {
       if (state[key] && !childStates[key]) { childFocus.set(key, layer.ownerDocument.activeElement); openingChildren.push(key) }
       if (!state[key] && childStates[key]) { restoreChildren.unshift(childFocus.get(key)); childFocus.delete(key) }
       childStates[key] = !!state[key]
     }
-    const visible = !!state.sharePopoverOpen && state.shareCanManagePermission !== false && isMobile()
+    const limited = state.shareLimited === true
+    const visible = !!state.sharePopoverOpen && isMobile()
     if (visible && !mobileVisible) { restoreFocus = layer.ownerDocument.activeElement; mobilePage = 'index' }
     popover.classList.toggle('is-mobile-reference', visible)
+    popover.classList.toggle('is-limited', limited)
+    popover.classList.toggle('is-qr-view', !!state.shareQr)
+    for (const node of [shareHelp, headerActions, memberRow, invite, lower, ...copyRow.querySelectorAll('[data-share-channel]')]) node.hidden = limited
+    limitedInfo.hidden = !limited
+    copyLink.disabled = limited && state.shareReadonlyLinkAvailable === false
+    setText(limitedInfo, copyLink.disabled ? '当前宿主尚未提供文档链接。' : '获得链接的人仍需有此文档的访问权限。')
     // 桌面与手机同父级（弹窗内层），几何差异交给 CSS 的 is-mobile-reference；
     // 渠道行两态都展示：飞书底部是「复制链接 + 渠道」整行，不再按手机态隐藏。
     if (copyRow.parentNode !== popoverInner) popoverInner.appendChild(copyRow)
     copyLink.className = 'lark-doc-share-copy-link'
-    popoverInner.hidden = state.sharePopoverOpen && !['index', 'settings'].includes(mobilePage)
-    mobile.hidden = !state.sharePopoverOpen || mobilePage === 'index'
-    attr(popover, 'aria-label', visible && mobilePage !== 'index' ? '协作者' : '分享文档')
-    setAttr(popover, 'aria-modal', visible && mobilePage !== 'index' ? 'true' : null)
+    popoverInner.hidden = !!state.shareQr || state.sharePopoverOpen && !['index', 'settings'].includes(mobilePage)
+    mobile.hidden = !!state.shareQr || !state.sharePopoverOpen || mobilePage === 'index'
+    attr(popover, 'aria-label', state.shareQr?.title || (visible && mobilePage !== 'index' ? '协作者' : '分享文档'))
+    setAttr(popover, 'aria-modal', visible && !state.shareQr && mobilePage !== 'index' ? 'true' : null)
     if (unlock) { unlock(); unlock = null }
     mobileTitle.textContent = mobilePage === 'invite' ? '邀请协作者' : mobilePage === 'settings' ? '权限与链接设置' : '协作者'
     mobileBack.hidden = mobilePage === 'index'; mobileIndex.hidden = mobilePage !== 'index'; mobileSearch.hidden = mobilePage !== 'invite'; mobileMemberPage.hidden = mobilePage !== 'members'
     setInputValue(mobileInput, state.shareInviteQuery)
     const members = state.shareMembers || {}, directory = state.shareDirectory || {}, invitation = state.shareInvitation || {}
+    mobileBrowse.hidden = state.shareInviteOptions?.browse !== true || !!invitation.candidate
+    mobileInviteOptions.el.hidden = !invitation.candidate
+    mobileInviteOptions.update(state)
     setText(mobileMemberAvatar, members.status === 'ready' && members.items?.length ? members.items[0].principalId.slice(0, 1) : '')
     mobileMemberAvatar.hidden = !mobileMemberAvatar.textContent
     mobileMemberList.replaceChildren()
@@ -328,57 +370,119 @@ function createShareView(options) {
       if (!members.items?.length) mobileMemberList.textContent = '暂无协作者'
     } else mobileMemberList.textContent = members.status === 'failed' ? members.error || '无法加载协作者。' : '正在加载协作者…'
     mobileMemberRetry.hidden = members.status !== 'failed'
-    const wantedCandidates = new Set((directory.items || []).map(candidate => candidate.principalId))
+    const candidates = (directory.items || []).filter(candidate => !candidate.browseOnly)
+    const wantedCandidates = new Set(candidates.map(candidate => candidate.principalId))
     directoryRows.forEach((row, id) => { if (!wantedCandidates.has(id)) { row.remove(); directoryRows.delete(id) } })
-    syncChildren(mobileResults, (directory.items || []).map(candidate => {
+    syncChildren(mobileResults, candidates.map(candidate => {
       let row = directoryRows.get(candidate.principalId)
       if (!row) { row = button('lark-doc-share-mobile-member', '', () => callHandler(handlers, 'onSelectShareInviteCandidate', candidate.principalId)); directoryRows.set(candidate.principalId, row) }
-      setText(row, candidate.displayName || candidate.principalId)
+      setText(row, contactLabel(candidate))
       attr(row, 'aria-label', `选择协作者 ${candidate.displayName || candidate.principalId}`)
       return { node: row, on: true }
     }))
     mobileSearchRetry.hidden = !['failed', 'blocked'].includes(directory.status)
-    setText(mobileStatus, directory.status === 'loading' ? '正在搜索…' : ['failed', 'blocked'].includes(directory.status) ? directory.error : directory.status === 'ready' && !directory.items?.length ? '未找到协作者' : '')
+    setText(mobileStatus, directory.status === 'loading' ? '正在搜索…' : ['failed', 'blocked'].includes(directory.status) ? directory.error : directory.status === 'ready' && !candidates.length ? '未找到协作者' : '')
     const confirming = !!invitation.candidate
     mobileConfirm.hidden = !confirming
     mobileInput.hidden = confirming; mobileResults.hidden = confirming; mobileStatus.hidden = confirming
     if (confirming) mobileSearchRetry.hidden = true
     setText(mobileRecipient, invitation.candidate?.displayName || invitation.candidate?.principalId)
+    mobileRoleLabel.hidden = mobileRecipient.hidden = !!invitation.items?.[0]?.role
+    mobileRole.options[2].disabled = invitation.candidate?.kind === 'department'
     mobileRole.value = invitation.role || 'read'; mobileRole.disabled = invitation.status !== 'confirm'
+    setText(mobileSend, state.shareInviteOptions?.notify === true && invitation.options?.notify !== false ? '发送' : '完成')
     mobileSend.hidden = !['confirm', 'sending', 'querying', 'preparing'].includes(invitation.status)
     if (['sending', 'querying'].includes(invitation.status) && mobileConfirm.contains(document.activeElement)) mobileInviteFeedback.focus()
     mobileSend.disabled = invitation.status !== 'confirm'
     mobileQuery.hidden = !(['unknown', 'blocked'].includes(invitation.status) || invitation.status === 'committed' && !invitation.verified)
     mobileReselect.hidden = !(invitation.status === 'failed' || invitation.status === 'committed' && invitation.verified)
     setText(mobileInviteFeedback, invitation.error || (invitation.status === 'preparing' ? '正在确认协作者版本…' : invitation.status === 'sending' ? '正在发送邀请…' : invitation.status === 'querying' ? '正在查询原邀请操作…' : invitation.status === 'committed' && invitation.verified ? '协作者权限已保存' : '确认邀请后，将为此协作者授予所选权限。'))
-    shareQr.update(state.shareQr)
+    shareQr.update(state.shareQr, {
+      link: state.shareLinkState,
+      writable: state.shareLinkWritable,
+      passwordEnabled: state.sharePasswordSettingEnabled !== false && state.shareLinkState?.cryptoReady === true,
+      busy: state.shareLinkBusy,
+      pending: state.shareLinkPending,
+      error: state.shareLinkError,
+    })
+    if (state.shareQr && !shareQr.el.isConnected) popover.appendChild(shareQr.el)
+    else if (!state.shareQr) shareQr.el.remove()
     const collabOpen = !!state.collaboratorManageOpen || !!state.collaboratorAddOpen
     const popoverStyle = state.sharePopoverStyle || {}
+    const collaboratorStyle = { ...popoverStyle, maxHeight: `calc(100vh - ${popoverStyle.top || '0px'} - 8px)` }
     // 协作者二级弹窗替换分享 popover 的位置；打开时收起 popover（移动端子页同样收起）。
     manageLayer.update({ ...state, shareMembers: state.shareMembers })
-    addLayer.update({ ...state, collaboratorSubpage: state.collaboratorSubpage, collaboratorNotify: state.collaboratorNotify, collaboratorNote: state.collaboratorNote })
+    addLayer.update(state, collaboratorStyle)
     syncChildren(layer, [
       { node: mobileMask, on: false },
       // 权限 Dialog 是两层叠加（popover 保留）；只有协作者弹窗才是替换位置。
       { node: popover, on: !!state.sharePopoverOpen && !collabOpen },
-      { node: permissionLayer.el, on: !!state.permissionDialogOpen },
-      { node: manageLayer.el, on: !!state.collaboratorManageOpen },
+      { node: permissionLayer.el, on: !!hasPermissionLayer() },
+      { node: manageLayer.el, on: !!state.collaboratorManageOpen && !state.collaboratorAddOpen },
       { node: addLayer.el, on: !!state.collaboratorAddOpen },
-      { node: shareQr.el, on: !!state.shareQr },
     ])
     permissionButton.disabled = state.shareCanManagePermission === false
     attr(permissionButton, 'aria-disabled', String(permissionButton.disabled))
-    applyStyle(popover, popoverStyle)
-    applyStyle(manageLayer.el, popoverStyle)
-    applyStyle(addLayer.el, popoverStyle)
+    applyStyle(popover, { ...popoverStyle, maxHeight: `max(0px, calc(100dvh - ${popoverStyle.top || '0px'} - 8px))` })
+    applyStyle(manageLayer.el, collaboratorStyle)
     setInputValue(inviteInput, state.shareInviteQuery)
-    // 真身这一格恒为「我」的单颗头像：账号名是「崔健军」，头像里写的是「我」。
-    // 也不再拼 +N 灰胶囊（真身胶囊里只有头像 + 右三角，见构造处的量取注释）。
-    setText(avatars.children[0], '我')
+    const showSuggestions = !limited && !visible && state.sharePopoverOpen && !collabOpen && String(state.shareInviteQuery || '').trim()
+    inviteSuggestions.hidden = !showSuggestions
+    if (showSuggestions) {
+      const candidates = directory.status === 'ready' ? (directory.items || []).filter(candidate => !candidate.browseOnly) : []
+      const ids = new Set(candidates.map(candidate => candidate.principalId))
+      inviteRows.forEach((row, id) => { if (!ids.has(id)) { row.remove(); inviteRows.delete(id) } })
+      syncChildren(inviteResults, candidates.map(candidate => {
+        const { principalId } = candidate
+        let row = inviteRows.get(principalId)
+        if (!row) {
+          row = button('lark-doc-collab-candidate', '', () => {
+            callHandler(handlers, 'onOpenCollaboratorAdd')
+            callHandler(handlers, 'onSelectShareInviteCandidate', principalId)
+          })
+          inviteRows.set(principalId, row)
+        }
+        setText(row, contactLabel(candidate))
+        return { node: row, on: true }
+      }))
+      setText(inviteStatus, directory.error || (directory.status === 'loading' ? '正在搜索…'
+        : directory.status === 'ready' && !candidates.length ? '未找到协作者' : ''))
+      inviteStatus.hidden = !inviteStatus.textContent
+    }
+    if (state.collaboratorAddOpen && !addWasOpen && (!contactPickerTrigger || !addLayer.openPicker(true))) {
+      addLayer.el.querySelector('input')?.focus({ preventScroll: true })
+    }
+    if (addWasOpen && !state.collaboratorAddOpen) {
+      const back = state.collaboratorManageOpen ? manageLayer.el.querySelector('.lark-doc-collab-add-btn') : contactPickerTrigger || inviteEntry
+      contactPickerTrigger = null
+      if (addFocusOwned && back?.isConnected) back.focus({ preventScroll: true })
+    }
+    const actorName = state.shareActorName?.trim() || state.shareActorId || ''
+    const initials = name => /^[a-z]/i.test(name) ? name[0].toUpperCase() : Array.from(name).slice(-2).join('')
+    setText(actorAvatar, initials(actorName))
+    actorAvatar.hidden = !actorName
+    const previewMembers = !limited && !visible && state.shareMembers?.status === 'ready'
+      ? state.shareMembers.items.filter(member => member.principalId !== state.shareActorId && member.scopes?.includes('document.read')).slice(0, 2) : []
+    syncChildren(collaboratorAvatars, previewMembers.map(member => {
+      const name = member.displayName || member.principalId
+      const avatar = text('span', 'lark-doc-share-avatar', initials(name))
+      avatar.title = name
+      return { node: avatar, on: true }
+    }))
+    collaboratorAvatars.hidden = !previewMembers.length
     const scopeConfigured = !!state.shareLinkState
+    const audience = state.shareLinkState?.audience
+    const publicLink = audience === 'public'
+    const linkOff = audience === 'collaborators'
+    if (!popover.isConnected || hasPermissionLayer() || state.shareQr) { scopeSelect.close(); permSelect.close() }
+    setIcon(scopeIcon, publicLink ? 'share-globe' : 'share-group', publicLink ? 16 : 14)
     scopeSelect.update({
-      options: scopeConfigured ? SHARE_SCOPE_OPTIONS : SHARE_SCOPE_UNSET,
-      value: scopeConfigured ? (state.shareLinkState.audience === 'public' ? 'public' : 'collaborators') : '',
+      options: scopeConfigured ? SHARE_SCOPE_OPTIONS.map(option => {
+        if (option.value === 'tenant') return { ...option, disabled: state.shareLinkState.organizationBypass !== 'available' }
+        if (option.value === 'partner') return { ...option, disabled: state.shareLinkState.associatedOrganizations !== true }
+        return option
+      }) : SHARE_SCOPE_UNSET,
+      value: audience ?? '',
       disabled: !state.shareLinkWritable,
     })
     permSelect.update({
@@ -386,6 +490,8 @@ function createShareView(options) {
       value: scopeConfigured ? state.shareLinkPermLabel || '' : '',
       disabled: !state.shareLinkWritable,
     })
+    permSelect.el.hidden = linkOff
+    linkTag.hidden = linkOff
     setText(linkStatus, state.shareLinkBusy ? '正在读取或保存链接权限…' : state.shareLinkError || (state.shareLinkPending ? '链接操作待确认，请查询原操作。' : !state.shareLinkAvailable ? '链接权限服务尚未接入，当前不可用。' : ''))
     // 截图是正常态，链接卡里没有「重新载入」这一行；它只在真出错/待查询时才是恢复入口。
     linkReload.hidden = !state.shareLinkAvailable || (!state.shareLinkBusy && !state.shareLinkError && !state.shareLinkPending)
@@ -395,19 +501,48 @@ function createShareView(options) {
     // 会让链接卡比飞书高 8（196 vs 188）。
     linkFeedback.hidden = !linkStatus.textContent && linkReload.hidden
     setText(linkTagValue, state.shareLinkScopeTag || (scopeConfigured ? state.shareLinkPermLabel : '未配置'))
-    setText(copyLabel, state.shareCopyLabel || '复制链接')
-    setText(passwordLink, state.sharePasswordEnabled ? '修改密码' : '启用密码')
-    passwordLink.hidden = state.sharePasswordSettingEnabled === false
-    setText(scopeText, scopeConfigured ? state.shareScopeText : '链接范围与权限服务尚未配置')
-    permissionLayer.update({ ...state, shareMobile: visible })
-    if (visible && openingChildren.length) {
-      const selector = state.passwordDialogOpen ? '.lark-doc-share-password' : state.secureLinkConfirmOpen ? '.lark-doc-share-confirm' : '.lark-doc-permission-dialog'
-      permissionLayer.el.querySelector(`${selector} button:not(:disabled)`)?.focus()
+    setText(copyLabel, limited ? '复制文档链接' : state.shareCopyLabel || '复制链接')
+    setText(passwordLink, state.sharePasswordEnabled ? '管理密码' : '启用密码')
+    passwordLink.hidden = !publicLink && scopeConfigured || state.sharePasswordSettingEnabled === false
+    passwordLink.disabled = !state.shareLinkWritable || !state.shareLinkState?.cryptoReady
+    const secureChannel = copyRow.querySelector('[data-share-channel="secure"]')
+    secureChannel.disabled = passwordLink.disabled
+    secureChannel.hidden = limited || ['tenant', 'partner'].includes(audience) || state.sharePasswordSettingEnabled === false
+    for (const id of ['wechat', 'qrcode']) copyRow.querySelector(`[data-share-channel="${id}"]`).disabled = state.shareLinkAvailable === false
+    popover.inert = !!hasPermissionLayer()
+    setText(scopeText, linkOff ? '仅协作者可访问' : scopeConfigured ? state.shareScopeText : '链接范围与权限服务尚未配置')
+    permissionLayer.update(state)
+    const dialog = hasPermissionLayer() && currentPermissionDialog()
+    const active = layer.ownerDocument.activeElement
+    const focusLost = permissionFocusOwned && dialog && (!dialog.contains(active) || active.disabled)
+    if (openingChildren.length || restoreChildren.length || focusLost) {
+      const previous = !openingChildren.length && restoreChildren.find(node => node?.isConnected && node !== layer.ownerDocument.body && !node.disabled && !node.closest('[hidden]') && (!dialog || dialog.contains(node)))
+      const target = previous || (dialog && (dialog.querySelector('.lark-doc-share-password-input input:not(:disabled)') ||
+        dialog.querySelector('button:not(:disabled)'))) || (state.shareQr ? shareQr.el.querySelector('.lark-doc-share-qr-back') : permissionButton)
+      if (target?.isConnected) target.focus({ preventScroll: true })
     }
-    if (visible && restoreChildren.length) (restoreChildren.find(node => node?.isConnected && !node.closest('[hidden]')) || permissionButton).focus({ preventScroll: true })
-    if (visible && !mobileVisible) permissionButton.focus()
+    if (state.shareQr && !previousQr) shareQr.el.querySelector('.lark-doc-share-qr-back')?.focus({ preventScroll: true })
+    if (!state.shareQr && previousQr && state.sharePopoverOpen) copyRow.querySelector(`[data-share-channel="${previousQr.type}"]`)?.focus({ preventScroll: true })
+    const desktopShareVisible = popover.isConnected && !popoverInner.hidden && !visible && !hasPermissionLayer()
+    // 桌面分享首次显示后，当前文档的更多菜单使用窄滚动槽。
+    if (desktopShareVisible) options.host?.classList.add(desktopShareOpenedClass)
+    if (!shareWasOpen && desktopShareVisible) {
+      desktopShareTrigger = active
+      const initialFocus = limited ? copyLink : inviteInput
+      initialFocus.focus({ preventScroll: true })
+    }
+    if (shareWasOpen && !state.sharePopoverOpen) {
+      if (shareFocusOwned && desktopShareTrigger?.isConnected) desktopShareTrigger.focus({ preventScroll: true })
+      desktopShareTrigger = null
+    }
+    if (visible && !mobileVisible && !state.shareQr) (limited ? copyLink : permissionButton).focus()
+    if (!manageWasOpen && manageLayer.el.isConnected) {
+      manageLayer.el.querySelector('.lark-doc-collab-back')?.focus({ preventScroll: true })
+    } else if (manageWasOpen && !state.collaboratorManageOpen && popover.isConnected && !hasPermissionLayer() && !state.shareQr) {
+      (popoverInner.hidden ? mobileBack : avatars).focus({ preventScroll: true })
+    }
     if (visible && mobilePage === 'invite' && invitationStatus !== (invitation.status || 'idle') && inviteFocusOwned) {
-      const focus = invitation.status === 'confirm' ? mobileRole : ['unknown', 'blocked'].includes(invitation.status) ? mobileQuery : !confirming ? mobileInput : mobileInviteFeedback
+      const focus = invitation.status === 'confirm' ? mobileConfirm.querySelector('.lark-doc-collab-roles select') || mobileRole : ['unknown', 'blocked'].includes(invitation.status) ? mobileQuery : !confirming ? mobileInput : mobileInviteFeedback
       focus.focus({ preventScroll: true })
     }
     invitationStatus = invitation.status || 'idle'
@@ -415,7 +550,11 @@ function createShareView(options) {
     mobileVisible = visible
   }
 
-  return { el: layer, update: render, destroy() { unlock?.(); unlock = null; if (layer.parentNode) layer.parentNode.removeChild(layer) } }
+  options.mount?.(layer)
+  return { el: layer, update: render, destroy() {
+    options.host?.classList.remove(desktopShareOpenedClass)
+    permissionLayer.destroy(); unlock?.(); unlock = null; layer.remove()
+  } }
 }
 
 export { createShareView }

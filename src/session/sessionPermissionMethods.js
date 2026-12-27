@@ -23,6 +23,7 @@ export const permissionMethods = {
     }
   },
 
+  searchShareCandidates(input) { return this._authorizationAction('searchShareCandidates', input, 'canManagePermission') },
   resolveMentions(input) { return this._authorizationAction('resolveMentions', input, 'canView') },
 
   queryMentionResolution(input) { return this._authorizationAction('queryMentionResolution', input, 'canView') },

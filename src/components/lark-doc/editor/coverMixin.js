@@ -3,8 +3,7 @@
  *
  * 六条实测口径（都是踩过的坑，改这个文件前先看）：
  *
- *   1. **点「添加封面」立刻落默认灰封面，不需要选图**（§1.4.1 已确认）。默认底色是
- *      `#EFF0F1`，**不是纯白**；槽高 283、空态槽高 0。
+ *   1. 点「添加封面」立即落封面。紧凑桌面入口从宿主图集随机选择，标准入口使用默认灰封面。
  *   2. **真正的操作面板才有 3 项**：§1.4 表里那个 `1512×2` 的
  *      `.cover-panel-popover-content-wrapper` 只是**折叠壳**（`visibility:hidden`），
  *      真正的面板要 hover 封面 → 点「编辑封面」66×30 → 才是 **162×126** 的三项面板。
@@ -115,20 +114,18 @@ export function coverImageStyle(cover) {
  * 面板定位纯函数。
  *
  * §1.4.2 锚点实测：面板 top = 按钮 top(309) + 按钮高(30) + **5**；面板右缘贴视口右侧
- * （右缘 1456，距视口右 56 —— 那是「距封面槽右缘往内 8」的表现，这里按按钮右缘对齐
- * 再向视口内夹 8px，保证窄屏也开得出来）。图库态面板变宽，同样按右缘对齐（实测图库
- * 左缘 914 右缘 1456，仍是右缘对齐）。
+ * 紧凑桌面的操作菜单和图库使用触发按钮中心，其他布局保留右缘锚点。
  */
-export function coverPanelStyle(anchorRect, size = COVER_PANEL_SIZE, viewport = {}) {
+export function coverPanelStyle(anchorRect, size = COVER_PANEL_SIZE, viewport = {}, centered = false) {
   if (!anchorRect) return { left: 0, top: 0 }
   const width = size.width || COVER_PANEL_SIZE.width
   const height = size.height || COVER_PANEL_SIZE.height
   const maxLeft = Math.max(8, (viewport.width || 0) - width - 8)
-  const left = Math.min(Math.max((anchorRect.right || 0) - width, 8), maxLeft)
-  let top = (anchorRect.bottom || 0) + 5
-  const limit = (viewport.height || 0) - height - 8
-  if (top > limit && limit > 8) top = limit
-  return { left, top: Math.max(8, top) }
+  const right = anchorRect.right || 0
+  const desired = centered ? ((anchorRect.left || 0) + right - width) / 2 : right - width
+  const left = Math.min(Math.max(desired, 8), maxLeft)
+  const limit = viewport.height ? Math.max(8, viewport.height - height - 8) : Infinity
+  return { left, top: Math.max(8, Math.min((anchorRect.bottom || 0) + 5, limit)) }
 }
 
 export default {
@@ -180,12 +177,16 @@ export default {
       return coverImageStyle(this.coverRepositioning ? { ...this.coverValue, offset: this.coverDraftOffset } : this.coverValue)
     },
     coverThumbGroups() {
+      const photos = this.onDocumentAction?.titleCoverPresets
+      if (photos?.length) return [{ id: 'photos', title: '内置封面', items: photos }]
       return [{ id: 'official', title: '官方图库', items: COVER_PRESETS }]
     },
   },
   methods: {
     /** 点「添加封面」：立刻落默认灰封面（§1.4.1 实测，不需要先选图）。 */
     addCover() {
+      if (this.$refs?.root?.dataset?.themePreset === 'feishu' && typeof window !== 'undefined' && window.innerWidth > 760
+        && this.onDocumentAction?.titleCoverPresets?.length) return this.pickCover(this.onDocumentAction.titleCoverPresets[0].id)
       this.commitCover({ preset: null, offset: 50 })
     },
     removeCover() {
@@ -195,15 +196,18 @@ export default {
     openCoverPanel(event) {
       const el = event && event.currentTarget
       if (!el || !el.getBoundingClientRect) return
+      if (this.coverPanelOpen) { this.closeCoverPanel(); return }
+      this._coverPanelAnchor = el
       const rect = el.getBoundingClientRect()
       this.coverStage = 'menu'
       this.coverPanelOpen = true
       this.coverPanelStyleValue = coverPanelStyle(rect, COVER_PANEL_SIZE, {
         width: window.innerWidth,
         height: window.innerHeight,
-      })
+      }, this.compactHeader && window.innerWidth > 760)
     },
     closeCoverPanel() {
+      this._coverPanelAnchor = null
       if (this._coverUpload?.pending) this.retireCoverUpload()
       this.coverPanelOpen = false
       this.coverStage = 'menu'
@@ -225,23 +229,30 @@ export default {
       if (!el) return
       const width = window.innerWidth
       const height = window.innerHeight
+      if (this.compactHeader && width > 760 && this._coverPanelAnchor?.isConnected) {
+        this.coverPanelStyleValue = coverPanelStyle(this._coverPanelAnchor.getBoundingClientRect(), COVER_GALLERY_SIZE, { width, height }, true)
+        return
+      }
       const left = Math.max(8, width - COVER_GALLERY_SIZE.width - 8)
       this.coverPanelStyleValue = { left, top: Math.min(this.coverPanelStyleValue.top || 344, Math.max(8, height - COVER_GALLERY_SIZE.height - 8)) }
     },
     pickCover(presetId) {
       const offset = this.coverValue && typeof this.coverValue.offset === 'number' ? this.coverValue.offset : 50
-      this.commitCover({ preset: presetId, offset })
+      const photo = this.onDocumentAction?.titleCoverPresets?.find(item => item.id === presetId)
+      this.commitCover(photo ? { preset: presetId, offset, url: photo.url } : { preset: presetId, offset })
       this.closeCoverPanel()
     },
     setCoverTab(tab) {
       this.coverTab = tab === 'upload' ? 'upload' : 'storehouse'
     },
-    /** 图库头部「随机」：从 12 张里挑一张，且不与当前重复（§1.4.3 头部右组）。 */
+    /** 「随机」从当前图库里挑一张，且不与当前重复。 */
     pickRandomCover() {
       const current = this.coverValue ? this.coverValue.preset : null
-      const pool = COVER_PRESETS.filter((entry) => entry.id !== current)
-      const hit = pool[Math.floor(Math.random() * pool.length)] || COVER_PRESETS[0]
-      this.pickCover(hit.id)
+      const photos = this.onDocumentAction?.titleCoverPresets
+      const presets = photos?.length ? photos : COVER_PRESETS
+      const pool = presets.filter((entry) => entry.id !== current)
+      const hit = pool[Math.floor(Math.random() * pool.length)]
+      if (hit) this.pickCover(hit.id)
     },
     startCoverReposition() {
       // 有图（preset 或本地上传的 url）才谈得上「位置」；纯灰底封面拖了也没变化。
@@ -268,6 +279,7 @@ export default {
       return !this._coverDisposed && !this._isBeingDestroyed && !this._isDestroyed && !this.effectiveReadonly
         && !this.editor?.isDestroyed && !this.session?._destroyed
         && (typeof this.writable !== 'function' || this.writable())
+        && (typeof this.onDocumentAction?.canEditCover !== 'function' || this.onDocumentAction.canEditCover())
         && (typeof this.session?.can !== 'function' || this.session.can('canEdit'))
     },
     retireCoverUpload() {

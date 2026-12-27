@@ -26,6 +26,7 @@ import { safeFileName } from '../../../utils/export/fileName.js'
 import { isExportEnabled } from '../larkDocConfig'
 import { createOutputAuditEvent, evaluateOutputPolicy } from '../../../core/policy/output'
 import { projectCapabilityUi } from '../../../core/policy/capability'
+import { versionReadScope } from '../../../core/versioning/types'
 import { createExportInteraction } from './exportInteraction'
 
 /**
@@ -133,7 +134,8 @@ export default {
     exportScopeOptions() {
       const def = this.exportFormatDef
       if (!def) return []
-      return this.exportRoute === 'remote' ? [{ value: def.id === 'markdown' ? 'all' : 'contentOnly', label: '已保存的不可变版本正文（不含评论）' }] : def.options
+      if (this.exportRoute === 'remote') return [{ value: def.id === 'markdown' ? 'all' : 'contentOnly', label: '已保存的不可变版本正文（不含评论）' }]
+      return this.versionPreviewPageId ? def.options.filter(option => option.value !== 'withComments') : def.options
     },
     /** 实际生效的范围值：没选过就用该档默认值。 */
     exportScopeValue() {
@@ -149,7 +151,8 @@ export default {
       return !this.exportCanExport || this.exportBusy
     },
     exportRouteDescription() {
-      return this.exportRoute === 'remote' ? '由文档服务导出已保存的不可变版本；未确认的任务只能查询。' : '使用当前正文在浏览器导出或打印。'
+      if (this.exportRoute === 'remote') return '由文档服务导出已保存的不可变版本；未确认的任务只能查询。'
+      return this.versionPreviewPageId ? '使用当前选中的已存版本在浏览器导出或打印。' : '使用当前正文在浏览器导出或打印。'
     },
     exportRemoteAvailable() {
       const provider = this.remoteExportProvider()
@@ -157,7 +160,9 @@ export default {
     },
     /** 导出文件名（不含扩展名）：取编辑器标题，空标题回落到常量。 */
     exportFileBaseName() {
-      const title = this.localTitle || this.title || ''
+      const title = this.versionPreviewPageId
+        ? this.versionPreviewPageLabel || this.versionPreview?.document?.title
+        : this.localTitle || this.title || ''
       return safeFileName(title || EXPORT_FILE_NAME_FALLBACK)
     },
   },
@@ -183,6 +188,30 @@ export default {
     window.removeEventListener('keydown', this.onExportKeydown, true)
   },
   methods: {
+    canExportSavedVersion(format) {
+      if (!this.versionPageReady || !this.exportCanExport || !isExportEnabled(this.larkDocConfig)) return false
+      const remote = this.remoteExportProvider()
+      if (remote && !this.exportRemoteAvailable) return false
+      if (!remote) {
+        const preview = this.versionPreview
+        if (!this.versionPreviewPageId || preview?.id !== this.versionPreviewPageId) return false
+        const current = versionReadScope(this.session)
+        if (preview.readScope !== current) {
+          // 企业宿主会复核同一不可变版本。已变更的权限可重验，文档、版本服务和身份仍需一致。
+          if (typeof this.session?.getProvider?.('authorization')?.authorizeExport !== 'function') return false
+          try {
+            const scope = JSON.parse(preview.readScope)
+            const expected = JSON.parse(current)
+            if (!Array.isArray(scope) || scope.length !== expected.length ||
+              scope.some((value, index) => index !== 2 && value !== expected[index])) return false
+          } catch { return false }
+        }
+      }
+      const formats = this.larkDocConfig?.importExport?.exportFormats
+      return EXPORT_FORMATS.some(def => (!format || def.id === format) &&
+        (!Array.isArray(formats) || formats.includes(def.id === 'pdf' ? 'print' : def.extension)) &&
+        evaluateOutputPolicy(this.session?.getProvider?.('security')?.policy, !remote && def.id === 'pdf' ? 'print' : 'download').allowed)
+    },
     // —— 开关 ——
     openExportFormatPicker() {
       if (!this.exportCanExport) return
@@ -192,17 +221,21 @@ export default {
       this.exportOpen = true
     },
     /** 打开某一档。无权限直接 return（置灰态的第二次保险）。 */
-    openExportDialog(format) {
+    openExportDialog(format, returnFocus = null) {
       if (!this.exportCanExport) return
       const def = formatDefOf(format)
       if (!def) return
-      this.exportRoute = this.exportOpen && this.exportRoute ? this.exportRoute : this.remoteExportProvider() ? 'remote' : 'local'
+      if (this.versionPreviewPageId && !this.canExportSavedVersion(def.id)) return
+      this.exportRoute = this.versionPreviewPageId ? (this.remoteExportProvider() ? 'remote' : 'local')
+        : this.exportOpen && this.exportRoute ? this.exportRoute : this.remoteExportProvider() ? 'remote' : 'local'
       this.exportFormat = def.id
       this.exportScope = this.exportRoute === 'remote' && def.id === 'markdown' ? 'all' : def.defaultScope
+      if (!this.exportOpen) this._exportReturnFocus = returnFocus
       this.exportOpen = true
     },
     closeExportDialog() {
       this.exportOpen = false
+      this._exportReturnFocus = null
     },
     /** 点「取消」：只关弹窗，**零请求**（负结论 2）。 */
     cancelExport() {
@@ -213,15 +246,18 @@ export default {
     },
     /** 切 radio：纯前端状态，不发请求（§4.6.7③）。 */
     selectExportScope(value) {
+      if (this.versionPreviewPageId && !this.exportScopeOptions.some(option => option.value === value)) return
       this.exportScope = value
     },
     onExportKeydown(event) {
       if (!this.exportOpen) return
       if (event.key !== 'Escape' && event.key !== 'Esc') return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       event.stopPropagation()
       this.cancelExport()
     },
     remoteExportProvider() {
+      if ((this.larkDocConfig || this.editorConfig)?.importExport?.browserOnlyExport === true) return null
       const provider = this.session?.getProvider?.('versioning')
       return provider && (provider.isRemote === true || provider.requiresDurableConfirmation === true || ['requestExport', 'queryConversion', 'downloadConversion'].some(name => typeof provider[name] === 'function')) ? provider : null
     },

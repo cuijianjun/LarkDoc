@@ -1,3 +1,4 @@
+/* global BigInt */
 /** Private version UI presentation. The host supplies its original editor/schema helpers.
  * No provider, session, operation or view is captured by this synchronous factory.
  */
@@ -14,8 +15,16 @@ import {
   projectionMetrics,
   toBytes,
 } from '../../../core/versioning'
+import { collectOutline } from '../../../core/documentTextEdits'
+import { isNamedVersion, versionReadScope } from '../../../core/versioning/types'
+import { createOutlinePanel } from '../../../ui/outlinePanel'
+import { coverImageStyle } from './coverMixin'
 
-/** 时间线日期分组文案（实测只有「今天」「昨天」两级，再往前是 `M月D日`）。 */
+function versionAuthorName(actor, user) {
+  return actor && user?.id === actor ? user.name || actor : actor
+}
+
+/** 最近自然日的标签也用于「另存为版本」。 */
 export const VERSIONING_DAY_LABELS = Object.freeze({
   today: '今天',
   yesterday: '昨天',
@@ -31,6 +40,7 @@ export const VERSIONING_DAY_LABELS = Object.freeze({
  *   「操作失败」会让用户反复点一个永远不可能成功的按钮。
  */
 export const VERSIONING_ERROR_TEXT = Object.freeze({
+  PG_VERSION_COMPUTE_BUSY: '该版本暂时无法预览，请重新选择此版本。',
   [E_VERSION_NOT_FOUND]: '该版本不存在或已被移除，请刷新历史记录后重试',
   [E_VERSION_EVICTED]: '该版本已被保留策略淘汰，无法预览或恢复',
   [E_SNAPSHOT_PAYLOAD_MISSING]: '该版本的正文快照缺失，只能查看元信息',
@@ -89,7 +99,9 @@ export function formatVersionDayLabel(createdAt, now) {
   const base = Number.isFinite(now) ? now : Date.now()
   const key = dayKeyOf(createdAt)
   if (key === dayKeyOf(base)) return VERSIONING_DAY_LABELS.today
-  if (key === dayKeyOf(base - 86400000)) return VERSIONING_DAY_LABELS.yesterday
+  const yesterday = new Date(base)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (key === dayKeyOf(yesterday.getTime())) return VERSIONING_DAY_LABELS.yesterday
   const date = new Date(createdAt)
   return `${date.getMonth() + 1}月${date.getDate()}日`
 }
@@ -101,15 +113,31 @@ function monthKeyOf(createdAt) {
 }
 
 /**
- * 时间线的分组标题：`M月`。
- *
- * 飞书真身按**月**分组：`hist_i_select2.png` 里分组标题是 `10月`，而条目自身的时间
- * 已经带日期（`10月26日 12:08`），所以组标题不再重复日期。
- * （`formatVersionDayLabel` 那套「今天 / 昨天 / M月D日」只剩保存版本 Dialog 的标题在用。）
+ * 较早记录的时间线标题：`M月`。
  */
 export function formatVersionMonthLabel(createdAt) {
   if (!Number.isFinite(createdAt) || createdAt <= 0) return VERSIONING_DAY_LABELS.unknown
   return `${new Date(createdAt).getMonth() + 1}月`
+}
+
+const historyWeekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' })
+
+function historyDateSection(createdAt, now, month) {
+  if (!Number.isFinite(createdAt) || createdAt <= 0) return month
+  const day = formatVersionDayLabel(createdAt, now)
+  if (day === VERSIONING_DAY_LABELS.today || day === VERSIONING_DAY_LABELS.yesterday) {
+    return { key: dayKeyOf(createdAt), label: day }
+  }
+  const base = new Date(now)
+  const weekStart = new Date(base.getFullYear(), base.getMonth(), base.getDate() - base.getDay())
+  if (createdAt >= weekStart && dayKeyOf(createdAt) < dayKeyOf(now)) {
+    return { key: dayKeyOf(createdAt), label: historyWeekday.format(createdAt) }
+  }
+  const previousWeek = new Date(weekStart)
+  previousWeek.setDate(previousWeek.getDate() - 7)
+  if (createdAt >= previousWeek && createdAt < weekStart) return { key: 'previous-week', label: '上周' }
+  const year = new Date(createdAt).getFullYear()
+  return { key: month.key, label: year === base.getFullYear() ? month.label : `${year}年${month.label}` }
 }
 
 /**
@@ -131,7 +159,7 @@ export function formatVersionMonthLabel(createdAt) {
  *   非空时 `children[0] === head` —— 飞书的父行就是 `minor_history[0]`，展开后第一行
  *   与父行同刻同文（实测 3 条 minors 展开成 4 行，其中前两行时间相同）。
  */
-export function groupVersionsByMonth(records) {
+export function groupVersionsByMonth(records, now) {
   const groups = []
   if (!Array.isArray(records)) return groups
   for (let i = 0; i < records.length; i += 1) {
@@ -141,16 +169,19 @@ export function groupVersionsByMonth(records) {
     // `createdAt <= 0` 是 `normalizeSnapshot` 给缺失时间的兜底；单独归到「未知时间」组，
     // 否则 `new Date(0)` 会让它掉进 1970-01，看着像一份真实的远古版本。
     const key = createdAt > 0 ? monthKeyOf(createdAt) : ''
-    const groupId = typeof record.groupId === 'string' ? record.groupId : ''
+    const groupId = typeof record.groupId === 'string' && !record.historyEvent && !record.label?.trim() &&
+      (!record.purpose || record.purpose === 'auto') ? record.groupId : ''
     let month = groups.length ? groups[groups.length - 1] : null
+    const tail = month?.groups.at(-1)
+    if (groupId && tail?.children.length && tail.id === groupId &&
+        (tail.head.createdBy ?? tail.head.author) === (record.createdBy ?? record.author) &&
+        tail.head.sourceEpoch === record.sourceEpoch && (month.key === key || Number.isFinite(now))) {
+      tail.children.push(record)
+      continue
+    }
     if (!month || month.key !== key) {
       month = { key, label: formatVersionMonthLabel(createdAt), groups: [] }
       groups.push(month)
-    }
-    const tail = month.groups.length ? month.groups[month.groups.length - 1] : null
-    if (groupId && tail && tail.id === groupId) {
-      tail.children.push(record)
-      continue
     }
     // 有 groupId 时 `children` 从 `[record]` 起算：父行即 `children[0]`，与真身一致。
     month.groups.push({ id: groupId || record.id || '', head: record, children: groupId ? [record] : [] })
@@ -160,7 +191,20 @@ export function groupVersionsByMonth(records) {
   groups.forEach((month) => {
     month.groups.forEach((node) => { if (node.children.length < 2) node.children = [] })
   })
-  return groups
+  if (!Number.isFinite(now)) return groups
+  const sections = []
+  for (const month of groups) {
+    for (const group of month.groups) {
+      const { key, label } = historyDateSection(group.head.createdAt, now, month)
+      let section = sections.at(-1)
+      if (!section || section.key !== key) {
+        section = { key, label, groups: [] }
+        sections.push(section)
+      }
+      section.groups.push(group)
+    }
+  }
+  return sections
 }
 
 /** 错误对象 → 面板可读文案。优先吃 `code`，没有 code 时退回原文（`session` 抛的是裸 Error）。 */
@@ -233,6 +277,102 @@ function pairOf(records, index) {
   return { prev: records[index + 1] || null, current: records[index] || null }
 }
 
+function historyInlineAddition(before, after) {
+  if (!['paragraph', 'heading'].includes(before.type) || !['paragraph', 'heading'].includes(after.type) ||
+      !before.content?.length || !after.content?.length ||
+      ![...before.content, ...after.content].every(node => node.type === 'text')) return null
+  const characters = block => Array.from(block.content.map(node => node.text).join(''))
+  const oldText = characters(before), newText = characters(after)
+  if (oldText.length >= newText.length) return null
+  let prefix = 0, suffix = 0
+  while (prefix < oldText.length && oldText[prefix] === newText[prefix]) prefix++
+  while (suffix < oldText.length - prefix && oldText.at(-suffix - 1) === newText.at(-suffix - 1)) suffix++
+  if (prefix + suffix !== oldText.length) return null
+  const offset = end => newText.slice(0, end).join('').length
+  return { from: offset(prefix), to: offset(newText.length - suffix) }
+}
+
+// Text marks, heading levels and block layout can change without editing text.
+function historyBody(node) {
+  const content = []
+  for (const child of node.content || []) {
+    if (child.type !== 'text') content.push(historyBody(child))
+    else if (typeof content.at(-1) === 'string') content[content.length - 1] += child.text
+    else content.push(child.text)
+  }
+  if (node.type === 'paragraph' || node.type === 'heading') return ['textblock', content]
+  const attrs = { ...node.attrs }
+  delete attrs.blockId
+  return [node.type, attrs, content]
+}
+
+function historyChanges(before, after, authors = new Map(), compareTitle = true, actor = '', titleAuthor = '') {
+  const previous = before.content.content || []
+  const current = after.content.content || []
+  const id = block => block?.attrs?.blockId
+  const ambiguous = new Set()
+  for (const blocks of [previous, current]) {
+    const seen = new Set()
+    for (const block of blocks) {
+      const value = id(block)
+      if (seen.has(value)) ambiguous.add(value)
+      seen.add(value)
+    }
+  }
+  const indexBlocks = blocks => {
+    let unkeyed = 0
+    return new Map(blocks.map(block => {
+      const value = id(block)
+      return [typeof value === 'string' && value && !ambiguous.has(value) ? value : unkeyed++, block]
+    }))
+  }
+  const oldBlocks = indexBlocks(previous)
+  const newBlocks = indexBlocks(current)
+  const commonOrder = (left, right) => [...left.keys()].filter(value => typeof value === 'string' && right.has(value))
+  const oldOrder = new Map(commonOrder(oldBlocks, newBlocks).map((value, index) => [value, index]))
+  const newOrder = new Map(commonOrder(newBlocks, oldBlocks).map((value, index) => [value, index]))
+  const changes = []
+  if (compareTitle && before.title !== after.title) {
+    const kind = before.title ? after.title ? 'replace' : 'remove' : 'add'
+    changes.push({ kind, title: true, before: before.title, author: titleAuthor })
+  }
+  const append = (kind, index, block, author) => {
+    const last = changes.at(-1)
+    if (last?.kind === kind && last.author === author && !last.range && last.indexes?.at(-1) === index - 1) {
+      last.indexes.push(index)
+      if (kind === 'remove') last.before.push(block)
+      return
+    }
+    changes.push({ kind, indexes: [index], author, ...(kind === 'remove' ? { before: [block] } : {}) })
+  }
+  let next = 0, reordered = -1
+  for (const [value, block] of newBlocks) {
+    const old = oldBlocks.get(value)
+    const author = authors.get(value) || actor
+    if (!old) append('add', next, block, author)
+    else if (JSON.stringify(historyBody(old)) !== JSON.stringify(historyBody(block))) {
+      const range = historyInlineAddition(old, block)
+      if (range) changes.push({ kind: 'add', indexes: [next], range, author })
+      else append('replace', next, block, author)
+    }
+    if (reordered < 0 && oldOrder.get(value) !== newOrder.get(value)) reordered = next
+    next += 1
+  }
+  let earlier = 0
+  for (const [value, block] of oldBlocks) {
+    if (!newBlocks.has(value)) append('remove', earlier, block, authors.get(value) || actor)
+    earlier += 1
+  }
+  if (reordered >= 0) changes.push({ kind: 'move', indexes: [reordered], author: actor })
+  return changes
+}
+
+function singleHistoryAuthor(previous, selected) {
+  if (selected?.purpose !== 'auto' || selected.historyEvent || !selected.author || !selected.sourceEpoch || selected.sourceEpoch !== previous.sourceEpoch ||
+      ![previous.capturedSeq, selected.capturedSeq].every(value => typeof value === 'string' && /^[0-9]+$/.test(value))) return ''
+  return typeof BigInt === 'function' && BigInt(previous.capturedSeq) + BigInt(1) === BigInt(selected.capturedSeq) ? selected.author : ''
+}
+
 function confirmedVersionResult(result, provider, field) {
   if (!result || ['unknown', 'pending', 'coordinating'].includes(result.status)) return false
   if (provider?.requiresDurableConfirmation) {
@@ -242,8 +382,25 @@ function confirmedVersionResult(result, provider, field) {
   return typeof result.id === 'string' && result.id.length > 0
 }
 
+function versionHistoryItemDesc(record, latestId) {
+  if (!record) return ''
+  const latest = record.id === latestId
+  if (record.purpose === 'post_restore') {
+    const source = formatVersionTime(record.restoredFromCreatedAt)
+    const event = source ? `还原自 ${source} 的版本` : '还原后版本'
+    return latest ? `最近更新 · ${event}` : event
+  }
+  if (record.purpose === 'pre_restore') return '还原前版本'
+  if (record.historyEvent === 'create') return '创建了文档'
+  if (record.historyEvent === 'rename') return record.title ? `文档命名为${record.title}` : '清空了文档标题'
+  if (record.historyEvent === 'cover-baseline') return '变更前的封面'
+  if (record.historyEvent === 'cover') return record.cover === null ? '移除了封面' : '更新了封面'
+  if (latest) return '最近更新'
+  return record.kind === SNAPSHOT_KIND.RESTORE ? '恢复产生' : record.label || ''
+}
+
 export function createVersioningPresentation(dependencies) {
-  const { Editor, createLarkDocExtensions, validateDocument, createNetworkPolicy, versionCapabilityGate,
+  const { Editor, Decoration, DecorationSet, createLarkDocExtensions, validateDocument, createNetworkPolicy, versionCapabilityGate,
     groupVersionsByMonth: versionGroupsOf = groupVersionsByMonth,
     versioningErrorMessage: errorMessage = versioningErrorMessage,
     confirmedVersionResult: confirmResult = confirmedVersionResult } = dependencies
@@ -258,9 +415,10 @@ export function createVersioningPresentation(dependencies) {
       return `将当前文档还原至 ${date.getMonth() + 1}月${date.getDate()}日 ${formatVersionClock(record.createdAt)} 的状态`
     },
 
-    /** 右栏时间线：按自然月分组、月内按服务端组标识分父子后的 `[{ key, label, groups }]`。 */
+    /** 文档历史按本地日历显示，服务端的父子组保持完整。 */
     versionGroups() {
-      return versionGroupsOf(this.versionList)
+      const recentDays = this.compactHeader && this.versionPanelKind === 'history'
+      return versionGroupsOf(this.versionList, recentDays ? Date.now() : undefined)
     },
 
     /**
@@ -273,21 +431,12 @@ export function createVersioningPresentation(dependencies) {
       return (this.versionList || []).find(item => item.id === this.versionPreviewPageId) || null
     },
 
-    /**
-     * 预览态顶栏 state（`buildTopBarState()` 消费）。
-     *
-     * 下拉面板的每行文案照飞书真身 `_pv4_dd.png` 的字面拼：
-     * `<文档名> 第 N 版<版本名>`（例：`会议/主题：… 第 3 版` / `/code 第 1 版复盘V1`）——
-     * 只有标注了名字的那条才在「第 N 版」后面紧跟名字，中间不留空格。
-     * N 按**列表倒序**算：最新一条是「第 <总数> 版」。
-     */
+    /** 顶栏与切换列表显示保存时记录的名称。 */
     versionPreviewTopBar() {
       if (!this.versionPreviewPageId) return null
       const record = this.versionPreviewPageRecord
       const label = typeof record?.label === 'string' ? record.label.trim() : ''
       const list = Array.isArray(this.versionList) ? this.versionList : []
-      const docTitle = this.localTitle || this.title || ''
-      const total = list.length
       const savedAt = record && Number.isFinite(record.createdAt) && record.createdAt > 0
         ? `${formatVersionDayLabel(record.createdAt, Date.now())} ${formatVersionClock(record.createdAt)}`
         : ''
@@ -295,17 +444,13 @@ export function createVersioningPresentation(dependencies) {
         open: true,
         name: label || (record ? this.versionItemName(record) : this.versionPreviewPageLabel || ''),
         menuOpen: this.versionIndicatorOpen === true,
+        ready: this.versionPageReady,
+        outlineAvailable: this.outlineEnabled && this.versionOutlineOpen !== null,
+        outlineOpen: this.versionOutlineOpen === true,
         // 胶囊 hover 的深色提示条：`<作者> 保存于 <时间>`（实测 `崔健军 保存于 今天 02:07`）。
         author: record ? this.versionActorLabel(record) : '',
         savedAt,
-        options: list.map((item, index) => {
-          const name = typeof item.label === 'string' ? item.label.trim() : ''
-          return {
-            id: item.id,
-            name: `${docTitle} 第 ${total - index} 版${name}`.trim(),
-            current: item.id === this.versionPreviewPageId,
-          }
-        }),
+        options: list.filter(isNamedVersion).map(item => ({ id: item.id, name: item.label.trim(), current: item.id === this.versionPreviewPageId })),
       }
     },
 
@@ -332,7 +477,8 @@ export function createVersioningPresentation(dependencies) {
 
   const methods = {
     /** 拉列表；拉不动时右栏显示降级文案而不是空白（面板自己不抛、不白屏）。 */
-    async loadVersions() {
+    async loadVersions(kind = this.versionPanelKind) {
+      if (kind === 'history' && this.canReadVersionHistory?.() === false) return []
       const provider = this.versionProvider
       const session = this.session, editor = this.editor
       const context = { session, provider, editor, documentId: this.documentId, scope: this.versionOperationScope() }
@@ -340,6 +486,7 @@ export function createVersioningPresentation(dependencies) {
       const token = (this._versionLoadToken || 0) + 1
       this._versionLoadToken = token
       const current = () => token === this._versionLoadToken && this.versionOperationMatches(context)
+      this._versionHistoryBase = null
       if (!provider) {
         this.versionList = []
         this.versionError = '未配置 versioning Provider，历史记录不可用'
@@ -352,7 +499,15 @@ export function createVersioningPresentation(dependencies) {
         if (!current()) return []
         // 「另存为版本」只列用户显式命名的版本：`manual` 已含审批流产生的 `approval`
         // （`snapshotKindFromPurpose` 在 provider 侧就翻好了），不再按服务端 purpose 判。
-        this.versionList = Array.isArray(list) ? list.filter(item => this.versionPanelKind !== 'saved' || item.pinned || item.kind === SNAPSHOT_KIND.MANUAL) : []
+        const versions = Array.isArray(list) ? list.filter(item => {
+          if (kind === 'saved') return isNamedVersion(item)
+          return !this.compactHeader || !isNamedVersion(item)
+        }) : []
+        if (kind === 'history' && this.compactHeader && versions.length) {
+          // A legacy manual snapshot can be the only known predecessor of the oldest edit.
+          this._versionHistoryBase = list[list.indexOf(versions.at(-1)) + 1] || null
+        }
+        this.versionList = versions
         this.versionIndex = this.versionList.length ? 1 : 0
         this.versionSelectedId = this.versionList.length ? this.versionList[0].id : ''
         return this.versionList
@@ -376,10 +531,10 @@ export function createVersioningPresentation(dependencies) {
       if (index >= 0) this.versionIndex = index + 1
       const provider = this.versionProvider
       const session = this.session, editor = this.editor
-      const readScope = JSON.stringify([session?.documentId, session?._versioningProviderGeneration, session?._authorizationGeneration, session?._privateIdentityGeneration])
+      const readScope = versionReadScope(session)
       const token = (this._versionPreviewToken || 0) + 1
       this._versionPreviewToken = token
-      const current = () => token === this._versionPreviewToken && this.versionContextMatches(session, provider, editor) && this.versionSelectedId === id && readScope === JSON.stringify([session?.documentId, session?._versioningProviderGeneration, session?._authorizationGeneration, session?._privateIdentityGeneration])
+      const current = () => token === this._versionPreviewToken && this.versionContextMatches(session, provider, editor) && this.versionSelectedId === id && readScope === versionReadScope(session)
       if (!provider) {
         this.versionPreview = null
         this.versionPreviewError = VERSIONING_ERROR_TEXT[E_SNAPSHOT_PAYLOAD_MISSING]
@@ -408,9 +563,14 @@ export function createVersioningPresentation(dependencies) {
           id: record.id,
           readScope,
           label: record.label,
+          titleFromMetadata: Boolean(record.contentJson),
+          titleKnown: typeof record.title === 'string',
+          cover: record.cover,
+          coverView: provider.resolveDocumentCover?.(record.cover),
           createdAt: record.createdAt,
           author: record.author,
           kind: record.kind,
+          historyEvent: record.historyEvent,
           pinned: Boolean(record.pinned),
           sizeBytes: record.sizeBytes,
           blockCount: record.blockCount,
@@ -426,7 +586,7 @@ export function createVersioningPresentation(dependencies) {
           document,
         }
         this.versionPreviewError = contentError
-        await this.loadVersionChanges(id, current)
+        if (!this.versionPreviewPageId) await this.loadVersionChanges(id, current)
         return current() ? this.versionPreview : null
       } catch (error) {
         if (!current()) return null
@@ -439,8 +599,50 @@ export function createVersioningPresentation(dependencies) {
     },
 
     async loadVersionChanges(id, current) {
-      const index = this.indexOfVersion(id), older = this.versionList[index + 1]
-      if (!older) { this.versionChangesError = '没有更早版本可比较'; return }
+      const index = this.indexOfVersion(id)
+      const workspace = this.compactHeader && this.versionPanelKind === 'history'
+      const older = this.versionList[index + 1] || (workspace && index >= 0 ? this._versionHistoryBase : null)
+      const selectedRecord = this.versionList[index]
+      if (workspace && selectedRecord?.historyEvent === 'create') return
+      if (!older) {
+        if (!workspace) this.versionChangesError = '没有更早版本可比较'
+        return
+      }
+      if (workspace && this.versionPreview?.document && this.session?.readVersionDocument) {
+        const selected = this.versionPreview.document
+        this.versionChangesLoading = true
+        try {
+          const previous = await this.session.readVersionDocument(older.id)
+          if (!current()) return
+          const actor = versionAuthorName(singleHistoryAuthor(older, selectedRecord), this.session?.user)
+          const compareTitle = !this.versionPreview.titleFromMetadata ||
+            (this.versionPreview.titleKnown && typeof older.title === 'string')
+          const titleAuthor = selectedRecord?.historyEvent === 'rename' ? versionAuthorName(selectedRecord.author, this.session?.user) : ''
+          const changes = historyChanges(previous, selected, new Map(), compareTitle, actor, titleAuthor)
+          this.versionChanges = changes
+          this.versionChangeIndex = this.versionChanges.length ? 1 : 0
+          this.versionChangesLoading = false
+          if (!actor && changes.some(change => change.indexes && change.kind !== 'move') &&
+              typeof this.versionProvider?.getHistoryAuthors === 'function') {
+            let authors
+            try { authors = await this.versionProvider.getHistoryAuthors(older.id, id) }
+            catch (_) { return }
+            if (!current() || !authors.size) return
+            for (const [block, author] of authors) authors.set(block, versionAuthorName(author, this.session?.user))
+            const attributed = historyChanges(previous, selected, authors, compareTitle, actor, titleAuthor)
+            const active = this.versionChanges[this.versionChangeIndex - 1]
+            const mapped = active ? attributed.findIndex(change => change.kind === active.kind &&
+              (active.title ? change.title : change.indexes?.includes(active.indexes?.[0]))) : -1
+            this.versionChanges = attributed
+            this.versionChangeIndex = mapped < 0 ? 1 : mapped + 1
+          }
+        } catch (error) {
+          if (current()) this.versionChangesError = errorMessage(error)
+        } finally {
+          if (current()) this.versionChangesLoading = false
+        }
+        return
+      }
       if (typeof this.versionProvider?.diff !== 'function' || typeof this.session?.diffVersions !== 'function') {
         this.versionChangesError = '尚未配置版本差异服务'; return
       }
@@ -450,6 +652,7 @@ export function createVersioningPresentation(dependencies) {
         if (!current()) return
         if (result?.algorithm !== 'json-pointer-v1' || result.from?.versionId !== older.id || result.to?.versionId !== id || !Array.isArray(result.changes)) throw new Error('版本差异结果无效')
         this.versionChanges = result.changes
+        if (this.compactHeader && this.versionPanelKind === 'history' && result.changes.length) this.versionChangeIndex = 1
       } catch (error) {
         if (current()) this.versionChangesError = errorMessage(error)
       } finally {
@@ -468,12 +671,13 @@ export function createVersioningPresentation(dependencies) {
         session.user?.id === value.principal && session._privateIdentityGeneration === value.identity
       if (this._namedVersionPending && !sameOwner(this._namedVersionPending.context)) this._namedVersionPending = null
       const remote = provider.isRemote || typeof provider.documentCodec?.encode !== 'function'
-      const query = remote ? id => provider.queryOperation(id) : id => session.queryLocalVersionCreation(id)
+      const query = remote ? id => typeof provider.resumeNamedCapture === 'function'
+        ? provider.resumeNamedCapture(id) : provider.queryOperation(id) : id => session.queryLocalVersionCreation(id)
       const canQuery = () => typeof provider.queryOperation === 'function' && (remote || typeof session.queryLocalVersionCreation === 'function')
       const original = this._namedVersionPending
       const list = original ? [] : await provider.list({ documentId: session.documentId })
       if (!current() || !actionCurrent() || this._namedVersionDialog) return false
-      const number = (Array.isArray(list) ? list.filter(record => record.kind === SNAPSHOT_KIND.MANUAL).length : 0) + 1
+      const number = (Array.isArray(list) ? list.filter(isNamedVersion).length : 0) + 1
       const suffix = ` 第 ${number} 版`
       const title = String(this.localTitle || '未命名文档')
       const name = original?.label || title.slice(0, SNAPSHOT_LABEL_MAX - suffix.length) + suffix
@@ -509,6 +713,11 @@ export function createVersioningPresentation(dependencies) {
                 ...(intent ? { operationId, recoverAfterAuthorization: true } : {}) })
             }
             catch (error) {
+              if (previous && error.status === 409 && error.code === 'PG_VERSION_CONFLICT' &&
+                  error.operationId === previous.operationId && current() && this._namedVersionPending === previous) {
+                this._namedVersionPending = null
+                throw new Error('正文已更新，请确认内容后重新保存。')
+              }
               if (error.status !== 'unknown' && error.code !== 'VERSION_CONTEXT_CHANGED') {
                 if (current() && this._namedVersionPending === intent && intent) this._namedVersionPending = null
                 throw new Error(previous ? '保存结果待确认，请查询原操作。' : errorMessage(error))
@@ -539,23 +748,107 @@ export function createVersioningPresentation(dependencies) {
       return true
     },
 
-    mountVersionDocumentPreview(element, record) {
+    mountVersionDocumentPreview(element, record, copyBoundary = element) {
+      const owner = element.ownerDocument
+      const fullPage = element === this.$refs?.versionPreviewHost
+      const scope = this.versionPreviewScope
+      const canCopy = () => scope === this.versionPreviewScope && this.contentCopyAllowed()
+      let preview
+      const guardCopy = event => {
+        if (!copyBoundary.isConnected || canCopy()) return
+        const selection = owner.getSelection()
+        const targets = [copyBoundary]
+        if (fullPage && preview && this._presentation?.editor === preview) {
+          const stage = this.$refs.stageHost?.querySelector('.lark-doc-slide-stage')
+          if (stage) targets.push(stage)
+        }
+        const path = event.composedPath()
+        if (!targets.some(target => path.includes(target) || (selection && !selection.isCollapsed &&
+          Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)).some(range => range.intersectsNode(target))))) return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+      const copyEvents = ['copy', 'cut']
+      copyEvents.forEach(type => owner.addEventListener(type, guardCopy, true))
       try {
         const network = createNetworkPolicy(this.larkDocConfig?.network)
         const content = network.applyDocument(validateDocument(record.content, this.editor.schema))
-        const preview = new Editor({
+        preview = new Editor({
           element, editable: false,
           content,
-          extensions: createLarkDocExtensions({ config: this.larkDocConfig, getImageOptions: () => ({ canLoad: src => createNetworkPolicy(this.larkDocConfig?.network).allows(src) }) }),
+          extensions: createLarkDocExtensions({ config: this.larkDocConfig, canCopy,
+            getImageOptions: () => ({ canLoad: src => createNetworkPolicy(this.larkDocConfig?.network).allows(src),
+              isPreviewCurrent: () => scope === this.versionPreviewScope && this.session?.can?.('canView') !== false }) }),
           editorProps: { attributes: { 'aria-label': '历史版本正文' } },
         })
-        return () => { preview.destroy(); element.replaceChildren() }
+        if (fullPage) {
+          this._versionPageEditor = preview
+          this._versionPageOutline = this.mountVersionOutline(preview, record.title)
+          this.versionOutlineOpen = this._versionPageOutline ? true : null
+          this.versionPageReady = true
+        }
       } catch (error) {
-        const message = element.ownerDocument.createElement('p')
+        const message = owner.createElement('p')
         message.textContent = `无法预览此版本：${error.message}`
-        element.appendChild(message)
-        return () => element.replaceChildren()
+        element.replaceChildren(message)
       }
+      const dispose = () => {
+        copyEvents.forEach(type => owner.removeEventListener(type, guardCopy, true))
+        if (fullPage) {
+          this._versionPageOutline?.destroy()
+          this._versionPageOutline = null
+          this._versionPageEditor = null
+          this.versionPageReady = false
+          this.versionOutlineOpen = null
+        }
+        preview?.destroy()
+        element.replaceChildren()
+      }
+      dispose.setHistoryRanges = (ranges) => {
+        if (!preview || preview.isDestroyed) return
+        preview.view.setProps({ decorations: state => {
+          if (!ranges.length) return null
+          const byBlock = new Map(ranges.map(item => [item.indexes[0], item]))
+          const decorations = []
+          state.doc.forEach((block, at, index) => {
+            const item = byBlock.get(index)
+            if (!item || !block.isTextblock || item.range.to > block.content.size) return
+            decorations.push(Decoration.inline(at + 1 + item.range.from, at + 1 + item.range.to,
+              { 'data-history-range': String(item.index), class: 'has-version-change is-inline-version-change' }))
+          })
+          return DecorationSet.create(state.doc, decorations)
+        } })
+      }
+      return dispose
+    },
+
+    mountVersionOutline(preview, title) {
+      const host = this.$refs.outlineHost
+      if (!host) return null
+      const headings = collectOutline(preview.state.doc)
+      if (!headings.length) return null
+      const items = title ? [{ pos: -1, text: title, level: 1 }, ...headings] : headings
+      const outline = createOutlinePanel({ host, handlers: {
+        onToggleOpen: () => this.toggleVersionOutline(),
+        onJump: pos => {
+          const target = pos < 0 ? this.$refs.versionPreviewHost : preview.view.nodeDOM(pos)
+          target?.scrollIntoView?.({ block: 'start' })
+          outline.update({ active: pos })
+        },
+      } })
+      outline.el.classList.add('is-version-outline')
+      outline.update({ open: this.outlineEnabled, empty: false, active: items[0].pos, items })
+      return outline
+    },
+
+    toggleVersionOutline() {
+      const outline = this._versionPageOutline?.el
+      if (!outline || !this.outlineEnabled) return false
+      const collapsed = outline.classList.toggle('is-collapsed')
+      this.versionOutlineOpen = !collapsed
+      outline.querySelector('.lark-doc-outline-heading button')?.setAttribute('aria-label', collapsed ? '展开目录' : '收起目录')
+      this.refreshTopBar?.()
+      return true
     },
 
     /**
@@ -593,10 +886,9 @@ export function createVersioningPresentation(dependencies) {
       return VERSION_KIND_LABELS[kind] || VERSION_KIND_LABELS[SNAPSHOT_KIND.MANUAL]
     },
 
-    /** 左栏预览的「作者」行；`provider.list()` 给的是 author id，不冒充花名。 */
     versionActorLabel(record) {
       if (!record) return ''
-      return record.author || '未知作者'
+      return versionAuthorName(record.author, this.session?.user) || '未知作者'
     },
 
     /** 时间线项的类：选中态 `selected` 由 04 §3.4-C 定义（底 `#E0E9FF`、字 `#336DF4`）。 */
@@ -612,11 +904,12 @@ export function createVersioningPresentation(dependencies) {
      * 三行节点：时间（蓝 14）/ 事件描述（12）/ 作者（灰 12 + 紫点）。
      */
     versionTimelineItem(record) {
+      const history = this.compactHeader && this.versionPanelKind === 'history'
       return {
         id: record ? record.id : '',
         cls: this.versionTimelineClass(record).selected ? 'selected' : '',
-        name: this.versionItemName(record),
-        desc: this.versionItemDesc(record),
+        name: history ? formatVersionTime(record?.createdAt) || VERSIONING_DAY_LABELS.unknown : this.versionItemName(record),
+        desc: history ? versionHistoryItemDesc(record, this.versionList[0]?.id) : this.versionItemDesc(record),
         user: this.versionActorLabel(record),
       }
     },
@@ -633,18 +926,53 @@ export function createVersioningPresentation(dependencies) {
      * 所以这里先收面板，再拉正文（`selectVersion` 才拿得到 `document.content`）再挂。
      */
     async enterVersionPreview(id) {
-      if (!id || typeof id !== 'string') return false
+      const { session, versionProvider: provider, editor } = this
+      const context = { session, provider, editor, documentId: this.documentId, scope: this.versionOperationScope() }
+      if (!id || typeof id !== 'string' || !provider || !this.versionOperationMatches(context)) return false
+      const known = this.versionList.some(item => item.id === id && isNamedVersion(item))
+      const request = this._versionPageRead = {}
+      const current = () => this._versionPageRead === request && this.versionPreviewPageId === id
+      const canApply = () => {
+        if (!current()) return false
+        if (this.versionOperationMatches(context)) return true
+        if (this.session?.can?.('canView') === false) this.exitVersionPreview()
+        else {
+          this.versionLoading = false
+          this.versionPreviewLoading = false
+          if (this.$refs.versionPreviewHost) this.$refs.versionPreviewHost.textContent = '版本读取已中断，请重新选择版本。'
+        }
+        return false
+      }
       // 面板与预览态互斥：飞书预览态里没有历史记录侧栏。
+      this.closeSharePopover?.()
+      if (this.commentSidebarOpen) this.toggleCommentSidebar?.()
+      if (this.searchOpen) this.closeSearch?.()
+      if (this.slides) this.exitSlides?.(true, false)
       this.versionPanelOpen = false
       this.versionRestoreConfirmOpen = false
       this.closeVersionRestoreConfirm()
       this.versionPreviewPageId = id
+      this.checkExportContext?.()
+      this.versionPreviewPageLabel = ''
+      this.versionPreview = null
       this.versionIndicatorOpen = false
+      this.unmountVersionPreviewPage()
+      this.$refs.root?.classList.add('is-version-preview')
+      if (this.$refs.versionPreviewHost) this.$refs.versionPreviewHost.textContent = '正在加载版本…'
+      this.refreshTopBar?.()
+      if (!known) await this.loadVersions('saved')
+      if (!canApply()) return false
+      if (!isNamedVersion(this.versionPreviewPageRecord)) {
+        if (this.$refs.versionPreviewHost) this.$refs.versionPreviewHost.textContent = this.versionError || '此版本不存在或无权查看。'
+        this.refreshTopBar?.()
+        return false
+      }
       const loaded = await this.selectVersion(id)
-      if (this.versionPreviewPageId !== id) return false
+      if (!canApply()) return false
       const record = this.versionPreviewPageRecord
       this.versionPreviewPageLabel = typeof record?.label === 'string' ? record.label.trim() : ''
       this.mountVersionPreviewPage()
+      if (loaded && this.compactHeader) this.updateVersionLocation(id)
       this.refreshTopBar?.()
       return Boolean(loaded)
     },
@@ -653,15 +981,8 @@ export function createVersioningPresentation(dependencies) {
     async selectVersionPreview(id) {
       if (!id || typeof id !== 'string' || !this.versionPreviewPageId) return false
       this.versionIndicatorOpen = false
-      if (id === this.versionPreviewPageId) { this.refreshTopBar?.(); return true }
-      this.versionPreviewPageId = id
-      const loaded = await this.selectVersion(id)
-      if (this.versionPreviewPageId !== id) return false
-      const record = this.versionPreviewPageRecord
-      this.versionPreviewPageLabel = typeof record?.label === 'string' ? record.label.trim() : ''
-      this.mountVersionPreviewPage()
-      this.refreshTopBar?.()
-      return Boolean(loaded)
+      if (id === this.versionPreviewPageId && this.versionPreview?.document && this.versionPreview.readScope === versionReadScope(this.session)) { this.refreshTopBar?.(); return true }
+      return this.enterVersionPreview(id)
     },
 
     /**
@@ -682,13 +1003,40 @@ export function createVersioningPresentation(dependencies) {
         host.textContent = this.versionPreviewError || '此版本没有可预览的正文'
         return false
       }
-      this._versionPagePreviewDispose = this.mountVersionDocumentPreview(host, page) || null
+      if (this.versionPreview.coverView) {
+        const cover = host.ownerDocument.createElement('div')
+        cover.className = 'lark-doc-version-preview-cover'
+        cover.setAttribute('role', 'img')
+        cover.setAttribute('aria-label', '历史版本封面')
+        Object.assign(cover.style, coverImageStyle(this.versionPreview.coverView))
+        host.appendChild(cover)
+      }
+      const displayTitle = page.title || this.versionPreviewPageLabel
+      if (displayTitle) {
+        const title = host.ownerDocument.createElement('h1')
+        title.className = 'lark-doc-version-page-title'
+        title.textContent = displayTitle
+        host.appendChild(title)
+      }
+      this._versionPagePreviewDispose = this.mountVersionDocumentPreview(host, { ...page, title: displayTitle }) || null
       return true
     },
 
     /** 摘掉只读正文并把编辑器/工具栏还回去。 */
     unmountVersionPreviewPage() {
+      this._versionAuthorsTicket = null
+      this.versionParagraphAuthorsOn = false
+      this.closeRenameVersion?.()
+      if (this._versionDeleteConfirm && this._versionDeleteConfirm === this._confirmResolve) this.closeConfirm()
+      if (this._versionTranslation) {
+        this._versionTranslation.destroy()
+        this._versionTranslation = null
+      }
+      if (this._versionPageEditor && this.exportOpen) this.closeExportDialog?.()
+      if (this._exportContext?.versionId) this.invalidateExportContext?.(false)
       if (this._versionPagePreviewDispose) {
+        if (this.searchOpen) this.closeSearch?.()
+        if (this.slides) this.exitSlides?.(true, false)
         try { this._versionPagePreviewDispose() } catch { /* 预览编辑器可能已被整体销毁 */ }
         this._versionPagePreviewDispose = null
       }
@@ -730,10 +1078,19 @@ export function createVersioningPresentation(dependencies) {
       } catch { return '' }
     },
 
+    updateVersionLocation(id) {
+      const browser = this.$el?.ownerDocument?.defaultView
+      if (!browser) return
+      const url = new URL(browser.location.href)
+      if (id) url.searchParams.set('edition_id', id)
+      else url.searchParams.delete('edition_id')
+      if (url.href !== browser.location.href) browser.history.replaceState(browser.history.state, '', url.href)
+    },
+
     /** 「复制版本链接」：写剪贴板 → 复用既有 `showDocumentToast('复制成功')`。 */
     async copyVersionPreviewLink() {
       const link = this.versionPreviewLink()
-      if (!link) {
+      if (!link || !this.versionPreviewPageRecord || !this.versionPreview?.document || this.session?.can?.('canView') === false) {
         this.showDocumentToast?.('当前版本链接不可用')
         return false
       }
@@ -754,21 +1111,14 @@ export function createVersioningPresentation(dependencies) {
       if (!this.versionPreviewPageId) return false
       this.unmountVersionPreviewPage()
       this.versionPreviewPageId = ''
+      this.checkExportContext?.()
       this.versionPreviewPageLabel = ''
       this.versionIndicatorOpen = false
       this.versionPreview = null
       this.versionChanges = []
       this.versionSelectedId = ''
       this.versionError = ''
-      if (typeof window !== 'undefined' && window.location && window.history?.replaceState) {
-        try {
-          const url = new URL(window.location.href)
-          if (url.searchParams.has('edition_id')) {
-            url.searchParams.delete('edition_id')
-            window.history.replaceState(window.history.state, '', url.href)
-          }
-        } catch { /* 地址不可解析时不动它，也没有别的地方可改 */ }
-      }
+      this.updateVersionLocation()
       this.refreshTopBar?.()
       return true
     },
@@ -776,6 +1126,7 @@ export function createVersioningPresentation(dependencies) {
     /** 右栏底部「显示更改」：只翻转本屏呈现，不重新拉差异数据。 */
     toggleVersionShowChanges() {
       this.versionShowChanges = !this.versionShowChanges
+      if (this.versionShowChanges && this.compactHeader && this.versionPanelKind === 'history' && this.versionChanges.length) this.versionChangeIndex = 1
       return this.versionShowChanges
     },
     stepVersionChange(delta) {
@@ -812,9 +1163,14 @@ export function createVersioningPresentation(dependencies) {
       if (this.versionRestorePending) return this.restoreSelectedVersion()
       if (!this.versionPanelOpen || this.versionRestoreDisabled || !this.versionSelected || !this.versionPreview?.document) return false
       if (!versionCapabilityGate(this.session, 'canRestoreVersion').allowed || (this.writable && !this.writable())) return false
+      const expectedMetadataRevision = this.versionProvider?.getTitleRestoreRevision?.()
+      if (expectedMetadataRevision === null) {
+        this.versionPreviewError = '文档属性还在读取，请稍后再还原。'
+        return false
+      }
       this.closeVersionRestoreConfirm()
       this._versionRestoreConfirmation = Object.freeze({ id: this.versionSelectedId, session: this.session, provider: this.versionProvider, editor: this.editor,
-        documentId: this.session?.documentId, readScope: this.versionPreview.readScope })
+        documentId: this.session?.documentId, readScope: this.versionPreview.readScope, expectedMetadataRevision })
       this.versionRestoreTargetId = this.versionSelectedId
       this.versionRestoreTargetLabel = this.versionSelected.label || '未命名版本'
       this.versionRestoreConfirmOpen = true
@@ -830,17 +1186,17 @@ export function createVersioningPresentation(dependencies) {
         && versionCapabilityGate(scope.session, 'canRestoreVersion').allowed && (!this.writable || this.writable())
         && this.versionContextMatches(scope.session, scope.provider, scope.editor) && scope.documentId === this.session?.documentId
         && this.versionSelectedId === scope.id && this.versionPreview?.id === scope.id && this.versionPreview?.readScope === scope.readScope
-        && scope.readScope === JSON.stringify([this.session?.documentId, this.session?._versioningProviderGeneration, this.session?._authorizationGeneration, this.session?._privateIdentityGeneration])
+        && scope.readScope === versionReadScope(this.session)
         && this.versionList.some(record => record.id === scope.id && record.documentId === scope.documentId)
       if (!current()) return null
       try {
         const record = await scope.provider.get(scope.id)
         if (!current() || record?.id !== scope.id || record.documentId !== scope.documentId) return null
       } catch (error) { if (current()) this.versionPreviewError = errorMessage(error); return null }
-      return this.restoreSelectedVersion(scope.id)
+      return this.restoreSelectedVersion(scope.id, scope.expectedMetadataRevision)
     },
 
-    async restoreSelectedVersion(versionId = this.versionSelectedId) {
+    async restoreSelectedVersion(versionId = this.versionSelectedId, expectedMetadataRevision) {
       if (this.versionRestoreBusy || this.versionRestoreNeedsReload) return null
       const pending = this.versionRestorePending
       if (!pending && (!this.versionSelected || versionId !== this.versionSelectedId || this.versionProvider?.supportsRestore === false)) return null
@@ -863,7 +1219,8 @@ export function createVersioningPresentation(dependencies) {
         }
         const operationId = this.versionRestoreOperationId
         const local = !provider.isRemote && typeof provider.documentCodec?.encode === 'function'
-        const created = pending ? await (local ? session.queryLocalVersionRestore(operationId) : provider.queryRestoreOperation(operationId)) : await session.restoreVersion(versionId)
+        const created = pending ? await (local ? session.queryLocalVersionRestore(operationId) : provider.queryRestoreOperation(operationId))
+          : await (expectedMetadataRevision === undefined ? session.restoreVersion(versionId) : session.restoreVersion(versionId, { expectedMetadataRevision }))
         if (!current()) return created
         if (!confirmResult(created, provider, 'postVersion') || (pending && created.operationId !== operationId)) {
           this.versionRestorePending = true
@@ -919,6 +1276,7 @@ export function createVersioningPresentation(dependencies) {
     async updateVersionTrash(method, id) {
       if (!this.versionCanManageTrash || this.versionTrashBusy || (method && !['restoreDeleted', 'purge'].includes(method))) return false
       const session = this.session, provider = this.versionProvider, editor = this.editor
+      if (method && typeof provider[method] !== 'function') return false
       const context = { session, provider, editor, documentId: this.documentId, scope: this.versionOperationScope() }
       const token = (this._versionTrashToken || 0) + 1
       this._versionTrashToken = token
@@ -929,8 +1287,22 @@ export function createVersioningPresentation(dependencies) {
         let list = await provider.listDeleted({ documentId: session.documentId })
         if (!current()) return false
         if (method) {
-          if (!Array.isArray(list) || !list.some(record => record.id === id && record.documentId === session.documentId)) throw new Error('该版本不在当前文档回收站')
-          await provider[method](id)
+          const inTrash = rows => Array.isArray(rows) && rows.some(record => record.id === id && record.documentId === session.documentId)
+          const pendingRestore = () => method === 'restoreDeleted' && typeof provider.queryPendingRestore === 'function' && provider.hasPendingRestore?.(id) === true &&
+            this.versionDeletedList.some(record => record.id === id && record.documentId === session.documentId)
+          if (!inTrash(list) && !pendingRestore()) {
+            this.versionDeletedList = Array.isArray(list) ? list.filter(record => record.documentId === session.documentId) : []
+            throw new Error('该版本不在当前文档回收站')
+          }
+          try { await (inTrash(list) ? provider[method](id) : provider.queryPendingRestore(id)) }
+          catch (error) {
+            if (!current() || !pendingRestore()) throw error
+            list = await provider.listDeleted({ documentId: session.documentId })
+            if (!current()) return false
+            if (inTrash(list)) throw error
+            this.versionDeletedList = list.filter(record => record.documentId === session.documentId)
+            await provider.queryPendingRestore(id)
+          }
           if (!current()) return false
           list = await provider.listDeleted({ documentId: session.documentId })
           if (!current()) return false
@@ -939,7 +1311,10 @@ export function createVersioningPresentation(dependencies) {
         if (current()) this.versionDeletedList = Array.isArray(list) ? list.filter(record => record.documentId === session.documentId) : []
         return true
       } catch (error) {
-        if (current()) this.versionTrashError = errorMessage(error)
+        if (current() && ['PG_VERSION_CONFLICT', 'PG_VERSION_IDEMPOTENCY'].includes(error?.code)) {
+          this.closeVersionTrash()
+          this.showDocumentToast('版本状态已变更，请重新打开回收站核对')
+        } else if (current()) this.versionTrashError = errorMessage(error)
         return false
       } finally {
         if (token === this._versionTrashToken) this.versionTrashBusy = false

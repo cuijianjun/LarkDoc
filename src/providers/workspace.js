@@ -9,6 +9,9 @@ function validRecord(record) {
 export function createWorkspace(storage, options = {}) {
   const configuredMaxSnapshots = Number(options.maxSnapshots)
   const maxSnapshots = Number.isFinite(configuredMaxSnapshots) ? Math.max(0, configuredMaxSnapshots) : 20
+  const scope = options.scope
+  const draftKey = scope ? `draft:${scope}` : 'draft'
+  const snapshotsKey = scope ? `snapshots:${scope}` : 'snapshots'
   let sequence = 0
 
   function read(key, fallback) {
@@ -26,6 +29,11 @@ export function createWorkspace(storage, options = {}) {
   function record(value) {
     const result = { title: value.title, json: value.json, updatedAt: Date.now() }
     if (value.schemaVersion != null) result.schemaVersion = value.schemaVersion
+    if (scope) {
+      result.scope = scope
+      result.schemaVersion = value.schemaVersion ?? options.schemaVersion
+      result.revisionId = value.revisionId ?? null
+    }
     if (value.html != null) result.html = value.html
     if (value.derived && typeof value.derived === 'object') result.derived = value.derived
     if (!validRecord(result)) throw new Error('文档结构无效，未保存')
@@ -33,24 +41,27 @@ export function createWorkspace(storage, options = {}) {
   }
 
   function snapshots() {
-    const list = read('snapshots', [])
-    if (!Array.isArray(list) || list.some(item => !validRecord(item) || typeof item.id !== 'string')) {
+    const list = read(snapshotsKey, [])
+    if (!Array.isArray(list) || list.some(item => !validRecord(item) || typeof item.id !== 'string' || item.scope !== scope)) {
       throw new Error('本地快照数据损坏，未覆盖现有文档')
     }
     return list.slice(0, maxSnapshots)
   }
 
+  function loadDraft(key, expectedScope) {
+    const value = read(key, null)
+    if (value !== null && (!validRecord(value) || value.scope !== expectedScope)) throw new Error('本地文档数据损坏，未覆盖现有文档')
+    return value
+  }
+
   return {
-    load() {
-      const value = read('draft', null)
-      if (value !== null && !validRecord(value)) throw new Error('本地文档数据损坏，未覆盖现有文档')
-      return value
-    },
-    save(value) { return write('draft', record(value)) },
+    load: () => loadDraft(draftKey, scope),
+    loadLegacy: () => loadDraft('draft', undefined),
+    save(value) { return write(draftKey, record(value)) },
     snapshots,
     snapshot(value) {
       const entry = { ...record(value), id: `${Date.now()}-${sequence++}` }
-      write('snapshots', [entry, ...snapshots()].slice(0, maxSnapshots))
+      write(snapshotsKey, [entry, ...snapshots()].slice(0, maxSnapshots))
       return entry
     },
     restore(id) {

@@ -20,8 +20,10 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN, safeAttachmentId, safeUrl } from '../documentOperations'
 import { asyncBlockDomAttributes, validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createFileBlockNodeView } from '../nodeviews/file-block'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import { FILE_VIEW_TYPES, fileKindOf, isPreviewableKind, safeFileUrl } from '../media/file-block'
+
+const createFileView = lazyAtomView(() => import('../nodeviews/file-block'), 'createFileBlockNodeView', 'figure')
 
 // 文件地址走 `safeUrl(value, true)`（宽松档）：同时放行 http(s) 与 `/files/x.pdf`
 // 这类同源相对路径（老系统附件目录常见），但依旧挡掉 `javascript:` 与协议相对 `//host`。
@@ -53,7 +55,7 @@ const FileBlock = Node.create({
   // 宿主只存附件 token、不存直链时，由适配层注入 `resolveFileUrl(token, node)`
   // 换出可渲染地址（本仓库没有飞书那套预览 SDK，`src` 仍是 V1 主路径）。
   addOptions() {
-    return { resolveFileUrl: null, allowFileAction: null, captureFileOwner: null }
+    return { resolveFileUrl: null, allowFileAction: null, getVideoActions: null, captureFileOwner: null }
   },
 
   addAttributes() {
@@ -172,7 +174,7 @@ const FileBlock = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('fileBlock') || createFileBlockNodeView },
+  addNodeView() { return getNodeView('fileBlock') || createFileView },
 })
 
 /** 一份块属性能不能渲染出东西——插入侧与 NodeView 共用同一判据。 */

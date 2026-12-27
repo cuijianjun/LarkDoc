@@ -1,4 +1,126 @@
 /* global globalThis */
+import { SHARE_POLICY_LABELS, SHARE_POLICY_SWITCHES } from '../components/lark-doc/editor/shareContent'
+
+const organizationSubjectKinds = ['group', 'department', 'user-group', 'agent']
+
+export function validateShareMembers(members, subjectKinds) {
+  if (new Set(members.map(member => member.principalId)).size !== members.length || members.some(member =>
+    member.kind !== 'user' && (!organizationSubjectKinds.includes(member.kind) || !subjectKinds.includes(member.kind)))) throw new Error('INVALID_SHARE_MEMBERS')
+}
+
+export function normalizeShareCandidates(candidates, hostDirectory, subjectKinds, browsing = false) {
+  const kinds = ['user', ...organizationSubjectKinds.filter(kind => hostDirectory && subjectKinds?.includes(kind))]
+  const items = new Map()
+  for (const item of candidates) {
+    const kind = item?.kind || (!hostDirectory ? 'user' : null)
+    const browseOnly = item?.browseOnly === true
+    if (typeof item?.principalId !== 'string' || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(item.principalId) ||
+      (browseOnly ? !hostDirectory || !browsing || kind !== 'department' : !kinds.includes(kind)) ||
+      typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 128) continue
+    const existing = items.get(item.principalId)
+    if (existing && (existing.kind !== kind || (existing.browseOnly === true) !== browseOnly)) throw new Error('AMBIGUOUS_SHARE_SUBJECT')
+    items.set(item.principalId, { principalId: item.principalId, displayName: item.displayName, kind,
+      ...(browseOnly ? { browseOnly } : {}),
+      ...(typeof item.department === 'string' && item.department.length <= 128 ? { department: item.department } : {}),
+      ...(item.isExternal === true ? { isExternal: true } : {}),
+      ...(Number.isSafeInteger(item.memberCount) && item.memberCount > 0 ? { memberCount: item.memberCount } : {}) })
+  }
+  return Array.from(items.values())
+}
+
+export async function remoteShareDirectory(session, kind, query, parent, includeOwner = false) {
+  const provider = session.getProvider('authorization')
+  const subjectKinds = Array.isArray(provider?.shareSubjectKinds) ? provider.shareSubjectKinds : []
+  const unavailable = shareMessage => Object.assign(new Error('SHARE_DIRECTORY_UNAVAILABLE'), { shareMessage })
+  if (kind === 'members') {
+    if (typeof provider?.listMembers !== 'function') throw unavailable('协作者服务尚未接入')
+    const [result, information] = await Promise.all([
+      session.listMembers(),
+      includeOwner && typeof provider.documentInformation === 'function'
+        ? Promise.resolve().then(() => provider.documentInformation('read', 'information')).catch(() => null)
+        : null,
+    ])
+    if (subjectKinds.length) validateShareMembers(result.members, subjectKinds)
+    const ownerId = information?.ownerId
+    const owner = ownerId && result.members.find(member => member.principalId === ownerId)
+    const items = owner ? [{ ...owner, isOwner: true, displayName: information.ownerName || owner.displayName },
+      ...result.members.filter(member => member !== owner)] : result.members
+    return { status: 'ready', items, authzVersion: result.authzVersion }
+  }
+  const hostDirectory = typeof provider?.searchShareCandidates === 'function'
+  if (!hostDirectory && typeof provider?.resolveMentions !== 'function') throw unavailable('协作者搜索服务尚未接入')
+  if (!query && (!hostDirectory || provider.shareInviteOptions?.browse !== true)) throw unavailable('组织架构服务尚未接入')
+  const result = hostDirectory ? await session.searchShareCandidates({ query, ...(!query ? { parent: parent ?? null } : {}) }) :
+    await session.resolveMentions({ query, kinds: ['user'] })
+  if (result?.status !== 'resolved' || !Array.isArray(result.candidates) || result.candidates.length > 100) {
+    return { status: 'blocked', items: [], error: '协作者目录暂不可用。' }
+  }
+  return { status: 'ready', items: normalizeShareCandidates(result.candidates, hostDirectory, subjectKinds, !query), error: '' }
+}
+
+export async function remoteSharePolicy(ui, action, id, value) {
+  const state = ui.sharePolicy, provider = ui.session?.getProvider?.('authorization')
+  if (!ui.permissionDialogOpen || !ui.shareCan('canView') || !ui.shareCan('canManagePermission')) return false
+  if (action === 'load') {
+    if (typeof provider?.getSharingSettings !== 'function' || state.operationId) return false
+    const current = ui.shareReadCurrent('policy')
+    ui.sharePolicy = { status: 'loading', snapshot: null, operationId: '', error: '' }
+    try {
+      const snapshot = await provider.getSharingSettings()
+      if (current()) ui.sharePolicy = { status: 'ready', snapshot, operationId: '', error: '' }
+    } catch {
+      if (current()) ui.sharePolicy = { status: 'failed', snapshot: null, operationId: '', error: '无法读取权限设置，请重试。' }
+    }
+    return
+  }
+
+  const setting = action === 'set'
+  const code = Object.prototype.hasOwnProperty.call(SHARE_POLICY_SWITCHES, id)
+    ? (typeof value === 'boolean' ? value : undefined)
+    : Object.keys(SHARE_POLICY_LABELS).find(key => SHARE_POLICY_LABELS[key] === value)
+  if (setting ? state.status !== 'ready' || !state.snapshot?.canManage || !globalThis.crypto?.randomUUID ||
+    code === undefined || !state.snapshot.supported?.[id]?.includes(code) || state.snapshot.values[id] === code
+    : state.status !== 'unknown' || !state.operationId) return false
+
+  const operationId = setting ? `sharing-settings-${globalThis.crypto.randomUUID()}` : state.operationId
+  const current = ui.shareReadCurrent('policy', false)
+  const wait = '设置结果待确认，请查询原操作。'
+  ui.sharePolicy = { ...state, status: 'saving', operationId, error: '' }
+  try {
+    const snapshot = setting ? await provider.requestSharingSettings({ operationId, expectedRevision: state.snapshot.settingsRevision, changes: { [id]: code } })
+      : await provider.querySharingSettingsOperation(operationId)
+    if (!current()) return false
+    if (!ui.shareCan('canView') || !ui.shareCan('canManagePermission')) {
+      ui.sharePolicy = { ...state, snapshot: null, status: 'unknown', operationId, error: wait }
+      return false
+    }
+    ui.sharePolicy = { status: 'ready', snapshot, operationId: '', error: '' }
+    if (typeof snapshot.values?.allowExternalSharing === 'boolean' &&
+      snapshot.values.allowExternalSharing !== state.snapshot?.values?.allowExternalSharing) void ui.loadShareLink?.()
+    return true
+  } catch (error) {
+    if (!current()) return false
+    const rejected = setting && (error.status === 'rejected' || Number.isInteger(error.status) && error.status >= 400 && error.status < 500)
+    ui.sharePolicy = { ...state, status: rejected ? 'failed' : 'unknown', operationId: rejected ? '' : operationId,
+      error: rejected ? '设置未保存，请刷新权限后重试。' : wait }
+    return false
+  }
+}
+
+export async function remoteShareQr(ui, type, current, loadEncoder) {
+  const [link, { encodeQrMatrix }] = await Promise.all([ui.shareLinkAction('url'), loadEncoder()])
+  if (!current() || !link || ui.shareLinkState?.revision !== link.revision) return false
+  const { url, revision } = link
+  const qr = encodeQrMatrix(url)
+  if (!qr) return false
+  ui.shareQr = {
+    url, type, size: qr.size, modules: qr.modules,
+    title: type === 'wechat' ? '分享到微信' : '扫码分享',
+    revision,
+  }
+  return true
+}
+
 /* Cold manager port; authentication, CSRF and finite transport stay in authorization.send. */
 export function createShareLinkPort(context) {
   const { tenantId, docId, send, tenantUrl, requireCapability, operationId, error, contextChanged, decimal, digest, nextRevision } = context
@@ -128,7 +250,7 @@ export function createShareLinkAccessPort({ send, operationId, error, digest, de
 
 export function shareLinkUrl(documentUrl, linkId) {
   const url = new URL(documentUrl)
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || /^\/editor\/v1(?:\/|$)/.test(url.pathname) || !/^sl_[A-Za-z0-9_-]{43}(?![\s\S])/.test(linkId)) throw Error('SHARE_LINK_INVALID')
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || /^\/editor\/v1(?:\/|$)/.test(url.pathname) || !/^(?:sl|ol)_[A-Za-z0-9_-]{43}(?![\s\S])/.test(linkId)) throw Error('SHARE_LINK_INVALID')
   const params = new URLSearchParams(url.hash.slice(1))
   if (params.get('larkDocument') !== '1' || !params.get('tenantId') || !params.get('docId') || ['larkDocument', 'tenantId', 'docId'].some(key => params.getAll(key).length !== 1) || [...params.keys()].some(key => !['larkDocument', 'tenantId', 'docId'].includes(key))) throw Error('SHARE_LINK_INVALID')
   params.set('shareLink', linkId); url.hash = params.toString(); return url.href
@@ -150,8 +272,10 @@ export async function remoteShareLinkAction(ed, action, input) {
   const apply = state => {
     ed.shareLinkState = state; ed.secureLinkEnabled = state.enabled; ed.secureLinkPassword = state.password || ''
     ed.shareLinkPerm = state.permission === 'edit' ? '可编辑' : '可阅读'
-    ed.shareDialogLinkPerm = ed.shareLinkPerm
     ed._shareLinkSnapshotOwner = scope.owner
+    // Keep only an actor-bound label for the collapsed header, never link credentials.
+    const text = state.audience === 'collaborators' ? '仅协作者可访问' : ed.shareScopeText
+    ed._shareScopeHint = { text, current: scope.displayOwner }
   }
   if (action === 'toggle') {
     if (ed.shareLinkBusy || ed.shareLinkPending || !ed.shareLinkState) return null
@@ -162,7 +286,8 @@ export async function remoteShareLinkAction(ed, action, input) {
   if (action === 'confirm') {
     ed.secureLinkConfirmOpen = false
     const password = securePassword()
-    return remoteShareLinkAction(ed, 'save', { audience: 'public', enabled: true, password })
+    const permission = ed.shareLinkState?.audience === 'collaborators' ? 'read' : undefined
+    return remoteShareLinkAction(ed, 'save', { audience: 'public', enabled: true, password, ...(permission ? { permission } : {}) })
   }
   if (action === 'random') {
     if (ed.passwordDialogOpen) ed.passwordDraft = securePassword()
@@ -170,7 +295,12 @@ export async function remoteShareLinkAction(ed, action, input) {
   }
   if (action === 'password') return remoteShareLinkAction(ed, 'save', { password: input })
   if (action === 'permission') return remoteShareLinkAction(ed, 'save', { permission: input === '可编辑' ? 'edit' : 'read' })
-  if (action === 'audience') return remoteShareLinkAction(ed, 'save', input === 'public' ? { audience: 'public' } : { audience: 'collaborators', enabled: false })
+  if (action === 'audience') {
+    const changes = input === 'public'
+      ? { audience: 'public', ...(['tenant', 'partner'].includes(ed.shareLinkState?.audience) ? { permission: 'read' } : {}) }
+      : { audience: ['tenant', 'partner'].includes(input) ? input : 'collaborators', enabled: false }
+    return remoteShareLinkAction(ed, 'save', changes)
+  }
   if (ed.shareLinkBusy) return null
   const token = {}; ed._shareLinkToken = token; ed.shareLinkBusy = true; ed.shareLinkError = ''
   const current = () => ed._shareLinkToken === token && scope.current()
@@ -181,18 +311,20 @@ export async function remoteShareLinkAction(ed, action, input) {
     if (action === 'save') {
       if (pending || !ed.shareLinkState || (input?.enabled === true || input?.password !== undefined) && !ed.shareLinkState.cryptoReady) { ed.shareLinkPending = pending || ''; return null }
       result = await provider.shareLink('request', { expectedRevision: ed.shareLinkState.revision, changes: input })
-    } else if (action === 'copy' || action === 'copy-password') {
+    } else if (action === 'copy' || action === 'copy-password' || action === 'url') {
       if (pending) { ed.shareLinkPending = pending; return null }
       const state = await provider.shareLink('get'), documentUrl = await scope.session.getShareLink()
       if (!current()) return null
       apply(state)
-      if (state.audience !== 'public' || state.enabled && !state.passwordAvailable || action === 'copy-password' && !state.passwordAvailable) { ed.shareLinkError = '请先开启链接分享并确认密码服务可用。'; return null }
-      const url = shareLinkUrl(documentUrl, state.linkId), clipboard = ed.shareClipboardWriter()
-      if (!clipboard?.writeText) throw Error('SHARE_CLIPBOARD_UNAVAILABLE')
-      const text = typeof input === 'function' ? input(url, state.enabled ? state.password : '') : state.enabled ? `飞书链接：${url}   密码：${state.password}` : url
-      await clipboard.writeText(text)
-      if (current()) ed.showShareToast('success', state.enabled ? '链接和密码已复制' : '链接已复制')
-      return true
+      const url = state.linkId ? shareLinkUrl(documentUrl, state.linkId) : documentUrl
+      if (action === 'url') return { url, revision: state.revision }
+      if ((state.enabled || action === 'copy-password') && !state.passwordAvailable) { ed.shareLinkError = '请先开启链接分享并确认密码服务可用。'; return null }
+      return {
+        url,
+        password: state.enabled ? state.password : '',
+        audience: state.audience,
+        permission: state.permission,
+      }
     } else {
       if (pending) { ed.shareLinkPending = pending; result = await provider.shareLink('query', pending) }
       else result = await provider.shareLink('get')
@@ -200,7 +332,11 @@ export async function remoteShareLinkAction(ed, action, input) {
     if (!current()) return null
     if (!result || action === 'save' && result.status !== 'committed') throw Error('SHARE_LINK_INVALID')
     apply(result.status === 'committed' ? result.link : result); ed.shareLinkPending = ''
-    if (action === 'save') { ed.closePasswordDialog(); ed.showShareToast('success', '链接权限已更新'); void scope.session.refreshCapabilities?.() }
+    if (action === 'save') {
+      ed.closePasswordDialog()
+      ed.showShareToast('success', '链接权限已更新')
+      void scope.session.refreshCapabilities?.(true)?.catch(() => {})
+    }
     return result
   } catch (cause) {
     if (current()) {
@@ -211,5 +347,11 @@ export async function remoteShareLinkAction(ed, action, input) {
       ed.showShareToast('warning', ed.shareLinkError)
     }
     return null
-  } finally { if (ed._shareLinkToken === token) ed.shareLinkBusy = false }
+  } finally {
+    if (ed._shareLinkToken === token) {
+      ed.shareLinkBusy = false
+      if (current() && (action === 'load' || action === 'save') && ed.shareQr && ed.shareLinkState &&
+        ed.shareQr.revision !== ed.shareLinkState.revision) void ed.showShareQrCode?.(ed.shareQr.type)
+    }
+  }
 }

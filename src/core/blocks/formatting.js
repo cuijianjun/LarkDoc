@@ -4,6 +4,7 @@
  */
 import { Extension } from '@tiptap/core'
 import { clampBlockIndent, INDENT_STEP_PX, MAX_BLOCK_INDENT, safeColor, stepBlockIndent } from '../documentOperations'
+import { withIsolatedHistory } from '../editorHistory'
 
 /**
  * 块级缩进的下一步层级。
@@ -23,6 +24,11 @@ const Formatting = Extension.create({
   addGlobalAttributes() {
     return [
       { types: ['paragraph', 'heading'], attributes: {
+        backgroundColor: {
+          default: null,
+          parseHTML: (el) => safeColor(el.style.backgroundColor) ? el.style.backgroundColor : null,
+          renderHTML: ({ backgroundColor }) => safeColor(backgroundColor) ? { style: `background-color: ${backgroundColor}` } : {},
+        },
         // 缩进缩的是整块（飞书是块的外框右移、宽度变窄），所以用 margin 而不是 padding：
         // padding 只把文字推右，块盒子仍是整列宽，悬停高亮与句柄位置会跟飞书对不上。
         indent: { default: 0, parseHTML: (el) => clampBlockIndent(el.getAttribute('data-indent')), renderHTML: ({ indent }) => (clampBlockIndent(indent) ? { 'data-indent': clampBlockIndent(indent), style: `margin-left: ${clampBlockIndent(indent) * INDENT_STEP_PX}px` } : {}) },
@@ -49,7 +55,8 @@ const Formatting = Extension.create({
       if (!this.editor.isEditable || this.editor.view.composing) return false
       if (command === 'sinkListItem' && listDepth() >= MAX_BLOCK_INDENT) return true
       const type = this.editor.isActive('taskItem') ? 'taskItem' : 'listItem'
-      return this.editor.commands[command](type)
+      if (!this.editor.can()[command](type)) return false
+      return withIsolatedHistory(this.editor, () => this.editor.commands[command](type))
     }
     const indentCommand = (delta) => {
       if (!this.editor.isEditable || this.editor.view.composing) return this.editor.isActive('codeBlock')

@@ -29,6 +29,12 @@ export const SNAPSHOT_KIND = Object.freeze({
   RESTORE: 'restore',
 })
 
+export const isNamedVersion = record => record?.kind === SNAPSHOT_KIND.MANUAL && typeof record.label === 'string' && Boolean(record.label.trim())
+
+export function versionReadScope(session) {
+  return JSON.stringify([session?.documentId, session?._versioningProviderGeneration, session?._authorizationGeneration, session?._privateIdentityGeneration])
+}
+
 /**
  * `purpose`（服务端口径）→ 快照 `kind`（本仓三分类）。
  *

@@ -28,7 +28,7 @@
       const owner = identity.getState()
       caps = await authorization.getCapabilities()
       if (!caps.canView) throw new Error('当前文档不可见')
-      provider = createHttpDocumentHostProvider({ ...common, getIdentityState: () => identity.getState(), onPending: ({ operationId }) => {
+      provider = createHttpDocumentHostProvider({ ...common, documentReportImages: true, getIdentityState: () => identity.getState(), onPending: ({ operationId }) => {
         originalOperationId = operationId; originalRequestHash = ''
         const next = new URL(location.href); const fragment = new URLSearchParams(next.hash.slice(1)); fragment.set('operationId', operationId); next.hash = fragment.toString(); history.replaceState(null, '', next)
       } })
@@ -37,7 +37,7 @@
       const clearOperation = () => { originalOperationId = ''; const next = new URL(location.href); const fragment = new URLSearchParams(next.hash.slice(1)); fragment.delete('operationId'); fragment.delete('requestHash'); next.hash = fragment.toString(); history.replaceState(null, '', next) }
       ui = await mountHttpDocumentReport({ provider, initialReason: params.get('reason') || '', onReason: reason => {
         const next = new URL(location.href); if (reason) next.searchParams.set('reason', reason); else next.searchParams.delete('reason'); history.pushState(null, '', next)
-      }, onReceipt: clearOperation, onRejected: clearOperation, onDone: () => window.close() })
+      }, onReceipt: clearOperation, onRejected: clearOperation, onCancel: () => window.close(), onDone: () => window.close() })
       loading.remove()
       stopIdentity = identity.subscribe(value => { if (value.status !== 'authenticated' || value.principalId !== owner.principalId || value.generation !== owner.generation) { caps = { canView: false }; provider.reset(); ui.setUnavailable() } })
       const onHistory = () => {

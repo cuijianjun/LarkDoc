@@ -18,6 +18,9 @@ const checks = [
   { file: 'lark-doc-vue3.mjs', required: ['export'], forbidden: ['require(', 'module.exports'] },
   { file: 'lark-doc-react.mjs', required: ['export'], forbidden: ['require(', 'module.exports'] },
   { file: 'lark-doc-collab.esm.js', imports: ['yjs', '@tiptap/extension-collaboration'], forbidden: ['class YDoc', 'module.exports'] },
+  // 评论锚点按需子入口：peer 必须外置（否则主入口省下来的字节会在这里被复制一遍）。
+  { file: 'lark-doc-collab-anchors.esm.js', imports: ['yjs', '@tiptap/y-tiptap'], required: ['export'], forbidden: ['module.exports', 'class YDoc'] },
+  { file: 'lark-doc-collab-anchors.common.js', required: ['exports.'], forbidden: ['class YDoc'] },
   { file: 'lark-doc-manifest.json', required: ['"generatedBy": "rollup"'], forbidden: [] },
 ]
 

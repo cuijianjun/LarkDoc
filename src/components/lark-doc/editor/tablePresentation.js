@@ -1,6 +1,6 @@
 /** Private table toolbar presentation. PM identities and command gates are injected by the native host. */
 export function createTablePresentation(dependencies) {
-  const { CellSelection, closeHistory, isCommandEnabled } = dependencies
+  const { CellSelection, isCommandEnabled, hasExplicitTableLineBounds, withIsolatedHistory } = dependencies
   const methods = {
     tableSelectionAlignment(selection) {
       const horizontal = new Set()
@@ -60,7 +60,7 @@ export function createTablePresentation(dependencies) {
         mobileColumnMenu: !!(this._mobileEditorMedia?.matches) && cellKind === 'line' && line?.axis === 'column',
         cellKind,
         canSplitCell,
-        canMergeCell: isCommandEnabled(this.larkDocConfig, 'mergeCells') && !!this.editor.can().mergeCells(),
+        canMergeCell: !hasExplicitTableLineBounds(selection) && isCommandEnabled(this.larkDocConfig, 'mergeCells') && !!this.editor.can().mergeCells(),
         headerAxis: line?.index === 0 ? line.axis : null,
         headerEnabled: !!line && isCommandEnabled(this.larkDocConfig, line.axis === 'column' ? 'toggleHeaderColumn' : 'toggleHeaderRow'),
         hasTextColor,
@@ -104,7 +104,6 @@ export function createTablePresentation(dependencies) {
         // 剪切/复制走 contentClipboard 的选区级复制（cut=true 再删内容），沿用权限闸门。
         case 'mobile-insert-col': {
           if (!isCommandEnabled(this.larkDocConfig, 'addColumnAfter')) return false
-          this.editor.view.dispatch(closeHistory(this.editor.state.tr))
           return this.tableAction?.('addColumnAfter') !== false
         }
         case 'mobile-delete-col': return !!this.deleteSelectedTableLine?.()
@@ -126,14 +125,13 @@ export function createTablePresentation(dependencies) {
           if (!line || line.index !== 0) return false
           const command = line.axis === 'column' ? 'toggleHeaderColumn' : 'toggleHeaderRow'
           if (!isCommandEnabled(this.larkDocConfig, command)) return false
-          this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-          return this.editor.commands[command]()
+          return withIsolatedHistory(this.editor, () => this.editor.commands[command]())
         }
         case 'merge-cell': {
+          if (hasExplicitTableLineBounds(selection)) return false
           const action = this.editor.can().splitCell() ? 'splitCell' : 'mergeCells'
           if (!isCommandEnabled(this.larkDocConfig, action)) return false
-          this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-          return this.editor.commands[action]()
+          return withIsolatedHistory(this.editor, () => this.editor.commands[action]())
         }
         case 'cell-bg':
           setCellBg(String(value || '').startsWith('cellbg:') ? String(value).slice(7) : value)
@@ -170,7 +168,7 @@ export function createTablePresentation(dependencies) {
         case 'highlight': {
           const [kind, ...rest] = String(value || '').split(':')
           const color = rest.join(':')
-          if (value === 'highlight:clear') { this.run('unsetColor'); this.run('unsetHighlight') }
+          if (value === 'highlight:clear') { this.run('unsetColor'); this.run('unsetBackgroundColor'); this.run('unsetHighlight') }
           else if (kind === 'color') this.applyTextColor?.(color)
           else if (kind === 'bg') this.applyTextBackground?.(color)
           return true
@@ -194,7 +192,7 @@ export function createTablePresentation(dependencies) {
           this.run('deleteSelection')
           return true
         }
-        case 'distributeColumns': return this.distributeColumns()
+        case 'distributeColumns': return withIsolatedHistory(this.editor, () => this.distributeColumns())
         default: emit(`unknown:${id}`); return false
       }
     },

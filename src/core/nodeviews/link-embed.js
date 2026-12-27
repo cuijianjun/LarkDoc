@@ -7,11 +7,10 @@ import { DEFAULT_EMBED_SANDBOX } from '../embed/web-embed'
 import { NodeSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 
-export const LINK_EMBED_VIEWS = Object.freeze(['link', 'card', 'preview'])
-export const LINK_EMBED_DEFAULT_VIEW = 'card'
+export { LINK_EMBED_VIEWS, LINK_EMBED_DEFAULT_VIEW } from '../embed/bookmark'
 const CONTENT_ATTR = 'data-lark-doc-link-content'
 
-export function createLinkEmbedNodeView(props) {
+export function createLinkEmbedNodeView(props, target) {
   const { node: initialNode, extension } = props
   if (initialNode.attrs.view === 'preview') {
     const adapt = node => ({ type: node.type, attrs: { ...node.attrs, src: node.attrs.href, height: 1000 } })
@@ -19,7 +18,7 @@ export function createLinkEmbedNodeView(props) {
     let sandbox = typeof explicitSandbox === 'string' && explicitSandbox ? explicitSandbox : DEFAULT_EMBED_SANDBOX
     // 跨站网页需要自己的 storage origin；同源内容仍保留默认的 opaque-origin 沙箱。
     try { if (!explicitSandbox && new URL(initialNode.attrs.href).origin !== window.location.origin) sandbox += ' allow-same-origin' } catch (_) { /* URL gate rejects invalid sources. */ }
-    const preview = createWebEmbedNodeView({ ...props, node: adapt(initialNode), extension: { options: { ...extension?.options, sandbox } } })
+    const preview = createWebEmbedNodeView({ ...props, node: adapt(initialNode), extension: { options: { ...extension?.options, sandbox } } }, target)
     const body = preview.dom.querySelector('.iframe-container')
     body.classList.add('lark-doc-link-preview-body')
     let node = initialNode
@@ -165,7 +164,8 @@ export function createLinkEmbedNodeView(props) {
   let destroyed = false
   let pending = false
   let fetchToken = 0
-  const dom = document.createElement('div')
+  const dom = target || document.createElement('div')
+  dom.replaceChildren()
   dom.className = 'lark-doc-link-embed'
   dom.setAttribute('data-type', 'link-embed')
   dom.contentEditable = 'false'

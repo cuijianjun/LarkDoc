@@ -1,12 +1,47 @@
 /** Private native panel presentation. No model or public command is initialized here. */
+/* global BigInt */
 import { commentMentionSegments, commentRichContentSegments } from '../../../core/comments/mentions'
 import { findEmojiByGlyph, normalizeEmojiGlyph } from '../../../core/emoji/catalog'
+import { isReactionEmoji, isCommentThumbsUp } from '../../../core/comments/reaction-ids'
 import { commentTranslationActions } from './commentTranslation'
 import { commentLauncher } from './commentMixinShared'
 import { createNetworkPolicy } from '../../../core/policy/network'
 import { uploadCommentImageFiles as uploadImages, queryPendingCommentImage as queryImage, addCommentAttachments as addAttachments, retryCommentAttachment as retryAttachment, previewCommentAttachment as previewAttachment, closeCommentAttachmentViewer as closeAttachmentViewer } from './commentImages'
+import { referencePanelState, saveReferenceVisibility } from '../../../providers/referencePanel'
 
 const reactionIsMine = (reaction, author) => typeof reaction?.reactedByMe === 'boolean' ? reaction.reactedByMe : !!reaction?.users?.includes(author?.id)
+
+function archiveTime(thread) {
+  const updated = typeof thread.updatedAt === 'string' ? Date.parse(thread.updatedAt) : thread.updatedAt
+  return Number.isFinite(updated) ? updated : thread.createdAt
+}
+
+function commentReactionRows(ed, thread, reply) {
+  if (reply.tombstone) return []
+  const author = ed.commentAuthor, pending = ed.commentReactionPending
+  let reactions = reply.reactions || []
+  if (pending?.threadId === thread.id && pending.replyId === reply.id) {
+    const previous = reactions.find(item => item.emoji === pending.emoji)
+    const mine = reactionIsMine(previous, author)
+    if (mine !== pending.active) {
+      const previousCount = String(previous?.count ?? previous?.users?.length ?? 0)
+      const count = (/^[0-9]+$/.test(previousCount) ? BigInt(previousCount) : BigInt(0)) + (pending.active ? BigInt(1) : BigInt(-1))
+      const changed = { emoji: pending.emoji, count: count.toString(), reactedByMe: pending.active }
+      reactions = previous ? reactions.flatMap(item => item === previous ? (count > BigInt(0) ? [changed] : []) : [item]) : [...reactions, changed]
+    }
+  }
+  if (!reactions.length) return []
+  const selfName = ed.commentDraftAuthorName?.() || ed.commentAuthorName(author)
+  return reactions.map(reaction => {
+    const count = reaction.count ?? reaction.users?.length ?? 0
+    const reactedByMe = reactionIsMine(reaction, author)
+    const people = Array.isArray(reaction.users)
+      ? reaction.users.map(id => id === author?.id ? selfName : id === reply.author?.id ? ed.commentAuthorName(reply.author) : id).join('\u3001')
+      : reactedByMe && String(count) === '1' ? selfName : count > 0 ? `${count} 人` : ''
+    return { ...reaction, count, reactedByMe, people, label: ed.commentReactionLabel?.(reaction.emoji) || reaction.emoji,
+      canReact: ed.commentAllowed('react', thread.id, reply.id) }
+  })
+}
 
 // A displayed menu belongs to the exact readable reply and identity that opened it.
 // Clipboard and confirmation callbacks must not reinterpret an old node as a new actor.
@@ -47,6 +82,12 @@ const COMMENT_CONTROL_ICONS = Object.freeze({
   resolve: 'rev-accept',
   more: '',
 })
+const SIDEBAR_COMMENT_ICONS = Object.freeze({
+  'go-next': 'comment-next',
+  'go-previous': 'comment-previous',
+  copyAnchor: 'selection-link',
+  resolve: 'comment-resolve',
+})
 
 const DOCUMENT_COMMENT_ICONS = [{"viewBox":"0 0 14 14","paths":[{"d":"M1.75 12.833h-.583a.29.29 0 01-.292-.291V4.958a.292.292 0 01.292-.291h.583a.292.292 0 01.292.291v7.584a.292.292 0 01-.292.291zm7-8.167h2.501c1.74 0 2.14 1.536 1.74 2.688l-1.74 4.582a1.237 1.237 0 01-1.196.902H3.204a.293.293 0 01-.292-.291v-7.59a.292.292 0 01.292-.291h.6a.583.583 0 00.477-.248L6.702.973c.164-.26.607-.46 1.078-.246.708.322 1.554 1.025 1.554 2.19 0 .44-.195 1.023-.585 1.749z","rule":null}]},{"viewBox":"0 0 24 24","paths":[{"d":"M16.25 19.511 13.5 22.5c-.401.438-.957.68-1.5.68s-.967-.137-1.523-.68L7.75 19.511 3 19.5c-1.1-.011-2-.9-2-2v-13c0-1.1.9-2 2-2h18c1.1 0 2 .9 2 2v13c0 1.1-.9 1.989-2 2l-4.75.011ZM5.5 10.5v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1a1 1 0 0 0-1-1h-1a1 1 0 0 0-1 1Zm6-1a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1a1 1 0 0 0-1-1h-1Zm5 0a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1a1 1 0 0 0-1-1h-1Z","rule":null}]},{"viewBox":"0 0 24 24","paths":[{"d":"M1 12c0 6.075 4.925 11 11 11s11-4.925 11-11S18.075 1 12 1 1 5.925 1 12Zm14.794-2.674a.994.994 0 0 1 1.405.01.994.994 0 0 1 .01 1.404c-1.888 1.886-3.776 3.77-5.66 5.659a1.001 1.001 0 0 1-1.418 0c-.984-.986-1.97-1.971-2.956-2.956a.993.993 0 0 1 .01-1.403.992.992 0 0 1 1.403-.012l2.252 2.252 4.954-4.954Z","rule":null}]},{"viewBox":"0 0 24 24","paths":[{"d":"M5.5 11.75a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm8.225 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm8.275 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z","rule":null}]}]
 
@@ -59,15 +100,40 @@ const COMMENT_CONTROL_LABELS = Object.freeze({
   resolve: '解决评论',
   more: '更多',
 })
+const COMMENT_CONTROL_HINTS = Object.freeze({
+  'go-next': '下一个 (↓)', 'go-previous': '上一个 (↑)', copyAnchor: '复制链接', resolve: '解决并隐藏',
+})
 
 const COMMENT_REPLY_CONTROL_LABELS = Object.freeze({ emoji: '添加表情回复', quote: '引用回复', more: '更多菜单' })
+const DESKTOP_DOCUMENT_CONTROLS = [
+  { id: 'emoji', label: '添加表情回复', icon: 'comment-reaction-filled', iconSize: 14 },
+  { id: 'document-reply', label: '回复全文评论', icon: 'comment-quote-filled', iconSize: 14 },
+  { id: 'resolve', label: '解决评论', icon: 'document-comment-resolve', iconSize: 14, hint: '解决并隐藏' },
+  { id: 'more', label: '更多菜单', icon: 'menu-more', iconSize: 14 },
+]
 
 /** 单条回复的渲染数据：线程卡与历史弹层共用同一份字段。
  * 纯投影：`buildCommentState` 只带一个纯 `this` 对象调进来（见 passive-panels-lazy
  * 与 overlays-native 的契约），所以不能挂在展示器 `methods` 桶里靠兄弟方法取数据。 */
 function commentReplyState(item, reply) {
-        const menus = this.commentMenuItems || []
         const menuScope = this._mobileEditorMedia?.matches ? mobileCommentMenuScope(this, item.id, reply.id) : null
+        const desktopDocument = this.compactHeader && !menuScope && item.scope === 'document' && !item.resolved
+        const translated = this.commentTranslationState
+        const inlineTranslation = desktopDocument && translated?.status === 'ready' && translated.translatedText &&
+          translated.threadId === item.id && translated.replyId === reply.id && this.commentTranslationIsCurrent?.(translated)
+        const desktopRail = this.compactHeader && !this._mobileEditorMedia?.matches && !this._imageCommentScope && item.scope === 'selection' && !item.resolved
+        const translationLanguages = (desktopDocument || desktopRail) ? this.commentProvider?.()?.translationLanguages : undefined
+        const feishu = this.$refs?.root?.dataset?.themePreset === 'feishu'
+        const railTranslateChinese = desktopRail && translationLanguages?.includes('zh-CN') !== false &&
+          (!feishu || translationLanguages?.includes('en') === false)
+        const menus = desktopDocument ? [
+          { id: 'edit', label: '编辑' },
+          ...(!feishu ? [{ id: 'copy-link', label: '复制链接' }] : []),
+          { id: 'translate', label: '翻译为英语', submenu: true },
+          { id: 'delete', label: '删除' },
+          { id: 'report', label: '举报' },
+          ...(this.commentMenuItems || []).filter(menu => menu.id === 'generate-ai-reply'),
+        ] : this.commentMenuItems || []
         return {
           mobileMenu: !!this._mobileEditorMedia?.matches,
           menuScope,
@@ -76,49 +142,50 @@ function commentReplyState(item, reply) {
             active: reactionIsMine(reply.reactions?.find(reaction => normalizeEmojiGlyph(reaction.emoji) === normalizeEmojiGlyph(emoji.glyph)), this.commentAuthor),
           })) : [],
           id: reply.id,
+          controls: desktopDocument ? DESKTOP_DOCUMENT_CONTROLS
+            .filter(control => control.id !== 'resolve' || item.replies[0]?.id === reply.id)
+            .map(control => ({ ...control, iconSize: 14, disabled: reply.tombstone || (control.id === 'resolve' && !this.commentAllowed('resolve', item.id)) })) : null,
           tombstone: reply.tombstone === true,
           canReact: this.commentAllowed('react', item.id, reply.id),
           reactionDisabledReason: this.commentAllowed('react', item.id, reply.id) ? '' : '当前无表情回复权限或评论服务不可用',
           canReply: this.commentAllowed('reply', item.id),
           name: this.commentAuthorName(reply.author),
-          time: this.commentTimeAt(reply.createdAt),
+          time: this.commentTimeAt(reply.createdAt, desktopRail),
           body: reply.content,
           // 与基线一致：译文只替换展示，原文仍留在 provider 记录里；来源一改即回落。
-          translation: this.commentTranslations?.[`${item.id}:${reply.id}`] || null,
+          translation: inlineTranslation ? { source: reply.content, content: translated.translatedText }
+            : this.commentTranslations?.[`${item.id}:${reply.id}`] || null,
           richSegments: !reply.tombstone && reply.richContent ? commentRichContentSegments(reply.richContent) : null,
           segments: reply.tombstone ? [{ text: '评论已删除' }] : commentMentionSegments(reply.content || '', reply.mentions || [], reply.references || []).map(segment => ({
             ...segment,
             ...(segment.principalId ? { isSelf: segment.principalId === this.commentAuthor?.id } : {}),
           })),
           edited: reply.editedAt != null,
-          reactions: reply.tombstone ? [] : (reply.reactions || []).map(reaction => ({
-            ...reaction,
-            count: reaction.count ?? (Array.isArray(reaction.users) ? reaction.users.length : 0),
-            reactedByMe: typeof reaction.reactedByMe === 'boolean' ? reaction.reactedByMe : !!reaction.users?.includes(this.commentAuthor?.id),
-            label: this.commentReactionLabel?.(reaction.emoji) || reaction.emoji,
-            canReact: this.commentAllowed('react', item.id, reply.id),
-            people: Array.isArray(reaction.users) ? reaction.users.map(id => id === this.commentAuthor?.id ? this.commentAuthorName(this.commentAuthor) : id === reply.author?.id ? this.commentAuthorName(reply.author) : id).join('\u3001') : '',
-          })),
+          reactions: commentReactionRows(this, item, reply),
           editing: !!this.commentEditingReply && this.commentEditingReply.threadId === item.id && this.commentEditingReply.replyId === reply.id,
-          // 与基线一致：已存附件原样透传给线程卡，`url` 由 provider 直接给出；失去查看权限时连图都不挂。
-          attachments: reply.tombstone || !this.commentCan('canView') ? [] : (reply.attachments || []).map(asset => ({
-            attchId: asset.attchId,
-            name: asset.name || asset.fileName || '评论图片',
-            url: asset.url || '',
-            blocked: asset.blocked === true,
-            blockedReason: asset.blockedReason || '',
-          })),
+          attachments: reply.tombstone || !this.commentCan('canView') ? [] : (reply.attachments || []).map(asset => {
+            const privateAsset = this.commentProvider?.()?.privateAttachments === true
+            const imageKey = privateAsset ? this.commentImageKey(item, reply, asset) : ''
+            const reason = imageKey && this.commentImageErrors?.[imageKey]
+            return { attchId: asset.attchId, name: asset.name || asset.fileName || '评论图片',
+              url: privateAsset ? this.commentImageUrl(item, reply, asset) : asset.url || '',
+              imageKey, blocked: asset.blocked === true, blockedReason: asset.blockedReason || '', retryable: Boolean(reason) }
+          }),
           menuOpen: this.commentMenuThreadId === item.id && this.commentMenuCommentId === reply.id,
           menus: this._mobileEditorMedia?.matches ? this.mobileCommentMenuItems(item, reply, menuScope) : menus.map((menu) => {
             // 置灰有两层：作用域能力（`commentMenuDisabled`）与**这一条**回复的具体原因
             // （`commentMenuDisabledReason`：举报自己、翻译服务未接通…）。只取前者的话，
             // 后者只能挂在 title 上 —— 菜单看着可点，`runCommentMenuItem` 却在点下去之后
             // 才拦下来，等于把「为什么不能点」放在动作之后说。
-            const reason = this.commentMenuDisabledReason?.(menu, reply) || ''
+            const reason = menu.id === 'copy-link' && this.commentRemote && typeof this.commentProvider?.()?.getLink !== 'function'
+              ? '当前评论服务未提供规范评论链接' : this.commentMenuDisabledReason?.(menu, reply) || ''
             return {
               id: menu.id,
-              label: menu.label,
+              label: desktopRail && menu.id === 'translate' ? (railTranslateChinese ? '翻译为简体中文' : '翻译为英语') : menu.label,
               submenu: !!menu.submenu,
+              languageMenu: (desktopDocument || desktopRail) && menu.id === 'translate',
+              translationLanguages: menu.id === 'translate' ? translationLanguages : undefined,
+              translationDefault: railTranslateChinese && menu.id === 'translate' ? 'zh-CN' : undefined,
               visible: this.commentMenuVisible(menu, reply, item.id),
               disabled: reason !== '' || this.commentMenuDisabled?.(menu, reply) === true,
               reason,
@@ -147,30 +214,36 @@ export function createPanelPresentation(dependencies) {
         return COMMENT_PRIVATE_SWITCH.hint
       },
   commentControls() {
+        const desktopRail = this.ed.compactHeader && !this.ed._mobileEditorMedia?.matches && !this.ed._imageCommentScope
         // 当前飞书头部只有四颗按钮（下一条 / 上一条 / 复制锚点 / 解决）+ 一条分隔；
         // `more` 仍是模型里的一格，但头部不再渲染，线程级操作留在回复行菜单里。
         return COMMENT_CONTROLS.filter(item => item.id !== 'more' && (!this.historicalOnly || item.id === 'copyAnchor')).map((item) => ({
           id: item.id,
           label: COMMENT_CONTROL_LABELS[item.id] || item.id,
+          hint: desktopRail ? COMMENT_CONTROL_HINTS[item.id] : '',
           split: item.tone === 'split',
-          icon: COMMENT_CONTROL_ICONS[item.id] || '',
+          icon: (desktopRail ? SIDEBAR_COMMENT_ICONS : COMMENT_CONTROL_ICONS)[item.id] || '',
           iconSize: item.iconSize,
           tone: item.tone,
         }))
       },
   commentReplyControls() {
         if (this.documentOnly) return [{ id: 'thumb', label: '点赞' }, { id: 'document-reply', label: '回复' }, { id: 'resolve', label: '解决评论' }, { id: 'more', label: '更多' }].map((item, index) => ({ ...item, graphic: DOCUMENT_COMMENT_ICONS[index], iconSize: 14 }))
+        const icons = this.ed.compactHeader && !this.ed._mobileEditorMedia?.matches && !this.ed._imageCommentScope
+          ? { emoji: 'comment-reaction-filled', quote: 'comment-quote-filled', more: 'menu-more' } : COMMENT_REPLY_ICONS
         return COMMENT_REPLY_CONTROL_IDS.map((id) => ({
           id,
           label: COMMENT_REPLY_CONTROL_LABELS[id] || id,
-          icon: COMMENT_REPLY_ICONS[id] || '',
+          icon: icons[id] || '',
           iconSize: COMMENT_REPLY_CONTROLS.size,
         }))
       },
   commentMenuItems() {
-        return COMMENT_REPLY_MENU_ITEMS.map((item) => ({ id: item.id,
+        const items = COMMENT_REPLY_MENU_ITEMS.map((item) => ({ id: item.id,
           label: this.ed.commentRemote && item.id === 'translate' ? '翻译' : item.label,
           submenu: Boolean(item.submenu) && !(this.ed.commentRemote && item.id === 'translate') }))
+        if (this.ed.notifyAiReplyAvailable) items.push({ id: 'generate-ai-reply', label: '用 AI 生成回复' })
+        return items
       }
   }
 
@@ -268,17 +341,24 @@ export function createPanelPresentation(dependencies) {
     previewCommentAttachment(threadId, replyId, index) { return previewAttachment.call(this.ed, threadId, replyId, index) },
     closeCommentAttachmentViewer() { return closeAttachmentViewer.call(this.ed) },
     queryPendingCommentImage() { return queryImage.call(this.ed) },
-  commentReactionLabel(emoji) { return findEmojiByGlyph(emoji)?.label || emoji },
+  commentReactionLabel(emoji) {
+    if (isCommentThumbsUp(emoji)) return '赞'
+    if (emoji === 'applaud_v2') return '鼓掌'
+    return this.ed.commentReactionCatalog?.items.find(item => item.id === emoji)?.name || findEmojiByGlyph(emoji)?.label || emoji
+  },
   async setCommentReaction(threadId, replyId, emoji, active) {
         if (!this.ed.commentAllowed('react', threadId, replyId)) return null
         const thread = this.ed.commentThreads.find(item => item.id === threadId)
         this.ed.closeCommentReaction()
-        const current = this.ed.commentOperationCurrent()
-        const result = await this.ed.runCommentWrite('react', { threadId, replyId, emoji: normalizeEmojiGlyph(emoji), active,
+        const generation = this.ed.commentIdentityGeneration
+        const glyph = normalizeEmojiGlyph(emoji)
+        const result = await this.ed.runCommentWrite('react', { threadId, replyId, emoji: glyph, active,
           ...(this.ed.commentRemote ? {} : { author: this.ed.commentAuthor }),
           expectedRevision: thread.threadRevision }, 'reactToComment')
-        // 冲突只刷新当前视图，绝不根据新版本自动再提交。
-        if (!result && current() && this.ed.commentCan('canView') && !this.ed.commentPendingOperation) await this.ed.loadComments().catch(() => {})
+        // 保留写入的原生字形，重新点击时才能撤销同一条移动快捷回应。
+        if (result && active && isReactionEmoji(glyph) && generation === this.ed.commentIdentityGeneration && !this.ed._isDestroyed) {
+          this.ed.commentReactionRecent = [glyph, ...(this.ed.commentReactionRecent || []).filter(key => key !== glyph)].slice(0, 7)
+        }
         return result
       },
   chooseCommentReaction(emoji) {
@@ -286,13 +366,7 @@ export function createPanelPresentation(dependencies) {
         if (!context) return
         const reply = this.ed.commentThreads.find(item => item.id === context.threadId)?.replies.find(item => item.id === context.replyId)
         const mine = reactionIsMine(reply?.reactions?.find(item => normalizeEmojiGlyph(item.emoji) === normalizeEmojiGlyph(emoji)), this.ed.commentAuthor)
-        const written = this.ed.setCommentReaction(context.threadId, context.replyId, emoji, !mine)
-        // 选过的表情进「最近使用」，最多留 7 个 —— 只记目录里真有的 id。
-        void Promise.resolve(written).then((result) => {
-          if (!result) return
-          this.ed.commentReactionRecent = [emoji, ...(this.ed.commentReactionRecent || []).filter(id => id !== emoji)].slice(0, 7)
-        }, () => {})
-        return written
+        return this.ed.setCommentReaction(context.threadId, context.replyId, emoji, !mine)
       },
   quickCommentReaction(threadId, replyId) {
         const reply = this.ed.commentThreads.find(item => item.id === threadId)?.replies.find(item => item.id === replyId)
@@ -307,7 +381,8 @@ export function createPanelPresentation(dependencies) {
           { id: 'copy-link', label: '复制链接', icon: 'link' }, ...MOBILE_COMMENT_ACTIONS.slice(3),
         ] : MOBILE_COMMENT_ACTIONS
         const ed = this.ed
-        return actions.map(action => {
+        const ai = ed.canRequestCommentAiReply?.(thread.id, reply.id) ? [{ id: 'generate-ai-reply', label: '用 AI 生成回复', icon: 'sparkle' }] : []
+        return [...actions, ...ai].map(action => {
           let reason = !scope?.current() ? '当前无权访问评论或评论已不可用' : ''
           if (!reason && action.id === 'reply' && !ed.commentAllowed(thread.scope === 'document' ? 'create' : 'reply', thread.id)) reason = '当前无回复权限'
           if (!reason && action.id === 'copy' && !scope.text.trim()) reason = '评论没有可复制的文字内容'
@@ -398,6 +473,7 @@ export function createPanelPresentation(dependencies) {
         } }
       },
   commentMenuVisible(item, reply, threadId) {
+        if (item.id === 'generate-ai-reply') return this.ed.canRequestCommentAiReply?.(threadId, reply?.id) === true
         const provider = this.ed.commentProvider()
         if (provider && provider.isRemote && item.id === 'translate') return this.ed.commentCan('canView') && !reply.tombstone
         if (provider && provider.isRemote && ['edit', 'delete'].includes(item.id)) return this.ed.commentAllowed(item.id === 'edit' ? 'edit' : 'remove', threadId, reply.id)
@@ -411,7 +487,7 @@ export function createPanelPresentation(dependencies) {
       },
   commentControlDisabled(id, threadId) {
         if (id === 'go-next' || id === 'go-previous') {
-          const list = this.ed.commentRemote ? this.ed.commentThreads.filter(thread => !thread.tombstone) : this.ed.commentPanels
+          const list = this.ed.commentNavigationThreads()
           const index = list.findIndex((item) => item.id === threadId)
           if (index === -1) return true
           return id === 'go-next' ? index >= list.length - 1 : index <= 0
@@ -438,7 +514,7 @@ export function createPanelPresentation(dependencies) {
         if (id === 'quote' && this.ed.commentAllowed('reply', threadId)) {
           const reply = this.ed.commentThreads.find(item => item.id === threadId)?.replies.find(item => item.id === commentId)
           if (!reply || reply.tombstone) return
-          this.ed.activateComment(threadId)
+          if (this.ed.commentActiveThreadId !== threadId || !this.ed.commentSidebarOpen) this.ed.activateComment(threadId)
           this.ed.quoteCommentReply(threadId, commentId)
           this.ed.$nextTick(() => [...this.ed.$el.querySelectorAll('[data-comment-thread]')].find(node => node.dataset.commentThread === threadId)?.querySelector('[aria-label="回复"]')?.focus())
         }
@@ -456,15 +532,18 @@ export function createPanelPresentation(dependencies) {
         if (control.id === 'resolve' && thread.resolved) return '重开评论'
         return control.label
       },
-  runCommentMenuItem(id, threadId, commentId) {
+  runCommentMenuItem(id, threadId, commentId, language) {
         const reply = this.ed.commentThreads?.find(item => item.id === threadId && !item.tombstone)?.replies.find(item => item.id === commentId)
+        if (id === 'copy-link' && (!reply || reply.tombstone || !this.ed.commentCan('canView'))) return false
         const reason = this.ed.commentMenuDisabledReason({ id }, reply)
         if (reason) { this.ed.commentMessage = reason; return false }
         this.ed.closeCommentMenus()
         if (id === 'report') return this.ed.reportCommentReply(threadId, commentId)
         if (id === 'delete') return this.ed.deleteCommentReply(threadId, commentId)
         if (id === 'edit') return this.ed.beginEditComment(threadId, commentId)
-        if (id === 'translate') return this.ed.beginCommentTranslation(threadId, commentId)
+        if (id === 'copy-link') return this.ed.copyCommentAnchor(threadId)
+        if (id === 'translate') return this.ed.beginCommentTranslation(threadId, commentId, language)
+        if (id === 'generate-ai-reply') return this.ed.requestCommentAiReply(threadId, commentId)
         return undefined
       },
   commentMenuDisabledReason(item, reply) {
@@ -484,6 +563,9 @@ export function createPanelPresentation(dependencies) {
           return ''
         }
         if (!reply.author?.id) return '无法识别评论作者'
+        const provider = ed.commentProvider?.()
+        if (supportsDocumentAction(ed, 'report-comment') && provider?.isRemote === true &&
+          typeof provider.reportReply !== 'function' && typeof reply.replyRevision !== 'string') return '评论来源修订不可用'
         // 基线的 `COMMENT_REPLY_MENU_ITEMS` 只给 `edit` 挂了 `ownOnly`：自己的评论照样能举报，
         // 这里只按「举报服务是否接通」给原因，不再拦本人。
         return reportServiceAvailable(ed) ? '' : '举报服务未接入'
@@ -527,8 +609,10 @@ export function createPanelPresentation(dependencies) {
         const current = ed.commentOperationCurrent(), auth = ed.session?._authorizationGeneration
         try {
           const result = await handler(Object.freeze({ action: 'report', target: 'comment', documentId: ed.session?.documentId ?? null,
-            actorId: ed.session?.user?.id ?? null, threadId, replyId }))
-          return result !== false && current() && handler === ed.onDocumentAction && auth === ed.session?._authorizationGeneration && ed.commentCan('canView')
+            actorId: ed.session?.user?.id ?? null, threadId, replyId, ...(reply.replyRevision ? { replyRevision: reply.replyRevision } : {}) }))
+          const active = current() && handler === ed.onDocumentAction && auth === ed.session?._authorizationGeneration && ed.commentCan('canView')
+          if (result === false && active) ed.commentMessage = '暂时无法打开举报，请稍后重试。'
+          return result !== false && active
         } catch {
           if (current() && handler === ed.onDocumentAction && auth === ed.session?._authorizationGeneration && ed.commentCan('canView')) ed.commentMessage = '暂时无法打开举报，请稍后重试。'
           return false
@@ -560,7 +644,9 @@ export function createPanelPresentation(dependencies) {
         url.searchParams.set('comment_id', item.id)
         url.searchParams.set('comment_type', '0')
         url.searchParams.set('comment_anchor', 'true')
-        clipboard.writeText(url.href).catch(() => {})
+        Promise.resolve(clipboard.writeText(url.href)).then(() => {
+          this.ed.showDocumentToast?.('已复制到剪贴板')
+        }).catch(() => {})
         return true
       },
   commentTextareaHeight(item) {
@@ -584,7 +670,7 @@ export function createPanelPresentation(dependencies) {
             if (!current()) return false
             if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('COMMENT_CLIPBOARD_UNAVAILABLE')
             await navigator.clipboard.writeText(link)
-            if (current()) this.ed.setCommentMessage('评论链接已复制；打开时会重新检查权限。')
+            if (current()) this.ed.showDocumentToast?.('已复制到剪贴板')
             return true
         } catch (error) {
             if (!current()) return false
@@ -640,6 +726,12 @@ export function createPanelPresentation(dependencies) {
         },
         comment: {
           onActivate: (id) => this.activateComment(id),
+          onHoverThread: id => {
+            if (this.commentDisposed || this._isBeingDestroyed || this.editor?.isDestroyed) return
+            this._commentHoverThread = id
+            if (id && !this._commentDecorationKey) this.installCommentDecorations()
+            this.refreshCommentDecorations()
+          },
           onLocate: id => {
             const thread = this.commentThreads.find(item => item.id === id && item.bound)
             if (thread && this.commentCan('canView')) { this.activateComment(id); this.scrollCommentIntoView(thread.blockId) }
@@ -650,10 +742,19 @@ export function createPanelPresentation(dependencies) {
             // direct so the picker is opened on the editor host even when the
             // p6b adapter is evaluating the other panel actions.
             if (ctlId === 'emoji') return this.openCommentReaction(threadId, replyId, event)
+            if (ctlId === 'resolve') return this.runCommentControl('resolve', threadId, event)
+            if (ctlId === 'document-reply' && this.beginDocumentCommentReply(threadId, replyId, {
+              mention: this.compactHeader && !this._mobileEditorMedia?.matches,
+            })) {
+              const current = this.commentOperationCurrent()
+              this.refreshPanels()
+              this.$nextTick(() => { if (current() && this.commentCan('canView')) this.$el.querySelector('.lark-doc-document-composer-input')?.focus() })
+              return true
+            }
             if (ctlId === 'quote' && this.commentThreads.some(thread => thread.id === threadId && thread.scope === 'document')) return this.quoteDocumentComment(threadId, replyId)
             return this.runCommentReplyControl(ctlId, threadId, replyId, event)
           },
-          onMenuItem: (menuId, threadId, replyId) => this.runCommentMenuItem(menuId, threadId, replyId),
+          onMenuItem: (menuId, threadId, replyId, language) => this.runCommentMenuItem(menuId, threadId, replyId, language),
           onMobileMenuItem: (menuId, threadId, replyId, scope) => this.runMobileCommentMenuItem(menuId, threadId, replyId, scope),
           onRequestDelete: (threadId, replyId, scope) => this.requestMobileCommentDelete(threadId, replyId, scope),
           onRequestResolve: threadId => this.requestMobileCommentResolve(threadId),
@@ -693,17 +794,24 @@ export function createPanelPresentation(dependencies) {
             if (context?.restoreFocus) this.restoreCommentReplyFocus(context.threadId, context.replyId)
           },
           onToggleSidebar: () => {
+            if (!this._imageCommentScope && !this.commentSidebarOpen && this.compactHeader && !this._mobileEditorMedia?.matches && !commentLauncher(this).visible) return
             if (this.commentSidebarOpen || (this.commentProvider?.() && this.commentCan?.('canView') === true && this.featureEnabled?.('comments') !== false)) {
               if (this._mobileEditorMedia?.matches && !this.commentSidebarOpen) this.commentActiveThreadId = ''
               this.toggleCommentSidebar()
             }
           },
+          onLoadDocumentComments: () => { void this.loadComments().catch(() => {}) },
+          onLauncherShown: () => this.onRevisionViewportChange?.(),
           onDocumentLike: () => this.toggleDocumentCommentLike(),
           onBackToTop: () => { const root = this.$refs.root; const win = root?.ownerDocument?.defaultView; (win || root?.querySelector('.lark-doc-main'))?.scrollTo?.({ top: 0, behavior: 'smooth' }) },
           onCloseMobile: () => { this.commentSidebarOpen = false; this.commentMobileOpen = false; this.closeCommentMenus() },
           onToggleHistory: () => this.setCommentHistory(!this.commentHistory),
-          onComposerDraft: value => this.setCommentCreateDraft(value),
-          onComposerCancel: () => this.closeCommentComposer(),
+          onCommentMentionReadChange: (scope, key, checked) => this.setCommentMentionReadChoice(scope, key, checked),
+          onComposerDraft: (value, event) => {
+            this.setCommentCreateDraft(value, event?.commentDraft?.mentions || [], event?.commentDraft?.references || [])
+            void this.updateDocumentMentionPicker?.('selection', value, event?.commentDraft?.caret ?? event?.target?.selectionStart)
+          },
+          onComposerCancel: options => this.closeCommentComposer(options),
           onComposerPrivate: value => { if (!value || this.commentRemote) this.setCommentCreatePrivate(value) },
           onComposerSubmit: () => this.createCommentFromSelection(this.commentCreateDraft, this.commentCreatePrivate ? 'private' : 'document'),
           onDocumentComposerDraft: (value, event) => {
@@ -722,17 +830,54 @@ export function createPanelPresentation(dependencies) {
             input?.click()
           },
           onUploadImage: (scope, event) => this.uploadCommentImageFiles(scope, event),
+          onPasteImages: (scope, files) => {
+            if (!this.commentCanUploadImage?.(scope)) return false
+            void this.addCommentAttachments(scope, files)
+            return true
+          },
           // 与基线一致：草稿用 onRetryAttachment / onRemoveAttachment，已存附件用 onPreviewAttachment。
           onRetryAttachment: (scope, id) => this.retryCommentAttachment(scope, id),
           onRemoveAttachment: (scope, id) => this.removeCommentDraftImage(scope, id),
           onPreviewAttachment: (threadId, replyId, index) => this.previewCommentAttachment(threadId, replyId, index),
+          onVisibleAttachment: key => this.syncCommentImages(key),
           onCloseImage: restoreFocus => this.closeCommentImage(restoreFocus),
           onCancelImageUpload: () => this.cancelCommentImageUpload(),
           onQueryImage: () => this.queryPendingCommentImage(),
           onCloseHistory: () => this.closeCommentHistory(),
-          onDeleteThread: threadId => this.deleteCommentThread(threadId),
+          onReloadHistory: () => this.reloadCommentHistory(),
+          onDeleteThread: (threadId, revision) => this.deleteCommentThread(threadId, revision),
+          onQueryCommentOperation: () => this.queryPendingComment(),
           // 「查看原文」：撤掉译文展示（远端长任务链路有自己的关闭出口）。
           onCancelTranslation: (threadId, replyId) => this.cancelCommentTranslation(threadId, replyId),
+          onReferenceVisibility: (visible, skipPrompt) => {
+            const ref = referencePanelState(this)
+            if (!ref.usable) {
+              this.showDocumentToast?.('当前文档未接入引用列表服务，无法切换显示引用列表。', 'info')
+              return false
+            }
+            return saveReferenceVisibility(this, ref, visible, skipPrompt)
+          },
+          // 引用项：走宿主 open-reference 事件；无宿主监听时给明确提示，不伪造跳转。
+          onOpenReference: async item => {
+            const { session, onDocumentAction: action } = this
+            const documentId = session?.documentId, actorId = session?.user?.id
+            if (!documentId || !actorId || session.can?.('canView') === false) return false
+            try {
+              if (this.$attrs?.onOpenReference || this.$listeners?.openReference) {
+                this.$emit('open-reference', item)
+                return true
+              }
+              if (typeof action !== 'function' || !action.supportedActions?.includes('open-reference')) {
+                this.showDocumentToast?.('未接入文档服务，无法打开该引用。', 'info')
+                return false
+              }
+              if (await action(Object.freeze({ action: 'open-reference', documentId, actorId, item })) !== false) return true
+            } catch { /* 统一提示，避免泄露宿主错误 */ }
+            if (this.session === session && session.user?.id === actorId && session.documentId === documentId && session.can?.('canView') !== false) {
+              this.showDocumentToast?.('无法打开该引用，请重试。', 'info')
+            }
+            return false
+          },
         },
       }
     },
@@ -745,6 +890,7 @@ export function createPanelPresentation(dependencies) {
         const contextKey = JSON.stringify([this.session?.documentId, this.session?._versioningProviderGeneration, this.session?._authorizationGeneration, this.session?._privateIdentityGeneration])
         const readable = !this.session?.can || this.session.can('canView')
         const current = !preview?.readScope || preview.readScope === contextKey
+        const trashAllowed = readable && this.versionCanManageTrash === true
         const diff = this.versionSelectedDiff
         const restoreDisabled = !!this.versionRestoreDisabled || this.session?.can?.('canRestoreVersion') === false
         const prevDisabled = !!this.versionPrevDisabled
@@ -752,6 +898,7 @@ export function createPanelPresentation(dependencies) {
         return {
           open: !!this.versionPanelOpen && readable && current,
           kind: this.versionPanelKind,
+          historyWorkspace: this.compactHeader === true && this.versionPanelKind === 'history',
           contextKey,
           previewPolicyKey: JSON.stringify(this.larkDocConfig?.network || {}),
           restoreConfirm: {
@@ -760,14 +907,17 @@ export function createPanelPresentation(dependencies) {
             disabled: restoreDisabled,
           },
           trash: {
-            open: !!this.versionTrashOpen,
+            open: trashAllowed && !!this.versionTrashOpen,
             busy: !!this.versionTrashBusy,
-            canManage: !!this.versionCanManageTrash,
+            canManage: trashAllowed,
+            canPurge: typeof this.versionProvider?.purge === 'function',
             reason: this.versionTrashReason,
-            items: (this.versionDeletedList || []).map(item => ({
+            items: (trashAllowed ? this.versionDeletedList || [] : []).map(item => ({
               id: item.id,
               name: this.versionItemName(item),
               label: item.label,
+              deletedBy: item.deletedBy,
+              remainingDays: item.remainingDays,
             })),
           },
           restore: {
@@ -788,6 +938,7 @@ export function createPanelPresentation(dependencies) {
           errorText: error,
           emptyText: loading ? '正在载入历史记录…' : '暂无历史版本',
           preview: total ? this.buildVersionPreviewState(selected, preview, diff) : null,
+          previewLoading: this.versionPreviewLoading,
           // 右栏时间线：错误时只留一条降级文案（`v-else` 挂在 for 上）。
           timelineError: error,
           days: error ? [] : (this.versionGroups || []).map((group) => ({
@@ -816,6 +967,9 @@ export function createPanelPresentation(dependencies) {
           title: (preview && preview.label) || '未命名版本',
           id: preview?.id || '',
           document: preview?.document || null,
+          titleKnown: preview?.titleKnown === true,
+          historyEvent: preview?.historyEvent,
+          coverView: preview?.coverView,
           changes: this.versionChanges || [],
           changeIndex: this.versionChangeIndex || 0,
           changeCursor: this.versionChangeCursor || '编辑记录 0/0',
@@ -839,15 +993,20 @@ export function createPanelPresentation(dependencies) {
           : [...(this.commentPanels || []), ...(this.commentDocumentThreads || []).map(item => ({ ...item, documentOnly: true }))]
         const controls = this.commentControls || []
         const remote = this.commentRemote === true
-        const sidebarOpen = !!imageScope || (remote || this._mobileEditorMedia?.matches ? this.commentSidebarOpen === true : panels.length > 0 || this.commentComposerOpen === true)
+        const launcher = commentLauncher(this, imageScope)
+        const desktopComments = !imageScope && this.compactHeader === true && !this._mobileEditorMedia?.matches
+        const sidebarOpen = !!imageScope || (!desktopComments || launcher.available) && (remote || this.compactHeader || this._mobileEditorMedia?.matches
+          ? this.commentSidebarOpen === true : panels.length > 0 || this.commentComposerOpen === true)
         const historical = !imageScope && this.commentHistorical === true
         const drawer = !inViewer && this._mobileEditorMedia?.matches && sidebarOpen && this.commentMobileScope === 'selection' && !this.commentComposerOpen && !historical
         const documentInline = !imageScope && !historical && this.featureEnabled?.('comments') !== false && this.commentCan?.('canView') === true && (remote || !!this.commentProvider?.())
-        const emptyText = remote && sidebarOpen && !panels.length && !this.commentComposerOpen
+        const emptyText = remote && sidebarOpen && !panels.some(item => !desktopComments || !item.documentOnly) && !this.commentComposerOpen
           ? (historical ? '暂无历史评论' : this.commentHistory ? '暂无已解决评论' : '暂无选区评论，选中文字即可发表评论。') : ''
         const reactionPicker = this.commentReactionContext ? {
           open: true,
+          documentOnly: panels.some(item => item.id === this.commentReactionContext.threadId && item.documentOnly),
           position: this.commentReactionContext.position || null,
+          catalogFailed: this.commentReactionContext.catalogFailed === true,
           catalog: this.commentReactionCatalog || null,
           recent: this.commentReactionRecent || [],
         } : { open: false }
@@ -859,30 +1018,45 @@ export function createPanelPresentation(dependencies) {
           open: sidebarOpen || historyOpen,
           confirmAnchoredResolution: !!this._mobileEditorMedia?.matches,
           historyOpen,
+          historyStatus: historyOpen ? this.commentHistoryStatus : '',
           historyStyle: this.commentHistoryStyle || {},
-          // 历史弹层只收已解决线程；条目复用线程卡的引用与回复流。
-          historyItems: historyOpen ? (this.commentThreads || []).filter(item => item.resolved === true && !item.tombstone).map(item => ({
+          historyTrigger: historyOpen ? this._commentHistoryTrigger : null,
+          // 已解决与失锚线程进入历史。远端解决操作会更新线程时间。
+          historyItems: historyOpen ? (this.commentThreads || []).filter(item => !item.tombstone &&
+            (item.resolved === true || (desktopComments && item.anchorStatus === 'orphaned')))
+            .sort((left, right) => archiveTime(right) - archiveTime(left)).map(item => ({
             id: item.id,
-            quote: item.quote || '',
-            canReopen: !this.commentHistorical && this.commentAllowed('reopen', item.id),
-            canDelete: typeof this.commentProvider?.()?.deleteThread === 'function' && this.commentAllowed('remove', item.id),
+            group: item.resolved === true ? 'resolved' : 'archived',
+            quote: item.quote || this.commentQuoteOf?.(item) || '',
+            archived: desktopComments,
+            documentOnly: item.scope === 'document',
+            orphaned: desktopComments && item.anchorStatus === 'orphaned',
+            canReopen: !this.commentHistorical && (!desktopComments || item.anchorStatus !== 'orphaned') && this.commentAllowed('reopen', item.id),
+            canDelete: !!this.commentCanDeleteThread?.(item),
+            deleteRevision: item.threadRevision,
             deleteBusy: !!this.commentDeleting?.[item.id],
             replies: (item.replies || []).map(reply => commentReplyState.call(this, item, reply)),
           })) : [],
           viewerHost: imageScope?.viewer || null, viewerColumn: imageScope?.column || null,
           viewerCurrent: imageScope ? () => this.imageCommentCurrent(imageScope) : null,
           remote,
-          documentInline,
+          documentInline, desktopComments,
+          documentCommentCount: this.commentDocumentCount,
+          documentCommentsDeferred: documentInline && this.commentSummary?.some(thread =>
+            thread.scope === 'document' && !thread.tombstone && (!(desktopComments || this._mobileEditorMedia?.matches) || !thread.resolved)),
           historical,
-          launcher: commentLauncher(this, imageScope),
+          launcher,
           like: { ...(this.commentDocumentLike || {}), available: this.commentProvider?.() && this.commentCan?.('canView') === true
             && this.session?.getProvider?.('authorization')?.isRemote === true && typeof this.session?.getProvider?.('authorization')?.documentInformation === 'function' },
           identityGeneration: this.commentIdentityGeneration || 0,
+          reference: referencePanelState(this, imageScope || historical),
           mobileScope: historical || this.commentComposerOpen ? 'selection' : this.commentMobileScope || 'document',
           mobileOpen: remote ? sidebarOpen : this.commentMobileOpen || !!this.commentComposerOpen,
           activeThreadId: this.commentActiveThreadId || '',
+          linkTarget: desktopComments && this.commentCan('canView') && this.commentLinkTarget?.id === this.commentActiveThreadId ? this.commentLinkTarget : null,
           sidebarOpen,
-          title: imageScope ? '图片评论' : this._mobileEditorMedia?.matches ? `${this.commentPanelTitle || '评论'} (${panels.filter(item => !item.documentOnly).length})` : this.commentPanelTitle,
+          title: imageScope ? '图片评论' : desktopComments ? `${this.commentPanelTitle || '评论'}（${this.commentSelectionCount ?? 0}）`
+            : this._mobileEditorMedia?.matches ? `${this.commentPanelTitle || '评论'} (${this.commentSelectionCount ?? 0})` : this.commentPanelTitle,
           controls,
           replyControls: this.commentReplyControls || [],
           moreTitle: this.commentPrivateTitle,
@@ -890,8 +1064,10 @@ export function createPanelPresentation(dependencies) {
             ? '当前服务仅支持全文私有评论。' : this.commentPrivateHint,
           emptyText,
           message: this.commentCan('canView') ? this.commentMessage || '' : '',
+          commentQueryAvailable: this.commentCan('canView') && !!this.commentPendingOperation,
+          commentQueryBusy: !!this.commentBusy,
           imageViewer: this.commentImageViewer,
-          imageStatus: { busy: this.commentImageBusy, pending: !!this.commentPendingImage,
+          imageStatus: { busy: this.commentImageBusy || this.commentImageCanCancel?.() === true, pending: !!this.commentPendingImage,
             canCancel: this.commentImageCanCancel?.() === true, canQuery: !this.commentImageBusy && this.commentCan('canView') },
           reactionPicker,
           reactionCatalog: this.commentReactionCatalog || null,
@@ -901,13 +1077,14 @@ export function createPanelPresentation(dependencies) {
             open: documentComposerOpen,
             value: this.commentDocumentDraft || '',
             mentions: this.commentDocumentMentions || [],
+            mentionRead: this.commentMentionReadOption?.('document', this.commentDocumentMentions, this.commentCreatePrivate === true),
             references: this.commentDocumentReferences || [],
             segments: commentMentionSegments(this.commentDocumentDraft || '', this.commentDocumentMentions || [], this.commentDocumentReferences || []),
             draftImages: this.commentDraftImages('document'),
             hasImages: this.commentDraftImages('document').some(image => image.status === 'ready'),
             canUploadImage: this.commentCanUploadImage?.('document') === true,
             readonly: this.commentDocumentCanSubmit?.() === false || !this.commentAllowed('create'),
-            canSubmit: this.commentDocumentCanSubmit?.() !== false && this.commentAllowed('create'),
+            canSubmit: this.commentDocumentCanSubmit?.() !== false && this.commentAllowed('create') && !this.commentHasUnfinishedPrivateImages?.('document'),
             privateOn: this.commentCreatePrivate === true,
             replyTarget: this.commentDocumentReplyTarget,
             mentionPicker: this.commentMentionPicker?.scope === 'document' ? { query: this.commentMentionPicker.query, candidates: this.commentMentionPicker.candidates, index: this.commentMentionPicker.index, status: this.commentMentionPicker.status, operationId: this.commentMentionPicker.operationId } : null,
@@ -915,14 +1092,21 @@ export function createPanelPresentation(dependencies) {
           composer: {
             open: this.commentComposerOpen === true,
             quote: this.commentComposerContext?.text || '',
-            author: this.commentAuthorName(this.commentAuthor),
+            gap: desktopComments ? this.commentComposerGap : 0,
+            author: this.commentDraftAuthorName?.() || this.commentAuthorName(this.commentAuthor),
             value: this.commentCreateDraft || '',
+            mentions: this.commentCreateMentions,
+            references: this.commentCreateReferences,
+            mentionRead: this.commentMentionReadOption?.('selection', this.commentCreateMentions, this.commentCreatePrivate === true),
+            mentionPicker: this.commentMentionPicker?.scope === 'selection' ? this.commentMentionPicker : null,
             draftImages: this.commentDraftImages('selection'),
             hasImages: this.commentDraftImages('selection').some(image => image.status === 'ready'),
             canUploadImage: this.commentCanUploadImage?.('selection') === true,
             readonly: !this.commentAllowed('create'),
-            canSubmit: this.commentAllowed('create') && (remote || !this.commentCreatePrivate),
+            canSubmit: this.commentAllowed('create') && (remote || !this.commentCreatePrivate) && !this.commentHasUnfinishedPrivateImages?.('selection'),
             privateAvailable: remote,
+            privateHint: remote ? '开启后，仅有文档访问权的评论作者、已授权参与者、文档所有者和有文档管理权限的用户可见。'
+              : '当前服务仅支持全文私有评论。',
             privateOn: this.commentCreatePrivate === true,
             history: this.commentHistory || historical ? (historical || this.commentHistory ? '返回未解决' : '已解决评论') : '已解决评论',
           },
@@ -932,10 +1116,10 @@ export function createPanelPresentation(dependencies) {
             style: {
               ...(item.documentOnly || inViewer ? { position: 'relative', left: 'auto', top: 'auto', height: 'auto', ...(inViewer ? { width: '100%', margin: '0' } : {}) } : this.commentPanelStyle(item)),
               // 编辑态内容比公式高，改成 min-height 让卡片跟着撑开（否则按钮会被顶出卡片）。
-              ...(item.documentOnly || inViewer ? {} : (this.commentEditingReply?.threadId === item.id
+              ...(item.documentOnly || inViewer || desktopComments ? {} : (this.commentEditingReply?.threadId === item.id
                 ? { minHeight: `${this.commentPanelHeightOf(item)}px` }
                 : { height: `${this.commentPanelHeightOf(item)}px` })),
-              ...(drawer && !item.documentOnly ? { marginTop: `${item.gap || 0}px` } : {}),
+              ...((drawer || desktopComments) && !item.documentOnly ? { marginTop: `${item.gap || 0}px` } : {}),
             },
             documentOnly: item.documentOnly === true,
             quote: item.documentOnly ? '' : this.commentQuoteOf(item),
@@ -952,8 +1136,10 @@ export function createPanelPresentation(dependencies) {
                 value: this.commentEditContent || '',
                 segments: commentMentionSegments(this.commentEditContent || '', this.commentEditMentions || [], this.commentEditReferences || []),
                 mentions: this.commentEditMentions || [],
+                mentionRead: this.commentMentionReadOption?.(`edit/${item.id}/${value.replyId}`, this.commentEditMentions, item.visibility === 'private'),
                 references: this.commentEditReferences || [],
                 draftImages: this.commentDraftImages('edit/' + item.id + '/' + value.replyId),
+                attachmentsPending: this.commentHasUnfinishedPrivateImages?.('edit/' + item.id + '/' + value.replyId),
                 mentionPicker: this.commentMentionPicker?.scope === `edit/${item.id}/${value.replyId}` ? { query: this.commentMentionPicker.query, candidates: this.commentMentionPicker.candidates, index: this.commentMentionPicker.index, status: this.commentMentionPicker.status, operationId: this.commentMentionPicker.operationId } : null,
                 canUploadImage: this.commentCanUploadImage?.('edit/' + item.id + '/' + value.replyId) === true,
                 readonly: !this.commentAllowed('edit', item.id, value.replyId),
@@ -963,6 +1149,8 @@ export function createPanelPresentation(dependencies) {
               const context = this.commentTranslationContext && this.commentTranslationContext.threadId === item.id ? this.commentTranslationContext : null
               if (!context) return null
               const state = this.commentTranslationState && this.commentTranslationIsCurrent?.(this.commentTranslationState) ? this.commentTranslationState : null
+              if (this.compactHeader && !this._mobileEditorMedia?.matches && item.scope === 'document' &&
+                !item.resolved && state?.status === 'ready' && state.translatedText) return null
               return {
                 ...context,
                 language: this.commentTranslationLanguage || '',
@@ -979,6 +1167,7 @@ export function createPanelPresentation(dependencies) {
             textarea: {
               value: this.commentDraftOf(item.id),
               mentions: this.commentDraftMentions?.[item.id] || [],
+              mentionRead: this.commentMentionReadOption?.(`reply/${item.id}`, this.commentDraftMentions?.[item.id], item.visibility === 'private'),
               references: this.commentDraftReferences?.[item.id] || [],
               readonly: !this.commentAllowed('reply', item.id),
               height: this.commentTextareaHeight(item),
@@ -995,6 +1184,7 @@ export function createPanelPresentation(dependencies) {
               operationId: this.commentMentionPicker.operationId,
             } : null,
             allowedReply: this.commentAllowed('reply', item.id),
+            submitting: this._commentReplySending?.threadId === item.id && this._commentReplySending.current(),
             canUploadImage: this.commentCanUploadImage?.(item.id) !== false,
             moreOpen: this.commentMoreThreadId === item.id,
             privateOn: this.commentPrivate(item.id),

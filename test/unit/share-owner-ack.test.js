@@ -6,7 +6,7 @@
  * `/editor/v1/...` 的本地声明端口上，不伪造任何真实联系人投递。
  */
 import { describe, it, expect, vi } from 'vitest'
-import { createHttpAuthorizationProvider } from '../../src/providers/authorization'
+import { createHostCredentialRequest, createHttpAuthorizationProvider } from '../../src/providers/authorization'
 import { createDocumentSession } from '../../src/session/DocumentSession'
 import shareMixin from '../../src/components/lark-doc/editor/shareMixin'
 
@@ -14,6 +14,56 @@ const HASH = `sha256:${'a'.repeat(64)}`
 const SCOPES = ['document.read', 'document.write', 'comment.write', 'comment.resolve', 'version.read', 'version.create', 'version.restore', 'document.export', 'grant.manage']
 const READ = ['document.read', 'version.read']
 const response = (status, data) => ({ status, json: async () => data })
+
+describe('宿主凭据请求及短票', () => {
+  const origin = 'https://portal.example.test'
+  const path = '/editor/v1/tenants/tenant1/documents/doc1'
+  it('每次取最新登录头，能力读取和签票无需 Node CSRF，并固定 HTTPS 路由', async () => {
+    let active = 'fixture-one'
+    const fetch = vi.fn(async url => response(200, url.endsWith('/capabilities') ? { scopes: READ } : {
+      ticket: 'fixture-ticket', tenantId: 'tenant1', docId: 'doc1', principalId: 'alice', epoch: '1', authzVersion: '1',
+      protocolVersion: 'editor-crdt-v1', expiresAt: new Date(Date.now() + 10000).toISOString(), scopes: ['document.read'],
+    }))
+    const request = createHostCredentialRequest({ mode: 'header', apiBaseUrl: origin, headerName: 'X-Company-Session',
+      readCredential: () => active, request: fetch })
+    const provider = createHttpAuthorizationProvider({ tenantId: 'tenant1', docId: 'doc1', baseUrl: origin, request })
+    expect(await provider.getCapabilities()).toMatchObject({ canView: true, canEdit: false })
+    active = 'fixture-two'
+    await expect(provider.issueCollaborationTicket({ requestedScopes: ['document.read'] })).resolves.toMatchObject({ ticket: 'fixture-ticket' })
+    const [read, write] = fetch.mock.calls
+    expect(read[1].headers.get('x-company-session')).toBe('fixture-one')
+    expect(write[1].headers.get('x-company-session')).toBe('fixture-two')
+    expect(write[1].headers.has('x-csrf-token')).toBe(false)
+    expect(write[1]).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error' })
+    expect(write[0]).toBe(origin + path + '/collaboration-tickets')
+    for (const url of ['https://unrelated.example.test' + path, origin + '/external', origin + path + '#fragment']) {
+      await expect(request(url)).rejects.toThrow('HOST_REQUEST_TARGET')
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+    provider.dispose()
+  })
+
+  it('Cookie 模式仅同源携带浏览器 Cookie，POST 读取宿主 CSRF，并在取消后停发', async () => {
+    vi.stubGlobal('location', { origin })
+    try {
+      const readCsrf = vi.fn(() => 'fixture-csrf')
+      const fetch = vi.fn(async () => response(200, {}))
+      const create = apiBaseUrl => createHostCredentialRequest({ mode: 'cookie', apiBaseUrl,
+        csrfHeaderName: 'X-Company-Csrf', readCsrf, request: fetch })
+      expect(() => create('https://unrelated.example.test')).toThrow('HOST_REQUEST_CONFIGURATION')
+      const request = create(origin)
+      await request(path + '/capabilities')
+      await request(path + '/collaboration-tickets', { method: 'POST' })
+      expect(readCsrf).toHaveBeenCalledTimes(1)
+      expect(fetch.mock.calls[0][1].headers.has('cookie')).toBe(false)
+      expect(fetch.mock.calls[1][1].headers.get('x-company-csrf')).toBe('fixture-csrf')
+      expect(fetch.mock.calls[1][1].credentials).toBe('same-origin')
+      const abort = new AbortController(); abort.abort()
+      await expect(request(path + '/collaboration-tickets', { method: 'POST', signal: abort.signal })).rejects.toThrow('HOST_REQUEST_ABORTED')
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { vi.unstubAllGlobals() }
+  })
+})
 
 const bobMember = sourceGrantKey => ({
   principalId: 'bob', scopes: READ.slice(),

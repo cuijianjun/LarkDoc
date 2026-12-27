@@ -20,11 +20,13 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createPollNodeView } from '../nodeviews/poll'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import { utf8Bytes } from '../embed/card'
 import {
   POLL_LIMITS, defaultPoll, encodePoll, formatPercent, headerLabels, readPoll, tally,
 } from './poll-render'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/poll'), 'createPollNodeView', 'div')
 
 /**
  * 判定层与块定义同源：几何常量与纯函数都在 `./poll-render.js`，这里原样再导一次，
@@ -222,7 +224,7 @@ const Poll = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('poll') || createPollNodeView },
+  addNodeView() { return getNodeView('poll') || renderNodeView },
 })
 
 export { Poll }

@@ -20,6 +20,23 @@ function fixture(state = {}) {
 }
 
 describe('正文大标题可编辑', () => {
+  it.each([true, false])('026 可编辑飞书标题悬停提示，切只读和编辑时收起 compact=%s', async compactHeader => {
+    const { heading, paper, set } = fixture()
+    paper.parentElement.dataset.themePreset = 'feishu'
+    set({ compactHeader })
+    const title = compactHeader ? heading() : document.querySelector('input[aria-label="文档标题"]')
+    title.getBoundingClientRect = () => ({ top: 100, left: 80, bottom: 140, width: 120, height: 40 })
+    title.dispatchEvent(new MouseEvent('mouseenter'))
+    await vi.waitFor(() => expect(document.querySelector('[role=tooltip]')?.textContent).toBe('单击此处重命名'))
+    set({ readonly: true })
+    expect(document.querySelector('[role=tooltip]')).toBeNull()
+    set({ readonly: false })
+    title.dispatchEvent(new MouseEvent('mouseenter'))
+    title.focus()
+    await new Promise(resolve => setTimeout(resolve, 210))
+    expect(document.querySelector('[role=tooltip]')).toBeNull()
+  })
+
   it('紧凑头下渲染并可编辑，输入回写 updateTitle', () => {
     const { heading, updateTitle, type } = fixture()
     expect(heading()).not.toBeNull()

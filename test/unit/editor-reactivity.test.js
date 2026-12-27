@@ -80,6 +80,35 @@ afterEach(() => {
 })
 
 describe('原生编辑器响应式边界', () => {
+  it.each([
+    ['只读', true, undefined],
+    ['桥已断开', false, () => false],
+  ])('%s：协作文档挂载不替换正文或补写块属性', async (_scenario, readonly, canWrite) => {
+    const { createCollabExtensions, isRemoteTransaction, Yjs } = await import('../../src/collab')
+    const ydoc = new Yjs.Doc()
+    const paragraph = new Yjs.XmlElement('paragraph')
+    const text = new Yjs.XmlText()
+    text.insert(0, '旧正文')
+    paragraph.insert(0, [text])
+    ydoc.getXmlFragment('default').insert(0, [paragraph])
+    const update = vi.fn()
+    ydoc.on('update', update)
+    const { vm, destroy } = mountEditor({
+      initialContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '宿主的占位正文' }] }] },
+      readonly,
+      collab: { extensions: createCollabExtensions({ ydoc }), isRemoteTransaction, canWrite },
+    })
+    try {
+      expect(vm.editor.getText()).toBe('旧正文')
+      if (readonly) expect(vm.editor.isEditable).toBe(false)
+      expect(update).not.toHaveBeenCalled()
+      expect(paragraph.getAttribute('blockId')).toBeUndefined()
+    } finally {
+      destroy()
+      ydoc.destroy()
+    }
+  })
+
   it('真实挂载原生代码块 NodeView，不递归遍历 schema 循环且正常销毁', async () => {
     const { vm, handle, destroy } = mountEditor({ initialContent: '<pre><code class="language-plaintext">hello</code></pre>' })
     await tick()

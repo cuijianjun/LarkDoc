@@ -5,7 +5,8 @@ import path from 'node:path'
 import { webcrypto } from 'node:crypto'
 import { createHttpDocumentHostProvider, createHttpDocumentHost, receiveHttpDocumentHostIdentity } from '../../src/providers/document-host-http'
 import { createDocumentReport } from '../../src/ui/documentHost'
-import { documentMenuItems, documentMenuChildren, runDocumentMenuAction } from '../../src/components/lark-doc/editor/documentMenuView'
+import { documentMenuItems, documentMenuChildren } from '../../src/components/lark-doc/editor/documentMenuView'
+import { runDocumentMenuAction } from '../../src/components/lark-doc/editor/documentMenuActions'
 import toolbarUiMixin from '../../src/components/lark-doc/editor/toolbarUiMixin'
 import createMenuMixin from '../../src/components/lark-doc/editor/createMenuMixin'
 import { commentPanelMethods } from '../../src/components/lark-doc/editor/commentPanelView'
@@ -23,6 +24,108 @@ function fixture() {
 afterEach(() => { window.dispatchEvent(new Event('pagehide')); vi.unstubAllGlobals(); vi.restoreAllMocks(); document.body.replaceChildren(); document.head.querySelectorAll('style').forEach(n => n.remove()); history.replaceState(null, '', '/') })
 
 describe('current-identity document host HTTP boundary', () => {
+  it('binds moderation case requests to the current principal and sends only the decision input', async () => {
+    const { options, request, provider } = fixture()
+    const id = 'report-' + 'a'.repeat(64)
+    const queued = { reportId: id, reason: 'illegal', receivedAt: '2026-11-29T12:00:00.000Z', reviewStatus: 'received' }
+    request.mockImplementation(async (url, init) => {
+      expect(new URL(url, 'https://editor.example').searchParams.get('expectedPrincipal')).toBe('alice')
+      if (url.includes('?view=')) return response({ canReview: true, hasMore: false, items: [queued] })
+      expect(JSON.parse(init.body)).toEqual({ decision: 'dismissed' })
+      return response({ ...queued, reviewStatus: 'dismissed', reviewedAt: '2026-11-29T12:00:01.000Z' })
+    })
+    expect(await provider.listReportCases('review')).toMatchObject({ canReview: true, items: [queued] })
+    await expect(provider.decideReviewCase(id, 'dismissed')).resolves.toMatchObject({ reviewStatus: 'dismissed' })
+    provider.destroy()
+  })
+  it('requires evidence for other, and validates the exact target in a received comment report', async () => {
+    const { options, request } = fixture(), target = { threadId: 'thread-one', replyId: 'reply-one', replyRevision: '1' }
+    const provider = createHttpDocumentHostProvider({ ...options, reportTarget: target })
+    await expect(provider.submitReport({ reason: 'other' })).rejects.toMatchObject({ code: 'HOST_REPORT_EVIDENCE_REQUIRED' })
+    expect(request).not.toHaveBeenCalled()
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6kXkAAAAASUVORK5CYII='
+    request.mockImplementation(async (_, request) => {
+      const body = JSON.parse(request.body)
+      expect(body.target).toEqual(target)
+      expect(body.evidence).toEqual([{ mimeType: 'image/png', data }])
+      return response({ ...ack(body.operationId), target })
+    })
+    const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0))
+    await expect(provider.submitReport({ reason: 'other', attachments: [new File([bytes], 'evidence.png', { type: 'image/png' })] })).resolves.toMatchObject({ target, reviewStatus: 'received' })
+    provider.destroy()
+  })
+
+  it('clears only definite pre-write comment report rejections', async () => {
+    const { options, request } = fixture(), target = { threadId: 'thread-one', replyId: 'reply-one', replyRevision: '1' }
+    const provider = createHttpDocumentHostProvider({ ...options, reportTarget: target })
+    request.mockResolvedValueOnce(response({ code: 'PG_REPORT_TARGET_UNAVAILABLE' }, 404))
+    request.mockResolvedValueOnce(response({ code: 'PG_COMMENT_NOT_FOUND' }, 404))
+    await expect(provider.submitReport({ reason: 'illegal' })).rejects.toMatchObject({ code: 'PG_REPORT_TARGET_UNAVAILABLE' })
+    expect(provider.getPending()).toEqual([])
+    await expect(provider.submitReport({ reason: 'illegal' })).rejects.toMatchObject({ code: 'PG_COMMENT_NOT_FOUND', unknown: true })
+    expect(provider.getPending()).toHaveLength(1)
+    provider.destroy()
+  })
+
+  it('renders comment-only reasons, prevents incomplete submission, and cancels without sending', () => {
+    const submitReport = vi.fn(), onCancel = vi.fn()
+    const ui = createDocumentReport({ target: 'comment', initialReason: 'harassment', provider: { acceptsReportAttachments: true, getPending: () => [], submitReport }, onCancel })
+    expect([...ui.el.querySelectorAll('.report-reason')].map(node => node.textContent)).toEqual(['谩骂骚扰', '广告引流', '二维码引流', '加联系人骚扰'])
+    ui.setReason('other')
+    ui.el.querySelector('.report-primary').click()
+    expect(ui.el.textContent).toContain('至少上传一张图片')
+    ui.el.querySelector('footer .report-back').click()
+    expect(onCancel).toHaveBeenCalledOnce()
+    expect(submitReport).not.toHaveBeenCalled()
+    ui.destroy()
+  })
+  it('075 文档举报上传九张图片，私有证据不入回执', async () => {
+    const { options, request } = fixture()
+    const provider = createHttpDocumentHostProvider({ ...options, documentReportImages: true })
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6kXkAAAAASUVORK5CYII='
+    const file = new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'one.png', { type: 'image/png' })
+    await expect(provider.submitReport({ reason: 'other', attachments: Array(10).fill(file) })).rejects.toThrow()
+    expect(request).not.toHaveBeenCalled()
+    request.mockResolvedValueOnce(response({ code: 'PG_HOST_INVALID' }, 400))
+    await expect(provider.submitReport({ reason: 'other', attachments: [file] })).rejects.toMatchObject({ code: 'PG_HOST_INVALID' })
+    expect(provider.getPending()).toEqual([])
+    const result = await provider.submitReport({ reason: 'other', attachments: Array(9).fill(file) })
+    expect(result.evidence).toBeUndefined()
+    const input = JSON.parse(request.mock.lastCall[1].body)
+    expect(input.target).toBeUndefined()
+    expect(input.evidence).toHaveLength(9)
+  })
+  it('rejects attached files before invoking the text-only HTTP port', async () => {
+    const { provider, request } = fixture()
+    await expect(provider.submitReport({ reason: 'other', attachments: [new File(['png'], 'evidence.png', { type: 'image/png' })] }))
+      .rejects.toMatchObject({ code: 'HOST_REPORT_ATTACHMENTS_UNAVAILABLE' })
+    expect(request).not.toHaveBeenCalled()
+    expect(provider.getPending()).toEqual([])
+  })
+
+  it('keeps valid evidence in the report draft and submits only the remaining files', async () => {
+    const submitReport = vi.fn(async () => ack('one'))
+    const report = createDocumentReport({
+      container: document.body, initialReason: 'other',
+      provider: { acceptsReportAttachments: true, getPending: () => [], submitReport },
+    })
+    const image = new File(['image'], 'one.png', { type: 'image/png' })
+    const invalid = new File(['text'], 'other.txt', { type: 'text/plain' })
+    const second = new File(['image'], 'two.jpg', { type: 'image/jpeg' })
+    const picker = report.el.querySelector('input[type=file]')
+    Object.defineProperty(picker, 'files', { value: [image, invalid, second] })
+    picker.dispatchEvent(new Event('change'))
+    expect(report.el.textContent).toContain('2/9')
+    expect(report.el.textContent).toContain('请选择有效的 JPEG 或 PNG 图片。')
+    report.el.querySelector('[aria-label="移除图片 one.png"]').click()
+    expect(report.el.textContent).toContain('1/9')
+    report.el.querySelector('.report-primary').click()
+    await settle()
+    expect(submitReport).toHaveBeenCalledWith({ reason: 'other', description: '', attachments: [second] })
+    expect(report.el.textContent).toContain('举报已接收')
+    report.destroy()
+  })
+
   it('sends only report data and validates durable receipt, Cookie/CSRF/idempotency', async () => {
     vi.stubGlobal('crypto', webcrypto)
     const f = fixture(), result = await f.provider.submitReport({ reason: 'other', description: '😀'.repeat(100) })
@@ -45,6 +148,16 @@ describe('current-identity document host HTTP boundary', () => {
     f.request.mockResolvedValueOnce(response(ack(operationId)))
     expect(await f.provider.queryReport(operationId)).toMatchObject({ operationId, status: 'committed' })
     expect(f.request.mock.calls.map(c => c[1].method)).toEqual(['POST', 'GET'])
+  })
+
+  it('allows a new report attempt after the pre-write CSRF rejection', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const f = fixture(); f.request.mockResolvedValueOnce(response({ code: 'CSRF_DENIED' }, 403))
+    await expect(f.provider.submitReport({ reason: 'other' })).rejects.toMatchObject({ code: 'CSRF_DENIED' })
+    expect(f.provider.getPending()).toEqual([])
+    const result = await f.provider.submitReport({ reason: 'other' })
+    expect(result.status).toBe('committed')
+    expect(f.request.mock.calls[0][1].headers['Idempotency-Key']).not.toBe(result.operationId)
   })
 
   it('rejects forged receipt and late Alice result after authenticated Bob replacement', async () => {
@@ -89,6 +202,111 @@ describe('current-identity document host HTTP boundary', () => {
 })
 
 describe('report DOM lifecycle', () => {
+  it('060 文档举报返回上一级重选，保留图片和描述，关闭仅通知宿主', () => {
+    const onCancel = vi.fn(), onReason = vi.fn()
+    const provider = { acceptsReportAttachments: true, getPending: () => [], submitReport: vi.fn() }
+    const ui = createDocumentReport({ provider, initialReason: 'fraud:phishing', onReason, onCancel })
+    try {
+      const field = ui.el.querySelector('textarea')
+      field.value = '保留草稿'; field.dispatchEvent(new Event('input'))
+      const picker = ui.el.querySelector('input[type=file]')
+      Object.defineProperty(picker, 'files', { value: [new File(['test'], 'one.jpg', { type: 'image/jpeg' })] })
+      picker.dispatchEvent(new Event('change'))
+      const back = ui.el.querySelector('[aria-label="返回选择理由"]')
+      const close = () => ui.el.querySelector('[aria-label="关闭举报"]')
+      const previous = close()
+      expect(ui.el.querySelector('.report-navigation')?.textContent).toContain('提交举报')
+      back.click()
+      expect(onReason).toHaveBeenLastCalledWith('fraud')
+      expect(document.activeElement).toBe(ui.el.querySelector('h1'))
+      previous.click()
+      expect(onCancel).not.toHaveBeenCalled()
+      ui.el.querySelector('.report-reason').click()
+      expect(ui.el.querySelector('textarea').value).toBe('保留草稿')
+      expect(ui.el.textContent).toContain('1/9')
+      close().click()
+      expect(onCancel).toHaveBeenCalledOnce()
+      expect(provider.submitReport).not.toHaveBeenCalled()
+    } finally { ui.destroy() }
+  })
+  it('060 原操作未决与失权后，旧表单按钮不可改理由、关闭或重新提交', async () => {
+    let reject
+    const onCancel = vi.fn(), onReason = vi.fn()
+    const provider = { getPending: () => reject ? [{ operationId: 'original' }] : [],
+      submitReport: vi.fn(() => new Promise((resolve, fail) => { reject = fail })) }
+    const ui = createDocumentReport({ provider, initialReason: 'other', onCancel, onReason })
+    try {
+      const submit = ui.el.querySelector('.report-primary'), reason = ui.el.querySelector('.report-reason')
+      submit.click()
+      expect(ui.el.querySelector('[aria-label="关闭举报"]')?.disabled).toBe(true)
+      reject(new Error('unknown')); await settle()
+      reason.click(); submit.click()
+      expect(ui.el.querySelector('.report-primary').textContent).toBe('查询原举报')
+      expect(onReason).not.toHaveBeenCalled()
+      ui.setUnavailable()
+      submit.click()
+      expect(provider.submitReport).toHaveBeenCalledOnce()
+      expect(onCancel).not.toHaveBeenCalled()
+    } finally { ui.destroy() }
+  })
+  it('opens the eight document fraud reasons and submits the chosen detail without requiring images', async () => {
+    const provider = { getPending: () => [], submitReport: vi.fn(async () => ack('fraud-report')) }
+    const onReason = vi.fn()
+    const ui = createDocumentReport({ provider, onReason })
+    try {
+      const choose = value => [...ui.el.querySelectorAll('.report-reason')].find(item => item.textContent === value).click()
+      choose('欺诈')
+      expect(ui.el.querySelectorAll('.report-reason')).toHaveLength(8)
+      expect(ui.el.querySelector('textarea')).toBeNull()
+      choose('钓鱼链接')
+      expect(onReason).toHaveBeenLastCalledWith('fraud:phishing')
+      ui.setReason('fraud')
+      expect(ui.el.querySelector('textarea')).toBeNull()
+      choose('钓鱼链接')
+      ui.el.querySelector('.report-primary').click()
+      await settle()
+      expect(provider.submitReport).toHaveBeenCalledExactlyOnceWith({ reason: 'fraud', reasonDetail: 'phishing', description: '' })
+      expect(ui.el.textContent).toContain('举报已接收')
+    } finally { ui.destroy() }
+  })
+  it('keeps the report form and draft after a failed access check and registers only the sent operation', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    const f = fixture(), onPending = vi.fn()
+    const beforeRequest = vi.fn().mockRejectedValueOnce(new Error('HOST_ACCESS_CHECK_UNAVAILABLE')).mockResolvedValueOnce(undefined)
+    const provider = createHttpDocumentHostProvider({ ...f.options, beforeRequest, onPending })
+    const ui = createDocumentReport({ provider, initialReason: 'other' })
+    const input = ui.el.querySelector('textarea'); input.value = '草稿'; input.dispatchEvent(new Event('input'))
+    ui.el.querySelector('.report-primary').click(); await settle()
+    expect(ui.el.querySelector('textarea').value).toBe('草稿')
+    expect(ui.el.textContent).toContain('举报未提交，请重试。')
+    expect(provider.getPending()).toEqual([])
+    expect(onPending).not.toHaveBeenCalled()
+    expect(f.request).not.toHaveBeenCalled()
+    ui.el.querySelector('.report-primary').click(); await settle()
+    expect(JSON.parse(f.request.mock.calls[0][1].body).description).toBe('草稿')
+    expect(onPending).toHaveBeenCalledOnce()
+    expect(ui.el.textContent).toContain('举报已接收')
+    ui.destroy(); provider.destroy()
+  })
+  it('applies the latest history reason after a failed preflight and retains the draft', async () => {
+    let reject
+    const provider = { getPending: () => [], submitReport: () => new Promise((resolve, fail) => { reject = fail }) }
+    const onReason = vi.fn(), ui = createDocumentReport({ provider, initialReason: 'fraud:phishing', onReason })
+    try {
+      const input = ui.el.querySelector('textarea')
+      input.value = '原草稿'; input.dispatchEvent(new Event('input'))
+      ui.el.querySelector('.report-primary').click()
+      ui.setReason('fraud')
+      ui.setReason('')
+      reject(new Error('HOST_ACCESS_CHECK_UNAVAILABLE')); await settle()
+      const heading = ui.el.querySelector('h1')
+      expect(heading?.textContent).toBe('请选择举报该文档的理由')
+      expect(document.activeElement).toBe(heading)
+      expect(onReason).not.toHaveBeenCalled()
+      ui.setReason('fraud:phishing')
+      expect(ui.el.querySelector('textarea').value).toBe('原草稿')
+    } finally { ui.destroy() }
+  })
   it('selects observed reason, counts UTF16 input, waits for actual receipt and clears on lost identity', async () => {
     let commit
     const provider = { getPending: () => [], submitReport: vi.fn(() => new Promise(resolve => { commit = resolve })) }
@@ -111,6 +329,31 @@ describe('report DOM lifecycle', () => {
     expect(provider.queryReport).toHaveBeenCalledWith('original'); expect(provider.submitReport).not.toHaveBeenCalled()
     expect(ui.el.textContent).toContain('查询原举报'); expect(ui.el.textContent).not.toContain('提交举报')
     ui.destroy()
+  })
+
+  it('acknowledges the original comment report and explains where its review result will appear', async () => {
+    const original = ack('original')
+    const provider = {
+      getPending: () => [{ operationId: original.operationId }],
+      queryReport: vi.fn(async () => original),
+      listReportCases: vi.fn(),
+      submitReport: vi.fn(),
+    }
+    const onDone = vi.fn(), ui = createDocumentReport({ target: 'comment', provider, onDone })
+    try {
+      ui.el.querySelector('.report-primary').click(); await settle()
+      expect(provider.queryReport).toHaveBeenCalledExactlyOnceWith(original.operationId)
+      expect(provider.submitReport).not.toHaveBeenCalled()
+      expect(ui.el.querySelector('h1')?.textContent).toBe('已收到你的评论举报')
+      expect(ui.el.textContent).toContain('审核结果会通过当前文档通知告知你')
+      expect(ui.el.textContent).toContain('待审核')
+      expect(ui.el.textContent).toContain('查看举报记录')
+      expect(ui.el.querySelector('[aria-label="举报编号"]')?.textContent).toBe(original.reportId)
+      const confirm = ui.el.querySelector('.report-primary')
+      expect(confirm?.textContent).toBe('我知道了')
+      confirm.click()
+      expect(onDone).toHaveBeenCalledOnce()
+    } finally { ui.destroy() }
   })
 
   it('late successful response cannot repaint after identity becomes unavailable', async () => {

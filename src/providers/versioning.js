@@ -1,6 +1,7 @@
 /* global globalThis */
 import { normalizeRemoteVersionDiff, normalizeVersionDiffSource } from '../core/versioning/diff'
 import { snapshotKindFromPurpose } from '../core/versioning/types'
+import { validDocumentCover, sameDocumentCover } from '../core/versioning/documentCover'
 /**
  * 版本 Provider 保存不可变快照和恢复操作。恢复应由服务端创建新版本，
  * 不覆盖原版本；本阶段只定义接口，不启用远端实现。
@@ -55,6 +56,7 @@ async function digest(bytes) {
 
 /** C07真实冻结适配器。正文事实只由服务端捕获，不上传活动编辑器JSON。 */
 export function createHttpVersioningProvider(options = {}) {
+  const versionEvents = prior => prior?.body?.cover !== undefined || options.getCoverHistoryEnabled?.() === true ? 'cover-v1' : 'title-v1'
   const { tenantId, docId } = options
   if (!text(tenantId) || !text(docId)) throw new TypeError('versioning需要tenantId/docId')
   const request = options.request || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null)
@@ -65,6 +67,8 @@ export function createHttpVersioningProvider(options = {}) {
   const operations = new Map()
   const restoreOperations = new Map()
   const knownContentHashes = new Map()
+  const metadataOperations = new Map()
+  const metadataIntent = (versionId, action, label) => JSON.stringify([versionId, action, label])
   const conversionOperations = new Map()
   const recoverableConversions = new Map()
   const conversionControllers = new Set()
@@ -88,6 +92,7 @@ export function createHttpVersioningProvider(options = {}) {
     restoringIds.forEach(id => retiredRestores.add(id)); restoringIds.clear()
     exportingIds.forEach(id => retiredConversions.add(id)); exportingIds.clear()
     restoreOperations.clear(); knownContentHashes.clear()
+    if (reason !== 'authorization-required') metadataOperations.clear()
     provider.resetConversions(reason)
     controllers.forEach(controller => controller.abort()); controllers.clear()
   }
@@ -107,6 +112,12 @@ export function createHttpVersioningProvider(options = {}) {
       !text(raw.createdBy) || typeof raw.createdAt !== 'string' || !Number.isFinite(Date.parse(raw.createdAt)) ||
       ![raw.capturedSeq, raw.sourceRevision, raw.sourceEpoch, raw.schemaVersion].every(integer) ||
       !hash(raw.contentHash) || !hash(raw.stateHash) || typeof raw.label !== 'string' ||
+      (raw.historyEvent !== undefined && (raw.kind !== 'auto' ||
+        (raw.historyEvent === 'create' ? raw.capturedSeq !== '1' : raw.historyEvent === 'rename' ? typeof raw.title !== 'string' :
+          !['cover', 'cover-baseline'].includes(raw.historyEvent) || raw.cover === undefined))) ||
+      (raw.title !== undefined && typeof raw.title !== 'string') ||
+      (raw.cover !== undefined && !validDocumentCover(raw.cover)) ||
+      (raw.deletedBy !== undefined && (!text(raw.deletedBy) || !Number.isFinite(Date.parse(raw.deletedAt)))) ||
       !['auto', 'manual', 'approval', 'pre_restore', 'post_restore'].includes(raw.purpose) || raw.kind !== raw.purpose || raw.status !== 'durable' ||
       raw.protocolVersion !== 'editor-crdt-v1' || !Number.isSafeInteger(raw.sizeBytes) || raw.sizeBytes < 0) throw failure('VERSION_INVALID_RESPONSE')
     const meta = { ...raw, id: raw.versionId, documentId: raw.docId, author: raw.createdBy,
@@ -121,7 +132,44 @@ export function createHttpVersioningProvider(options = {}) {
       groupId: typeof raw.groupId === 'string' ? raw.groupId : '' }
     delete meta.payloadBase64
     delete meta.contentJson
+    delete meta.restoredFromCreatedAt
     return meta
+  }
+  function listMetadata(response, deleted = false) {
+    if (response.httpStatus !== 200 || !Array.isArray(response.data)) {
+      throw failure(response.data?.code || 'VERSION_LIST_FAILED', response.httpStatus)
+    }
+    return response.data.map(raw => {
+      if (!raw || typeof raw !== 'object' || 'payloadBase64' in raw || 'contentJson' in raw || 'payload' in raw ||
+        (deleted ? !Number.isFinite(Date.parse(raw.deletedAt)) : raw.deletedAt != null) ||
+        ((raw.expiresAt !== undefined || raw.remainingDays !== undefined) &&
+          (!deleted || typeof raw.expiresAt !== 'string' || Date.parse(raw.expiresAt) <= Date.parse(raw.deletedAt) ||
+            !Number.isFinite(Date.parse(raw.expiresAt)) || !Number.isInteger(raw.remainingDays) || raw.remainingDays < 1 || raw.remainingDays > 30))) {
+        throw failure('VERSION_INVALID_LIST')
+      }
+      return metadata(raw)
+    })
+  }
+  async function updateMetadata(versionId, action, label, queryOnly = false) {
+    if (!text(versionId)) throw failure('VERSION_ID_REQUIRED')
+    const intent = metadataIntent(versionId, action, label)
+    const pending = metadataOperations.get(intent)
+    if (queryOnly && !pending) throw failure('VERSION_METADATA_OPERATION_NOT_FOUND')
+    const operationId = pending || 'version-meta-' +
+      Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    metadataOperations.set(intent, operationId)
+    const url = `${documentApi}/versions/${encodeURIComponent(versionId)}/metadata`
+    const response = await send(url, { action, operationId, ...(action === 'rename' ? { label } : {}), ...(queryOnly ? { query: true } : {}) })
+    if (response.httpStatus !== 200) {
+      if ([400, 409].includes(response.httpStatus) &&
+        metadataOperations.get(intent) === operationId) metadataOperations.delete(intent)
+      throw failure(response.data?.code || 'VERSION_METADATA_FAILED', response.httpStatus)
+    }
+    const result = metadata(response.data)
+    if (result.id !== versionId || (action === 'delete' ? !Number.isFinite(Date.parse(result.deletedAt)) : result.deletedAt != null) ||
+      (action === 'rename' && result.label !== label)) throw failure('VERSION_INVALID_RESPONSE')
+    if (metadataOperations.get(intent) === operationId) metadataOperations.delete(intent)
+    return result
   }
   async function send(url, body, conversionRequest = false) {
     const epoch = generation; checkContext(epoch)
@@ -184,7 +232,10 @@ export function createHttpVersioningProvider(options = {}) {
       if (data && data.operationId !== operationId) return restoreUnknown(operationId, prior, 'RESTORE_INVALID_RESPONSE')
       const known = data && hash(data.requestHash) && (!prior.requestHash || prior.requestHash === data.requestHash)
         ? { ...prior, requestHash: data.requestHash } : prior
-      return restoreUnknown(operationId, known, data && data.code)
+      const code = data?.code === 'OPERATION_UNKNOWN' && (response.httpStatus !== 200 || data.status !== 'unknown' ||
+        data.requestHash !== undefined || known.requestHash)
+        ? 'COMMIT_UNKNOWN' : data?.code
+      return restoreUnknown(operationId, known, code)
     }
     if (response.httpStatus !== 200 && response.httpStatus !== 201) {
       const error = failure(data && data.code || 'RESTORE_REQUEST_REJECTED', response.httpStatus)
@@ -196,6 +247,7 @@ export function createHttpVersioningProvider(options = {}) {
     try {
       if (!data || data.status !== 'committed' || data.operationId !== operationId || !hash(data.requestHash) ||
         (prior.requestHash && data.requestHash !== prior.requestHash) || !text(data.preVersionId) || !text(data.postVersionId) ||
+        (data.targetVersionId !== undefined && (!text(data.targetVersionId) || (prior.body && data.targetVersionId !== prior.body.targetVersionId))) ||
         data.preVersionId === data.postVersionId || !integer(data.preEpoch) || data.postEpoch !== nextInteger(data.preEpoch) ||
         ![data.preStateHash, data.postStateHash, data.preContentHash, data.postContentHash].every(hash)) throw failure('RESTORE_INVALID_RESPONSE')
       postVersion = metadata(data.postVersion)
@@ -236,9 +288,14 @@ export function createHttpVersioningProvider(options = {}) {
     if (response.httpStatus >= 500 || (data && (data.status === 'unknown' || data.status === 'pending'))) {
       if (data && data.operationId !== operationId) return unknown(operationId, prior, 'VERSION_INVALID_RESPONSE')
       if (data && hash(data.requestHash) && (!prior.requestHash || prior.requestHash === data.requestHash)) prior = { ...prior, requestHash: data.requestHash }
-      return unknown(operationId, prior, data && data.code)
+      const code = data?.code === 'OPERATION_UNKNOWN' && (response.httpStatus !== 200 || data.status !== 'unknown' || prior.requestHash)
+        ? 'COMMIT_UNKNOWN' : data?.code
+      return unknown(operationId, prior, code)
     }
     if (response.httpStatus !== 200 && response.httpStatus !== 201) {
+      if ((prior.body?.title !== undefined || prior.body?.cover !== undefined) && [401, 403, 404].includes(response.httpStatus) && data?.code !== 'CSRF_DENIED') {
+        return unknown(operationId, prior, 'COMMIT_UNKNOWN')
+      }
       const error = failure(data && data.code || 'VERSION_REQUEST_REJECTED', response.httpStatus)
       error.operationId = operationId
       operations.set(operationId, { ...prior, error })
@@ -249,7 +306,9 @@ export function createHttpVersioningProvider(options = {}) {
         (prior.requestHash && data.requestHash !== prior.requestHash)) throw failure('VERSION_INVALID_RESPONSE')
       const version = metadata(data.version)
       if (version.operationId !== operationId) throw failure('VERSION_INVALID_RESPONSE')
-      if (prior.body && (version.sourceRevision !== prior.body.expectedRevision || version.label !== prior.body.label || version.purpose !== prior.body.purpose)) throw failure('VERSION_INVALID_RESPONSE')
+      if (prior.body && (version.sourceRevision !== prior.body.expectedRevision || version.label !== prior.body.label || version.purpose !== prior.body.purpose ||
+        (prior.body.title !== undefined && (version.historyEvent !== 'rename' || version.title !== prior.body.title)) ||
+        (prior.body.cover !== undefined && (version.historyEvent !== 'cover' || !sameDocumentCover(version.cover, prior.body.cover))))) throw failure('VERSION_INVALID_RESPONSE')
       const previous = prior.result && prior.result.version
       if (previous && ['versionId', 'capturedSeq', 'sourceRevision', 'sourceEpoch', 'stateHash', 'contentHash'].some(key => previous[key] !== version[key])) throw failure('VERSION_INVALID_RESPONSE')
       const result = { ...version, status: 'committed', operationId, requestHash: data.requestHash,
@@ -391,7 +450,48 @@ export function createHttpVersioningProvider(options = {}) {
     return conversion(record, false)
   }
 
+  async function readParagraphAuthors(versionId, fromVersionId) {
+    if (!text(versionId) || (fromVersionId !== undefined && !text(fromVersionId))) throw failure('VERSION_ID_REQUIRED')
+    const query = fromVersionId === undefined ? '' : `?${new URLSearchParams({ fromVersionId })}`
+    const response = await send(`${documentApi}/versions/${encodeURIComponent(versionId)}/paragraph-authors${query}`)
+    if (response.httpStatus !== 200) throw failure(response.data?.code || 'VERSION_PARAGRAPH_AUTHORS_FAILED', response.httpStatus)
+    const { versionId: resultId, fromVersionId: resultFrom, authors } = response.data || {}
+    if (resultId !== versionId || resultFrom !== fromVersionId || !authors || typeof authors !== 'object' || Array.isArray(authors)) {
+      throw failure('VERSION_INVALID_RESPONSE')
+    }
+    const result = new Map()
+    for (const [blockId, actor] of Object.entries(authors)) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(blockId) || !text(actor) || actor.length > 256) throw failure('VERSION_INVALID_RESPONSE')
+      result.set(blockId, actor)
+    }
+    return result
+  }
+
+  async function resumeCapture(operationId) {
+    const context = generation
+    const result = await provider.queryOperation(operationId)
+    checkContext(context)
+    if (result.status !== 'unknown' || result.code !== 'OPERATION_UNKNOWN') return result
+    const original = operations.get(operationId)
+    if (!original?.body) throw contextChanged()
+    checkContext(original.context)
+    let response
+    try { response = await send(`${documentApi}/version-operations`, original.body) }
+    catch { return unknown(operationId, original) }
+    return confirmed(operationId, original, response)
+  }
+
   const provider = {
+    isCurrentSnapshot(record) {
+      const state = options.getState?.()
+      const savedTitle = record?.titleKnown === true ? record.document?.title : record?.title
+      const currentTitle = options.getCurrentDocumentTitle?.()
+      if (typeof savedTitle === 'string' && typeof currentTitle === 'string' && savedTitle !== currentTitle) return false
+      if (record?.cover !== undefined && options.getCurrentDocumentCover && !sameDocumentCover(record.cover, options.getCurrentDocumentCover())) return false
+      return state?.status === 'ready' && Array.isArray(state.pending) && state.pending.length === 0 &&
+        integer(record?.sourceEpoch) && integer(record?.sourceRevision) && integer(record?.capturedSeq) &&
+        record.sourceEpoch === state.epoch && record.sourceRevision === state.revision && record.capturedSeq === state.lastSeq
+    },
     requiresDurableConfirmation: true,
     supportsRestore: typeof options.getState === 'function' && typeof options.getCapabilities === 'function' && typeof options.isolateDocument === 'function',
     async diff(fromVersionId, toVersionId) {
@@ -539,19 +639,46 @@ export function createHttpVersioningProvider(options = {}) {
     reset,
     dispose() { disposed = true; conversionDisposed = true; reset() },
     getConversionOperation: id => conversionOperations.has(id) ? JSON.parse(JSON.stringify(conversionOperations.get(id))) : null,
+    getTitleRestoreRevision: () => options.getTitleRestoreRevision?.(),
+    resolveDocumentCover: cover => validDocumentCover(cover) ? options.resolveDocumentCover?.(cover) : undefined,
     async list() {
-      const response = await send(`${documentApi}/versions`)
-      if (response.httpStatus !== 200 || !Array.isArray(response.data)) throw failure(response.data && response.data.code || 'VERSION_LIST_FAILED', response.httpStatus)
-      return response.data.map(raw => {
-        if (!raw || typeof raw !== 'object') throw failure('VERSION_INVALID_LIST')
-        if ('payloadBase64' in raw || 'contentJson' in raw || 'payload' in raw) throw failure('VERSION_INVALID_LIST')
-        return metadata(raw)
-      })
+      const versions = listMetadata(await send(`${documentApi}/versions?versionEvents=${versionEvents()}`))
+      const restore = options.getRecentRestore?.()
+      if (restore) {
+        const post = versions.find(record => record.purpose === 'post_restore' && record.id === restore.postVersionId && record.operationId === restore.operationId)
+        const source = versions.find(record => record.id === restore.targetVersionId)
+        if (source && post?.contentHash === source.contentHash) post.restoredFromCreatedAt = source.createdAt
+      }
+      return versions
     },
+    async listDeleted({ documentId } = {}) {
+      if (documentId !== undefined && documentId !== docId) throw failure('VERSION_DOCUMENT_MISMATCH')
+      return listMetadata(await send(`${documentApi}/version-trash`), true)
+    },
+    rename(versionId, label) {
+      return updateMetadata(versionId, 'rename', label)
+    },
+    remove(versionId) {
+      return updateMetadata(versionId, 'delete')
+    },
+    restoreDeleted(versionId) {
+      return updateMetadata(versionId, 'restore')
+    },
+    hasPendingRestore: versionId => metadataOperations.has(metadataIntent(versionId, 'restore')),
+    queryPendingRestore: versionId => updateMetadata(versionId, 'restore', undefined, true),
+    getParagraphAuthors: versionId => readParagraphAuthors(versionId),
+    getHistoryAuthors: (fromVersionId, versionId) => readParagraphAuthors(versionId, fromVersionId),
     async get(versionId) {
       const epoch = generation
       if (!text(versionId)) throw failure('VERSION_ID_REQUIRED')
-      const response = await send(`${documentApi}/versions/${encodeURIComponent(versionId)}`)
+      const url = `${documentApi}/versions/${encodeURIComponent(versionId)}?versionEvents=${versionEvents()}`
+      let response = await send(url)
+      for (const delay of [120, 240, 480]) {
+        if (response.httpStatus !== 503 || response.data?.code !== 'PG_VERSION_COMPUTE_BUSY' || response.data.retryable !== true) break
+        await new Promise(resolve => setTimeout(resolve, delay))
+        checkContext(epoch)
+        response = await send(url)
+      }
       if (response.httpStatus !== 200) throw failure(response.data && response.data.code || 'VERSION_GET_FAILED', response.httpStatus)
       const raw = response.data, meta = metadata(raw)
       if (meta.id !== versionId || typeof raw.payloadBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(raw.payloadBase64) ||
@@ -573,26 +700,44 @@ export function createHttpVersioningProvider(options = {}) {
       if (typeof options.getState !== 'function') throw failure('VERSION_STATE_REQUIRED')
       const state = options.getState()
       if (!state || state.status !== 'ready' || !Array.isArray(state.pending) || state.pending.length) throw failure('VERSION_STATE_NOT_READY')
+      if (record.expectedEpoch !== undefined &&
+        (record.expectedEpoch !== state.epoch || record.expectedRevision !== state.revision)) throw failure('VERSION_SOURCE_CONFLICT', 409)
       const expectedRevision = record.expectedRevision === undefined
         ? (typeof options.getRevision === 'function' ? options.getRevision() : state.revision) : record.expectedRevision
       if (!integer(expectedRevision)) throw failure('VERSION_REVISION_REQUIRED')
       const operationId = record.operationId === undefined ? 'version-' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') : record.operationId
       if (!text(operationId) || (record.label !== undefined && typeof record.label !== 'string')) throw failure('VERSION_INVALID_REQUEST')
-      const body = Object.freeze({ operationId, expectedRevision, label: record.label || '', purpose: record.purpose || 'manual' })
+      const { renamedTitle, changedCover, previousCover, expectedMetadataRevision } = record
+      if (renamedTitle !== undefined && (typeof renamedTitle !== 'string' || renamedTitle.length > 120 || renamedTitle.includes('\0') ||
+        !integer(record.expectedMetadataRevision) || record.purpose !== 'auto')) throw failure('VERSION_INVALID_REQUEST')
+      if (changedCover !== undefined && (renamedTitle !== undefined || !validDocumentCover(changedCover) ||
+        (previousCover !== undefined && !validDocumentCover(previousCover)) || !integer(expectedMetadataRevision) || record.purpose !== 'auto')) {
+        throw failure('VERSION_INVALID_REQUEST')
+      }
+      const freezeCover = cover => cover && Object.freeze({ ...cover })
+      const body = Object.freeze({ operationId, expectedRevision, label: record.label || '', purpose: record.purpose || 'manual',
+        ...(renamedTitle === undefined ? {} : { title: renamedTitle, expectedMetadataRevision }),
+        ...(changedCover === undefined ? {} : { cover: freezeCover(changedCover), expectedMetadataRevision,
+          ...(previousCover === undefined ? {} : { previousCover: freezeCover(previousCover) }) }) })
       // `auto` 是自动历史版本（编辑落定后由前端提交、后端落库，与飞书一致：前端没有
       // 「创建版本」入口）。手动另存为已下线，`manual` 仍然保留 —— 历史数据与隐藏的
       // 宿主调用方都用它，删掉会让老版本读不出来。
       if (!['auto', 'manual', 'approval'].includes(body.purpose)) throw failure('VERSION_INVALID_REQUEST')
       if (retiredOperations.has(operationId)) throw contextChanged()
       const prior = operations.get(operationId)
+      const resumeMissingAuto = body.purpose === 'auto' && record.expectedEpoch !== undefined &&
+        prior?.result?.code === 'OPERATION_UNKNOWN'
       if (prior) {
-        if (!prior.body || JSON.stringify(prior.body) !== JSON.stringify(body)) throw failure('IDEMPOTENCY_MISMATCH')
+        if ((!prior.body && !resumeMissingAuto) ||
+          (prior.body && JSON.stringify(prior.body) !== JSON.stringify(body))) throw failure('IDEMPOTENCY_MISMATCH')
         if (prior.error) throw prior.error
-        return prior.result || unknown(operationId, prior)
+        if (!resumeMissingAuto) return prior.result || unknown(operationId, prior)
       }
       checkContext(context)
-      const pending = { body, requestHash: null, context, recoverAfterAuthorization: body.purpose === 'manual' && record.recoverAfterAuthorization === true }
+      const pending = { body, requestHash: null, context,
+        recoverAfterAuthorization: renamedTitle !== undefined || changedCover !== undefined || body.purpose === 'manual' && record.recoverAfterAuthorization === true }
       operations.set(operationId, pending)
+      if (body.purpose === 'auto') record.onAutoVersionSubmitted?.()
       let response
       try { response = await send(`${documentApi}/version-operations`, body) }
       catch { return unknown(operationId, pending) }
@@ -605,9 +750,21 @@ export function createHttpVersioningProvider(options = {}) {
       const prior = operations.get(operationId) || { body: null, requestHash: null, context }
       operations.set(operationId, prior)
       let response
-      try { response = await send(`${publicApi}/operations/${encodeURIComponent(operationId)}?commandType=version`) }
+      try { response = await send(`${publicApi}/operations/${encodeURIComponent(operationId)}?commandType=version&versionEvents=${versionEvents(prior)}`) }
       catch { return unknown(operationId, prior) }
       return confirmed(operationId, prior, response)
+    },
+    resumeTitleCapture(operationId) {
+      return provider.resumeMetadataCapture(operationId)
+    },
+    async resumeMetadataCapture(operationId) {
+      const prior = operations.get(operationId)
+      if (prior?.body?.title === undefined && prior?.body?.cover === undefined) throw failure('VERSION_ORIGINAL_KEY_REQUIRED')
+      return resumeCapture(operationId)
+    },
+    async resumeNamedCapture(operationId) {
+      if (operations.get(operationId)?.body?.purpose !== 'manual') throw failure('VERSION_ORIGINAL_KEY_REQUIRED')
+      return resumeCapture(operationId)
     },
     async restore(versionId, args = {}) {
       const context = generation
@@ -616,17 +773,23 @@ export function createHttpVersioningProvider(options = {}) {
       const capabilities = options.getCapabilities()
       if (!capabilities || capabilities.canRestoreVersion !== true) throw failure('RESTORE_FORBIDDEN', 403)
       const state = options.getState()
-      if (!state || state.status !== 'ready' || !Array.isArray(state.pending) || state.pending.length || !integer(state.epoch) || !integer(state.revision)) throw failure('RESTORE_STATE_NOT_READY')
+      if (!state || state.status !== 'ready' || !Array.isArray(state.pending) || state.pending.length ||
+          state.localInputPending || !integer(state.epoch) || !integer(state.revision)) throw failure('RESTORE_STATE_NOT_READY')
       if (args.documentId !== undefined && args.documentId !== docId) throw failure('VERSION_DOCUMENT_MISMATCH')
       const operationId = args.operationId === undefined ? 'restore-' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') : args.operationId
       const body = Object.freeze({ operationId, targetVersionId: versionId,
         expectedRevision: args.expectedRevision === undefined ? state.revision : args.expectedRevision,
-        expectedEpoch: args.expectedEpoch === undefined ? state.epoch : args.expectedEpoch })
+        expectedEpoch: args.expectedEpoch === undefined ? state.epoch : args.expectedEpoch,
+        ...(args.expectedMetadataRevision === undefined ? {} : { expectedMetadataRevision: args.expectedMetadataRevision,
+          ...(options.getCoverHistoryEnabled?.() === true ? { restoreCover: true } : {}) }) })
+      if (args.expectedMetadataRevision !== undefined && !integer(args.expectedMetadataRevision)) throw failure('RESTORE_STALE_BASELINE', 409)
       if (!text(operationId) || !integer(body.expectedRevision) || !integer(body.expectedEpoch) || body.expectedEpoch !== state.epoch || body.expectedRevision !== state.revision) throw failure('RESTORE_STALE_BASELINE', 409)
       if (retiredRestores.has(operationId)) throw contextChanged()
       restoringIds.add(operationId)
       const prior = restoreOperations.get(operationId)
-      if (prior) {
+      const confirmedUnsent = prior?.body === null && prior.result?.status === 'unknown' &&
+        prior.result.code === 'OPERATION_UNKNOWN' && !prior.requestHash
+      if (prior && !confirmedUnsent) {
         if (!prior.body || JSON.stringify(prior.body) !== JSON.stringify(body)) throw failure('IDEMPOTENCY_MISMATCH', 409)
         if (prior.error) throw prior.error
         return prior.result || unknown(operationId, prior, 'COMMIT_UNKNOWN', restoreOperations)
@@ -635,7 +798,7 @@ export function createHttpVersioningProvider(options = {}) {
       checkContext(context)
       const latest = options.getState(), actual = options.getCapabilities()
       if (!actual || actual.canRestoreVersion !== true) throw failure('RESTORE_FORBIDDEN', 403)
-      if (!latest || latest.status !== 'ready' || !Array.isArray(latest.pending) || latest.pending.length ||
+      if (!latest || latest.status !== 'ready' || !Array.isArray(latest.pending) || latest.pending.length || latest.localInputPending ||
         latest.epoch !== body.expectedEpoch || latest.revision !== body.expectedRevision) throw failure('RESTORE_STALE_BASELINE', 409)
       checkContext(context)
       const targetContentHash = knownContentHashes.get(versionId)
@@ -657,9 +820,23 @@ export function createHttpVersioningProvider(options = {}) {
       catch { return restoreUnknown(operationId, prior, 'COMMIT_UNKNOWN') }
       return restoreConfirmed(operationId, prior, response)
     },
+    async resumeRestoreOperation(operationId) {
+      const context = generation
+      const result = await provider.queryRestoreOperation(operationId)
+      checkContext(context)
+      const original = restoreOperations.get(operationId)
+      if (result.status !== 'unknown' || result.code !== 'OPERATION_UNKNOWN' || original?.requestHash || !original?.body) return result
+      const state = options.getState?.()
+      if (!options.getCapabilities?.()?.canRestoreVersion || !Array.isArray(state?.pending) ||
+          state.pending.length || state.localInputPending || state.offlinePending || state.offlineRecoveryRequired) return result
+      let response
+      try { response = await send(`${documentApi}/restore-operations`, original.body) }
+      catch { return restoreUnknown(operationId, original, 'COMMIT_UNKNOWN') }
+      return restoreConfirmed(operationId, original, response)
+    },
   }
   for (const name of Object.keys(provider)) {
-    if (typeof provider[name] !== 'function' || ['reset', 'resetConversions', 'dispose', 'getConversionOperation'].includes(name)) continue
+    if (typeof provider[name] !== 'function' || ['reset', 'resetConversions', 'dispose', 'getConversionOperation', 'hasPendingRestore'].includes(name)) continue
     const method = provider[name]
     provider[name] = (...args) => {
       const epoch = generation

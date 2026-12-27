@@ -20,13 +20,19 @@ const doc = new LarkDoc({
 })
 ```
 
-示例由应用保存正文，`storage: 'none'` 会关闭浏览器草稿。需要浏览器记住草稿时使用默认的 `storage: 'local'`；它不会替你把正文保存到业务服务器。
+浏览器草稿默认关闭。单机可显式使用 `storage: 'local'`，同时提供稳定的 `storageNamespace` 和 `documentId`。有账号的接入可使用会话中的 `tenantId`、`user.id` 和 `documentId`。应用的持久化 Provider 继续支持独立配置。
 
 ### 外部应用预览
 
 电子表格、多维表格、画板/思维导图/流程图/UML、子页面列表/知识库动态、Jira/Meego 和订阅号文章入口只插入链接预览卡片，点击卡片跳转真实应用。应用内编辑和协同由对应业务系统处理。旧 `sheet`、`bitable` 和企业 `cardEmbed` 节点继续兼容读取。
 
 后端已有链接与预览信息时直接插卡；只给链接时，现有 `unfurlProvider(url)` 可异步返回 `{ title, desc, cover, favicon }`。抓取失败保留可跳转的简卡，不丢链接。媒体仍受编辑器网络策略约束。
+
+正文内的飞书或 Lark 电子表格和多维表格直达链接，可由 `DocumentSession` 的 `providers.appPreview` 提供悬浮预览。该函数接收 `{ url, kind, tenantId, documentId, principalId, signal }`，其中 `kind` 表示链接的应用类型，值为 `sheet` 或 `bitable`。宿主应按本次请求的真实登录会话核验源文档及目标资源权限，并保留 URL 指定的数据表和视图。会话字段仅用于绑定上下文，最终授权由服务端完成。
+
+- 看板返回 `{ status: 'ready', kind: 'board', updatedAt, columns }`，列使用 `{ title, cards: string[] }`。
+- 表格返回 `{ status: 'ready', kind: 'table', updatedAt, headers, rows }`，单元格支持文本、数字、布尔值和 `null`。`updatedAt` 使用目标系统返回的带时区 ISO 时间。
+- 目标拒绝访问时返回 `{ status: 'denied' }`。缺少可用预览时返回 `{ status: 'unavailable' }`。请求出错时可抛出异常，切换引用或收起卡片时 SDK 会中止旧请求。预览请求受编辑器网络策略约束，预览内容只在悬浮周期内持有。
 
 ```js
 doc.getEditor().commands.setBookmark({
@@ -77,7 +83,8 @@ doc.getEditor().commands.setBookmark({
 | `placeholder` | `'输入正文，或输入 / 插入内容'` | 空文档提示。 |
 | `readonly` | `false` | 只读模式。 |
 | `theme` | `'light'` | 主题。 |
-| `storage` | `'local'` | 草稿落点：IndexedDB → localStorage → 内存三级降级。`'none'` 则完全不落盘。 |
+| `storage` | `'none'` | `'local'` 启用有作用域的草稿及本地快照，按 IndexedDB、localStorage、内存顺序降级。 |
+| `storageNamespace` / `tenantId` | — | 单机命名空间，或账号模式下的租户 ID。均需搭配稳定的文档 ID。 |
 | `autofocus` | `false` | 挂载后自动聚焦。 |
 | `contentFormat` | `'auto'` | 旧数据归一化：`'auto'` / `'vditor'` / `'html'`，见[旧数据导入](/guide/vditor-import)。 |
 | `toolbarKeys` / `toolbarExcludes` | - | 工具栏白名单 / 黑名单，见[工具栏配置](/guide/toolbar)。 |
@@ -205,6 +212,7 @@ doc.getSession().setAutoSnapshot({ enabled: false })   // 运行中关掉
 importExport: {
   importEnabled: true,                                  // false = 「导入」按钮消失
   exportEnabled: true,                                  // false = 「导出」下拉消失
+  browserOnlyExport: false,                             // true = 宿主对当前正文和已存快照仅启用浏览器导出
   importLabel: '导入', exportLabel: '导出',
   importFormats: ['html', 'json', 'md', 'docx'],
   exportFormats: ['html', 'json', 'md', 'txt', 'docx', 'print'],   // 数组顺序 = 菜单顺序
@@ -294,7 +302,7 @@ new LarkDoc({ element: '#viewer', modes: { allow: ['edit', 'read'], default: 're
 | --- | --- | --- |
 | `config.commands` | `disabled` / `allow` | 按命令 id 禁用或白名单。 |
 | `config.blockMenu` | `disabled` / `allow` | 块句柄菜单动作裁剪（`duplicate` / `delete` 等）。 |
-| `layout` | `headerVisible` / `titleBarFixed` / `toolbarFixed` | 顶栏显隐与吸附。`headerVisible: false` 时操作入口收进工具栏「⋯」。 |
+| `layout` | `headerVisible` / `titleBarFixed` / `toolbarFixed` / `aiToolbarOpensChat` | 顶栏显隐与吸附。`headerVisible: false` 时操作入口收进工具栏「⋯」。`aiToolbarOpensChat: true` 时，桌面工具栏打开 AI 问答并带入当前选区，用户发送后才请求服务。默认 `false`。 |
 | `modes` | `visible` / `default` / `allow` / `persist` / `labels` / `shortcuts` | 顶栏编辑 / 修订 / 阅读入口及三态，见上一节。 |
 | `limits` | `titleLength` 120、`maxLength` 0、`maxImageSize` 5MB、`maxTableRows` 9、`maxIndent` 5、`maxSnapshots` 20 | 各项上限（`maxLength: 0` = 不限）。 |
 | `config.performance` | `changeDebounce` 16、`syntaxHighlight` true、`diagramScriptUrl` null | 通知防抖、代码高亮、图表脚本地址（默认走包内懒加载，内网不用配）。 |

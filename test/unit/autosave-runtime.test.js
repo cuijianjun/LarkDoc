@@ -115,6 +115,7 @@ describe('自动保存：运行时热更与已排队定时器', () => {
 
     await controller.save()
     expect(persistence.save).toHaveBeenCalledTimes(1)
+    controller.queueSave()
     controller.flushOnLeave()
     await vi.advanceTimersByTimeAsync(0)
     expect(persistence.save).toHaveBeenCalledTimes(2)
@@ -533,12 +534,65 @@ describe('T092 persistence operation ownership', () => {
         doc.setContent('<p data-block-id="public_doc_b">Public B document body</p>')
         doc.patchProps({ initialTitle: 'Public B document title' })
         const current = doc.getJSON()
-        // 同上：delay: 0 允许一次编辑批量里落两次同样的盘，只校验最后一次的内容。
-        await vi.waitFor(() => expect(adapter.save.mock.calls.at(-1)?.[0]).toMatchObject({ title: 'Public B document title', documentId: sessionA.documentId, json: current }))
+        // 文档提示已切 B，但外部会话仍是 A；写入在宿主换好会话前应被拒绝。
+        expect(await doc.save()).toBe(false)
+        expect(adapter.save).not.toHaveBeenCalled()
         expect(doc.getJSON()).toEqual(current)
         expect(settled).toBe(false)
         expect(ready).toHaveBeenCalledOnce()
       }, adapter)
     } finally { load.resolve(null) }
+  })
+
+  it('serializes two manual saves to the same destination and publishes only the latest acknowledgment', async () => {
+    const first = deferred(), adapter = hostAdapter()
+    adapter.save.mockReturnValueOnce(first.promise)
+    await withOwner(async ({ doc, initialReady }) => {
+      await initialReady
+      const receipts = vi.fn(); doc.on('save', receipts)
+      doc.setContent('<p>older body</p>')
+      const earlier = doc.save()
+      doc.setContent('<p>newer body</p>')
+      const later = doc.save()
+      expect(adapter.save).toHaveBeenCalledOnce()
+      first.resolve(null)
+      await Promise.all([earlier, later])
+      expect(adapter.save).toHaveBeenCalledTimes(2)
+      expect(adapter.save.mock.calls[1][0].json).toEqual(doc.getJSON())
+      expect(receipts).toHaveBeenCalledOnce()
+    }, adapter)
+  })
+
+  it('requires the replacement body before saving to a newly selected document', async () => {
+    const a = hostAdapter(), b = hostAdapter()
+    await withOwner(async ({ doc, initialReady, sessionFor }) => {
+      await initialReady
+      doc.patchProps({ session: sessionFor('new-note', 'actor-B', b), documentId: 'new-note' })
+      expect(await doc.save()).toBe(false)
+      expect(b.save).not.toHaveBeenCalled()
+      doc.setContent('<p>当前 B</p>')
+      expect(await doc.save()).toBe(true)
+      expect(b.save.mock.calls[0][0]).toMatchObject({ documentId: 'new-note', json: doc.getJSON() })
+    }, a)
+  })
+
+  it('retires a paused public async body replacement when its owner changes', async () => {
+    const a = hostAdapter(), b = hostAdapter()
+    const entered = deferred(), resume = deferred()
+    await withOwner(async ({ doc, initialReady, sessionFor }) => {
+      await initialReady
+      const oldBody = doc.getJSON()
+      const pending = doc.setContentAsync('<p>迟到的 A 正文</p>', { yieldToMain: () => { entered.resolve(); return resume.promise } })
+      const cancelled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await entered.promise
+      doc.patchProps({ session: sessionFor('other-note', 'actor-B', b), documentId: 'other-note' })
+      resume.resolve()
+      await cancelled
+      expect(doc.getJSON()).toEqual(oldBody)
+      expect(await doc.save()).toBe(false)
+      expect(b.save).not.toHaveBeenCalled()
+      await doc.setContentAsync('<p>B 正文</p>')
+      expect(await doc.save()).toBe(true)
+    }, a)
   })
 })

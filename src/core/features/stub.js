@@ -25,6 +25,7 @@ export const marked = { parse(...args) {
 export const serializeMarkdown = (...args) => loadFeature('markdown.serialize')
   .then(api => api.serializeMarkdown(...args))
 export const buildDocx = unavailable
+export const buildMarkdownZip = unavailable
 export const Document = unavailable
 export const Packer = { toBlob: unavailable }
 export const Paragraph = unavailable

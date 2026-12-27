@@ -35,6 +35,19 @@ export function createDocumentAccessPort(context) {
     return Object.freeze({ operationId: key, kind, expectedRevision: input.expectedRevision, requestId: input.requestId, reason: input.reason === undefined ? '' : input.reason })
   }
   const pending = () => [...records.values(), ...recovery.values()].find(record => ['pending', 'unknown'].includes(record.status))
+  function operationRecord(key) {
+    requireIdentity()
+    const record = records.get(key)
+    if (record) return record
+    const saved = recovery.get(key)
+    if (!saved) {
+      if (retired.has(key)) throw contextChanged(key)
+      throw error('DOCUMENT_ACCESS_OPERATION_NOT_FOUND')
+    }
+    recovery.delete(key)
+    records.set(key, saved)
+    return saved
+  }
   const check = record => { if (records.get(record.operationId) !== record) throw contextChanged(record.operationId); requireIdentity() }
   async function execute(record, querying) {
     check(record)
@@ -97,10 +110,12 @@ export function createDocumentAccessPort(context) {
       return execute(record, false)
     },
     query(key) {
-      requireIdentity(); let record = records.get(key) || recovery.get(key)
-      if (!record) { if (retired.has(key)) throw contextChanged(key); throw error('DOCUMENT_ACCESS_OPERATION_NOT_FOUND') }
-      if (!records.has(key)) { record = { ...record }; records.set(key, record) }
-      return execute(record, true)
+      return execute(operationRecord(key), true)
+    },
+    retry(key) {
+      // Reuse the original command when the server may already have committed it.
+      const record = operationRecord(key)
+      return execute(record, record.status !== 'unknown')
     },
     operation() { const record = pending(); return record ? { operationId: record.operationId, kind: record.body.kind, status: record.status, requestHash: record.requestHash } : null },
     canRecover: key => recovery.has(key),

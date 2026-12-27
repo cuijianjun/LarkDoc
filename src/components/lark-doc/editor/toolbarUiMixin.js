@@ -22,7 +22,7 @@
 import { createToolbar } from '../../../ui/toolbar'
 import { captureDocumentSearchScope } from './documentSearchMixin'
 import { openCommentDocumentTarget } from './commentPanelView'
-import { supportsDocumentAction } from './documentMenuView'
+import { currentBusinessState, documentPreference, feishuDesktop, supportsDocumentAction } from './documentMenuView'
 import { isCommandEnabled } from '../larkDocConfig'
 
 export default {
@@ -67,12 +67,17 @@ export default {
     // 模式下拉的开合不在这里：它由 `ui/select.js` 自己管（hover/click/Esc/外部点击），
     // 顶栏只在 mode / 标题变化时重推一次状态。
     mode() { this.refreshTopBar() },
-    localTitle() { this.refreshTopBar() },
+    localTitle() { this.refreshTopBar(); if (this.searchOpen) this.scheduleSearchUpdate() },
+    coverValue() { this.refreshTopBar() },
     user() { this.refreshTopBar() },
     onDocumentAction() { this.refreshTopBar() },
     sharePopoverOpen() { this.refreshTopBar() },
     shareLinkState() { this.refreshTopBar() },
     shareEntryMode() { this.refreshTopBar() },
+    translationModeOpen() { this.refreshTopBar() },
+    translationLanguage() { this.refreshTopBar() },
+    translationLanguageMenuOpen() { this.refreshTopBar() },
+    translationPreferencesOpen() { this.refreshTopBar() },
   },
   methods: {
     /**
@@ -109,12 +114,19 @@ export default {
     onTopbarMenusReady(topBar) {
       if (!topBar || this._topBarUi !== topBar || this._isDestroyed || this._isBeingDestroyed) return
       if (this.createMenuOpen) this.measureCreateMenu()
+      if (this.notifyOpen) this.measureNotify()
       if (this.topbarMoreOpen) {
+        this.topbarMoreRevision += 1
+        this.refreshTopBar()
         this.measureTopbarMore?.()
-        if (this.topbarMoreSubmenu) this.measureTopbarMoreSubmenu?.()
+        if (this.topbarMoreSubmenu) this.$nextTick(this.measureTopbarMoreSubmenu)
       }
     },
     destroyTopBar() {
+      this._stopHeaderBusiness?.()
+      this._stopHeaderBusiness = null
+      this._headerBusiness = null
+      this._templateUse = null
       if (!this._topBarUi) return
       this._topBarUi.destroy()
       this._topBarUi = null
@@ -169,8 +181,9 @@ export default {
         insertDiagramType: (id) => this.insertDiagramType(id),
         positionDiagramMenu: () => this.positionDiagramMenu(),
         onDiagramError: () => { this.error = '图表菜单暂时无法打开，请重试' },
-        // SFC 是内联表达式 `ed.$emit('ai-request', 'rewrite')`，没有对应方法。
-        emitAiRequest: (kind) => this.$emit('ai-request', kind),
+        emitAiRequest: (kind, fromDesktopToolbar) => fromDesktopToolbar
+          ? this.openDesktopToolbarAI()
+          : this.$emit('ai-request', kind),
         /* ---------- 收尾：视图与工具 ---------- */
         // SFC 是 `ed.toggleSearchOpen(); ed.$nextTick(() => ed.$refs.searchInput?.focus())`
         // 这条内联表达式 —— 两件事都要做，不能只留一件。
@@ -216,6 +229,9 @@ export default {
      * 顶栏 state —— 与 `TopBar.vue` 读的 `ed.xxx` 逐字段对应。
      */
     buildTopBarState() {
+      this._mentionsDialog?.check()
+      this._documentAppDialog?.check()
+      this._paragraphAuthors?.check()
       const readable = !this.session || this.session.can?.('canView') === true
       const actor = readable ? (this.session ? this.session.user : this.user) : null
       // A host profile belongs to this actor only. A stale options.user must
@@ -223,6 +239,7 @@ export default {
       const profile = actor && this.user?.id === actor.id ? this.user : actor
       const hostNavigation = action => readable && supportsDocumentAction(this, action)
       const manageMembers = readable && this.shareCan?.('canManagePermission') === true
+      const sharePopup = manageMembers || readable && this.shareCan?.('canEdit') === true
       const suppliedMetadata = this.onDocumentAction?.documentMetadata
       const currentDocumentId = this.session ? this.session.documentId : this.documentId
       const documentMetadata = readable && suppliedMetadata && typeof suppliedMetadata === 'object'
@@ -234,30 +251,161 @@ export default {
         && (!this.session || this.session.can?.('canView') === true)
       const layout = this.larkDocConfig.layout
       const information = outlineSession?.getProvider?.('authorization')
+      const canEditAppearance = () => outlineCurrent() && !this.effectiveReadonly && !this.versionPreviewTopBar &&
+        (!outlineSession || outlineSession.can('canEdit') === true)
+      const documentAction = this.onDocumentAction
+      const appearanceActions = documentAction?.supportedActions
+      const business = readable && (this.compactHeader || feishuDesktop(this)) && !this.versionPreviewPageId &&
+        this.session?.getProvider?.('documentBusiness')
+      const businessState = currentBusinessState(this, business?.getState?.())
+      const titlePin = businessState?.status === 'active' && typeof businessState.pinned === 'boolean' && businessState.capabilities?.canPin === true
+        ? documentPreference(this, 'pin', '添加到“置顶”', business, businessState)
+        : null
+      const templateSource = businessState && JSON.stringify([businessState.docId, actor?.id, this.session?._privateIdentityGeneration])
+      const authorization = this.session?._authorizationGeneration
+      const templateUse = this._templateUse?.provider === business && this._templateUse?.source === templateSource ? this._templateUse : null
+      const pending = templateSource && business.getPending?.()[0]
+      const pendingTemplateId = templateUse?.operationId ?? business?.getPendingTemplate?.()
+      const retry = pending?.kind === 'duplicate' && pending.operationId === pendingTemplateId
+      const newDocumentUrl = templateUse?.authorization === authorization ? templateUse?.url : null
+      const retryOpen = !!templateUse?.newDocId && !newDocumentUrl
+      const desktop = this.$refs?.root?.dataset?.themePreset === 'feishu' && this.compactHeader && !this.versionPreviewPageId
+      const translationMode = this.translationModeTopBarState?.() || null
+      if (desktop && translationMode?.open && readable) {
+        const favorite = documentPreference(this, 'favorite', '添加到收藏', business, businessState)
+        const valid = () => outlineCurrent() && this.translationModeOpen && this.session?.user?.id === actor?.id &&
+          authorization === this.session?._authorizationGeneration && business === this.session?.getProvider?.('documentBusiness')
+        const preference = (id, model) => model && !model.disabled && !this.topbarMoreBusy
+          ? event => valid() && this.runReferenceMoreAction(id, model.preferenceIntent, event) : null
+        translationMode.more = {
+          valid, pin: titlePin?.label, favorite: favorite?.label,
+          find: this.featureEnabled?.('search') ? () => { if (valid()) this.openSearch('find') } : null,
+          togglePin: preference('pin', titlePin),
+          toggleFavorite: preference('favorite', favorite),
+          locations: async () => {
+            if (!valid() || !business?.folders || !currentBusinessState(this, business.getState?.())) return []
+            const rows = await business.folders()
+            return valid() ? rows : []
+          },
+        }
+      }
+      let membersHint = sharePopup ? '分享文档' : '复制只读链接'
+      if (manageMembers) {
+        membersHint = '查看链接范围与访问权限'
+        if (desktop && this._shareScopeHint?.current?.() && !this.shareLinkPending && !this.shareLinkError) {
+          membersHint = '分享设置：' + this._shareScopeHint.text
+        } else if (this.shareLinkState && this._shareLinkSnapshotOwner?.()) {
+          const scope = this.shareLinkState.audience === 'collaborators' ? '仅协作者可访问' : this.shareScopeText
+          membersHint = desktop ? '分享设置：' + scope : this.shareScopeText
+        }
+      }
+      const requestEdit = feishuDesktop(this) && readable && !!actor?.id && !!currentDocumentId && outlineSession?.can?.('canEdit') === false
+      const ownerLabel = (id, metadata) => id && (id === actor?.id ? profile?.name :
+        metadata?.authors?.find?.(person => person.id === id)?.name)
+      const ownerName = ownerLabel(businessState?.ownerId, documentMetadata)
+      const requestOwnerId = businessState?.ownerId || documentMetadata?.ownerId
+      const ownerConflict = (id, metadata) => !!(id && metadata?.ownerId && id !== metadata.ownerId)
+      const requestOwner = ownerConflict(businessState?.ownerId, documentMetadata) ? null : ownerName || documentMetadata?.ownerName
+      const sameRequestOwner = () => {
+        const source = this.onDocumentAction?.documentMetadata
+        const metadata = source?.documentId === currentDocumentId ? source : null
+        const port = outlineSession?.getProvider?.('documentBusiness')
+        const id = currentBusinessState(this, port?.getState?.())?.ownerId
+        return !ownerConflict(id, metadata) && (id || metadata?.ownerId) === requestOwnerId &&
+          (ownerLabel(id, metadata) || metadata?.ownerName) === requestOwner
+      }
+      const headerAction = action => {
+        const allowed = () => (desktop || (feishuDesktop(this) && ['admin', 'settings', 'help', 'logout', 'set-language', 'document-summary', 'request-edit'].includes(action))) && !!actor?.id && !!currentDocumentId && outlineCurrent() &&
+          !this.versionPreviewPageId && outlineSession?.user?.id === actor.id && outlineSession?._authorizationGeneration === authorization &&
+          this.onDocumentAction === documentAction && typeof documentAction === 'function' &&
+          Array.isArray(documentAction.supportedActions) && documentAction.supportedActions.includes(action) &&
+          (action !== 'request-edit' || (requestEdit && feishuDesktop(this) && outlineSession.can('canEdit') === false && sameRequestOwner())) &&
+          (action !== 'document-summary' || (this.featureEnabled('ai') && this.contentCopyAllowed?.())) &&
+          (action !== 'author-copy-link' || this.contentCopyAllowed?.() === true)
+        if (!allowed()) return null
+        return async (data = {}) => {
+          if (!allowed()) return false
+          if (action.startsWith('author-') && (!data.authorId || documentAction.documentMetadata !== documentMetadata ||
+            !documentMetadata?.authors?.some?.(person => person.id === data.authorId) ||
+            (action === 'author-signature' && data.authorId !== actor.id))) return false
+          const result = await documentAction({ ...data, action, actorId: actor.id, documentId: currentDocumentId })
+          return allowed() ? result : null
+        }
+      }
+      const templateBanner = businessState?.status === 'active' && (businessState.isTemplate === true || retry || retryOpen)
+        ? { active: businessState.isTemplate, ownerName, retry, retryOpen, source: templateSource, authorization, provider: business,
+          operationId: retry ? pending.operationId : null, newDocId: retryOpen ? templateUse.newDocId : null,
+          enabled: !!retry || retryOpen || (businessState.isTemplate === true && !pending && businessState.capabilities?.canDuplicate === true && typeof business.folders === 'function' &&
+            typeof business.execute === 'function' && !!business.getDocumentUrl?.(businessState.docId)),
+          newDocumentUrl }
+        : null
       return {
-        documentMetadata,
+        documentMetadata, titlePin, templateBanner, requestEdit, headerAction: desktop || feishuDesktop(this) ? headerAction : null,
+        tenantId: outlineSession?.tenantId,
+        openDocumentChat: feishuDesktop(this) && canEditAppearance() && this.featureEnabled?.('ai') && this.contentCopyAllowed?.()
+          ? () => { if (feishuDesktop(this) && canEditAppearance() && this.featureEnabled('ai') && this.contentCopyAllowed()) this.$emit('ai-request', 'document-chat') } : null,
+        summaryEnabled: feishuDesktop(this) && readable && this.featureEnabled?.('ai') &&
+          (!!documentMetadata?.summary?.trim?.() || !!headerAction('document-summary')),
+        copySummary: feishuDesktop(this) && this.contentCopyAllowed?.() ? async text => {
+          if (!outlineCurrent() || !feishuDesktop(this) || !this.featureEnabled('ai') || !this.contentCopyAllowed() || !navigator.clipboard?.writeText) return false
+          await navigator.clipboard.writeText(text)
+          return true
+        } : null,
+        requestOwner, requestOwnerId,
+        documentDetailsEditable: canEditAppearance(),
+        writeDocumentAuthors: canEditAppearance() && typeof documentAction === 'function' && Array.isArray(appearanceActions) && appearanceActions.includes('set-document-authors')
+          ? async authorIds => {
+            if (!canEditAppearance() || this.onDocumentAction !== documentAction) return false
+            const result = await documentAction({ action: 'set-document-authors', documentId: currentDocumentId, actorId: actor?.id, authorIds })
+            if (!canEditAppearance() || this.onDocumentAction !== documentAction || result !== true) return false
+            this.refreshTopBar()
+            return true
+          } : null,
+        addTitleCover: canEditAppearance() && this.coverCanWrite?.() !== false && !this.coverExists && typeof this.pickRandomCover === 'function'
+          ? () => {
+            if (!canEditAppearance() || this.coverCanWrite?.() === false || this.coverExists) return
+            if (this.$refs.root?.dataset.themePreset === 'feishu' && this.onDocumentAction?.titleCoverPresets?.length) this.addCover()
+            else this.pickRandomCover()
+          } : null,
+        writeTitleIcon: canEditAppearance() && typeof documentAction === 'function' && Array.isArray(appearanceActions) && appearanceActions.includes('set-title-icon')
+          ? async icon => {
+            if (!canEditAppearance() || this.onDocumentAction !== documentAction) return false
+            const result = await documentAction({ action: 'set-title-icon', documentId: currentDocumentId, actorId: actor?.id, icon })
+            if (!canEditAppearance() || this.onDocumentAction !== documentAction || result !== true) return false
+            this.refreshTopBar()
+            return true
+          } : null,
         readDocumentMetadata: readable && typeof information?.documentInformation === 'function'
           ? async () => { const value = await information.documentInformation('read', 'information'); return outlineCurrent() ? value : null }
           : null,
+        subscribeDocumentMetadata: readable && typeof outlineSession?.on === 'function'
+          ? listener => outlineSession.on('document-body-committed', change => { if (outlineCurrent()) listener(change) }) : null,
         collaborationUsers: readable ? this.collaborationUsers : [],
-        currentUser: actor?.id ? { id: actor.id, name: profile?.name || '我' } : null,
+        currentUser: actor?.id ? {
+          id: actor.id, name: profile?.name || '我',
+          ...(Number.isSafeInteger(profile?.documentChatCount) && profile.documentChatCount >= 0 ? { documentChatCount: profile.documentChatCount } : {}),
+          ...(typeof profile?.organization === 'string' && profile.organization.trim() ? { organization: profile.organization.trim() } : {}),
+          ...(profile?.verified === true ? { verified: true } : {}),
+        } : null,
         homeEnabled: hostNavigation('home'),
+        headerCreate: hostNavigation('create') && Array.isArray(this.onDocumentAction.supportedCreateTypes) &&
+          this.createMenuRows.some(row => row.enabled && this.onDocumentAction.supportedCreateTypes.includes(row.id)),
         profileEnabled: hostNavigation('profile') && !!actor?.id,
-        hostCreateEnabled: !Array.isArray(this.onDocumentAction?.supportedActions) || hostNavigation('create'),
+        hostCreateEnabled: this.versionPreviewPageId
+          ? hostNavigation('create') && this.createMenuRows?.some(row => row.kind === 'item' && row.enabled) === true
+          : !Array.isArray(this.onDocumentAction?.supportedActions) || hostNavigation('create'),
         membersEnabled: readable && typeof this.toggleSharePopover === 'function',
-        membersLabel: manageMembers ? '管理成员' : (this.shareEntryLabel || '分享只读链接'),
-        // 按钮可见文字走飞书口径（04 §4.1.1：顶栏分享容器 100×32 实心按钮）；
-        // `membersLabel` 保留「管理成员」语义，供 aria-label 与提示使用。
-        membersText: manageMembers ? '分享' : (this.shareEntryLabel || '分享只读链接'),
-        membersHasPopup: manageMembers,
-        membersHint: manageMembers ? (this.shareLinkState && this._shareLinkSnapshotOwner?.() ? this.shareScopeText : '查看链接范围与访问权限') : '复制只读链接',
-        membersExpanded: manageMembers && this.sharePopoverOpen === true,
+        membersLabel: sharePopup ? '分享' : (this.shareEntryLabel || '分享只读链接'),
+        membersText: sharePopup ? '分享' : (this.shareEntryLabel || '分享只读链接'),
+        membersHasPopup: sharePopup,
+        membersHint: this.sharePopoverOpen ? '' : membersHint,
+        membersExpanded: sharePopup && this.sharePopoverOpen === true,
         referenceMobileMenu: true,
         mobileShortcutCapabilities: Object.fromEntries(['add-navigation', 'floating-window', 'offline'].map(action => [action, hostNavigation(action)])),
         libraryEnabled: typeof this.session?.getProvider === 'function' && !!captureDocumentSearchScope(this),
         currentDocumentId,
         outlineOpen: this.outlineOpen,
-        outlineVisible: readable && this.featureEnabled('outline') && this.larkDocConfig.layout.outlineVisible !== false,
+        outlineVisible: this.outlineAvailable,
         outlineItems: this.outlineItems || [], outlinePending: this.outlinePending, activeHeading: this.activeHeading,
         documentContent: readable ? this.editor?.view.dom : null,
         headingElement: pos => outlineCurrent() ? this.editor?.view.nodeDOM(pos) : null,
@@ -270,9 +418,12 @@ export default {
         headerVisible: layout.headerVisible !== false,
         // 已存版本整页预览态：顶栏换 `当前版本：<名> ⌄` + 「回到源文档」「复制版本链接」。
         versionPreview: this.versionPreviewTopBar || null,
+        // 翻译态：顶栏四控件 + 语言下拉（FR-616~621）；缺省由 topBar.js 容错。
+        translationMode,
         stackToolbar: layout.titleBarFixed && layout.toolbarFixed,
         title: this.localTitle,
         titleLength: this.titleLength,
+        titleReadonly: this.independentTitle && !this.session?.can('canCreateVersion'),
         readonly: this.effectiveReadonly,
         mode: this.mode,
         modeVisible: this.modesConfig.visible,
@@ -281,6 +432,102 @@ export default {
         modeOptions: this.modeOptions,
         // `modes.allow` 只剩一项时顶栏按钮退化成静态文字（不弹菜单、不显示 caret）。
         modeSwitchable: this.modeSwitchable,
+      }
+    },
+    async useDocumentTemplate(intent) {
+      if (this.topbarMoreBusy || !intent?.enabled || this.versionPreviewPageId) return false
+      const { provider, source, authorization } = intent
+      const desktop = feishuDesktop(this)
+      const session = this.session, documentId = session?.documentId
+      if (!provider || !session) return false
+      const owns = () => !this._isDestroyed && !this._isBeingDestroyed && this.session === session &&
+        session.documentId === documentId && provider === session.getProvider?.('documentBusiness') &&
+        source === JSON.stringify([documentId, session.user?.id, session._privateIdentityGeneration])
+      const valid = () => owns() && (!desktop || feishuDesktop(this)) && this.nativeScopeValid !== false && !this.versionPreviewPageId &&
+        session.can?.('canView') === true && authorization === session._authorizationGeneration
+      if (!valid()) return false
+      const previous = provider.getPending?.()[0]
+      const stored = this._templateUse?.provider === provider && this._templateUse?.source === source ? this._templateUse : null
+      const pendingTemplateId = stored?.operationId ?? provider.getPendingTemplate?.()
+      const recoveryId = stored?.newDocId && (!stored.url || stored.authorization !== authorization) ? stored.newDocId : null
+      if (intent.retry ? (!previous || previous.kind !== 'duplicate' || intent.operationId !== previous.operationId ||
+          pendingTemplateId !== previous.operationId) : !!previous) return false
+      if (intent.retryOpen ? (!recoveryId || intent.newDocId !== recoveryId) : !!recoveryId) return false
+      const notice = (message, tone = 'info') => { if (valid()) this.showDocumentToast?.(message, tone) }
+      this.topbarMoreBusy = true
+      try {
+        let newDocId = recoveryId
+        if (!newDocId) {
+          let receipt
+          if (previous) {
+            this._templateUse = { provider, source, operationId: previous.operationId }
+            receipt = await provider.query(previous.operationId)
+          }
+          else {
+            const state = currentBusinessState(this, await provider.load())
+            if (!valid()) return false
+            if (state?.status !== 'active' || state.isTemplate !== true || state.capabilities?.canDuplicate !== true) {
+              notice('模板状态或创建权限已变化。')
+              return false
+            }
+            const folders = await provider.folders()
+            const home = folders.find(folder => folder.canWrite === true && folder.parentId === null &&
+              (folder.kind === 'personal' || folder.kind === undefined && /^home-[a-f0-9]{40}$/.test(folder.id)))
+            const latest = currentBusinessState(this, provider.getState())
+            if (!valid()) return false
+            if (latest?.status !== 'active' || latest.isTemplate !== true || latest.capabilities?.canDuplicate !== true ||
+                latest.revision !== state.revision || latest.ownerId !== state.ownerId || latest.contentRevision !== state.contentRevision ||
+                latest.epoch !== state.epoch || provider.getPending?.().length) {
+              notice('文档状态已更新，请核对后再使用模板。')
+              return false
+            }
+            if (!home) {
+              notice('当前没有可写的个人文档目录。')
+              return false
+            }
+            const operationId = 'business-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+            this._templateUse = { provider, source, operationId }
+            const command = { kind: 'duplicate', operationId, expectedRevision: latest.revision,
+              folderId: home.id, name: latest.title.trim().slice(0, 100) || '新文档',
+              sourceEpoch: latest.epoch, sourceRevision: latest.contentRevision }
+            receipt = typeof provider.executeTemplate === 'function' ? await provider.executeTemplate(command) : await provider.execute(command)
+          }
+          if (!owns()) return false
+          if (receipt?.status !== 'committed' || receipt.kind !== 'duplicate' || receipt.operationId !== this._templateUse?.operationId) {
+            notice('创建结果待确认，请查询上次创建。')
+            return false
+          }
+          newDocId = receipt.newDocId
+          this._templateUse = { provider, source, newDocId }
+        }
+        if (!valid()) return false
+        const here = this.$el.ownerDocument.defaultView.location
+        let url
+        try {
+          const raw = newDocId !== documentId && provider.getDocumentUrl?.(newDocId)
+          if (raw) url = new URL(raw, here.href)
+        } catch { /* The acknowledged document remains available for route recovery. */ }
+        if (!url || url.origin !== here.origin || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+            url.href === here.href || /^\/editor\/(?:v1|integration)\//.test(url.pathname)) {
+          notice('新文档已创建，打开地址暂时不可用。')
+          return false
+        }
+        this._templateUse = { provider, source, authorization, newDocId, url: url.href }
+        notice('新文档已创建', 'success')
+        return true
+      } catch (error) {
+        if (error?.code === 'BUSINESS_TEMPLATE_NOT_SUBMITTED') {
+          notice('上次操作未提交，可以重新使用该模板。')
+          return false
+        }
+        if (error?.code === 'PG_BUSINESS_CONFLICT') {
+          try { await provider.load() } catch { /* Preserve the last authorized state for the next read. */ }
+        }
+        notice(provider.getPending?.()[0]?.operationId === this._templateUse?.operationId && this._templateUse?.operationId
+          ? '创建结果待确认，请查询上次创建。' : '暂时无法使用该模板，请确认正文已同步后重试。')
+        return false
+      } finally {
+        this.topbarMoreBusy = false
       }
     },
     async onMobileHeaderAction(action) {
@@ -303,11 +550,18 @@ export default {
       if (!scope.current() || handler !== this.onDocumentAction) throw new Error('LIBRARY_CONTEXT_CHANGED')
       return value
     },
-    async openMobileLibraryDocument(id) {
+    async openMobileLibraryDocument(id, options) {
       const scope = captureDocumentSearchScope(this)
       if (!scope) return false
-      if (id === this.session.documentId) return scope.current()
-      return openCommentDocumentTarget(this, id, { reportError: false })
+      if (id === this.session.documentId && options?.newTab !== true) {
+        if (scope.current() && options?.blockId) {
+          const element = this.editor.storage?.larkDoc?.projection?.revealBlockId?.(options.blockId)
+            || [...this.editor.view.dom.querySelectorAll('[data-block-id]')].find(node => node.dataset.blockId === options.blockId)
+          element?.scrollIntoView?.({ block: 'center' })
+        }
+        return scope.current()
+      }
+      return openCommentDocumentTarget(this, id, { reportError: false, newTab: options?.newTab, blockId: options?.blockId })
     },
 
     /**
@@ -369,7 +623,7 @@ export default {
           diagram: this.toolbarEnabled('insert') && isCommandEnabled(this.larkDocConfig, 'diagram', 'diagram'),
           ai: this.toolbarEnabled('ai'),
           search: this.toolbarEnabled('search'),
-          outline: this.toolbarEnabled('outline'),
+          outline: this.outlineAvailable && this.toolbarEnabled('outline'),
           viewModes: this.toolbarEnabled('viewModes'),
           // `modes.allow` 不含 read 时，「阅读模式」按钮没有意义（点了也不会切）→ 一并隐藏。
           read: !this.compactHeader && this.modesConfig.allow.indexOf('read') >= 0,

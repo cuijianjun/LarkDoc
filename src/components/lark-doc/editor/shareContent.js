@@ -2,16 +2,34 @@
 import { safeUrl } from '../../../core/policy/url'
 import { createNetworkPolicy, BLOCKED_IMAGE_PLACEHOLDER } from '../../../core/policy/network'
 
-/** 「提示」二次确认的三句正文（⑤-2）。第 1 句原文在采集日志里被截断，
- *  这里按语义补齐句号（见文件头「待定」），第 2、3 句逐字照抄。 */
+export const SHARE_POLICY_LABELS = Object.freeze({ readers: '可阅读的用户', editors: '可编辑的用户', managers: '可管理的用户' })
+
+export const SHARE_POLICY_SWITCHES = Object.freeze({
+  allowExternalSharing: '允许内容被分享到组织外',
+  externalSharingManagersOnly: '仅“可管理权限”可以将内容分享到组织外',
+  collaboratorsOrganizationOnly: '仅组织内的用户可以查看、添加、移除协作者',
+  ownerSuperiorAutoApprove: '文档所有者上级申请访问时自动通过',
+  ownerSuperiorCanDiscover: '文档所有者上级可搜索和访问该文档',
+  referenceAccessManagersOnly: '仅可管理权限的用户可以申请',
+})
+
 export const SECURE_CONFIRM_MESSAGES = Object.freeze([
-  '当前文档仅内部用户可访问。该功能开启后，互联网上获得链接和密码的人都能够访问该文档。',
-  '注意：有文档分享权限的外部用户，可查看协作者列表，请注意信息安全。',
-  '具体说明及安全事项请查看服务协议和隐私政策。',
+  '启用后，互联网上获得链接和密码的人都可以访问此文档，实际操作权限由链接设置中的「可阅读」或「可编辑」决定。',
+  '请只将链接和密码发给需要访问的人，并通过可信渠道分别发送。文档中包含敏感信息时，请先确认分享范围。',
+  '如需停止访问，可在分享设置中关闭链接分享。',
 ])
 
-/** 加密链接开启后的 tip（⑤-3）。 */
-export const SECURE_LINK_TIP = '已启用密码，组织外非协作者用户需要密码访问，组织内用户无需密码可直接访问'
+export const SECURE_LINK_TIP = '通过此分享链接访问文档时需要验证密码。'
+
+export const isApprovalShareSource = source => /^access-request-[a-f0-9]{64}$/.test(source?.sourceGrantKey ?? '')
+
+export function editableShareSource(member) {
+  const active = member?.sources?.filter(source => !source.revoked) ?? []
+  const approvals = active.filter(source => source.originType === 'share' && !source.sourceGap && isApprovalShareSource(source))
+  if (approvals.length) return approvals.find(source => source.scopes.includes('document.write')) ?? approvals[0]
+  const [source] = active
+  if (active.length === 1 && source.originType === 'share' && !source.sourceGap && /^ui-share-[a-f0-9-]{36}$/.test(source.sourceGrantKey)) return source
+}
 
 function shareExcerptImageUrl(value, network) {
   // Browsers treat backslashes as URL separators; the shared policy's relative

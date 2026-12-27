@@ -24,7 +24,7 @@
  */
 import { anchorPopoverStyle } from './popoverPosition'
 import { isImportEnabled } from '../larkDocConfig'
-import { supportsDocumentAction } from './documentMenuView'
+import { compactDesktop, supportsDocumentAction } from './documentMenuView'
 
 /** 外壳尺寸（实测 182×509；内层 180×503）。先渲染再量也能用，这个值用于首帧不闪。 */
 export const CREATE_MENU_SIZE = Object.freeze({ width: 182, height: 509 })
@@ -74,11 +74,14 @@ export default {
         { kind: 'item', id: 'upload-file', label: '上传文件', icon: 'upload', enabled: this.isBlockActionEnabled?.('file') === true },
         { kind: 'item', id: 'import-document', label: '导入为在线文档', icon: 'doc', enabled: isImportEnabled(this.larkDocConfig) && !this.importing },
       ]
+      const canCreate = !compactDesktop(this) || !Array.isArray(this.onDocumentAction?.supportedActions) || supportsDocumentAction(this, 'create')
+      const preview = !!this.versionPreviewPageId
+      const types = this.onDocumentAction?.supportedCreateTypes
       let index = 0
-      return CREATE_MENU_ROWS.map(row => {
+      return CREATE_MENU_ROWS.filter(row => !preview || row.id !== 'import').map(row => {
         if (row.id === 'import') return { ...row, children, enabled: children.some(item => item.enabled) }
-        if (row.iconColor !== MONO) return row
-        return { ...row, iconColor: `var(--ld-cat-${colors[index++]})` }
+        if (row.kind !== 'item') return row
+        return { ...row, enabled: canCreate && (!Array.isArray(types) || types.includes(row.id)), iconColor: row.iconColor === MONO ? `var(--ld-cat-${colors[index++]})` : row.iconColor }
       })
     },
   },
@@ -89,10 +92,14 @@ export default {
         this.closeCreateMenu()
         return
       }
-      if (this.effectiveReadonly || (Array.isArray(this.onDocumentAction?.supportedActions) && !supportsDocumentAction(this, 'create'))) return
+      const desktopSource = compactDesktop(this) && !this.versionPreviewPageId
+      const previewCreate = compactDesktop(this) && this.versionPreviewPageId && supportsDocumentAction(this, 'create') &&
+        this.session?.can?.('canView') === true && this.createMenuRows.some(row => row.kind === 'item' && row.enabled)
+      if (!previewCreate && (this.effectiveReadonly || (!desktopSource && Array.isArray(this.onDocumentAction?.supportedActions) && !supportsDocumentAction(this, 'create')))) return
       const el = event && event.currentTarget
       const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null
       if (!rect) return
+      this._createMenuTrigger = el
       this.createMenuAnchor = rect
       this.createMenuOpen = true
       // 顶栏按钮在左侧，菜单向右展开 ⇒ 左对齐锚点左缘。
@@ -105,13 +112,16 @@ export default {
     closeCreateMenu() {
       this.createMenuOpen = false
       this.createMenuAnchor = null
+      this._createMenuTrigger = null
     },
     /** 首帧后按实测尺寸纠正一次（宽度会随语言/字体微调）。 */
     measureCreateMenu() {
       const menu = this.$refs && this.$refs.createMenu
       if (!menu || !this.createMenuAnchor) return
       const rect = menu.getBoundingClientRect()
-      this.createMenuStyle = anchorPopoverStyle(this.createMenuAnchor, rect, {
+      const list = this.$refs.createMenuList
+      const anchor = this._createMenuTrigger?.isConnected ? this._createMenuTrigger.getBoundingClientRect() : this.createMenuAnchor
+      this.createMenuStyle = anchorPopoverStyle(anchor, { width: rect.width, height: Math.max(rect.height, (list?.scrollHeight || 0) + 2) }, {
         width: window.innerWidth,
         height: window.innerHeight,
       }, { align: 'left' })
@@ -128,8 +138,14 @@ export default {
         return
       }
       if (this.compactHeader && row.id === 'import-document') {
-        if (this.writable() && !this.importing && isImportEnabled(this.larkDocConfig)) this.$emit('workspace-import')
+        if (this.writable() && !this.importing && isImportEnabled(this.larkDocConfig)) {
+          this.$emit('workspace-import')
+        }
         return
+      }
+      if (compactDesktop(this)) {
+        if (supportsDocumentAction(this, 'create')) return this.runReferenceMoreAction('create', row.id)
+        if (Array.isArray(this.onDocumentAction?.supportedActions)) return
       }
       this.$emit('create-menu', { id: row.id, label: row.label, action: row.action })
     },

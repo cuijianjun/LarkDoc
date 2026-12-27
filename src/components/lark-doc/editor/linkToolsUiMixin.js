@@ -4,9 +4,12 @@ import { BLOCK_ID_PATTERN, safeUrl, normalizeLinkUrl } from '../../../core/docum
 import { createLinkTools } from '../../../ui/linkTools'
 import { isCommandEnabled } from '../larkDocConfig'
 import { readBookmarkHost, readBookmarkMeta } from '../../../core/embed/bookmark'
+import { appPreviewKindForLink, readAppLinkPreview } from '../../../core/embed/app-preview'
+import { createNetworkPolicy } from '../../../core/policy/network'
 
 export default {
   watch: {
+    session() { if (this._appLinkPreview) this.closeLinkTools() },
     effectiveReadonly() { this._linkTitleRequest = null; this.closeLinkTools() },
     larkDocConfig() { this._linkTitleRequest = null; this.closeLinkTools() },
     commentEntryVisible() { this.refreshLinkTools() },
@@ -82,6 +85,7 @@ export default {
       const rect = target.element.getBoundingClientRect()
       const win = target.element.ownerDocument.defaultView
       if (rect.height > 0 && (rect.bottom <= 0 || rect.top >= win.innerHeight)) { this.closeLinkTools(); return }
+      const appPreview = this.appLinkPreview(target)
       const meta = this._linkMetadata?.get(target.href)
       const extension = this.editor.extensionManager.extensions.find(item => item.name === 'linkEmbed')
       const http = /^https?:\/\//i.test(target.href)
@@ -91,8 +95,49 @@ export default {
         if (extension?.options.canEmbed && extension.options.canEmbed(target.href) === false) preview = false
       } catch (_) { preview = false }
       const views = ['link', 'title', ...(http ? ['card'] : []), ...(preview ? ['preview'] : [])]
-      this._linkToolsUi?.update({ open: true, ...target, views, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, readonly: !this.linkCommandEnabled(),
+      this._linkToolsUi?.update({ open: true, ...target, appPreview, views, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, readonly: !this.linkCommandEnabled(),
         commentVisible: !!this.commentEntryVisible, canComment: !!this.commentEntryAvailable && typeof this.beginCommentComposer === 'function', shareVisible: !!this.selectionShareEntryAvailable })
+    },
+    appLinkPreview(target) {
+      const kind = !target.node && appPreviewKindForLink(target.href)
+      const previous = this._appLinkPreview
+      if (!kind) {
+        previous?.cancel?.()
+        this._appLinkPreview = null
+        return null
+      }
+      const session = this.session
+      const readScope = () => [createNetworkPolicy(this.larkDocConfig?.network).allows(target.href) ? session?.getProvider?.('appPreview') : null,
+        session?.can?.('canView') === true, session?.tenantId,
+        session?.documentId, session?.user?.id, session?._identityGeneration, session?._privateIdentityGeneration, session?._authorizationGeneration]
+      const scope = readScope()
+      if (previous?.session === session && previous?.element === target.element && previous.href === target.href && scope.every((part, i) => part === previous.scope[i])) return previous.preview
+      previous?.cancel?.()
+
+      const [provider, canView, tenantId, documentId, principalId] = scope
+      const request = { session, element: target.element, href: target.href, scope, preview: { status: !provider ? 'unavailable' : !canView ? 'denied' : 'loading' } }
+      this._appLinkPreview = request
+      if (!provider || !canView) return request.preview
+      const controller = new AbortController()
+      const current = () => {
+        if (controller.signal.aborted || this._appLinkPreview !== request) return false
+        if (this.session === session && this.editor?.state.doc === target.doc && target.element.isConnected &&
+          readScope().every((part, i) => part === scope[i])) return true
+        if (this._appLinkPreview === request) this.closeLinkTools()
+        return false
+      }
+      const settle = preview => {
+        if (!current()) return
+        request.cancel()
+        request.preview = preview
+        this.refreshLinkTools()
+      }
+      const timer = setTimeout(() => settle({ status: 'error' }), 8000)
+      request.cancel = () => { clearTimeout(timer); controller.abort() }
+      Promise.resolve().then(() => {
+        if (current()) return provider({ url: target.href, kind, tenantId, documentId, principalId, signal: controller.signal })
+      }).then(readAppLinkPreview).then(settle, () => settle({ status: 'error' }))
+      return request.preview
     },
     shareHoveredLink() {
       const target = this._linkTarget
@@ -150,6 +195,8 @@ export default {
     },
     closeLinkTools() {
       clearTimeout(this._linkHideTimer)
+      this._appLinkPreview?.cancel?.()
+      this._appLinkPreview = null
       this._linkTouchOpen = false
       this._linkTarget = null
       this._linkToolsUi?.update({ open: false })

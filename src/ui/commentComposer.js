@@ -1,6 +1,6 @@
 import { DOMSerializer, Fragment, Schema, Slice } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
-import { EditorView } from '@tiptap/pm/view'
+import { Decoration, DecorationSet, EditorView } from '@tiptap/pm/view'
 import { closeHistory, history, redo, undo } from '@tiptap/pm/history'
 import { keymap } from '@tiptap/pm/keymap'
 import { baseKeymap } from '@tiptap/pm/commands'
@@ -40,7 +40,7 @@ function positionAtOffset(doc, offset) {
 }
 
 /** A small, lazily mounted PM input; idle comment cards do not allocate editors. */
-export function createCommentComposer({ label = '评论', placeholder = '', onChange } = {}) {
+export function createCommentComposer({ label = '评论', placeholder = '', onChange, onPasteImages } = {}) {
   const el = document.createElement('div')
   el.setAttribute('role', 'textbox')
   el.setAttribute('aria-label', label)
@@ -61,8 +61,22 @@ export function createCommentComposer({ label = '评论', placeholder = '', onCh
   }), keymap(baseKeymap)]
   const getDraft = () => ({ references: [], ...serializeCommentDocument((view?.state.doc || doc).toJSON()) })
   const caret = () => view ? serializeCommentDocument({ content: view.state.doc.slice(0, view.state.selection.head).content.toJSON() }).content.length : getDraft().content.length
+  let missingReaders = new Set()
+  function decorations(state) {
+    if (!missingReaders.size) return DecorationSet.empty
+    const nodes = []
+    state.doc.descendants((node, pos) => {
+      if (node.type === schema.nodes.commentMention && missingReaders.has(node.attrs.principalId)) {
+        nodes.push(Decoration.node(pos, pos + node.nodeSize, { class: 'is-without-read-access' }))
+      }
+    })
+    return DecorationSet.create(state.doc, nodes)
+  }
   function renderIdle() {
     el.replaceChildren(DOMSerializer.fromSchema(schema).serializeFragment(doc.content))
+    el.querySelectorAll('[data-comment-mention]').forEach(node => {
+      node.classList.toggle('is-without-read-access', missingReaders.has(node.dataset.commentMention))
+    })
     el.contentEditable = String(!readonly)
     el.setAttribute('aria-readonly', String(readonly))
     el.dataset.empty = String(!getDraft().content)
@@ -72,6 +86,7 @@ export function createCommentComposer({ label = '评论', placeholder = '', onCh
     view = new EditorView({ mount: el }, {
       state: EditorState.create({ doc, plugins: plugins(), selection: TextSelection.atEnd(doc) }),
       editable: () => !readonly,
+      decorations,
       handleKeyDown: (_view, event) => readonly && (['Enter', 'Backspace', 'Delete'].includes(event.key) || ((event.metaKey || event.ctrlKey) && ['z', 'y', 'x', 'v'].includes(event.key.toLowerCase()))),
       handleDOMEvents: {
         // Let the picker consume Enter/arrows before the PM keymap. Composition
@@ -88,6 +103,8 @@ export function createCommentComposer({ label = '评论', placeholder = '', onCh
       },
       handlePaste: (current, event) => {
         if (readonly) { event.preventDefault(); return true }
+        const images = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'))
+        if (images.length && onPasteImages?.(images)) { event.preventDefault(); return true }
         const text = event.clipboardData?.getData('text/plain')
         if (typeof text !== 'string') return false
         event.preventDefault()
@@ -121,6 +138,9 @@ export function createCommentComposer({ label = '评论', placeholder = '', onCh
       const reset = nextScope !== scopeKey
       const nextDoc = schema.nodeFromJSON(commentDraftDocument(value, next.mentions || [], next.references || []))
       const currentValue = getDraft().content, oldCaret = caret()
+      const nextMissingReaders = new Set(next.mentionRead?.missing || [])
+      const missingChanged = nextMissingReaders.size !== missingReaders.size || [...nextMissingReaders].some(id => !missingReaders.has(id))
+      missingReaders = nextMissingReaders
       readonly = !!next.readonly
       scopeKey = nextScope
       if (view && (reset || (!value && currentValue))) {
@@ -144,7 +164,7 @@ export function createCommentComposer({ label = '评论', placeholder = '', onCh
         doc = view.state.doc
         el.setAttribute('aria-readonly', String(readonly))
         el.dataset.empty = String(!getDraft().content)
-      } else if (!nextDoc.eq(doc) || reset || el.contentEditable !== String(!readonly)) { doc = nextDoc; renderIdle() }
+      } else if (!nextDoc.eq(doc) || reset || missingChanged || el.contentEditable !== String(!readonly)) { doc = nextDoc; renderIdle() }
     },
     destroy() { destroyed = true; delete el.__larkDocCommentComposition; el.removeEventListener('pointerdown', preparePointer); el.removeEventListener('focus', syncFocus); view?.destroy(); view = null; el.remove() },
   }

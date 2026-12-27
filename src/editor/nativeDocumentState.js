@@ -1,5 +1,5 @@
 /** Native document-derived state and scroll geometry; commands remain on the host. */
-import { collectOutlineState } from '../components/lark-doc/documentOperations'
+import { collectOutlineState, headingOutlineText, isPageHeading } from '../components/lark-doc/documentOperations'
 
 export const nativeDocumentStateMethods = {
     refreshDocumentState(transaction = null, allowBackground = true) {
@@ -13,10 +13,11 @@ export const nativeDocumentStateMethods = {
         return
       }
       if (allowBackground && doc.content.size > 500000) {
-        this.startLargeDerivedRefresh(doc)
+        this.startLargeDerivedRefresh(doc, transaction)
         return
       }
       this.outlinePending = false
+      this._derivedDoc = doc
       const { outline, maxHeadingLevel } = collectOutlineState(doc)
       this.outline = Object.freeze(outline)
       this.maxHeadingLevel = maxHeadingLevel
@@ -27,10 +28,22 @@ export const nativeDocumentStateMethods = {
       else if (this.error.startsWith('正文不能超过 ')) this.error = ''
       if (this.searchQuery) this.scheduleSearchUpdate()
     },
-    startLargeDerivedRefresh(doc) {
-      if (this._derivedDoc === doc && this.outlinePending) return
+    startLargeDerivedRefresh(doc, transaction) {
+      if (this._derivedDoc === doc) return
       const version = ++this.pendingDerivedVersion
       this.outlinePending = true
+      // Keep surviving headings visible during the background scan. Removing
+      // the final known heading should also remove the panel immediately.
+      if (transaction && transaction.before === this._derivedDoc && this.outline.length) {
+        const headings = this.outline.flatMap(item => {
+          const pos = transaction.mapping.map(item.pos)
+          if (!isPageHeading(doc, pos) || !headingOutlineText(doc.nodeAt(pos)).trim()) return []
+          return [pos === item.pos ? item : { ...item, pos }]
+        })
+        if (headings.length !== this.outline.length || headings.some((item, index) => item !== this.outline[index])) {
+          this.outline = Object.freeze(headings)
+        }
+      } else if (this._derivedDoc && this.outline.length) this.outline = Object.freeze([])
       this._derivedDoc = doc
       const current = () => !!this.editor && !this._isBeingDestroyed && !this._isDestroyed
         && version === this.pendingDerivedVersion && this.editor.state.doc === doc
@@ -60,7 +73,7 @@ export const nativeDocumentStateMethods = {
     scheduleDocumentState(transaction = null) {
       if (!this.editor) return
       if (this.editor.state.doc.content.size > 500000 && transaction?.docChanged) {
-        this.startLargeDerivedRefresh(this.editor.state.doc)
+        this.startLargeDerivedRefresh(this.editor.state.doc, transaction)
         return
       }
       if (!this.larkDocConfig.performance.stateUpdateFrame) {
@@ -86,7 +99,7 @@ export const nativeDocumentStateMethods = {
       const end = doc.resolve(to)
       if (!start.sameParent(end) || start.textOffset || end.textOffset || from !== start.posAtIndex(start.index(), start.depth) || to !== end.posAtIndex(end.index(), end.depth)) {
         this.closeBlockMenu(); this.handleRange = null
-      } else this.positionBlockHandle(this.handleRange)
+      } else this.positionBlockHandle(this.handleRange, true)
     },
     onDocumentScroll(event) {
       if (!this.editor || this.editor.isDestroyed || this._isBeingDestroyed || this._isDestroyed) return
@@ -96,6 +109,7 @@ export const nativeDocumentStateMethods = {
       if (this._outlineFrame) return
       const handleEngaged = this.handlePressed || this.handleHovering || this.dragging
         || this.blockMenuOpen || this.blockTypeMenuOpen || this.blockAlignMenuOpen || this.blockColorMenuOpen
+      if (event?.type === 'scroll' && window.innerWidth > 760 && !handleEngaged) this.scheduleHandleHide()
       // The idle handle is absolutely positioned in paper coordinates. Scroll
       // moves both together; remeasuring it forces an offscreen render window
       // to lay out every frame. Pointer movement and transactions already
@@ -116,7 +130,7 @@ export const nativeDocumentStateMethods = {
         const measureHandle = handleGeometry || this._handleResizePending
         this._handleResizePending = false
         const hasHandle = !!this.handleRange || !!this.handlePressed || !!this.handleHovering || !!this.dragging
-        if (hasHandle && measureHandle && !this.blockMenuOpen && !this.blockTypeMenuOpen && !this.handlePressed) this.positionBlockHandle(this.handleRange)
+        if (hasHandle && measureHandle && !this.blockMenuOpen && !this.blockTypeMenuOpen && !this.handlePressed) this.positionBlockHandle(this.handleRange, true)
         if (hasHandle && measureHandle) this.syncHandleHighlightBackdrop()
         if (this.blockAlignMenuOpen) this.positionBlockAlignMenu()
         if (this.blockColorMenuOpen) this.positionBlockColorMenu()
@@ -177,7 +191,11 @@ export const nativeDocumentStateMethods = {
       }, largeDocument ? 150 : 80)
     },
     onDocumentPointerMove(event) {
-      if (this.$refs.root.contains(event.target)) return
-      if (!event.target.closest?.('.lark-doc-block-handle, .lark-doc-callout-tools')) this.scheduleHandleHide()
+      if (!this.handleRange) return
+      const target = event.composedPath?.()[0] || event.target
+      if (this.$refs.root.contains(target) && (window.innerWidth <= 760 || target.closest?.(
+        '.ProseMirror, .lark-doc-block-handle, .lark-doc-callout-tools, .lark-doc-table-boundary-tools, .lark-doc-command-menu',
+      ))) return
+      this.scheduleHandleHide()
     },
 }

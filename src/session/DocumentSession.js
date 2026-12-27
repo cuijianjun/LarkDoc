@@ -13,6 +13,7 @@ import { createDocumentBusinessProvider } from '../providers/document-business'
 import { createResourceProvider } from '../providers/resources'
 import { createAssetProvider } from '../providers/upload'
 import { createIdentityProvider } from '../providers/identity'
+import { createReferencePanelProvider } from '../providers/referencePanel'
 
 const PROVIDER_FACTORIES = {
   persistence: createPersistenceProvider,
@@ -20,11 +21,15 @@ const PROVIDER_FACTORIES = {
   versioning: createVersioningProvider,
   comments: createCommentsProvider,
   notifications: createNotificationsProvider,
+  documentApp: provider => typeof provider?.search === 'function' || typeof provider?.list === 'function' ? provider : null,
+  mention: provider => typeof provider?.list === 'function' ? provider : null,
   authorization: createAuthorizationProvider,
   resources: createResourceProvider,
   documentBusiness: createDocumentBusinessProvider,
   assets: createAssetProvider,
   identity: createIdentityProvider,
+  appPreview: provider => typeof provider === 'function' ? provider : null,
+  referencePanel: provider => provider && typeof provider === 'object' ? provider : createReferencePanelProvider(),
 }
 
 /**
@@ -49,6 +54,7 @@ import { resourceMethods } from './sessionResourceMethods'
 
 export class DocumentSession {
   constructor(options = {}) {
+    this.tenantId = options.tenantId == null ? null : String(options.tenantId)
     this.documentId = options.documentId == null ? null : String(options.documentId)
     this.mode = options.mode || 'local'
     this.user = options.user || null
@@ -74,6 +80,7 @@ export class DocumentSession {
     // 自动历史版本：默认开启（飞书同样没有「手动保存版本」这个动作），
     // 宿主可用 `autoVersion: false` 关掉 —— 例如只读预览或测试。
     this._autoVersionEnabled = options.autoVersion !== false && options.autoSnapshot !== false
+    this._autoVersionOnCommit = false
     this._autoVersionDebounce = AUTO_SNAPSHOT_DEBOUNCE_MS
     this._autoVersionMinInterval = AUTO_VERSION_INTERVAL_MS
     this._autoVersionTimer = null
@@ -112,13 +119,14 @@ export class DocumentSession {
     const priorId = this._user && this._user.id
     this._user = value
     if (!this._destroyed && priorId !== (value && value.id) && this.providers) {
+      this.emit('app-preview-reset')
       this._clearPrivateIdentityView('identity-changed')
     }
   }
 
   /** 在运行时替换 Provider；授权 Provider 替换后立即刷新能力。 */
   setProvider(name, provider) {
-    if (['authorization', 'notifications', 'assets', 'versioning', 'comments', 'identity', 'documentBusiness'].includes(name) && this._destroyed) throw new Error('DocumentSession 已销毁')
+    if (['authorization', 'notifications', 'assets', 'versioning', 'comments', 'identity', 'documentBusiness', 'appPreview', 'referencePanel', 'mention', 'documentApp'].includes(name) && this._destroyed) throw new Error('DocumentSession 已销毁')
     const factory = PROVIDER_FACTORIES[name]
     if (!factory) throw new Error(`未知 Provider：${name}`)
     const next = factory(provider)
@@ -292,6 +300,7 @@ export class DocumentSession {
     this._retiredCommentProviders.clear()
     if (this._destroyed) return
     this._destroyed = true
+    this.emit('app-preview-reset')
     this._documentAccess = null
     this._currentVersion = null
     this._pendingLocalRestore = null

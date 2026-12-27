@@ -36,6 +36,18 @@ function makeEditor(type, attrs) {
 }
 
 describe('异步块统一状态投影', () => {
+  it('冷加载时清除异步状态后也移除状态属性和样式', () => {
+    const editor = makeEditor('image', { src: 'https://cdn.example.com/a.png' })
+    try {
+      const root = editor.view.dom.firstElementChild
+      expect(root.classList.contains('is-async-loading')).toBe(true)
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...editor.state.doc.firstChild.attrs, asyncState: null }))
+      expect(editor.view.dom.firstElementChild).toBe(root)
+      expect(root.hasAttribute('data-async-state')).toBe(false)
+      expect([...root.classList].some(name => name.startsWith('is-async-'))).toBe(false)
+    } finally { editor.destroy() }
+  })
+
   it.each(cases)('$type 在导出 DOM 暴露规范化 async state', ({ type, attrs }) => {
     const editor = makeEditor(type, attrs)
     try {

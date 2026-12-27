@@ -21,3 +21,4 @@ registerFeature('document.pagedImport.ready', () => createPagedDocumentImportRun
 // Preserve each original namespace and synchronous factory; registration creates no client.
 registerFeature('document.shareLinks', () => shareLinks)
 registerFeature('document.shareLinkAccess', () => shareLinkAccess)
+registerFeature('ui.share', () => import('../ui/shareView').then(({ createShareView }) => ({ createShareView })))

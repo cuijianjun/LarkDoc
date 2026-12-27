@@ -6,6 +6,7 @@
  * The outer history view still closes through 返回文档. Summary helpers remain independently usable.
  */
 import { Editor } from '@tiptap/core'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createLarkDocExtensions } from '../extensions'
 import { validateDocument } from '../../../core/documentOperations'
 import { createNetworkPolicy } from '../../../core/policy/network'
@@ -43,10 +44,20 @@ export function versionCapabilityGate(session, capability) {
 }
 
 const versionPresentation = /*#__PURE__*/ createVersioningPresentation({
-  Editor, createLarkDocExtensions, validateDocument, createNetworkPolicy,
+  Editor, Decoration, DecorationSet, createLarkDocExtensions, validateDocument, createNetworkPolicy,
   versionCapabilityGate,
   loadVersionUi: () => import('../../../features/ui').then(module => module.uiApi),
 })
+
+async function loadVersionDialog(host, current) {
+  try {
+    const { createSaveVersionDialog } = await import('../../../ui/dialogs')
+    return createSaveVersionDialog
+  } catch {
+    if (current()) host.showDocumentToast?.('版本界面暂时无法加载，请重试', 'info')
+    return null
+  }
+}
 
 export default {
   data() {
@@ -106,6 +117,9 @@ export default {
       versionPreviewPageId: '',
       /** 进预览态时记下的版本名：列表还没回来时指示器也不至于空着。 */
       versionPreviewPageLabel: '',
+      versionPageReady: false,
+      versionParagraphAuthorsOn: false,
+      versionOutlineOpen: null,
       /** 预览态顶栏版本指示下拉的开合。 */
       versionIndicatorOpen: false,
     }
@@ -116,9 +130,26 @@ export default {
     documentId(next, previous) { if (next !== previous) this.resetVersionContext() },
     'session.documentId'(next, previous) { if (next !== previous) this.resetVersionContext() },
     versionProvider(next, previous) { if (next !== previous) this.resetVersionContext() },
+    versionPreviewScope(next, previous) { if (next !== previous && this.versionPreviewPageId) this.exitVersionPreview() },
+    versionCanViewHistory(allowed) {
+      if (!allowed && this.versionPanelOpen && this.versionPanelKind === 'history') {
+        this.closeVersionPanel()
+        this.versionList = []
+        this.versionIndex = 0
+        this.versionSelectedId = ''
+      }
+    },
     versionRestoreDisabled(disabled) { if (disabled) this.closeVersionRestoreConfirm() },
   },
+  async mounted() {
+    await this.$nextTick?.()
+    if (!this.compactHeader || !this.versionProvider || !this.session?.can?.('canView')) return
+    const browser = this.$el?.ownerDocument?.defaultView
+    const id = browser && new URL(browser.location.href).searchParams.get('edition_id')
+    if (id && id.length <= 256 && !this.versionPreviewPageId) return this.enterVersionPreview(id)
+  },
   beforeDestroy() {
+    this.unmountVersionPreviewPage()
     this.closeSaveVersion()
     this.closeRenameVersion()
     this.closeVersionRestoreConfirm()
@@ -130,6 +161,13 @@ export default {
 
   computed: {
     ...versionPresentation.computed,
+    versionPreviewScope() {
+      const session = this.session
+      return JSON.stringify([session?.documentId, session?.user?.id, session?._privateIdentityGeneration, session?.can?.('canView')])
+    },
+    versionCanViewHistory() {
+      return this.canReadVersionHistory()
+    },
     /** 与评论/导出同一套视觉投影，供时间线按钮复用 visible/gray/downgrade 语义。 */
     versionCreateCapabilityState() {
       return projectCapabilityUi(this.session, 'canCreateVersion')
@@ -180,11 +218,20 @@ export default {
       if (this.versionRestoreBusy || this.versionPreviewLoading || this.versionPreviewError) return true
       if (this.session?.readVersionDocument && !this.versionPreview?.document) return true
       if (this.versionSelectedId && this.session?.getCurrentVersionId?.() === this.versionSelectedId) return true
+      if (this.versionPreview?.id === this.versionSelectedId && this.versionProvider?.isCurrentSnapshot?.(this.versionPreview)) return true
       return !this.versionSelected || !this.versionCanRestore
     },
     versionCanManageTrash() {
       return versionCapabilityGate(this.session, 'canRestoreVersion').allowed && (!this.writable || this.writable())
-        && ['listDeleted', 'restoreDeleted', 'purge'].every(method => typeof this.versionProvider?.[method] === 'function')
+        && ['listDeleted', 'restoreDeleted'].every(method => typeof this.versionProvider?.[method] === 'function')
+    },
+    versionPageCanRename() {
+      return Boolean(this.versionPreview?.label && this.versionPreview?.kind === 'manual' && (!this.writable || this.writable()) &&
+        versionCapabilityGate(this.session, 'canCreateVersion').allowed && typeof this.versionProvider?.rename === 'function')
+    },
+    versionPageCanDelete() {
+      return Boolean(this.versionPreview?.label && this.versionPreview?.kind === 'manual' && (!this.writable || this.writable()) &&
+        versionCapabilityGate(this.session, 'canRestoreVersion').allowed && typeof this.versionProvider?.remove === 'function')
     },
     versionTrashReason() {
       if (!versionCapabilityGate(this.session, 'canRestoreVersion').allowed) return versionCapabilityGate(this.session, 'canRestoreVersion').reason
@@ -205,9 +252,11 @@ export default {
     ...versionPresentation.methods,
     async openSaveVersion(opener, actionCurrent = () => true) {
       if (!this.versionCanSave) return false
-      const scope = this.versionOperationScope()
-      const { createSaveVersionDialog } = await import('../../../ui/dialogs')
-      return scope === this.versionOperationScope() && actionCurrent() && this.openNamedVersion(createSaveVersionDialog, opener, actionCurrent)
+      const { session, versionProvider: provider, editor, documentId } = this
+      const context = { session, provider, editor, documentId, scope: this.versionOperationScope() }
+      const current = () => !this._isBeingDestroyed && this.versionOperationMatches(context) && this.versionCanSave && actionCurrent()
+      const createSaveVersionDialog = await loadVersionDialog(this, current)
+      return !!createSaveVersionDialog && current() && this.openNamedVersion(createSaveVersionDialog, opener, actionCurrent)
     },
     closeSaveVersion() {
       this._namedVersionDialog?.destroy()
@@ -233,15 +282,15 @@ export default {
     async openRenameVersion(versionId, opener, actionCurrent = () => true) {
       const id = typeof versionId === 'string' ? versionId : ''
       const provider = this.versionProvider
-      if (!id || typeof provider?.rename !== 'function' || this._renameVersionDialog) return false
+      if (!id || !versionCapabilityGate(this.session, 'canCreateVersion').allowed || typeof provider?.rename !== 'function' || this._renameVersionDialog) return false
       const record = (this.versionList || []).find(item => item.id === id)
       if (!record) return false
       const context = { session: this.session, provider, editor: this.editor, documentId: this.documentId, scope: this.versionOperationScope() }
-      const current = () => this.versionOperationMatches(context) && actionCurrent()
+      const current = () => this.versionOperationMatches(context) && versionCapabilityGate(this.session, 'canCreateVersion').allowed && actionCurrent()
       const host = this.$refs?.dialogHost || this.$el
       if (!host?.isConnected) return false
-      const { createSaveVersionDialog } = await import('../../../ui/dialogs')
-      if (!current() || this._renameVersionDialog) return false
+      const createSaveVersionDialog = await loadVersionDialog(this, current)
+      if (!createSaveVersionDialog || !current() || this._renameVersionDialog) return false
       const close = () => {
         this.closeRenameVersion()
         if (current() && opener?.isConnected) opener.focus({ preventScroll: true })
@@ -252,20 +301,119 @@ export default {
         title: '重命名版本',
         dismissLabel: '关闭重命名版本',
         maxLength: SNAPSHOT_LABEL_MAX,
+        disableUnchanged: true,
         handlers: {
           onClose: close,
           isCurrent: current,
           onSave: async (label) => {
             if (!current() || !label) return false
-            const updated = await provider.rename(id, label)
+            let updated
+            try { updated = await provider.rename(id, label) }
+            catch (error) {
+              if (!current() || !['PG_VERSION_CONFLICT', 'PG_VERSION_IDEMPOTENCY'].includes(error?.code)) throw error
+              close()
+              await this.loadVersions('saved')
+              if (current() && this.versionPreviewPageId === id) {
+                await this.enterVersionPreview(id)
+                if (this.versionOperationMatches(context) && this.versionPreviewPageId === id) this.showDocumentToast('版本已变更，请核对当前版本后重新操作')
+              }
+              return false
+            }
             if (!current()) return false
             const nextLabel = updated && typeof updated.label === 'string' ? updated.label : label
             this.versionList = (this.versionList || []).map(item => (item.id === id ? { ...item, label: nextLabel } : item))
+            if (this.versionPreviewPageId === id) {
+              this.versionPreviewPageLabel = nextLabel
+              if (!this.versionPreview?.document?.title) {
+                const title = this.$refs?.versionPreviewHost?.querySelector('.lark-doc-version-page-title')
+                if (title) title.textContent = nextLabel
+                if (this._versionPageEditor) {
+                  this._versionPageOutline?.destroy()
+                  this._versionPageOutline = this.mountVersionOutline(this._versionPageEditor, nextLabel)
+                }
+              }
+              this.refreshTopBar?.()
+            }
             return true
           },
         },
       })
       return true
+    },
+    async deletePreviewVersion() {
+      const id = this.versionPreviewPageId
+      const provider = this.versionProvider
+      if (!id || !this.versionPageCanDelete || this._versionPageDeletePending) return false
+      const previewEditor = this._versionPageEditor
+      const context = { session: this.session, provider, editor: this.editor, documentId: this.documentId, scope: this.versionOperationScope() }
+      const current = () => this.versionOperationMatches(context) && this.versionPreviewPageId === id &&
+        this._versionPageEditor === previewEditor && this.versionPageCanDelete
+      const label = this.versionPreviewPageLabel
+      this._versionPageDeletePending = true
+      try {
+        const confirmation = this.confirmDialog({ title: '删除版本', body: `确定删除「${label}」？删除后可在版本回收站恢复。`, confirmText: '删除' })
+        this._versionDeleteConfirm = this._confirmResolve
+        const confirmed = await confirmation
+        this._versionDeleteConfirm = null
+        if (!confirmed || !current()) return false
+        try {
+          await provider.remove(id)
+        } catch {
+          if (!current()) return false
+          const deleted = await provider.listDeleted?.({ documentId: context.documentId })
+          if (!deleted?.some(item => item.id === id)) {
+            this.showDocumentToast('未能确认版本已删除，请刷新版本列表后重试')
+            return false
+          }
+        }
+        if (!current()) return false
+        this.versionList = this.versionList.filter(item => item.id !== id)
+        this.exitVersionPreview()
+        this.showDocumentToast('版本已删除')
+        return true
+      } catch {
+        if (current()) this.showDocumentToast('未能确认版本已删除，请刷新版本列表后重试')
+        return false
+      } finally {
+        this._versionPageDeletePending = false
+      }
+    },
+    async toggleVersionParagraphAuthors() {
+      const id = this.versionPreviewPageId, editor = this._versionPageEditor, provider = this.versionProvider
+      if (!id || !editor || typeof provider?.getParagraphAuthors !== 'function' || this.session?.can?.('canView') !== true) return false
+      const ticket = this._versionAuthorsTicket = {}
+      const scope = this.versionOperationScope()
+      const current = () => this._versionAuthorsTicket === ticket && this._versionPageEditor === editor && !editor.isDestroyed &&
+        this.versionPreviewPageId === id && this.versionProvider === provider && this.versionOperationScope() === scope && this.session?.can?.('canView') === true
+      this.versionParagraphAuthorsOn = !this.versionParagraphAuthorsOn
+      this.refreshTopBar?.()
+      if (!this.versionParagraphAuthorsOn) {
+        editor.view.dom.querySelectorAll('[data-version-paragraph-author]').forEach(node => node.removeAttribute('data-version-paragraph-author'))
+        return true
+      }
+      try {
+        const authors = await provider.getParagraphAuthors(id)
+        if (!current()) return false
+        let marked = 0
+        editor.state.doc.descendants((block, position) => {
+          const author = block.isTextblock && authors.get(block.attrs.blockId)
+          if (!author) return
+          const node = editor.view.nodeDOM(position)
+          if (node?.nodeType !== 1) return
+          const user = this.session?.user
+          const displayName = user?.id === author ? user.name || author : author
+          node.setAttribute('data-version-paragraph-author', displayName)
+          marked++
+        })
+        if (!marked) this.showDocumentToast('此版本没有可确认的段落作者记录')
+        return true
+      } catch {
+        if (current()) {
+          this.versionParagraphAuthorsOn = false
+          this.showDocumentToast('暂时无法读取段落作者，请重试')
+        }
+        return false
+      }
     },
     versionOperationScope() {
       const session = this.session
@@ -280,6 +428,7 @@ export default {
       return !this._isDestroyed && !editor?.isDestroyed && (!session?.can || session.can('canView')) && this.session === session && this.versionProvider === provider && this.editor === editor
     },
     resetVersionContext() {
+      if (this.versionPreviewPageId) this.exitVersionPreview()
       this.closeSaveVersion()
       this.closeRenameVersion()
       this._namedVersionPending = null
@@ -317,17 +466,25 @@ export default {
      * 那个菜单项不在本线的交付清单里 —— 由宿主调用本方法即可。
      */
     async openVersionPanel(options = {}) {
-      this.versionPanelKind = options.kind === 'saved' ? 'saved' : 'history'
+      const kind = options.kind === 'saved' ? 'saved' : 'history'
+      if (kind === 'history' && !this.canReadVersionHistory()) return false
+      this.versionPanelKind = kind
       this.versionPanelOpen = true
       this.versionError = ''
-      await this.loadVersions()
-      if (this.versionPanelOpen && this.versionSelectedId) await this.selectVersion(this.versionSelectedId)
+      const list = await this.loadVersions(kind)
+      if (this.versionPanelOpen && this.versionPanelKind === kind && list.length && this.versionSelectedId) await this.selectVersion(this.versionSelectedId)
+    },
+
+    canReadVersionHistory() {
+      return !this.session?.can || (this.session.can('canView') && this.session.can('canEdit'))
     },
 
     /** 关面板 = 唯一的关闭路径（`Esc` 无效，见文件头负结论 1）。 */
     closeVersionPanel() {
+      this._versionLoadToken = (this._versionLoadToken || 0) + 1
       this._versionPreviewToken = (this._versionPreviewToken || 0) + 1
       this.versionPanelOpen = false
+      this.versionLoading = false
       this.versionRestoreConfirmOpen = false
       this.versionRestoreTargetId = ''
       this.closeVersionRestoreConfirm()
@@ -358,6 +515,7 @@ export default {
     closeVersionTrash() {
       this._versionTrashToken = (this._versionTrashToken || 0) + 1
       this.versionTrashOpen = false; this.versionTrashBusy = false; this.versionTrashError = ''
+      this.versionDeletedList = []
     },
 
     dismissVersionNotice() {

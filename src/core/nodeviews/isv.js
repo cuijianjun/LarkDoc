@@ -14,6 +14,7 @@
  * 壳链**按 ④-1 原样建齐 13 层**（含 `.isv-block-layout.isv-block-layout` 这类类名重复
  * 两遍的原样照抄）—— 空壳 div 看着多余，但将来接真实 iframe 时每一层都有宿主在挂东西。
  */
+import { attachAtomDom } from './lazy-atom'
 import { collectOutline } from '../documentOperations'
 import {
   ISV_KINDS, ISV_DEFAULT_HEIGHT, ISV_BUTTON_HEIGHT, BUTTON_TEXT_DEFAULT,
@@ -151,7 +152,7 @@ function catalogFrameHtml(nodes) {
     </script></body></html>`
 }
 
-export function createIsvNodeView(props) {
+export function createIsvNodeView(props, target) {
   const { node, editor, extension } = props
   const options = (extension && extension.options) || {}
   const runtimeOptions = () => (typeof options.getRuntimeOptions === 'function' ? options.getRuntimeOptions() : options) || {}
@@ -163,9 +164,9 @@ export function createIsvNodeView(props) {
   const attrs = () => currentNode.attrs || {}
 
   /* ---------- 13 层壳（④-1） ---------- */
-  const dom = el('div', 'block docx-isv-block', {
+  const dom = attachAtomDom(target, el('div', 'block docx-isv-block', {
     'data-type': 'isv', 'data-block-type': 'isv', contenteditable: 'false',
-  })
+  }))
   // ③ 常驻包裹层：不是「加载中才有的临时节点」，加载完也不撤。
   const loading = markUi(el('div', 'docx-block-loading-container'))
   const shellA = el('div')

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { TextSelection } from '@tiptap/pm/state'
+import { editorChromeSafeTop } from '../../src/ui/menuLayout'
 import { createBubbleBar } from '../../src/ui/bubbleBar'
 import bubbleMenuMixin from '../../src/components/lark-doc/editor/bubbleMenuMixin'
 import selectionPacingMixin from '../../src/components/lark-doc/editor/selectionPacingMixin'
@@ -133,6 +134,7 @@ describe('selection share identity ownership', () => {
     } finally { doc.destroy(); await session.dispose(); element.remove() }
   }
   it('retires old recipients, draft and Send on same-session A to B while keeping B sending and cancellation available', () => withShare(async ({ doc, host, session, onSelectionShare, open, choose, message, send, cancel }) => {
+    expect(host.shareDocumentLink()).toBe('https://example.test/doc/selection-share-owner')
     const before = doc.getJSON(), old = await open()
     await choose(old); message(old, 'A private draft')
     const oldSend = send(old)
@@ -309,7 +311,7 @@ describe('phone copy acknowledgement review', () => {
     const onAi = vi.fn(), ui = createBubbleBar(document.body, { config: { mobile: true, readonly: true, ai: true, canAi: false,
       aiUnavailableReason: '当前文档未配置只读问答服务' }, handlers: { onAi } }); surfaces.push(ui)
     ui.update({ left: 8, top: 80 })
-    const button = ui.el.querySelector('[aria-label="问问AI"]')
+    const button = ui.el.querySelector('[aria-label="问问豆包"]')
     expect(button.disabled).toBe(true); expect(button.title).toBe('当前文档未配置只读问答服务')
     button.click(); expect(onAi).not.toHaveBeenCalled()
   })
@@ -373,6 +375,22 @@ describe('phone body selection', () => {
     expect(await pending).toBe(false); expect(owner.editor.getJSON()).toEqual(afterChange)
     if (reason !== 'document') expect(owner.editor.getJSON()).toEqual(before)
   })
+  it('046 keeps both pages of touch selection controls above the bottom keyboard toolbar', () => {
+    const root = document.body.appendChild(document.createElement('div'))
+    root.className = 'lark-doc'
+    const toolbar = root.appendChild(document.createElement('div'))
+    toolbar.className = 'lark-doc-toolbar is-mobile-accessory'
+    toolbar.style.cssText = 'position:fixed;top:455px'
+    toolbar.getBoundingClientRect = () => ({ top: 455, bottom: 500, height: 45 })
+    const ui = createBubbleBar(root, { config: { mobile: true }, handlers: { safeTop: () => editorChromeSafeTop(root) } })
+    surfaces.push(ui)
+    ui.el.getBoundingClientRect = () => ({ width: 320, height: 50 })
+    ui.update({ left: 20, above: 312, below: 330 })
+    expect(ui.el.style.top).toBe('254px')
+    ui.el.querySelector('[aria-label="更多选区操作"]').click()
+    ui.update({ left: 20, above: 491, below: 510 })
+    expect(parseFloat(ui.el.style.top) + 50).toBeLessThan(455)
+  })
   it('preserves selection focus on a touch press and rejects detached mobile buttons', () => {
     const onCopy = vi.fn(), ui = createBubbleBar(document.body, { config: { mobile: true, canCopy: true }, handlers: { onCopy } }); surfaces.push(ui)
     ui.update({ left: 8, top: 80 })
@@ -385,7 +403,7 @@ describe('phone body selection', () => {
   it('readonly uses the AI entry and truthful more actions without edit controls', () => {
     const onSelectAll = vi.fn(), ui = createBubbleBar(document.body, { config: { mobile: true, readonly: true, ai: true }, handlers: { onSelectAll } }); surfaces.push(ui)
     ui.update({ left: 8, top: 80 })
-    expect(ui.el.firstChild.textContent).toBe('问问AI'); expect(ui.el.querySelector('[aria-label="剪切选中文字"]')).toBeNull()
+    expect(ui.el.firstChild.textContent).toBe('问问豆包'); expect(ui.el.querySelector('[aria-label="剪切选中文字"]')).toBeNull()
     ui.el.querySelector('[aria-label="更多选区操作"]').click()
     expect([...ui.el.children].map(button => button.textContent)).toEqual(['飞书内搜索', '网页搜索', '复制选区链接', '全选', '‹'])
     expect([...ui.el.children].slice(0, 3).every(button => button.disabled)).toBe(true)
@@ -479,4 +497,67 @@ describe('phone body selection', () => {
     owner.closeSelectionTranslation(); finish()
     expect(await pending).toBe(false); expect(document.querySelector('[aria-label="翻译"]')).toBeNull()
   })
+})
+
+describe('readonly desktop comment selection', () => {
+  it('uses the current native range and hides an action when the selection leaves the document', () => {
+    const { owner } = ownerOf()
+    document.body.appendChild(owner.editor.view.dom)
+    owner.editor.setEditable(false)
+    owner.effectiveReadonly = true
+    owner.commentEntryVisible = true
+    owner.commentRemote = true
+    owner.commentAllowed = () => true
+    owner.scheduleSelectionLayout = vi.fn()
+    const native = document.getSelection()
+    const text = owner.editor.view.dom.querySelector('strong').firstChild
+    const selected = document.createRange()
+    selected.setStart(text, 0)
+    selected.setEnd(text, 2)
+    native.removeAllRanges()
+    native.addRange(selected)
+    owner.syncReadonlyCommentSelection()
+    expect(owner.readonlyCommentSelection(true)).toEqual({ from: 8, to: 10 })
+    owner.bubbleVisible = true
+    native.removeAllRanges()
+    owner.syncReadonlyCommentSelection()
+    expect(owner.bubbleVisible).toBe(false)
+    expect(owner.readonlyCommentSelection(true)).toBeNull()
+  })
+})
+
+it('025 caret counts only the current text block on desktop click', () => {
+  const { owner } = ownerOf()
+  const { editor } = owner
+  const root = document.createElement('div')
+  root.dataset.themePreset = 'feishu'
+  Object.assign(owner, selectionPacingMixin.methods, { $refs: { root }, _mobileEditorMedia: { matches: false } })
+  editor.commands.setTextSelection(1)
+  vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ left: 1, top: 20, bottom: 40 })
+  const selection = editor.state.selection
+  expect(owner.bubbleBarPosition(selection).selectionCount).toBe(0)
+  const bubbleHost = document.createElement('div')
+  root.append(editor.view.dom, bubbleHost)
+  Object.assign(owner, { bubbleBarConfig: () => ({ marks: [] }), scheduleSelectionLayout: vi.fn() })
+  owner.$refs.bubbleHost = bubbleHost
+  owner.mountBubbleBar()
+  surfaces.push(owner._bubbleUi)
+  editor.view.dom.click()
+  bubbleHost.click()
+  expect(owner._clickedCaret).toBe(selection)
+  owner._clearCaretEvents()
+  expect(owner.bubbleBarPosition(selection).selectionCount).toBe(Array.from(selection.$from.parent.textContent).length)
+  owner._mobileEditorMedia.matches = true
+  expect(owner.bubbleBarPosition(selection).selectionCount).toBe(0)
+})
+
+it('020 desktop selection counts update and clear without adding controls', () => {
+  const ui = createBubbleBar(document.body, { config: { marks: [] }, handlers: {} })
+  surfaces.push(ui)
+  vi.spyOn(ui.el, 'getBoundingClientRect').mockReturnValue({ width: 400, height: 44 })
+  for (const [count, expected] of [[5, '5字'], [3, '3字'], [0, '']]) {
+    ui.update({ open: true, selectionCount: count, marks: [], alignItems: [], left: 100, top: window.innerHeight })
+    if (count) expect(parseFloat(ui.el.style.top) + 44 + 18).toBeLessThanOrEqual(window.innerHeight)
+    expect(ui.el.querySelector('.lark-doc-bubble-count')?.textContent || '').toBe(expected)
+  }
 })

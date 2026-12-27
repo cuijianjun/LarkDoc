@@ -256,6 +256,62 @@ function business(request, overrides = {}) {
 }
 describe('document business original key and push state', () => {
   it('requires a complete replaceable contract', () => { expect(createDocumentBusinessProvider(null)).toBeNull(); expect(() => createDocumentBusinessProvider({})).toThrow(/契约/); const { provider } = business(vi.fn()); expect(createDocumentBusinessProvider(provider)).toBe(provider); provider.reset('disposed') })
+  it('restores only the signed-in actor’s pending template query after reload', async () => {
+    const saved = new Map()
+    const templateOperationStorage = {
+      getItem: key => saved.get(key) ?? null,
+      setItem: (key, value) => saved.set(key, value),
+      removeItem: key => saved.delete(key),
+    }
+    const operationId = 'original-template-copy'
+    const requestHash = 'sha256:' + 'd'.repeat(64)
+    const options = { templateOperationStorage, workspaceMoveReconciliation: true,
+      getState: () => ({ status: 'ready', pending: [], epoch: '1', revision: '1' }) }
+    const first = business(vi.fn().mockResolvedValue(jsonBusiness(503, { status: 'unknown', operationId, requestHash })), options).provider
+    await expect(first.executeTemplate({ kind: 'duplicate', operationId, folderId: 'private-home',
+      expectedRevision: '3', name: '可见标题', sourceEpoch: '1', sourceRevision: '1' })).resolves.toMatchObject({ status: 'unknown' })
+    expect(JSON.parse([...saved.values()][0])).toEqual({ operationId, folderId: 'private-home', expectedRevision: '3', requestHash })
+    first.reset('disposed')
+
+    const strangerRequest = vi.fn().mockResolvedValue(jsonBusiness(200, bizSnapshot('3', { principalId: 'bob' })))
+    const other = business(strangerRequest, options)
+    other.change({ authenticated: true, generation: 1, principalId: 'bob' })
+    await other.provider.load()
+    expect(other.provider.getPendingTemplate()).toBeNull()
+    await expect(other.provider.query(operationId)).rejects.toMatchObject({ code: 'BUSINESS_OPERATION_NOT_FOUND' })
+    expect(strangerRequest).toHaveBeenCalledTimes(1)
+
+    const receipt = { kind: 'duplicate', operationId, status: 'committed', requestHash, revision: '3', replayed: true, newDocId: 'copy' }
+    const request = vi.fn().mockResolvedValueOnce(jsonBusiness(200, bizSnapshot('3', { isTemplate: false })))
+      .mockResolvedValueOnce(jsonBusiness(200, receipt))
+    const { provider } = business(request, options)
+    await provider.load()
+    expect(provider.getPendingTemplate()).toBe(operationId)
+    await expect(provider.query(operationId)).resolves.toMatchObject(receipt)
+    expect(request.mock.calls.map(([, requestOptions]) => requestOptions.method)).toEqual(['GET', 'GET'])
+    expect(request.mock.calls[1][0]).toContain('/business-operations/' + operationId + '?requestHash=' + encodeURIComponent(requestHash))
+    expect(provider.getPendingTemplate()).toBeNull()
+    expect(saved.size).toBe(0)
+    provider.reset('disposed')
+    other.provider.reset('disposed')
+  })
+  it('ends a template recovery only when the host confirms the original key was not submitted', async () => {
+    const operationId = 'aborted-template-copy'
+    const request = vi.fn().mockRejectedValueOnce(new Error('request aborted'))
+      .mockResolvedValueOnce(jsonBusiness(200, { status: 'unknown', operationId }))
+      .mockResolvedValueOnce(jsonBusiness(200, { status: 'not-submitted', kind: 'duplicate', operationId }))
+    const { provider } = business(request, { workspaceMoveReconciliation: true,
+      getState: () => ({ status: 'ready', pending: [], epoch: '1', revision: '1' }) })
+    await expect(provider.executeTemplate({ kind: 'duplicate', operationId, folderId: 'private-home',
+      expectedRevision: '3', name: '模板', sourceEpoch: '1', sourceRevision: '1' })).resolves.toMatchObject({ status: 'unknown' })
+    await expect(provider.query(operationId)).rejects.toMatchObject({ code: 'BUSINESS_TEMPLATE_NOT_SUBMITTED' })
+    expect(provider.getPendingTemplate()).toBeNull()
+    expect(provider.getPending()).toEqual([])
+    expect(request.mock.calls.map(([url, init]) => [url.split('/').at(-1), init.method])).toEqual([
+      ['business-operations', 'POST'], [operationId, 'GET'], ['reconcile', 'POST'],
+    ])
+    provider.reset('disposed')
+  })
   it('preserves the live template state and only confirms matching template receipts', async () => {
     const snap = bizSnapshot('3', { isTemplate: true, ownerId: 'alice' })
     snap.capabilities.canConvertTemplate = true
@@ -274,6 +330,57 @@ describe('document business original key and push state', () => {
     expect(request.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
     provider.reset('disposed')
   })
+  it.each(['template', 'duplicate'])('retains a masked %s write for an original-key query after authorization refresh', async kind => {
+    const operationId = 'masked-' + kind
+    const body = kind === 'template'
+      ? { kind, operationId, expectedRevision: '3', value: true }
+      : { kind, operationId, expectedRevision: '3', folderId: 'home', name: '模板', sourceEpoch: '1', sourceRevision: '1' }
+    const result = { operationId, kind, status: 'committed', revision: '4', requestHash: 'sha256:' + 'a'.repeat(64), replayed: true,
+      ...(kind === 'template' ? { isTemplate: true } : { newDocId: 'created' }) }
+    const request = vi.fn().mockResolvedValueOnce(jsonBusiness(403, { code: 'PG_BUSINESS_NOT_FOUND' }))
+      .mockResolvedValueOnce(jsonBusiness(200, result))
+    const { provider } = business(request, { getState: () => ({ status: 'ready', pending: [], epoch: '1', revision: '1' }) })
+    await expect(provider.execute(body)).resolves.toMatchObject({ status: 'unknown' })
+    provider.reset('authorization-required')
+    expect(provider.getPending()).toEqual([{ operationId, kind }])
+    await expect(provider.query(operationId)).resolves.toMatchObject(result)
+    expect(request.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET'])
+    provider.reset('disposed')
+  })
+  it('clears a pending duplicate only for the matching terminal rejection from Java', async () => {
+    const body = { kind: 'duplicate', operationId: 'original-duplicate', expectedRevision: '3', folderId: 'home', name: '副本', sourceEpoch: '1', sourceRevision: '1' }
+    const requestHash = 'sha256:' + 'a'.repeat(64)
+    const unknown = { status: 'unknown', operationId: body.operationId, requestHash }
+    const rejected = { ...unknown, status: 'rejected', kind: 'duplicate', code: 'PG_BUSINESS_CONFLICT', replayed: true }
+    const request = vi.fn().mockResolvedValueOnce(jsonBusiness(503, unknown)).mockResolvedValueOnce(jsonBusiness(200, unknown))
+      .mockResolvedValueOnce(jsonBusiness(200, { ...rejected, requestHash: 'sha256:' + 'b'.repeat(64) }))
+      .mockResolvedValueOnce(jsonBusiness(200, rejected))
+    const { provider } = business(request, { workspaceMoveReconciliation: true, getState: () => ({ status: 'ready', pending: [], epoch: '1', revision: '1' }) })
+    await expect(provider.execute(body)).resolves.toMatchObject({ status: 'unknown' })
+    await expect(provider.query(body.operationId)).resolves.toMatchObject({ status: 'unknown' })
+    expect(provider.getPending()).toHaveLength(1)
+    await expect(provider.query(body.operationId)).rejects.toMatchObject({ code: 'PG_BUSINESS_CONFLICT', status: 409 })
+    expect(provider.getPending()).toEqual([])
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(['POST', 'GET', 'POST', 'GET'])
+    provider.reset('disposed')
+  })
+  it('resubmits an unacknowledged directory import with the original file and idempotency key', async () => {
+    const body = { operationId: 'original-import', folderId: 'destination', assetId: 'asset-original', format: 'txt', name: '导入文档' }
+    const requestHash = 'sha256:' + 'c'.repeat(64)
+    const unknown = { status: 'unknown', operationId: body.operationId, code: 'OPERATION_UNKNOWN' }
+    const committed = { ...unknown, status: 'committed', kind: 'directory-import', requestHash, folderId: body.folderId, newDocId: 'new-document',
+      javaReceipt: { folderId: body.folderId, newDocId: 'new-document', requestHash, assetChecksum: requestHash,
+        candidateHash: requestHash, workspaceRevision: '1', policyRevision: '1' } }
+    const request = vi.fn().mockRejectedValueOnce(Error('lost first request')).mockResolvedValueOnce(jsonBusiness(200, unknown))
+      .mockResolvedValueOnce(jsonBusiness(200, committed))
+    const { provider } = business(request)
+    expect(await provider.importToFolder(body)).toMatchObject({ status: 'unknown' })
+    expect(await provider.query(body.operationId)).toMatchObject({ status: 'committed', newDocId: 'new-document' })
+    expect(request.mock.calls.map(([, options]) => options.method)).toEqual(['POST', 'GET', 'POST'])
+    expect(JSON.parse(request.mock.calls[2][1].body)).toEqual(body)
+    expect(provider.getPending()).toEqual([])
+    provider.reset('disposed')
+  })
   it.each([401, 403, 404, 503])('query %s keeps original unknown and never repeats POST', async status => {
     const request = vi.fn(async (url, init) => init.method === 'POST' ? Promise.reject(Error('lost ACK')) : jsonBusiness(status, { code: 'CURRENT_QUERY_DENIED' }))
     const { provider } = business(request)
@@ -287,6 +394,19 @@ describe('document business original key and push state', () => {
   it('preparation failure is unsent, without an unknown pending operation', async () => {
     const request = vi.fn(), { provider } = business(request, { csrfToken: () => { throw Error('CSRF unavailable') } })
     await expect(provider.execute(bizCommand)).rejects.toThrow('CSRF unavailable'); expect(request).not.toHaveBeenCalled(); expect(provider.getPending()).toEqual([]); provider.reset('disposed')
+  })
+  it.each(['favorite', 'follow'].flatMap(kind => [200, 401, 403, 404].map(status => [kind, status])))
+  ('queries the original %s receipt after an ambiguous %s response', async (kind, status) => {
+    const command = { ...bizCommand, kind, operationId: 'original-' + kind }
+    const receipt = { operationId: command.operationId, kind, status: 'committed',
+      requestHash: 'sha256:' + 'b'.repeat(64), replayed: false }
+    const request = vi.fn().mockResolvedValueOnce(jsonBusiness(status, status === 200 ? { ...receipt, revision: '2' } : { code: 'PG_BUSINESS_NOT_FOUND' }))
+      .mockResolvedValueOnce(jsonBusiness(200, { ...receipt, revision: '1', replayed: true }))
+    const { provider } = business(request)
+    await expect(provider.execute(command)).resolves.toMatchObject({ status: 'unknown' })
+    await expect(provider.query(command.operationId)).resolves.toMatchObject({ status: 'committed', revision: '1' })
+    expect(request.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET'])
+    provider.reset('disposed')
   })
   it('does not regress a newer authorized projection when an old read arrives late', async () => {
     let release

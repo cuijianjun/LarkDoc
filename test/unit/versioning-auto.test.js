@@ -24,6 +24,15 @@ function mount(extra = {}) {
 }
 
 describe('automatic history versions', () => {
+  it('uses acknowledged local edits instead of editor updates when configured by a durable host', async () => {
+    const { doc, session, provider } = mount()
+    session.setAutoSnapshot({ debounce: 0, onCommit: true })
+    doc.setContent('<p data-block-id="auto_p">本地编辑器已更新</p>')
+    expect(session._autoVersionTimer).toBeNull()
+    session.noteCommittedBodyEdit()
+    await vi.waitFor(async () => expect(await provider.list({ documentId: session.documentId })).toHaveLength(1))
+  })
+
   it('does not submit on every edit — the record lands after the quiet window, not per keystroke', async () => {
     const { doc, session, provider } = mount()
     doc.setContent('<p data-block-id="auto_p">第一次编辑</p>')
@@ -57,6 +66,79 @@ describe('automatic history versions', () => {
     expect(await session.requestAutoVersion()).not.toBeNull()
     expect(await session.requestAutoVersion()).toBeNull()
     expect(await provider.list({ documentId: session.documentId })).toHaveLength(1)
+  })
+
+  it('queries the original automatic capture key without marking an unknown result as saved', async () => {
+    const createSnapshot = vi.fn(async () => ({ status: 'unknown', operationId: 'auto-origin' }))
+    const queryOperation = vi.fn(async () => ({ status: 'unknown' }))
+    const provider = { ...createMemoryVersioningProvider(), isRemote: true, createSnapshot, queryOperation }
+    const { session } = mount({ provider })
+    expect(await session.requestAutoVersion()).toBeNull()
+    expect(queryOperation).toHaveBeenCalledWith('auto-origin')
+    expect(createSnapshot).toHaveBeenCalledOnce()
+    expect(session._autoVersionSignature).toBe('')
+  })
+
+  it.each([false, true])('continues a durable history capture with its original key (submitted=%s)', async submitted => {
+    const operationId = 'auto-history-1-18'
+    const version = { status: 'committed', kind: 'auto', operationId, sourceEpoch: '1', sourceRevision: '18' }
+    const onSubmitted = vi.fn(), onSettled = vi.fn()
+    const createSnapshot = vi.fn(async input => { input.onAutoVersionSubmitted?.(); return version })
+    const queryOperation = vi.fn(async () => version)
+    const provider = { ...createMemoryVersioningProvider(), isRemote: true, createSnapshot, queryOperation }
+    const { session } = mount({ provider })
+    session.setAutoSnapshot({ onCommit: true })
+    session.noteCommittedBodyEdit({ epoch: '1', revision: '18', operationId, submitted, onSubmitted, onSettled })
+    expect(await session.requestAutoVersion()).toEqual(version)
+    if (submitted) {
+      expect(queryOperation).toHaveBeenCalledExactlyOnceWith(operationId)
+      expect(createSnapshot).not.toHaveBeenCalled()
+      expect(onSubmitted).not.toHaveBeenCalled()
+    } else {
+      expect(createSnapshot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId, expectedRevision: '18', purpose: 'auto' }))
+      expect(queryOperation).not.toHaveBeenCalled()
+      expect(onSubmitted).toHaveBeenCalledOnce()
+    }
+    expect(onSettled).toHaveBeenCalledOnce()
+    expect(session._autoVersionSignature).toBe('')
+  })
+
+  it.each(['OPERATION_UNKNOWN', 'COMMIT_UNKNOWN'])('only resends a capture when the server has no operation (%s)', async code => {
+    const operationId = 'auto-history-original'
+    const version = { status: 'committed', kind: 'auto', operationId, sourceEpoch: '1', sourceRevision: '18' }
+    const onSettled = vi.fn()
+    const queryOperation = vi.fn(async () => ({ status: 'unknown', code, operationId }))
+    const createSnapshot = vi.fn(async () => version)
+    const provider = { ...createMemoryVersioningProvider(), isRemote: true, createSnapshot, queryOperation }
+    const { session } = mount({ provider })
+    session.setAutoSnapshot({ onCommit: true })
+    session.noteCommittedBodyEdit({ epoch: '1', revision: '18', operationId, submitted: true, onSettled })
+    expect(await session.requestAutoVersion()).toEqual(code === 'OPERATION_UNKNOWN' ? version : null)
+    expect(queryOperation).toHaveBeenCalledExactlyOnceWith(operationId)
+    if (code === 'OPERATION_UNKNOWN') {
+      expect(createSnapshot).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId, expectedRevision: '18', expectedEpoch: '1' }))
+      expect(onSettled).toHaveBeenCalledOnce()
+    } else {
+      expect(createSnapshot).not.toHaveBeenCalled()
+      expect(onSettled).not.toHaveBeenCalled()
+    }
+  })
+
+  it('drops an automatic capture receipt from the previous version provider', async () => {
+    let complete
+    const createSnapshot = vi.fn(() => new Promise(resolve => { complete = resolve }))
+    const queryOperation = vi.fn()
+    const provider = { ...createMemoryVersioningProvider(), isRemote: true, createSnapshot, queryOperation }
+    const { session } = mount({ provider })
+    const pending = session.requestAutoVersion()
+    await vi.waitFor(() => expect(createSnapshot).toHaveBeenCalledOnce())
+    const replacement = { ...createMemoryVersioningProvider(), queryOperation: vi.fn() }
+    session.setProvider('versioning', replacement)
+    complete({ status: 'unknown', operationId: 'previous-auto' })
+    await expect(pending).resolves.toBeNull()
+    expect(queryOperation).not.toHaveBeenCalled()
+    expect(replacement.queryOperation).not.toHaveBeenCalled()
+    expect(session._autoVersionSignature).toBe('')
   })
 
   it('stays silent and keeps the body editable when the version provider fails', async () => {

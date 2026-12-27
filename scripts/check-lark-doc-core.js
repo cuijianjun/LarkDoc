@@ -1402,14 +1402,20 @@ check('Code language changes preserve code and highlighting escapes HTML', () =>
 })
 async function checkCodeHighlightLazy() {
   const close = openDom()
+  let nodeView
   try {
-    const { nodeView } = codeNodeViewFor({ language: 'javascript' })
-    await new Promise(resolve => setTimeout(resolve, 40))
+    nodeView = codeNodeViewFor({ language: 'javascript' }).nodeView
+    const deadline = Date.now() + 3000
+    while (!codeHighlightHtml(nodeView).includes('hljs-keyword') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
     const html = codeHighlightHtml(nodeView)
     assert(html.includes('hljs-keyword'), 'The highlighter should load after a code block is rendered')
     assert(!html.includes('<script>'))
-    nodeView.destroy()
-  } finally { close() }
+  } finally {
+    nodeView?.destroy()
+    close()
+  }
   console.log('PASS CodeNode lazy-loads highlight.js core and escapes the fallback')
 }
 async function checkEcsUploadBoundary() {

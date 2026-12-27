@@ -23,10 +23,10 @@ afterEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }); window.matchMedia = originalMedia
 })
 
-async function nativeComments(threads = []) {
+async function nativeComments(threads = [], props = {}) {
   const element = document.createElement('div'); document.body.appendChild(element)
   const comments = createMemoryCommentsProvider({ threads })
-  const doc = new LarkDoc({ element, storage: 'none', comments, user: { id: 'alice', name: 'Alice' }, content: '<p>正文目标</p>' }); mounted.push(doc)
+  const doc = new LarkDoc({ element, storage: 'none', comments, user: { id: 'alice', name: 'Alice' }, content: '<p>正文目标</p>', ...props }); mounted.push(doc)
   const host = doc._handle.nativeHost.host, editor = doc.getEditor()
   await host.loadComments()
   return { doc, element, host, editor, comments }
@@ -47,6 +47,79 @@ describe('persistent mobile comment launcher', () => {
     element.querySelector('[aria-label="折叠评论"]').click()
     await vi.waitFor(() => expect(element.querySelector('[aria-label="展开评论"]')).not.toBeNull())
     expect(element.querySelector('.is-reference-drawer')).toBeNull()
+  })
+
+  it('手机评论与 AI 助手互相切换时保留草稿且不重复请求', async () => {
+    const cancel = vi.fn()
+    const stream = vi.fn(({ onStart }) => { onStart(); return { cancel } })
+    const threadId = 'assistant-switch', author = { id: 'alice', name: 'Alice' }
+    const { host } = await nativeComments([{ id: threadId, scope: 'document', author,
+      replies: [{ id: 'starter-reply', author, content: '原评论', createdAt: Date.now() }] }],
+    { config: { layout: { compactHeader: true } }, ai: { stream } })
+    const root = host.$refs.root
+    const find = selector => vi.waitFor(() => {
+      const element = root.querySelector(selector)
+      expect(element).not.toBeNull()
+      return element
+    })
+    const openAI = async () => {
+      (await find('.lark-doc-mobile-actions-toggle')).click()
+      const action = await find('[data-topbar-more-id="ai"]')
+      expect(action.disabled).toBe(false)
+      action.click()
+    }
+    const launcher = await find('.lark-doc-comment-launcher')
+    launcher.getBoundingClientRect = () => ({ bottom: 104 })
+    host.refreshPanels()
+    expect(root.style.getPropertyValue('--ld-mobile-comment-launcher-bottom')).toBe('112px')
+    launcher.firstElementChild.click()
+    await find('.is-reference-drawer')
+    expect(root.hasAttribute('data-mobile-comment-overlay')).toBe(true)
+    expect(root.style.getPropertyValue('--ld-mobile-comment-launcher-bottom')).toBe('')
+    host.setCommentDraft(threadId, '保留评论草稿')
+
+    await openAI()
+    const ai = await find('.lark-doc-ai-panel')
+    await vi.waitFor(() => expect(root.hasAttribute('data-mobile-comment-overlay')).toBe(false))
+    expect(stream).not.toHaveBeenCalled()
+    const prompt = ai.querySelector('textarea')
+    prompt.value = '保留助手草稿'
+    prompt.dispatchEvent(new window.Event('input', { bubbles: true }))
+    const showComments = await find('.lark-doc-comment-launcher > button')
+    showComments.click()
+    await find('.is-reference-drawer')
+    expect(root.hasAttribute('data-mobile-comment-overlay')).toBe(true)
+    expect(ai.isConnected).toBe(true)
+    await openAI()
+    await vi.waitFor(() => expect(root.hasAttribute('data-mobile-comment-overlay')).toBe(false))
+    expect(ai.querySelector('textarea').value).toBe('保留助手草稿')
+    expect(host.commentDraftOf(threadId)).toBe('保留评论草稿')
+    expect(stream).not.toHaveBeenCalled()
+
+    const send = await find('[aria-label="发送AI 助手"]')
+    await vi.waitFor(() => expect(send.disabled).toBe(false))
+    send.click()
+    await vi.waitFor(() => expect(stream).toHaveBeenCalledOnce())
+    const [{ prompt: question, onChunk }] = stream.mock.calls[0]
+    expect(question).toBe('保留助手草稿')
+    onChunk('测试回复')
+    showComments.click()
+    await find('.is-reference-drawer')
+    onChunk('继续生成')
+    await openAI()
+    await vi.waitFor(() => expect(root.hasAttribute('data-mobile-comment-overlay')).toBe(false))
+    await vi.waitFor(() => expect(ai.querySelector('.lark-doc-ai-result').textContent).toContain('测试回复继续生成'))
+    expect(stream).toHaveBeenCalledOnce()
+    const stop = ai.querySelector('.lark-doc-ai-stop-footer button')
+    expect(stop?.textContent).toBe('停止')
+    stop.click()
+    await vi.waitFor(() => expect(ai.querySelector('.lark-doc-ai-status').textContent).toBe('已停止'))
+    expect(ai.querySelector('.lark-doc-ai-stop-footer')).toBeNull()
+    expect(cancel).toHaveBeenCalledOnce()
+    onChunk('过期片段')
+    expect(ai.querySelector('.lark-doc-ai-result').textContent).toBe('测试回复继续生成')
+    ai.querySelector('.lark-doc-panel-heading button').click()
+    await vi.waitFor(() => expect(ai.isConnected).toBe(false))
   })
 
   it.each(['provider', 'view', 'feature'])('removes and rejects the old native launcher after %s loss', async reason => {
@@ -197,7 +270,7 @@ describe('reference page seven anchored comments drawer', () => {
   it('keeps the sticky drawer header above every card stacking context without changing desktop stacking', () => {
     // jsdom cannot hit-test a scrolled sticky element. Guard the actual cascade
     // relationship responsible for reply text covering the native reader button.
-    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comments.css'), 'utf8'))
+    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comment-panel.css'), 'utf8'))
     const rules = new Map()
     css.walkRules(rule => rules.set(rule.selector, rule))
     const base = rules.get('.lark-doc .lark-doc-comment-panel')
@@ -309,7 +382,9 @@ describe('reference page seven anchored comments drawer', () => {
     const quote = ui.el.querySelector('.lark-doc-comment-quote'); quote.click()
     expect(onLocate).toHaveBeenCalledWith('image')
     const reaction = ui.el.querySelector('.lark-doc-comment-reaction')
-    expect(reaction.textContent).toContain('👍｜崔健军'); reaction.click()
+    expect(reaction.querySelector('[role="img"][aria-label="赞"] svg')).not.toBeNull()
+    expect(reaction.textContent).toContain('｜崔健军')
+    reaction.click()
     expect(onReaction).toHaveBeenCalledWith('image', 'r1', '👍', true)
     expect(ui.el.textContent).toContain('评论 (2)'); expect(ui.el.textContent).not.toContain('评论 (3)')
     expect(document.body.style.overflow).not.toBe('hidden')
@@ -348,8 +423,24 @@ describe('document likes use the existing authoritative information port', () =>
     expect(host.commentDocumentLike.pending).toBe('original-like')
     expect(await host.toggleDocumentCommentLike()).toBe(true)
     expect(host.commentDocumentLike.snapshot.liked).toBe(true)
+    expect(host.commentDocumentLike.celebrate).toBe(false)
     expect(documentInformation.mock.calls.filter(call => call[0] === 'request')).toHaveLength(1)
     expect(documentInformation).toHaveBeenCalledWith('query', 'original-like')
+  })
+  it('celebrates only a newly confirmed like', async () => {
+    const documentInformation = vi.fn(async (action, input) => {
+      if (action === 'read') return { revision: '1', total: '0', liked: false }
+      if (action === 'request') return { status: 'committed', like: {
+        revision: input.liked ? '2' : '3', total: input.liked ? '1' : '0', liked: input.liked,
+      } }
+    })
+    const host = owner({ isRemote: true, documentInformation })
+    await host.loadDocumentCommentLikes()
+    expect(host.commentDocumentLike.celebrate).toBeUndefined()
+    expect(await host.toggleDocumentCommentLike()).toBe(true)
+    expect(host.commentDocumentLike.celebrate).toBe(true)
+    expect(await host.toggleDocumentCommentLike()).toBe(true)
+    expect(host.commentDocumentLike.celebrate).toBe(false)
   })
   it('drops a late like read after the principal changes', async () => {
     let finish
@@ -518,7 +609,7 @@ it('keeps the nine-action density scoped to the document variant and leaves the 
   // Numbers come from the real-device capture native-comment-more-verified
   // (1080×2400 @2.75 → 393 CSS px) and its XML bounds: label rows 91.3 CSS
   // apart, first label 52 CSS below the card top, 11px/15px labels.
-  const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comments.css'), 'utf8'))
+  const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comment-panel.css'), 'utf8'))
   const rules = new Map()
   css.walkRules(rule => rules.set(rule.selector, rule))
   const value = (selector, prop) => rules.get(selector)?.nodes.filter(node => node.type === 'decl' && node.prop === prop).at(-1)?.value
@@ -742,7 +833,7 @@ describe('M20 mobile reply More actions', () => {
       const menu = await more(element)
       expect(menu.style.top).toBe('244px'); expect(menu.style.left).toBe('38px')
       expect(menu.style.maxWidth).toBe('326px')
-      const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comments.css'), 'utf8')), rules = new Map()
+      const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comment-panel.css'), 'utf8')), rules = new Map()
       css.walkRules(rule => rules.set(rule.selector, rule))
       const value = (selector, prop) => rules.get(selector)?.nodes.findLast(node => node.type === 'decl' && node.prop === prop)?.value
       expect(value('.lark-doc .lark-doc-comment-reply-menu.is-mobile-menu', 'width')).toBe('328px')
@@ -917,7 +1008,7 @@ describe('M20 delete confirmation ownership and scroll locks', () => {
     expect([...dialog.querySelectorAll('button')].map(button => button.textContent)).toEqual(['删除评论', '取消'])
     expect(dialog.querySelector('[aria-label="确认删除评论"]')).not.toBeNull()
     expect(document.activeElement).toBe(dialog.querySelector('[aria-label="取消删除评论"]'))
-    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comments.css'), 'utf8')), rules = new Map()
+    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comment-panel.css'), 'utf8')), rules = new Map()
     css.walkRules(rule => rules.set(rule.selector, rule))
     const value = (selector, prop) => rules.get(selector)?.nodes.findLast(node => node.type === 'decl' && node.prop === prop)?.value
     const mask = '.lark-doc .lark-doc-comment-delete-mask', wrapper = '.lark-doc .lark-doc-comment-delete-dialog', button = wrapper + ' button'
@@ -931,7 +1022,7 @@ describe('M20 delete confirmation ownership and scroll locks', () => {
   it('puts the actual root-owned confirmation mask above the native comment layer', () => {
     const { open, host } = surface('drawer'), dialog = open()
     expect(dialog.parentElement.parentElement).toBe(host)
-    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comments.css'), 'utf8'))
+    const css = postcss.parse(readFileSync(resolve(__dirname, '../../src/styles/comment-panel.css'), 'utf8'))
     let mask, layer
     css.walkRules(rule => {
       const z = rule.nodes.find(node => node.type === 'decl' && node.prop === 'z-index')?.value
@@ -981,5 +1072,37 @@ describe('M20 delete confirmation ownership and scroll locks', () => {
     dialog.querySelector('[aria-label="取消删除评论"]').click()
     expect(tree.activeElement).toBe(foreign)
     expect(document.body.style.overflow).toBe('auto')
+  })
+})
+
+describe('desktop document comment jump', () => {
+  it('turns into a grey reached capsule at the comments and returns to top', () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+    window.matchMedia = () => Object.assign(new EventTarget(), { matches: false })
+    const root = document.createElement('section'), main = document.createElement('main'), paper = document.createElement('div'), host = document.createElement('div')
+    root.className = 'lark-doc'; main.className = 'lark-doc-main'; main.style.overflowY = 'scroll'
+    root.append(main, host); main.append(paper); document.body.append(root)
+    Object.defineProperty(main, 'scrollHeight', { configurable: true, value: 2000 })
+    Object.defineProperty(main, 'clientHeight', { configurable: true, value: 600 })
+    main.scrollTo = vi.fn()
+    const handlers = { onToggleSidebar: vi.fn() }
+    const ui = createCommentPanel({ host, inlineHost: paper, handlers }); mounted.push(ui)
+    const state = { desktopComments: true, documentInline: true, launcher: { available: true, top: 0 }, documentCommentCount: 1, items: [] }
+    ui.update(state)
+    const jump = root.querySelector('.lark-doc-document-comment-jump')
+    expect(jump).not.toBeNull()
+    expect(jump.classList.contains('is-reached')).toBe(false)
+    expect(jump.title).toBe('查看全文评论')
+    main.scrollTop = 300
+    ui.update({})
+    expect(jump.classList.contains('is-reached')).toBe(true)
+    expect(jump.title).toBe('返回顶部')
+    expect(jump.getAttribute('aria-label')).toBe('返回顶部')
+    jump.click()
+    expect(main.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' })
+    main.scrollTop = 0
+    ui.update({})
+    expect(jump.classList.contains('is-reached')).toBe(false)
+    expect(jump.title).toBe('查看全文评论')
   })
 })

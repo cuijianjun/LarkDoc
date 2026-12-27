@@ -66,6 +66,7 @@ export default {
     onSelectionUpdate() {
       if (!this.editor) return
       const { selection } = this.editor.state
+      if (this._dismissedBubbleSelection && !this._dismissedBubbleSelection.eq(selection)) this._dismissedBubbleSelection = null
       if (this.selectionHasFocus()) this.savedSelection = { from: selection.from, to: selection.to }
       // 原来这里是 `[...this.outline].reverse().find(...)`：2,000 个标题时每次按键
       // 复制一个 2,000 元素的数组，纯属白花。
@@ -79,10 +80,11 @@ export default {
       if (!this.editor) return
       this.selectionBatcher().schedule(SELECTION_LAYOUT_KEY, () => this.runSelectionLayout())
     },
-    /** 只读正文的浏览器长按选区不会令不可编辑的 PM 根节点获得焦点。 */
+    /** 只读正文的原生选区可能不会令不可编辑的 PM 根节点获得焦点。 */
     selectionHasFocus() {
+      if (this.effectiveReadonly && !this._mobileEditorMedia?.matches) return !!this.readonlyCommentSelection?.(true)
       if (this.editor?.isFocused) return true
-      if (!this.effectiveReadonly || !this._mobileEditorMedia?.matches) return false
+      if (!this.effectiveReadonly) return false
       const dom = this.editor?.view?.dom, selection = dom?.ownerDocument.getSelection()
       return !!selection && !selection.isCollapsed && dom.contains(selection.anchorNode) && dom.contains(selection.focusNode)
     },
@@ -92,7 +94,9 @@ export default {
       // A hover decoration must not write the old caret back before ProseMirror observes the click.
       if (nativeTextSelectionPending(this.editor.view)) return
       const { selection } = this.editor.state
-      if (!this.handlePressed && !this.blockMenuOpen && !this.blockTypeMenuOpen) this.positionBlockHandle(this.currentBlockRange())
+      if ((window.innerWidth <= 760 || this.handleHovering) && !this.handlePressed && !this.blockMenuOpen && !this.blockTypeMenuOpen) {
+        this.positionBlockHandle(this.currentBlockRange())
+      }
       this.updateTableBoundary()
       this.updateCalloutTools()
       // v7：表格内选区由「唯一浮窗」.lark-doc-table-tools 按 text / table 双模式接管，
@@ -100,17 +104,36 @@ export default {
       // 文字 / 点选择条时上下各一条浮窗）。buildTableToolsState() 只读、不挂 DOM，
       // 与 v5 的「唯一浮窗」判定同源，不会出现两套状态机。
       const tableToolsOpen = this.buildTableToolsState?.().open === true
-      const visible = !selection.empty && !selection.node && (!this.effectiveReadonly || this._mobileEditorMedia?.matches)
-        && this.selectionHasFocus() && !tableToolsOpen
+      if (this._clickedCaret?.eq(selection) && this._clickedCaret.$from.doc === selection.$from.doc) this._clickedCaret = selection
+      else this._clickedCaret = null
+      const caret = this._clickedCaret === selection && !this.effectiveReadonly && !this._mobileEditorMedia?.matches &&
+        !this.editor.view.composing && !this.menuOpen && !this.blockMenuOpen && !this.editor.isActive('table')
+      const { $from } = selection
+      const column = selection.empty && $from?.depth >= 2 && $from.node(-1).type.name === 'column' &&
+        ['paragraph', 'heading'].includes($from.parent.type.name) && this.$refs?.root?.dataset?.themePreset === 'feishu' &&
+        !this._mobileEditorMedia?.matches && !this.menuOpen && !this.blockMenuOpen && !this.editor.view.composing &&
+        this.writable() && this.featureEnabled('columns') && this.featureEnabled('blockStyle') &&
+        this.editor.view.nodeDOM($from.before($from.depth - 1))
+      const visible = !!(!selection.empty || caret || column) && !selection.node && this.selectionHasFocus() &&
+        !tableToolsOpen && !this._dismissedBubbleSelection?.eq(selection)
       this.bubbleVisible = visible
-      if (visible) this.bubblePosition = this.bubbleBarPosition(selection)
+      if (visible) this.bubblePosition = this.bubbleBarPosition(selection, column)
       else { this.closeBubbleAlignMenu(); this.closeBubbleHeadingMenu() }
     },
     /** 气泡条坐标：只有真的要显示时才测（原来不论显不显示都先 `coordsAtPos` 一次）。 */
-    bubbleBarPosition(selection) {
+    bubbleBarPosition(selection, column) {
       const view = this.editor.view
+      if (column) {
+        const rect = column.getBoundingClientRect()
+        const caret = view.coordsAtPos(selection.from)
+        const emptyLine = !selection.$from.parent.content.size && view.nodeDOM(selection.$from.before())
+        return { column, emptyLine, left: rect.left, above: rect.top, below: caret.bottom }
+      }
       const coords = view.coordsAtPos(selection.from)
+      const count = this.$refs?.root?.dataset?.themePreset === 'feishu' && !this._mobileEditorMedia?.matches
+        && (!selection.empty || this._clickedCaret === selection) && !selection.node && !selection.$anchorCell
       return {
+        selectionCount: count ? Array.from(selection.empty ? selection.$from.parent.textContent : this.editor.state.doc.textBetween(selection.from, selection.to, '').replace(/\n/g, '')).length : 0,
         left: coords.left,
         above: coords.top,
         below: view.coordsAtPos(selection.to).bottom,

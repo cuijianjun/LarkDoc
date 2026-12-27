@@ -203,7 +203,8 @@ export const remoteConversionMethods = {
         this._pendingExportOwner = scope.owner
       }
       try {
-        const result = scope.operationId ? await scope.session.queryConversion(scope.operationId) : await scope.session.requestExport({ format: scope.format })
+        const result = scope.operationId ? await scope.session.queryConversion(scope.operationId) :
+          await scope.session.requestExport({ format: scope.format, ...(scope.versionId ? { versionId: scope.versionId } : {}) })
         // Dismissal may retire output, but a sent operation still needs its original query key.
         if (!owner()) return null
         const valid = result && result.operation === 'export' && (result.requestedFormat === scope.format || result.status === 'unknown' && result.requestedFormat === undefined) &&
@@ -225,7 +226,8 @@ export const remoteConversionMethods = {
         } else if (['failed', 'blocked'].includes(result.status)) {
           this.exportPendingOperationId = ''; this.exportPendingFormat = ''; this.exportPendingFileName = ''
           this._pendingExportOwner = null
-          this.exportToast = result.status === 'failed' ? '导出任务失败，未生成文件；可显式发起新请求。' : '受控导出依赖尚未接通，未创建任务或生成文件；可显式选择本地导出。'
+          this.exportToast = result.status === 'failed' ? '导出任务失败，未生成文件；可显式发起新请求。'
+            : scope.versionId ? '此版本的受控导出服务尚未接通，未生成文件。' : '受控导出依赖尚未接通，未创建任务或生成文件；可显式选择本地导出。'
         } else throw new Error('CONVERSION_RESULT_INVALID')
         return result
       } catch (error) {

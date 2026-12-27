@@ -1,6 +1,8 @@
 import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
+import { mentionInitial } from '../core/blocks/mention'
 import { safeUrl } from '../core/documentOperations'
 import { createNetworkPolicy } from '../core/policy/network'
+import { iconNode } from './icon'
 
 function button(className, type = 'button') {
   const node = document.createElement('button')
@@ -16,7 +18,7 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
   let optionNodes = []
   let checkbox = null
   let confirm = null
-  let empty = null
+  let hint = null
   let disposed = false, gesture = null, suppressClickUntil = 0
   const positions = new Map()
   const active = node => !disposed && state.open && root?.isConnected && root.contains(node)
@@ -33,6 +35,24 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
     root.className = 'lark-doc-mention-panel'
     setAttr(root, 'role', 'dialog')
     setAttr(root, 'aria-label', '提及')
+    root.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !active(root)) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        handlers.onCancel?.()
+        return
+      }
+      const index = tabNodes.indexOf(event.target)
+      if (index < 0 || event.ctrlKey || event.metaKey || event.altKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const count = tabNodes.length
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 :
+        (index + (event.key === 'ArrowLeft' ? -1 : 1) + count) % count
+      handlers.onKind?.(tabNodes[next].__ldMentionId)
+      tabNodes[next]?.focus({ preventScroll: true })
+    })
 
     const header = document.createElement('div')
     header.className = 'lark-doc-mention-mobile-header'
@@ -53,7 +73,13 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
     list.className = 'lark-doc-mention-list'
     setAttr(list, 'role', 'listbox')
     root.appendChild(list)
-    const recovery = button('lark-doc-mention-confirm')
+    const feedback = document.createElement('div')
+    feedback.className = 'lark-doc-mention-feedback'
+    const message = document.createElement('p')
+    message.className = 'lark-doc-mention-empty'
+    setAttr(message, 'role', 'status')
+    feedback.append(message)
+    const recovery = button('lark-doc-mention-retry')
     recovery.addEventListener('mousedown', event => event.preventDefault())
     recovery.addEventListener('click', () => {
       if (choose(recovery) && !state.loading) {
@@ -91,7 +117,7 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
     footer.className = 'lark-doc-mention-footer'
     const label = document.createElement('label')
     label.className = 'lark-doc-mention-notify'
-    const preserveFocus = event => { if (state.mobile) event.preventDefault() }
+    const preserveFocus = event => event.preventDefault()
     label.addEventListener('pointerdown', preserveFocus)
     label.addEventListener('mousedown', preserveFocus)
     checkbox = document.createElement('input')
@@ -101,12 +127,21 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
     const labelText = document.createElement('span')
     setText(labelText, '同时发送通知')
     label.append(checkbox, labelText)
+    const grant = document.createElement('label')
+    grant.className = label.className
+    grant.addEventListener('pointerdown', preserveFocus)
+    grant.addEventListener('mousedown', preserveFocus)
+    const read = document.createElement('input')
+    read.type = 'checkbox'
+    read.addEventListener('change', () => { if (active(read)) handlers.onGrantRead?.(read.checked) })
+    grant.append(read, '邀请阅读')
     confirm = button('lark-doc-mention-confirm')
     setText(confirm, '提及')
-    confirm.addEventListener('mousedown', (event) => { event.preventDefault(); if (active(confirm)) handlers.onChoose?.() })
+    confirm.addEventListener('mousedown', event => event.preventDefault())
+    confirm.addEventListener('click', () => { if (choose(confirm)) handlers.onChoose?.() })
     footer.append(label, confirm)
     root.appendChild(footer)
-    return { header, title, tabs, list, footer, recovery, notify: label }
+    return { header, title, tabs, list, feedback, message, footer, recovery, notify: label, grant, read }
   }
 
   const refs = { tabs: null, list: null }
@@ -118,12 +153,13 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
     const tabs = (state.tabs || []).map((tab, index) => {
       const node = tabNodes[index] || button('lark-doc-mention-tab')
       setAttr(node, 'role', 'tab')
+      node.tabIndex = state.kind === tab.id ? 0 : -1
       setAttr(node, 'aria-selected', state.kind === tab.id ? 'true' : 'false')
       setText(node, tab.label)
       if (!node.__ldMentionBound) {
         node.__ldMentionBound = true
-        node.addEventListener('mousedown', (event) => { event.preventDefault(); if (!state.mobile && active(node)) handlers.onKind?.(node.__ldMentionId) })
-        node.addEventListener('click', () => { if (state.mobile && active(node)) handlers.onKind?.(node.__ldMentionId) })
+        node.addEventListener('mousedown', (event) => { if (event.button === 0) { event.preventDefault(); if (!state.mobile && active(node)) handlers.onKind?.(node.__ldMentionId) } })
+        node.addEventListener('click', event => { if ((state.mobile || !event.detail) && active(node)) handlers.onKind?.(node.__ldMentionId) })
       }
       node.__ldMentionId = tab.id
       node.classList.toggle('is-active', state.kind === tab.id)
@@ -138,57 +174,82 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
       setAttr(node, 'role', 'option')
       setAttr(node, 'aria-selected', index === state.activeIndex ? 'true' : 'false')
       node.classList.toggle('is-active', index === state.activeIndex)
+      setAttr(node, 'data-kind', item.kind || 'user')
       if (!node.__ldMentionBound) {
         node.__ldMentionBound = true
-        node.addEventListener('mousedown', (event) => { event.preventDefault(); if (!state.mobile && choose(node)) handlers.onChoose?.(node.__ldMentionItem) })
-        node.addEventListener('click', () => { if (state.mobile && choose(node)) handlers.onChoose?.(node.__ldMentionItem) })
+        node.addEventListener('mousedown', (event) => { if (event.button === 0) { event.preventDefault(); if (!state.mobile && choose(node)) handlers.onChoose?.(node.__ldMentionItem) } })
+        node.addEventListener('click', event => { if ((state.mobile || !event.detail) && choose(node)) handlers.onChoose?.(node.__ldMentionItem) })
         node.addEventListener('mouseenter', () => { if (!state.mobile && active(node)) handlers.onActive?.(node.__ldMentionIndex) })
       }
       node.__ldMentionItem = item
       node.__ldMentionIndex = index
       let avatar = node.querySelector('.lark-doc-mention-avatar')
       if (!avatar) { avatar = document.createElement('span'); avatar.className = 'lark-doc-mention-avatar'; avatar.setAttribute('aria-hidden', 'true'); node.appendChild(avatar) }
-      const initial = Array.from(String(item.name || ''))[0] || ''
+      const initial = mentionInitial(item.name)
       const src = safeUrl(item.avatar, true) && !item.avatar.includes('\\') && network.allows(item.avatar) ? item.avatar : ''
-      const avatarKey = JSON.stringify([item.kind, item.id, src])
+      const pageIcon = item.docType === 'file' ? 'block-file' : item.docType === 'sheet' ? 'insert-table' :
+        item.docType === 'bitable' ? 'table' : 'library-document'
+      const symbol = item.kind === 'page' ? pageIcon : item.kind === 'chat' ? 'members' : ''
+      const avatarKey = JSON.stringify([item.kind, item.id, src, symbol])
       if (node.__ldMentionAvatarKey !== avatarKey) {
         clearAvatar(node)
         node.__ldMentionAvatarKey = avatarKey
         avatar.textContent = initial
-        if (src) {
+        if (symbol && !src) avatar.replaceChildren(iconNode(symbol))
+        else if (src) {
           const image = document.createElement('img')
           image.alt = ''
           image.addEventListener('error', () => {
             if (node.__ldMentionAvatarKey !== avatarKey || image.parentNode !== avatar) return
             image.removeAttribute('src')
-            avatar.textContent = Array.from(String(node.__ldMentionItem?.name || ''))[0] || ''
+            avatar.textContent = mentionInitial(node.__ldMentionItem?.name)
           })
           avatar.replaceChildren(image)
           image.setAttribute('src', src)
         }
-      } else if (!avatar.querySelector('img')) avatar.textContent = initial
+      } else if (!avatar.querySelector('img, svg')) avatar.textContent = initial
       let main = node.querySelector('.lark-doc-mention-main')
       if (!main) { main = document.createElement('span'); main.className = 'lark-doc-mention-main'; node.appendChild(main) }
       let name = main.querySelector('.lark-doc-mention-row-name')
       if (!name) { name = document.createElement('span'); name.className = 'lark-doc-mention-row-name'; main.appendChild(name) }
       setText(name, item.name)
+      let badge = main.querySelector('.lark-doc-mention-external')
+      if (item.external === true) {
+        if (!badge) { badge = document.createElement('span'); badge.className = 'lark-doc-mention-external'; main.insertBefore(badge, name.nextSibling) }
+        setText(badge, '外部')
+      } else badge?.remove()
       let dept = main.querySelector('.lark-doc-mention-row-dept')
-      if (item.department) { if (!dept) { dept = document.createElement('span'); dept.className = 'lark-doc-mention-row-dept'; main.appendChild(dept) } setText(dept, item.department) } else if (dept) dept.remove()
+      const updated = item.kind === 'page' && Number.isFinite(item.updatedAt) ? new Date(item.updatedAt) : null
+      const tag = updated ? 'time' : 'span'
+      if (dept && dept.localName !== tag) { dept.remove(); dept = null }
+      if (updated || item.department) {
+        if (!dept) { dept = document.createElement(tag); dept.className = 'lark-doc-mention-row-dept'; main.appendChild(dept) }
+        if (updated) dept.dateTime = updated.toISOString()
+        setText(dept, updated ? '更新于 ' + updated.toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) : item.department)
+      } else dept?.remove()
       return node
     })
     optionNodes.slice(options.length).forEach(clearAvatar)
     optionNodes = options
+    syncChildren(refs.list, options.map(node => ({ node, on: true })))
     if (!options.length) {
-      if (!empty) { empty = document.createElement('p'); empty.className = 'lark-doc-mention-empty'; setAttr(empty, 'role', 'status') }
-      setText(empty, state.loading ? '搜索中…' : state.emptyText)
+      setText(refs.message, state.loading ? '搜索中…' : state.emptyText)
       setText(refs.recovery, state.pendingOperation ? '查询原请求' : '重新查询')
-      syncChildren(refs.list, [{ node: empty, on: true }, { node: refs.recovery, on: !state.loading && !!(state.pendingOperation || state.retry) }])
-    } else { empty = null; syncChildren(refs.list, options.map((node) => ({ node, on: true }))) }
+      syncChildren(refs.feedback, [{ node: refs.message, on: true }, { node: refs.recovery, on: !state.loading && !!(state.pendingOperation || state.retry) }])
+    }
     const selected = state.items?.[state.activeIndex || 0]
-    syncChildren(refs.footer, [{ node: refs.notify, on: state.mobile ? state.kind === 'user' : !!selected && (selected.kind || 'user') === 'user' }, { node: confirm, on: !state.mobile }])
-    syncChildren(root, [{ node: refs.header, on: !!state.mobile }, { node: refs.tabs, on: true }, { node: refs.list, on: true }, { node: refs.footer, on: !state.mobile || state.kind === 'user' }])
+    syncChildren(refs.footer, [{ node: refs.notify, on: state.mobile ? state.kind === 'user' : !!selected && (selected.kind || 'user') === 'user' }, { node: refs.grant, on: !!state.offerRead && (state.mobile ? state.kind === 'user' : selected?.kind === 'user') }, { node: confirm, on: !state.mobile }])
+    syncChildren(root, [{ node: refs.header, on: !!state.mobile }, { node: refs.tabs, on: true },
+      { node: refs.list, on: !!options.length }, { node: refs.feedback, on: !options.length }, { node: refs.footer, on: !state.mobile || state.kind === 'user' }])
     setAttr(refs.list, 'aria-busy', state.loading ? 'true' : 'false')
     if (state.mobile && !state.loading) refs.list.scrollTop = positions.get(state.kind) || 0
+    const activeRow = options[state.activeIndex]
+    if (!state.mobile && activeRow?.isConnected) {
+      const listRect = refs.list.getBoundingClientRect(), rowRect = activeRow.getBoundingClientRect()
+      if (rowRect.top < listRect.top) refs.list.scrollTop -= listRect.top - rowRect.top
+      else if (rowRect.bottom > listRect.bottom) refs.list.scrollTop += rowRect.bottom - listRect.bottom
+    }
+    refs.read.checked = !!state.grantRead
     checkbox.checked = !!state.notify
     confirm.disabled = !options.length
     applyStyle(root, state.style || {})
@@ -201,11 +262,21 @@ export function createMentionPanel({ host, handlers = {} } = {}) {
       if (state.mobile && state.open && !state.loading && refs.list) positions.set(state.kind, refs.list.scrollTop)
       if (patch.query !== undefined && patch.query !== state.query) positions.clear()
       state = { ...state, ...patch }
-      if (!state.open) { positions.clear(); gesture = null; suppressClickUntil = 0; optionNodes.forEach(clearAvatar); if (root) mountNode(host, root, false); return }
+      if (!state.open) { positions.clear(); gesture = null; suppressClickUntil = 0; optionNodes.forEach(clearAvatar); hint?.remove(); if (root) mountNode(host, root, false); return }
       if (!root) { Object.assign(refs, build()); this.el = root }
       render()
       mountNode(host, root, true)
+      if (!state.mobile && state.query === '') {
+        if (!hint) {
+          hint = host.ownerDocument.createElement('span')
+          hint.className = 'lark-doc-mention-search-hint'
+          hint.setAttribute('aria-hidden', 'true')
+          hint.textContent = '搜索人、文档、群组'
+        }
+        applyStyle(hint, state.hintStyle || {})
+        if (hint.parentNode !== host) host.append(hint)
+      } else hint?.remove()
     },
-    destroy() { disposed = true; positions.clear(); gesture = null; optionNodes.forEach(clearAvatar); if (root) mountNode(host, root, false); root = null; tabNodes = []; optionNodes = [] },
+    destroy() { disposed = true; positions.clear(); gesture = null; optionNodes.forEach(clearAvatar); hint?.remove(); if (root) mountNode(host, root, false); root = null; tabNodes = []; optionNodes = [] },
   }
 }

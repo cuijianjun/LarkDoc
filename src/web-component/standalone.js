@@ -3,11 +3,10 @@ import '../features/element'
 import { getTextBetween, getTextSerializersFromSchema } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { publishSharedModules } from '../core/features/shared-host'
-import { registerFeature } from '../core/features/registry'
-import { createImageViewer } from '../core/nodeviews/image-viewer'
+import { loadFeature, readFeature, registerFeature } from '../core/features/registry'
 import * as uiIcons from '../ui/icons'
 import * as uiIcon from '../ui/icon'
 import * as uiDom from '../ui/dom'
@@ -20,10 +19,13 @@ import * as uiHoverTips from '../ui/hoverTips'
 import * as uiSelect from '../ui/select'
 import * as emojiIdentityData from '../core/emoji/identity-data'
 import * as emojiIdentity from '../core/emoji/identity'
+import * as themeSignal from '../core/themeSignal'
 import * as policyUrl from '../core/policy/url'
 import * as policyNetwork from '../core/policy/network'
 import * as imageCrop from '../core/media/image-crop'
-import * as commentImages from '../components/lark-doc/editor/commentImages'
+import * as editorConfig from '../components/lark-doc/larkDocConfig'
+import * as listNumbering from '../core/listNumbering'
+import * as upload from '../core/media/upload'
 import * as editorConstants from '../components/lark-doc/editor/constants'
 export * from './index'
 export { default } from './index'
@@ -36,12 +38,11 @@ publishSharedModules({
   '@tiptap/core': { getTextBetween, getTextSerializersFromSchema },
   '@tiptap/pm/history': { closeHistory },
   '@tiptap/pm/model': { DOMSerializer, Fragment },
-  '@tiptap/pm/state': { Plugin, PluginKey, TextSelection },
+  '@tiptap/pm/state': { NodeSelection, Plugin, PluginKey, TextSelection },
   '@tiptap/pm/view': { Decoration, DecorationSet },
   'ui.icons': uiIcons,
   'ui.icon': uiIcon,
-  'ui.imageViewer': { createImageViewer },
-  'core.featureRegistration': { registerFeature },
+  'core.featureRegistration': { loadFeature, readFeature, registerFeature },
   'ui.dom': uiDom,
   'ui.palette': uiPalette,
   'ui.menuLayout': uiMenuLayout,
@@ -52,9 +53,12 @@ publishSharedModules({
   'ui.select': uiSelect,
   'core.emojiIdentityData': emojiIdentityData,
   'core.emojiIdentity': emojiIdentity,
+  'core.themeSignal': themeSignal,
   'core.policyUrl': policyUrl,
   'core.policyNetwork': policyNetwork,
   'core.imageCrop': imageCrop,
-  'editor.commentImages': commentImages,
+  'editor.config': editorConfig,
+  'core.listNumbering': listNumbering,
+  'core.upload': upload,
   'editor.constants': editorConstants,
 })

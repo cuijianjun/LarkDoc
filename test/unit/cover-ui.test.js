@@ -377,6 +377,15 @@ describe('封面 · 面板定位', () => {
     expect(style.left).toBe(1512 - 162 - 8)
   })
 
+  it('紧凑桌面的菜单及图库都以编辑按钮为横向锚点', () => {
+    const anchor = { left: 900, right: 964, bottom: 260 }
+    const viewport = { width: 1400, height: 900 }
+    for (const size of [COVER_PANEL_SIZE, COVER_GALLERY_SIZE]) {
+      expect(coverPanelStyle(anchor, size, viewport, true)).toEqual({ left: 932 - size.width / 2, top: 265 })
+    }
+    expect(coverPanelStyle(anchor, COVER_GALLERY_SIZE, { width: 900, height: 500 }, true).top).toBe(8)
+  })
+
   it('底部放不下时上提，且不越过视口顶部 8px', () => {
     const style = coverPanelStyle({ left: 100, top: 880, right: 200, bottom: 900 }, COVER_PANEL_SIZE, { width: 1512, height: 900 })
     expect(style.top + COVER_PANEL_SIZE.height).toBeLessThanOrEqual(900 - 8)
@@ -389,6 +398,17 @@ describe('封面 · 面板定位', () => {
 })
 
 describe('封面 · 面板三项按 id 派发', () => {
+  it('uses the host photo library for the first cover and avoids the current photo on random', () => {
+    const photos = [{ id: 'dunes', name: '沙丘', url: '/dunes.webp' }, { id: 'lake', name: '冰川湖', url: '/lake.webp' }]
+    const ctx = mixinCtx({ onDocumentAction: Object.assign(() => {}, { titleCoverPresets: photos }) })
+    expect(coverMixin.computed.coverThumbGroups.call(ctx)[0].items).toBe(photos)
+    ctx.pickRandomCover()
+    const initial = ctx.coverValue
+    expect(photos.map(item => item.url)).toContain(initial.url)
+    ctx.pickRandomCover()
+    expect(ctx.coverValue.url).not.toBe(initial.url)
+  })
+
   it('pick → 图库态；remove → 清掉封面；未知 id 什么都不做', () => {
     const ctx = mixinCtx()
     ctx.onCoverPanelItem('pick')
@@ -589,7 +609,7 @@ describe('T082 cover upload ownership', () => {
   }
   const expected = text => ({ preset: null, url: 'data:image/png;base64,' + btoa(text), offset: 50 })
 
-  async function withLiveCover(run, cover) {
+  async function withLiveCover(run, cover, onCoverChange) {
     const descriptors = ['getClientRects', 'getBoundingClientRect'].map(name => [name, Object.getOwnPropertyDescriptor(Range.prototype, name)])
     Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
     Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => ({ left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }) })
@@ -597,18 +617,36 @@ describe('T082 cover upload ownership', () => {
     let doc
     try {
       const element = document.createElement('div'); document.body.append(element)
-      doc = new LarkDoc({ element, session: session(), cover, storage: 'none', content: '<p>正文</p>' }); documents.push(doc)
+      doc = new LarkDoc({ element, session: session(), cover, onCoverChange, storage: 'none', content: '<p>正文</p>' }); documents.push(doc)
       const host = doc._handle.nativeHost.host, editor = doc.getEditor()
       await host.$nextTick()
-      // Cover is a renderer prop: use the supported hot-prop port before testing
-      // a same-value update rather than assuming it is an AiEditor constructor option.
-      if (cover !== undefined) { doc.patchProps({ cover }); await host.$nextTick(); expect(host.cover).toBe(cover) }
+      expect(host.cover).toBe(cover)
       return await run({ doc, host, editor })
     } finally {
       doc?.destroy()
       descriptors.forEach(([name, descriptor]) => { if (descriptor) Object.defineProperty(Range.prototype, name, descriptor); else delete Range.prototype[name] })
     }
   }
+
+  it('lets a host restore and acknowledge a controlled cover without changing the document body', async () => {
+    const cover = { preset: 'ocean', offset: 18 }
+    const onCoverChange = vi.fn()
+    await withLiveCover(async ({ doc, host, editor }) => {
+      const listener = vi.fn()
+      doc.on('cover-change', listener)
+      const body = editor.getJSON()
+      expect(host.coverValue).toBe(cover)
+      host.pickCover('rose')
+      const next = { preset: 'rose', offset: 18 }
+      expect(onCoverChange).toHaveBeenCalledExactlyOnceWith(next)
+      expect(listener).toHaveBeenCalledExactlyOnceWith(next)
+      expect(host.coverValue).toBe(cover)
+      doc.patchProps({ cover: next })
+      await host.$nextTick()
+      expect(host.coverValue).toBe(next)
+      expect(editor.getJSON()).toEqual(body)
+    }, cover, onCoverChange)
+  })
 
   it('commits one real FileReader result and closes the current panel', async () => {
     const { host, emit } = scopedCover(), { readers, loads } = heldReaders(), { pending } = await chooseFile(host)
@@ -884,4 +922,58 @@ describe('T096 no-hover phone cover CSS on the native cover DOM', () => {
     panelHost.querySelector('.lark-doc-cover-mask').dispatchEvent(new Event('pointerdown'))
     await host.$nextTick(); expect(host.coverPanelOpen).toBe(false)
   })
+})
+
+it('017 飞书桌面添加封面优先使用宿主已有图片', () => {
+  const titleCoverPresets = [{ id: 'lake', name: '湖', url: '/lake.webp' }]
+  const ctx = mixinCtx({ $refs: { root: { dataset: { themePreset: 'feishu' } } },
+    onDocumentAction: Object.assign(() => {}, { titleCoverPresets }) })
+  ctx.addCover()
+  expect(ctx.coverValue.url).toBe('/lake.webp')
+})
+
+it('148 飞书桌面首次封面固定取宿主首项，随机仍可切换，移除后恢复默认', () => {
+  const titleCoverPresets = [{ id: 'lake', name: '湖', url: '/lake.webp' }, { id: 'snow', name: '雪', url: '/snow.webp' }]
+  const ctx = mixinCtx({ $refs: { root: { dataset: { themePreset: 'feishu' } } },
+    onDocumentAction: Object.assign(() => {}, { titleCoverPresets }) })
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+  try {
+    ctx.addCover()
+    expect(ctx.coverValue.url).toBe('/lake.webp')
+    ctx.pickRandomCover()
+    expect(ctx.coverValue.url).toBe('/snow.webp')
+    ctx.removeCover()
+    ctx.addCover()
+    expect(ctx.coverValue.url).toBe('/lake.webp')
+  } finally { random.mockRestore() }
+})
+
+it('163 飞书桌面图库只让宿主提供的图片进入选图，空位不能操作', async () => {
+  const titleCoverPresets = [{ id: 'lake', name: '湖', url: '/lake.webp' }, { id: 'snow', name: '雪', url: '/snow.webp' }]
+  const { host, panelHost, emit } = nativeCover({ compactHeader: true, coverInternal: { url: '/lake.webp', preset: 'lake' },
+    onDocumentAction: Object.assign(() => {}, { titleCoverPresets }) })
+  host.$refs.root = panelHost
+  panelHost.dataset.themePreset = 'feishu'
+  const ui = host._coverUi
+  ui.edit.click()
+  await host.$nextTick()
+  ui.menu.querySelector('[data-cover-item="pick"]').click()
+  await host.$nextTick()
+  const labels = () => [...ui.storehouse.querySelectorAll('h6')].map(node => node.textContent)
+  expect(labels()).toEqual(['官方', '办公'])
+  const grid = ui.storehouse.querySelector('ul')
+  expect(grid.children).toHaveLength(16)
+  expect(grid.querySelectorAll('button')).toHaveLength(2)
+  expect(grid.querySelectorAll('li[aria-hidden=true]:empty')).toHaveLength(14)
+  grid.lastChild.click()
+  expect(emit).not.toHaveBeenCalled()
+  ui.uploadTab.click()
+  await host.$nextTick()
+  ui.store.click()
+  await host.$nextTick()
+  expect(ui.storehouse.querySelectorAll('button')).toHaveLength(2)
+  panelHost.dataset.themePreset = 'default'
+  host.refreshCover()
+  expect(labels()).toEqual(['内置封面'])
+  expect(ui.storehouse.querySelectorAll('li')).toHaveLength(2)
 })

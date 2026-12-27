@@ -14,8 +14,22 @@
  * 🔴 `closeOverlay` 的 `else if` 链是**互斥**的：一次只收一层，末尾才 `focus()`。
  * 改成并列 `if` 会让「关菜单」顺手把别的浮层也清掉，并且 focus 抢在弹窗之前。
  */
+import { TextSelection } from '@tiptap/pm/state'
+
 export default {
   methods: {
+    dismissDocumentPopups(event) {
+      this.onNotifyPointerDown(event)
+      this.onDialogPointerDown(event)
+    },
+    onRootPointerDown(event) {
+      this.dismissDocumentPopups(event)
+      this.onDocumentPointerDown(event)
+    },
+    onClosedRootPointerDown(event) {
+      if (this.menuOpen) this.onRootPointerDown(event)
+      else this.dismissDocumentPopups(event)
+    },
     onNotifyPointerDown(event) {
       if (!this.notifyOpen) return
       const owner = this.$refs.root?.getRootNode()
@@ -24,6 +38,16 @@ export default {
       const path = event.composedPath()
       if (!path.includes(this._notificationsUi?.el) && !path.includes(this._notifyTrigger)) this.closeNotify()
     },
+    onDialogPointerDown(event) {
+      if (!this.linkDialog && !this.embedDialog) return
+      const owner = this.$refs.root?.getRootNode()
+      const path = event.composedPath()
+      if (owner?.mode === 'closed' && owner !== event.currentTarget && path.includes(owner.host)) return
+      if (this.linkDialog && !path.includes(this._dialogsUi?.link.el)) this.linkDialog = false
+      // The embed dialog handles its close button and outside clicks. Escape stays available
+      // to the editor without dismissing this dialog.
+      if (this.embedDialog && !path.includes(this._dialogsUi?.embed.el)) this.closeEmbedDialog()
+    },
     /**
      * 点外部关闭。用 `closest?.()` 而不是 `contains()`：浮层多挂在 body 上的
      * teleport 容器里（不在 `$refs.root` 里），`contains` 判断会反过来把
@@ -31,13 +55,18 @@ export default {
      * 可能没有 closest 方法。
      */
     onDocumentPointerDown(event) {
-      const target = event.target
+      const root = this.$refs.root
+      const menuRoot = this.menuOpen && root?.getRootNode()
+      const path = menuRoot && event.composedPath?.()
+      const retargeted = menuRoot?.mode === 'closed' && event.currentTarget !== menuRoot && path?.includes(menuRoot.host)
+      const target = path && path.includes(root) ? path[0] : event.target
       if (this._linkTarget && !target.closest?.('.lark-doc-link-tools') && !this._linkTarget.element.contains(target)) this.closeLinkTools()
       const insertTrigger = target.closest?.('button[aria-label="插入"]')
       const ownInsertTrigger = insertTrigger && this.$refs.root?.contains(insertTrigger)
       const tableTrigger = target.closest?.('.lark-doc-toolbar button[aria-label="表格工具"]')
       const ownTableTrigger = tableTrigger && this.$refs.root?.contains(tableTrigger)
-      if (this.menuOpen && !target.closest?.('.lark-doc-command-menu, .lark-doc-command-backdrop') && target !== this.menuTrigger && !this.menuTrigger?.contains(target) && !ownInsertTrigger) this.closeCommandMenu()
+      const insideCommandMenu = retargeted || menuRoot && root.contains(target) && target.closest?.('.lark-doc-command-menu, .lark-doc-command-submenu')
+      if (this.menuOpen && !insideCommandMenu && !target.closest?.('.lark-doc-command-menu, .lark-doc-command-backdrop') && target !== this.menuTrigger && !this.menuTrigger?.contains(target) && !ownInsertTrigger) this.closeCommandMenu()
       // P4-01：`@` 面板的常规关闭由选区变化驱动（document.js 回调 onMention(null)），
       // 这里只补那种「不换选区」的点击：工具栏 / 页眉 / 页边空白。点回正文不拦，
       // 否则「点正文某处落光标」会先被收掉面板、再靠重算开回来，闪一下。
@@ -57,7 +86,7 @@ export default {
       const insertTableTrigger = target.closest?.('button[aria-label="插入表格"]')
       const ownInsertTable = insertTableTrigger && this.$refs.root?.contains(insertTableTrigger)
       if (this.tablePicker && !ownTableTrigger && !ownInsertTable && !this.$refs.root?.querySelector('.lark-doc-table-picker')?.contains(target)) this.closeTablePicker()
-      if (this.blockMenuOpen && !target.closest?.('.lark-doc-block-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.closeBlockMenu()
+      if (this.blockMenuOpen && !insideCommandMenu && !target.closest?.('.lark-doc-block-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.closeBlockMenu()
       if (this.blockTypeMenuOpen && !target.closest?.('.lark-doc-block-type-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.blockTypeMenuOpen = false
       if (this.blockAlignMenuOpen && !target.closest?.('.lark-doc-block-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.closeBlockMenu()
       if (this.blockColorMenuOpen && !target.closest?.('.lark-doc-block-menu') && !target.closest?.('.lark-doc-block-handle') && !ownTableTrigger) this.closeBlockMenu()
@@ -75,10 +104,6 @@ export default {
         if (this.headingNumberEditing) this.applyHeadingNumberValue()
         else this.closeHeadingNumberMenu()
       }
-      // P3-07 内嵌网页浮层：只认「点外部」和「点 ×」两个关闭入口 ——
-      // Esc 故意不管它（04 §4.3 ⑤ 实测 Esc ×1、×2 都关不掉），所以下面 onWindowKeydown
-      // 和 closeOverlay 里都没有它的分支，这里就是它唯一的全局关闭点。
-      if (this.embedDialog && !target.closest?.('.lark-doc-embed-dialog')) this.closeEmbedDialog()
       // P4-06 模式下拉不在这里：它是共享下拉原语（`ui/select.js`）的实例，
       // 「外部 pointerdown 关」由原语自己挂在 document 上，别再判一遍（两处会抢着关）。
       if (!this.$refs.root?.contains(target)) {
@@ -95,7 +120,7 @@ export default {
       if (event.defaultPrevented && !view.dom.contains(event.target)) return
       const tableTrigger = event.target.closest?.('.lark-doc-toolbar [aria-label="插入表格"]')
       if (this.tablePicker && (tableTrigger || (this._tablePickerHoverOpened && event.target === view.dom))) this.closeTablePicker()
-      else this.closeOverlay()
+      else this.closeOverlay(true, event.target === view.dom)
     },
     onWindowKeydown(event) {
       if (this.versionPanelOpen) return
@@ -114,6 +139,12 @@ export default {
       // 否则浏览器原生查找条会压在浮层上。Ctrl 一并认（Windows/Linux 同键位）。
       if (!!event.metaKey !== !!event.ctrlKey && !event.altKey) {
         const key = (event.key || '').toLowerCase()
+        const quickSearch = key === 'j' && event.metaKey && !event.shiftKey
+        if ((quickSearch || (key === 'f' && event.shiftKey)) && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && event.target?.nodeType) {
+          const root = this.$refs?.root, owner = root?.ownerDocument
+          const inEditor = root?.contains(event.target) || (!quickSearch && event.target === owner?.body && owner.querySelector('.lark-doc') === root)
+          if (inEditor && this._topBarUi?.openWorkspaceSearch(!quickSearch, root.contains(event.target) ? event.target : undefined)) { event.preventDefault(); return }
+        }
         if (key === 'f' && !event.shiftKey) { event.preventDefault(); this.openSearch('find'); return }
         if (key === 'h' && event.shiftKey) { event.preventDefault(); this.openSearch('replace'); return }
         // P4-06：⌘+/ 开快捷键抽屉（04 §3.5 入口 2、07 §7 键位表）。同样要 preventDefault，
@@ -125,10 +156,9 @@ export default {
       else if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && this.tablePicker) this.closeTablePicker({ restoreFocus: true })
       else if (event.key === 'Escape' && this.isvPanelOpen) this.closeIsvPanel()
       else if (event.key === 'Escape' && this.slides) this.toggleSlides()
-      // 气泡条的对齐下拉：原生宿主没有根元素 `@keydown.esc`，Esc 只走这条链；
-      // closeOverlay 里的同名分支只在 SFC 挂载路径生效，少了这里 Esc 就关不掉（P4-01 同款写法）。
       else if (event.key === 'Escape' && this.bubbleAlignOpen) this.closeBubbleAlignMenu()
-      else if (event.key === 'Escape' && (this.blockMenuOpen || this.blockTypeMenuOpen || this.blockAlignMenuOpen || this.blockColorMenuOpen)) this.closeBlockMenu()
+      else if (event.key === 'Escape' && this._blockInsertContext && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) this.closeCommandMenu()
+      else if (event.key === 'Escape' && !this.isFeishuParagraphMenu?.() && (this.blockMenuOpen || this.blockTypeMenuOpen || this.blockAlignMenuOpen || this.blockColorMenuOpen)) this.closeBlockMenu()
     },
     /**
      * 逐层收浮层（互斥链，一次只收一层），最后一律把焦点还给编辑器。
@@ -137,7 +167,24 @@ export default {
      * 内嵌网页浮层（P3-07）故意不进这条链——04 §4.3 ⑤ 实测「Esc ×1/×2 都关不掉」，
      * 它只认「点外部」和「点 ×」，所以由 `onDocumentPointerDown` 单独管。
      */
-    closeOverlay() { if (this.menuOpen) this.closeCommandMenu(); else if (this.headingNumberMenu?.open) this.closeHeadingNumberMenu(); else if (this.isvPanelOpen) this.closeIsvPanel(); else if (this.mentionOpen) this.closeMentionPanel(); else if (this.reminderOpen) this.closeReminderPopover(); else if (this.colorPaletteOpen) this.colorPaletteOpen = ''; else if (this.linkDialog) this.linkDialog = false; else if (this._linkTarget) this.closeLinkTools(); else if (this.tablePicker) this.closeTablePicker(); else if (this.helpOpen) this.helpOpen = false; else if (this.headingOpen) { this.headingOpen = false; this.headingStyle = {} } else if (this.headerMenuOpen) this.closeHeaderMenu(); else if (this.diagramMenuOpen) this.closeDiagramMenu(); else if (this.bubbleAlignOpen) this.closeBubbleAlignMenu(); else if (this.blockAlignMenuOpen || this.blockColorMenuOpen || this.blockTypeMenuOpen || this.blockMenuOpen) this.closeBlockMenu(); else if (this.calloutEmojiOpen || this._calloutEmojiOpening) this.closeCalloutEmoji(); else if (this.tableToolsOpen) this.tableToolsOpen = false; else if (this.searchOpen) this.closeSearch(); this.focus() },
+    closeOverlay(escape = false, bodyEscape = false) { if (this.menuOpen) this.closeCommandMenu(); else if (this.headingNumberMenu?.open) this.closeHeadingNumberMenu(); else if (this.isvPanelOpen) this.closeIsvPanel(); else if (this.mentionOpen) this.closeMentionPanel(); else if (this.reminderOpen) this.closeReminderPopover(); else if (this.colorPaletteOpen) this.colorPaletteOpen = ''; else if (this.linkDialog) this.linkDialog = false; else if (this._linkTarget) this.closeLinkTools(); else if (this.tablePicker) this.closeTablePicker(); else if (this.helpOpen) this.helpOpen = false; else if (this.headingOpen) { this.headingOpen = false; this.headingStyle = {} } else if (this.headerMenuOpen) this.closeHeaderMenu(); else if (this.diagramMenuOpen) this.closeDiagramMenu(); else if (this.bubbleHeadingOpen) {
+      this.closeBubbleHeadingMenu()
+      if (escape === true && this.compactHeader && !this.isNarrowViewport) {
+        this._dismissedBubbleSelection = this.editor.state.selection
+        this.bubbleVisible = false
+      }
+    } else if (this.bubbleAlignOpen) this.closeBubbleAlignMenu(); else if (this.blockAlignMenuOpen || this.blockColorMenuOpen || this.blockTypeMenuOpen || this.blockMenuOpen) {
+      if (escape === true && this.isFeishuParagraphMenu?.()) return
+      this.closeBlockMenu()
+    } else if (this.calloutEmojiOpen || this._calloutEmojiOpening) this.closeCalloutEmoji(); else if (this.tableToolsOpen) this.tableToolsOpen = false; else if (this.searchOpen) this.closeSearch()
+      else if (bodyEscape && this.compactHeader && !this.isNarrowViewport && this.$refs?.root?.dataset?.themePreset === 'feishu') {
+        const selection = this.editor.state.selection
+        if (selection instanceof TextSelection && !selection.empty && !this.tableTextSelectionInTable(selection)) {
+          this.editor.commands.setTextSelection(selection.head)
+        }
+      }
+      this.focus()
+    },
 
   },
 }

@@ -3,6 +3,16 @@ import { iconNode } from './icon'
 import { applyStyle, setAttr, syncChildren } from './dom'
 
 const ALIGN_ORDER = ['left', 'center', 'right', 'justify']
+// LarkDoc 图形在 viewBox 中的留白不同，按可见字形对齐菜单尺寸。
+const TYPE_ICON_SIZES = {
+  paragraph: [18],
+  orderedList: [21, 23],
+  bulletList: [21, 28],
+  taskList: [21],
+  codeBlock: [22, 24],
+  blockquote: [27, 39],
+  callout: [18],
+}
 
 export function createBlockHandleMenus(options) {
   const { state, call, menuEl, alignMenu, colorMenu, alignTrigger, colorTrigger, preventMouseDown, makeIconLabel } = options
@@ -52,7 +62,10 @@ export function createBlockHandleMenus(options) {
       button.classList.toggle('is-disabled', !!item.disabled)
       setAttr(button, 'aria-disabled', String(!!item.disabled))
       button.addEventListener('click', () => call('blockTypeAction', item.id))
-      button.appendChild(iconNode(item.icon, 20, 'lark-doc-block-type-icon'))
+      const [size, height = size] = TYPE_ICON_SIZES[item.id] || [23, 24]
+      const icon = iconNode(item.icon, size, 'lark-doc-block-type-icon')
+      if (height !== size) icon.style.transform = `scaleY(${height / size})`
+      button.appendChild(icon)
       const hidden = document.createElement('span')
       hidden.className = 'sr-only'
       hidden.textContent = item.label
@@ -92,36 +105,48 @@ export function createBlockHandleMenus(options) {
   colorResetButton.appendChild(resetSwatch)
   colorResetButton.appendChild(resetText)
 
-  let colorButtons = []
-  // 初值是哨兵而非 `''`：`syncColors([])` 的签名也算出 `''`，用 `''` 当初始值会让
-  // 首次调用直接命中「没变」分支 → 常驻的「恢复默认」按钮永远进不了 DOM。
-  let colorSignature = '\u0000'
+  let colorSignature
 
-  function syncColors(colors) {
-    const signature = colors.map((color) => `${color.value}\u0002${color.label}`).join('\u0001')
+  function syncColors(colors, backgrounds = []) {
+    const signature = JSON.stringify([colors, backgrounds, state.paragraphColors])
     if (signature === colorSignature) return
     colorSignature = signature
-    colorButtons.forEach((button) => { if (button.parentNode) button.parentNode.removeChild(button) })
-    colorButtons = colors.map((color) => {
-      const button = preventMouseDown(document.createElement('button'))
-      button.type = 'button'
-      button.setAttribute('role', 'menuitem')
-      button.setAttribute('aria-label', color.label)
-      button.addEventListener('click', () => call('blockColorAction', color.value))
-      const swatch = document.createElement('span')
-      swatch.className = 'lark-doc-block-color-swatch'
-      swatch.setAttribute('aria-hidden', 'true')
-      if (color.value) swatch.style.backgroundColor = color.value
-      const text = document.createElement('span')
-      text.textContent = color.label
-      button.appendChild(swatch)
-      button.appendChild(text)
-      return button
-    })
-    // 首项固定是「恢复默认」，其余按签名追加
-    colorMenu.textContent = ''
+    colorMenu.classList.toggle('is-paragraph', !!state.paragraphColors)
+    colorMenu.replaceChildren()
+    for (const [kind, label, options] of [['text', '字体颜色', colors], ['background', '背景颜色', backgrounds]]) {
+      if (!options.length) continue
+      const heading = document.createElement('div')
+      heading.className = 'lark-doc-block-color-label'
+      heading.textContent = label
+      const group = document.createElement('div')
+      group.className = 'lark-doc-block-color-options'
+      group.setAttribute('role', 'group')
+      group.setAttribute('aria-label', label)
+      for (const color of options) {
+        const button = preventMouseDown(document.createElement('button'))
+        button.type = 'button'
+        button.setAttribute('role', 'menuitem')
+        button.setAttribute('aria-label', `${label} ${color.label}`)
+        if (state.paragraphColors) {
+          button.setAttribute('role', 'menuitemradio')
+          button.setAttribute('aria-checked', String(state.paragraphColors[kind] === color.value))
+          button.dataset.colorName = color.label
+        } else button.title = color.label
+        button.addEventListener('click', () => call('blockColorAction', color.value, kind))
+        const swatch = document.createElement('span')
+        swatch.className = 'lark-doc-block-color-swatch'
+        swatch.setAttribute('aria-hidden', 'true')
+        if (state.paragraphColors && kind === 'text') {
+          swatch.textContent = 'A'
+          swatch.style.color = color.value
+        } else if (!color.value) swatch.classList.add('is-transparent')
+        else swatch.style.backgroundColor = color.value
+        button.appendChild(swatch)
+        group.appendChild(button)
+      }
+      colorMenu.append(heading, group)
+    }
     colorMenu.appendChild(colorResetButton)
-    colorButtons.forEach((button) => colorMenu.appendChild(button))
   }
 
   // ————————————————— ④ 表格组 —————————————————
@@ -167,9 +192,28 @@ export function createBlockHandleMenus(options) {
   let listActionButtons = []
   let listActionSignature = ''
 
+  let templateHint
+  function hideTemplateHint() { templateHint?.remove(); templateHint = null }
+  function showTemplateHint(event) {
+    const row = event.currentTarget, root = row.closest('[data-theme-preset="feishu"]')
+    if (!root || window.innerWidth <= 760 || destroyed) return
+    hideTemplateHint()
+    const box = menuEl.getBoundingClientRect()
+    const card = templateHint = document.createElement('div')
+    card.className = 'lark-doc-template-hint'
+    card.setAttribute('role', 'tooltip')
+    const picture = document.createElement('div')
+    picture.append(iconNode('block-template', 64), iconNode('plus', 22), iconNode('doc', 52))
+    card.append(picture, '将当前区块保存为模板', document.createElement('br'), '以后可在文档中重复插入这段内容')
+    card.style.left = (box.right + 342 < window.innerWidth ? box.right + 5 : Math.max(8, box.left - 335)) + 'px'
+    card.style.top = Math.max(8, Math.min(row.getBoundingClientRect().top, window.innerHeight - 278)) + 'px'
+    root.appendChild(card)
+  }
+
   function syncListActions(items) {
     const signature = items.map((item) => `${item.id}\u0002${item.label}\u0002${item.icon}\u0002${!!item.disabled}\u0002${item.title || ''}\u0002${item.hint || ''}`).join('\u0001')
     if (signature === listActionSignature) return
+    hideTemplateHint()
     listActionSignature = signature
     listActionButtons.forEach((button) => { if (button.parentNode) button.parentNode.removeChild(button) })
     listActionButtons = items.map((item) => {
@@ -178,6 +222,11 @@ export function createBlockHandleMenus(options) {
       button.setAttribute('role', 'menuitem')
       button.className = 'lark-doc-block-menu-row'
       button.setAttribute('title', item.title || item.hint || item.label)
+      if (item.id === 'saveTemplate') {
+        button.addEventListener('mouseenter', showTemplateHint)
+        button.addEventListener('focus', showTemplateHint)
+        for (const type of ['mouseleave', 'blur', 'click']) button.addEventListener(type, hideTemplateHint)
+      }
       button.disabled = !!item.disabled
       button.classList.toggle('is-disabled', !!item.disabled)
       setAttr(button, 'aria-disabled', String(!!item.disabled))
@@ -199,6 +248,10 @@ export function createBlockHandleMenus(options) {
   addBelowButton.setAttribute('aria-haspopup', 'menu')
   addBelowButton.setAttribute('aria-expanded', 'false')
   addBelowButton.addEventListener('click', (event) => call('openBlockInsertMenu', event))
+  addBelowButton.addEventListener('mouseenter', (event) => {
+    if (!event.sourceCapabilities?.firesTouchEvents && addBelowButton.ownerDocument.defaultView?.matchMedia?.('(min-width: 761px) and (hover: hover)').matches) call('openBlockInsertMenu', event)
+  })
+  addBelowButton.addEventListener('mouseleave', () => { if (state.insertOpen) call('scheduleCommandMenuClose') })
   {
     const [iconEl, textEl] = makeIconLabel('plus', 18, '在下方添加')
     addBelowButton.appendChild(iconEl)
@@ -285,6 +338,8 @@ export function createBlockHandleMenus(options) {
     aiButton.classList.toggle('is-disabled', aiButton.disabled)
     setAttr(aiButton, 'aria-disabled', String(aiButton.disabled))
     setAttr(aiButton, 'aria-description', state.aiTitle || null)
+    menuEl.classList.toggle('is-paragraph-menu', !!state.paragraphMenu)
+    alignMenu.classList.toggle('is-paragraph-align', !!state.paragraphMenu)
     applyStyle(menuEl, state.menuStyle)
     applyStyle(alignMenu, state.alignMenuStyle)
     applyStyle(colorMenu, state.colorMenuStyle)
@@ -299,7 +354,7 @@ export function createBlockHandleMenus(options) {
     setAttr(duplicateButton, 'aria-disabled', String(duplicateButton.disabled))
 
     syncTypeActions(state.typeActions)
-    syncColors(state.colors)
+    syncColors(state.colors, state.backgroundColors)
     syncListActions(state.listActions)
 
     syncChildren(menuEl, [
@@ -321,6 +376,7 @@ export function createBlockHandleMenus(options) {
     // 表格开关：`aria-checked` 与 `.lark-doc-menu-switch.on` 同步（点完立刻能看到翻转）
     setAttr(tableRow.button, 'aria-checked', String(!!(state.tableHeader || {}).row))
     setAttr(tableColumn.button, 'aria-checked', String(!!(state.tableHeader || {}).column))
+    setAttr(addBelowButton, 'aria-expanded', String(!!state.insertOpen))
     tableRow.switchEl.classList.toggle('on', !!(state.tableHeader || {}).row)
     tableColumn.switchEl.classList.toggle('on', !!(state.tableHeader || {}).column)
 
@@ -340,6 +396,7 @@ export function createBlockHandleMenus(options) {
       }
       entry.text.textContent = `${alignName[entry.align] || entry.align}对齐`
       entry.button.classList.toggle('active', active)
+      if (entry.align === 'justify') entry.button.hidden = !!state.paragraphMenu && !active
       setAttr(entry.button, 'aria-pressed', String(active))
       syncChildren(entry.button, [
         { node: entry.glyph, on: true },
@@ -358,8 +415,8 @@ export function createBlockHandleMenus(options) {
 
   return {
     el: menuEl,
-    update() { if (!destroyed) renderMenu() },
+    update() { if (!state.menuOpen) hideTemplateHint(); if (!destroyed) renderMenu() },
     // The original handle owns removal and preserves getter/node identities.
-    destroy() { destroyed = true },
+    destroy() { hideTemplateHint(); destroyed = true },
   }
 }

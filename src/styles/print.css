@@ -63,8 +63,19 @@
    pdf.js 只负责**打标记**，这里负责**长什么样**。
    —————————————————————————————————————————————————— */
 @media print {
-  /* 不在打印内容链上的 body 直接子节点（侧边栏、宿主自己的导航等）：整块消失。 */
+  html:has(body.lark-doc-printing) {
+    --ld-print-paper: #fff;
+    background: var(--ld-print-paper);
+  }
+  /* 宿主容器的固定视口尺寸会裁切正文或撑出空白页。 */
   .lark-doc-print-hidden { display: none !important; }
+  .lark-doc-print-ancestor {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
 
   /* 打印根：解除屏幕态的滚动与定高约束，让内容自然铺开成多页。 */
   .lark-doc-print-root,
@@ -105,12 +116,27 @@
   .lark-doc-print-root .lark-doc-table-boundary-tools,
   .lark-doc-print-root .lark-doc-help-fab-wrap,
   .lark-doc-print-root .lark-doc-mode-toast,
+  .lark-doc-print-root .lark-doc-paper-title-actions,
+  .lark-doc-print-root .lark-doc-cover-entry,
+  .lark-doc-print-root .larkdoc-document-references,
   .lark-doc-print-root .lark-doc-comment-layer,
   .lark-doc-print-root .lark-doc-revision-panel,
   .lark-doc-print-root .lark-doc-export-layer,
+  .lark-doc-print-root .lark-doc-file-frame,
+  .lark-doc-print-root .lark-doc-file-download,
+  .lark-doc-print-root .lark-doc-file-block-toolbar,
+  .lark-doc-print-root .collaboration-carets__caret,
+  .lark-doc-print-root .collaboration-carets__label,
+  .lark-doc-print-root .collaboration-carets__block::after,
+  .lark-doc-print-root .selectedCell::after,
   .lark-doc-print-root .lark-doc-skip {
     display: none !important;
   }
+  .lark-doc-print-root .collaboration-carets__block { outline: none !important; }
+  .lark-doc-print-root .collaboration-carets__selection { background: transparent !important; }
+  .lark-doc-print-root .ProseMirror .selectedCell { box-shadow: none !important; }
+  /* 保留附件名称与大小，避免浏览器把嵌入 PDF 的工具栏和缩略图打印出来。 */
+  .lark-doc-print-root .lark-doc-file-preview:has(> .lark-doc-file-frame) { display: none !important; }
 
   /* 分页断点：表格 / 代码块 / 图片不许被拦腰截断。
      必须打在具体块上（pdf.js 逐个打），写在父容器上会把整篇当成一个不可分割的块，

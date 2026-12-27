@@ -9,7 +9,7 @@ const evidenceDir = process.env.LARK_DOC_EVIDENCE_DIR || '/tmp/lark-doc-v12e'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined })
   const page = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -70,8 +70,7 @@ async function main() {
     check('Decoded history displays the document instead of binary metadata cards', await history().locator('.lark-doc-version-binary,.lark-doc-version-preview-meta,.lark-doc-version-diff').count() === 0)
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
     const confirmGeometry = await confirm().evaluate(e => ({ rect: e.getBoundingClientRect().toJSON(), radius: getComputedStyle(e).borderRadius, buttons: [...e.querySelectorAll('button')].map(b => ({ text: b.textContent, rect: b.getBoundingClientRect().toJSON() })), focused: document.activeElement.textContent, modal: e.getAttribute('aria-modal') }))
-    // 飞书原样：420px 面板、12px 圆角，操作是右下角两个 32px 文字按钮（取消 / 还原），
-    // 打开时焦点落在「取消」上。早期本地实现用的是 40px 实心按钮，已按真身收回。
+    // The reference places the initial focus on Cancel to keep Enter non-destructive.
     check('Restore confirmation is 420px wide, has two 32px text controls and focuses Cancel', confirmGeometry.rect.width === 420 && confirmGeometry.radius === '12px'
       && confirmGeometry.buttons.length === 2 && confirmGeometry.buttons.every(b => b.rect.height === 32)
       && confirmGeometry.buttons.map(b => b.text).join('/') === '取消/还原'
@@ -81,8 +80,9 @@ async function main() {
     await page.keyboard.press('Escape')
     check('Escape cancels restoration without changing the live document', await confirm().count() === 0 && JSON.stringify(await json()) === JSON.stringify(modified))
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
-    await click(confirm().getByRole('button', { name: '取消还原', exact: true }))
-    check('Cancel returns to the same selected history without a new record', await page.evaluate(async () => (await window.__versionProvider.list()).length) === 2)
+    await page.keyboard.press('Enter')
+    check('Enter on the initially focused Cancel keeps the live document and history intact', await confirm().count() === 0 &&
+      JSON.stringify(await json()) === JSON.stringify(modified) && await page.evaluate(async () => (await window.__versionProvider.list()).length) === 2)
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Escape')
@@ -125,6 +125,30 @@ async function main() {
     check('Readonly history never enables restoring an older version', await history().locator('.lark-doc-version-restore').isDisabled())
     await click(history().getByRole('button', { name: '返回文档', exact: true }))
     check('No uncaught page errors', errors.length === 0, errors)
+    const cold = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
+    try {
+      let blocked = 0
+      await cold.route('**/lark-doc-element.umd.min.uiTopbarMenus.js', route => { blocked += 1; return route.abort() })
+      await cold.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+      await cold.waitForFunction(() => window.__larkDoc?.getEditor?.())
+      await cold.evaluate(async () => {
+        const { createMemoryVersioningProvider } = await import('/dist/lark-doc-versioning.mjs')
+        const doc = window.__larkDoc.document || window.__larkDoc
+        const config = doc.getConfig()
+        doc.patchProps({ config: { layout: { ...config.layout, headerVisible: true }, features: { ...config.features, versionHistory: true } } })
+        const session = doc.getSession()
+        session.setAutoSnapshot({ enabled: false })
+        session.setProvider('versioning', createMemoryVersioningProvider({ author: 'browser-owner' }))
+        doc.setContent('<p data-block-id="version_return_source">回读源正文</p>')
+        const saved = await session.createVersion({ label: '冷启动版本' })
+        await doc._handle.nativeHost.host.enterVersionPreview(saved.id)
+      })
+      await cold.getByRole('alert').filter({ hasText: '点击重试' }).waitFor()
+      await cold.getByRole('button', { name: '回到源文档' }).click()
+      await cold.waitForFunction(() => !document.querySelector('.lark-doc.is-version-preview, .lark-doc-version-preview-body .ProseMirror'))
+      check('A missing version header package still leaves the source return action available', blocked > 0 &&
+        await cold.locator('.lark-doc-paper .ProseMirror').first().innerText() === '回读源正文')
+    } finally { await cold.close() }
   } finally {
     fs.writeFileSync(path.join(evidenceDir, 'master-parity-local-versions.json'), JSON.stringify(results, null, 2))
     await browser.close()

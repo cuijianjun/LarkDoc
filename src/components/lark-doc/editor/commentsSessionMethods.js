@@ -22,12 +22,21 @@ export const commentsSessionMethods = {
     this.resetCommentImages(preservePending)
     this.closeCommentReaction()
     this.commentIdentityGeneration = (this.commentIdentityGeneration || 0) + 1
+    this.commentReactionRecent = []
     this.commentLoadGeneration++
-    this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []
+    this.commentSummary = null
+    this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []; this.commentReactionPending = null
     this.commentComposerContext = null; this.commentComposerOpen = false; this.commentSidebarOpen = preserveSidebar && this.commentSidebarOpen
-    this.commentHistoryOpen = false; this.commentHistoryStyle = {}
-    if (!preserveSidebar) { this.commentHistorical = false; this.commentHistory = false }
-    this.commentDrafts = {}; this.commentDraftMentions = {}; this.commentDraftReferences = {}; this.commentReplyTargets = {}; this.commentMentionPicker = null; this.commentCreateDraft = ''; this.commentDocumentDraft = ''; this.commentDocumentMentions = []; this.commentDocumentReferences = []; this.commentDocumentReplyTarget = null; this.cancelCommentEdit()
+    this.commentHistoryOpen = false; this.commentHistoryStatus = ''; this.commentHistoryStyle = {}
+    this._commentHistoryTrigger = null
+    this.commentLinkTarget = null
+    if (!preserveSidebar) {
+      this._commentMentionConfirmation?.resolve(null)
+      this._commentMentionConfirmation = null
+      this.commentHistorical = false; this.commentHistory = false
+      this._commentDetailsRequested = false
+    }
+    this.commentDrafts = {}; this.commentDraftMentions = {}; this.commentDraftReferences = {}; this.commentReplyTargets = {}; this.commentMentionPicker = null; this.commentMentionReadAccess = null; this.commentMentionReadChoices = {}; this.commentCreateDraft = ''; this.commentCreateMentions = []; this.commentCreateReferences = []; this.commentDocumentDraft = ''; this.commentDocumentMentions = []; this.commentDocumentReferences = []; this.commentDocumentReplyTarget = null; this.cancelCommentEdit()
     this.commentFollowPreferences = {}; this.commentMessage = ''
     this.commentFollowReadGeneration++
     this.closeCommentMenus()
@@ -62,15 +71,19 @@ export const commentsSessionMethods = {
         this.resetCommentImages(true)
         this.closeCommentReaction()
         this.commentLoadGeneration++
-        this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []
-        this.commentDrafts = {}; this.commentDraftMentions = {}; this.commentDraftReferences = {}; this.commentReplyTargets = {}; this.commentMentionPicker = null; this.commentEditingReply = null; this.commentEditContent = ''; this.commentEditMentions = []; this.commentEditReferences = []
+        this.commentSummary = null
+        this.commentLinkTarget = null
+        this.commentSourceThreads = []; this.commentThreads = []; this.commentPanels = []; this.commentReactionPending = null
+        this.commentDrafts = {}; this.commentDraftMentions = {}; this.commentDraftReferences = {}; this.commentReplyTargets = {}; this.commentMentionPicker = null; this.commentMentionReadAccess = null; this.commentMentionReadChoices = {}; this.commentEditingReply = null; this.commentEditContent = ''; this.commentEditMentions = []; this.commentEditReferences = []
         this.commentFollowPreferences = {}
         this.commentTranslationContext = null; this.commentTranslationState = null
         this.refreshCommentDecorations()
         if (this.commentCan('canView')) {
           const current = this.commentOperationCurrent(), provider = this.commentProvider(), session = this.session
           const authorization = session?._authorizationGeneration
-          const loading = this.loadComments(), generation = this.commentLoadGeneration
+          const loading = this.commentProvider()?.listSummary && window.location.hash.startsWith('#larkComment=')
+            ? Promise.resolve() : this.loadCommentOverview()
+          const generation = this.commentLoadGeneration
           const owns = () => current() && generation === this.commentLoadGeneration && provider === this.commentProvider() &&
             authorization === session?._authorizationGeneration && this.commentCan('canView')
           loading.then(async () => {
@@ -87,7 +100,7 @@ export const commentsSessionMethods = {
         this._commentBoundProvider = this.commentProvider()
         this.resetCommentIdentityView(true)
         if (this.commentPendingOperation) this.commentMessage = '评论服务已变更，原操作仍需查询确认。'
-        this.loadComments().catch(() => {})
+        this.loadCommentsAndOpenLink()
       })
     }
     void this.loadDocumentCommentLikes()
@@ -99,7 +112,7 @@ export const commentsSessionMethods = {
     this._commentSignalWork = (async () => {
       while (this._commentSignalDirty && !this.commentDisposed && this.commentRemote && this.commentCan('canView')) {
         this._commentSignalDirty = false
-        await this.loadComments().catch(() => {})
+        await this.loadCommentOverview(true).catch(() => {})
         await this.recoverCommentAfterAuthorization()
       }
     })().finally(() => { this._commentSignalWork = null })
@@ -110,16 +123,32 @@ export const commentsSessionMethods = {
     this.commentMobileScope = this._mobileEditorMedia?.matches ? 'selection' : 'document'
     this.commentSidebarOpen = !this.commentSidebarOpen
     this.commentMobileOpen = this.commentSidebarOpen
+    if (!this.commentSidebarOpen && this.compactHeader && !this._mobileEditorMedia?.matches) {
+      this.closeCommentMenus()
+      if ((this.commentSummary || this.commentThreads).some(item => item.id === this.commentActiveThreadId && item.scope !== 'document')) {
+        this.commentActiveThreadId = ''
+        this.refreshCommentDecorations()
+      }
+      if (this.commentHistory || this.commentHistorical) this.setCommentHistory(false)
+    }
+    if (this.commentSidebarOpen && this.commentProvider()?.listSummary) void this.loadComments().catch(() => {})
     this.$nextTick(() => { this.updateCommentLayerBounds(); this.placeCommentPanels() })
   },
   setCommentHistory(value) { this.commentHistorical = false; this.commentHistory = value === true; this.updateCommentPanels() },
-  openHistoricalComments() { this.closeCommentMenus(); this.commentHistorical = true; this.commentHistory = false; this.commentSidebarOpen = true; this.commentComposerOpen = false; this.updateCommentPanels(); this.$nextTick(() => this.updateCommentLayerBounds()) },
-  closeCommentComposer() {
+  openHistoricalComments() {
+    this.closeCommentMenus(); this.commentHistorical = true; this.commentHistory = false; this.commentSidebarOpen = true; this.commentComposerOpen = false
+    if (this.commentProvider()?.listSummary) void this.loadComments().catch(() => {})
+    this.updateCommentPanels(); this.$nextTick(() => this.updateCommentLayerBounds())
+  },
+  closeCommentComposer({ restoreFocus = true } = {}) {
     const editor = this.editor, current = this.commentOperationCurrent()
     this.clearCommentDraftImages('selection')
+    if (this.commentMentionPicker?.scope === 'selection') this.commentMentionPicker = null
+    if (this.commentMentionReadChoices) this.commentMentionReadChoices = { ...this.commentMentionReadChoices, selection: '' }
     this.commentComposerOpen = false; this.commentComposerContext = null
     if (!this.commentRemote) { this.commentSidebarOpen = this._commentComposerSidebarOpen === true; this.commentMobileOpen = this.commentSidebarOpen }
     this.refreshCommentDecorations()
+    if (!restoreFocus) return
     this.$nextTick(() => {
       if (!current() || editor !== this.editor || editor?.isDestroyed || !editor?.view?.dom) return
       const document = this.$el.ownerDocument, active = document.activeElement
@@ -155,6 +184,7 @@ export const commentsSessionMethods = {
     }
     this.commentMessage = ''
     if (!this.commentComposerOpen) this._commentComposerSidebarOpen = this.commentSidebarOpen
+    if (this.compactHeader && !this._mobileEditorMedia?.matches && !this._imageCommentScope) this.commentActiveThreadId = ''
     this.commentMobileScope = 'selection'
     this.commentMobileOpen = true
     this.commentSidebarOpen = true; this.commentHistory = false; this.commentHistorical = false; this.commentComposerOpen = true; this.bubbleVisible = false
@@ -179,9 +209,12 @@ export const commentsSessionMethods = {
       this.openSelectionComment()
     }
   },
-  setCommentCreateDraft(value) {
+  setCommentCreateDraft(value, mentions = [], references = []) {
     if (this._imageCommentScope && !this.imageCommentCurrent()) return this.closeImageComments(null, false)
+    const metadata = normalizeCommentMetadata(value, mentions, references)
     this.commentCreateDraft = value
+    this.commentCreateMentions = metadata.mentions
+    this.commentCreateReferences = metadata.references
   },
   imageCommentCurrent(scope = this._imageCommentScope) {
     if (!scope || !scope.owner() || (scope.viewer && !scope.viewer.isConnected)) return false
@@ -200,6 +233,7 @@ export const commentsSessionMethods = {
       }
       return this.openImageComments(image, visible, viewer)
     }
+    action.isViewerCurrent = owner
     action.watchViewer = (retire, images) => {
       this._imageViewerRetire ||= new Set()
       this._imageViewerRetire.add(retire)
@@ -249,8 +283,9 @@ export const commentsSessionMethods = {
       ranges: [{ from: pos, to: pos + node.nodeSize }], text: '[图片]', blockOnly: true, bookmark: selection.getBookmark(),
       anchor: encodeAnchor({ blockId, offset: 0, length: 0 }, this.commentAnchorCodec) }
     const previous = { commentComposerOpen: this.commentComposerOpen, commentComposerContext: this.commentComposerContext,
-      commentCreateDraft: this.commentCreateDraft, commentSidebarOpen: this.commentSidebarOpen, commentMobileScope: this.commentMobileScope,
+      commentCreateDraft: this.commentCreateDraft, commentCreateMentions: this.commentCreateMentions, commentCreateReferences: this.commentCreateReferences, commentSidebarOpen: this.commentSidebarOpen, commentMobileScope: this.commentMobileScope,
       commentMobileOpen: this.commentMobileOpen, commentActiveThreadId: this.commentActiveThreadId,
+      mentionReadChoice: this.commentMentionReadChoices.selection || '',
       images: this.commentDraftImages('selection') }
     this.clearCommentDraftImages('selection')
     const cached = this._imageCommentDrafts.get(blockId)
@@ -259,6 +294,9 @@ export const commentsSessionMethods = {
     this._imageCommentScope = { blockId, src: node.attrs.src, crop: JSON.stringify(node.attrs.crop), owner, viewer, context, previous }
     this.closeCommentMenus()
     this.commentCreateDraft = draft?.text || ''
+    this.commentCreateMentions = draft?.mentions || []
+    this.commentCreateReferences = draft?.references || []
+    this.$set(this.commentMentionReadChoices, 'selection', '')
     this.$set(this.commentImageDrafts, 'selection', draft?.images || [])
     this.commentComposerContext = context; this.commentComposerOpen = true
     this._imageCommentScope.context = this.commentComposerContext
@@ -274,15 +312,16 @@ export const commentsSessionMethods = {
     const owned = scope.owner()
     scope.ui?.destroy()
     scope.column?.remove()
-    if (owned && this.imageCommentCurrent(scope)) this._imageCommentDrafts?.set(scope.blockId, { src: scope.src, crop: scope.crop, text: this.commentCreateDraft, images: this.commentDraftImages('selection') })
+    if (owned && this.imageCommentCurrent(scope)) this._imageCommentDrafts?.set(scope.blockId, { src: scope.src, crop: scope.crop, text: this.commentCreateDraft, mentions: this.commentCreateMentions, references: this.commentCreateReferences, images: this.commentDraftImages('selection') })
     else { this._imageCommentDrafts = null; this._imageCommentDraftOwner = null }
     this.clearCommentDraftImages('selection')
     this.closeCommentMenus()
+    const { images, mentionReadChoice, ...previous } = scope.previous
+    this.$set(this.commentMentionReadChoices, 'selection', restore && owned ? mentionReadChoice : '')
     if (restore && owned) {
-      const { images, ...previous } = scope.previous
       Object.assign(this, previous)
       this.$set(this.commentImageDrafts, 'selection', images)
-    } else { this.commentComposerOpen = false; this.commentComposerContext = null; this.commentCreateDraft = ''; this.commentSidebarOpen = false; this.commentMobileOpen = false }
+    } else { this.commentComposerOpen = false; this.commentComposerContext = null; this.commentCreateDraft = ''; this.commentCreateMentions = []; this.commentCreateReferences = []; this.commentSidebarOpen = false; this.commentMobileOpen = false }
     scope.viewer?.dispatchEvent(new CustomEvent('lark-doc-image-comments-close', { detail: { retired: !restore || !owned } }))
     this.refreshPanels?.()
     return true
@@ -294,6 +333,7 @@ export const commentsSessionMethods = {
   },
   cancelDocumentCommentDraft(submittedImages) {
     if (this.commentMentionPicker?.scope === 'document') this.commentMentionPicker = null
+    if (this.commentMentionReadChoices) this.commentMentionReadChoices = { ...this.commentMentionReadChoices, document: '' }
     this.commentDocumentDraft = ''; this.commentDocumentMentions = []; this.commentDocumentReferences = []; this.commentDocumentReplyTarget = null
     this.clearCommentDraftImages('document', submittedImages)
   },
@@ -313,7 +353,15 @@ export const commentsSessionMethods = {
     this.commentEditContent = value; this.commentEditMentions = next.mentions
     this.commentEditReferences = next.references.map((item, index) => ({ ...item, ...(references[index].readable === false ? { readable: false } : {}) }))
   },
-  cancelCommentEdit() { if (this.commentEditingReply) this.clearCommentDraftImages('edit/' + this.commentEditingReply.threadId + '/' + this.commentEditingReply.replyId); this.commentEditingReply = null; this.commentEditContent = ''; this.commentEditMentions = []; this.commentEditReferences = [] },
+  cancelCommentEdit() {
+    if (this.commentEditingReply) {
+      const { threadId, replyId } = this.commentEditingReply
+      const scope = `edit/${threadId}/${replyId}`
+      this.clearCommentDraftImages(scope)
+      if (this.commentMentionReadChoices) this.commentMentionReadChoices = { ...this.commentMentionReadChoices, [scope]: '' }
+    }
+    this.commentEditingReply = null; this.commentEditContent = ''; this.commentEditMentions = []; this.commentEditReferences = []
+  },
   setCommentTranslationLanguage(value) { this.commentTranslationLanguage = value },
   closeCommentTranslation() { this.commentTranslationContext = null; this.commentTranslationState = null },
 }

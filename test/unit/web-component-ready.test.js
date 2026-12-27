@@ -110,10 +110,11 @@ describe('Web Component 的 ready 初始化边界', () => {
   })
 
   it.each([
-    ['none', ['重建时的初始正文', '重建时的初始正文']],
-    ['local', ['重建时的初始正文', '第 1 次 ready 写入']],
-  ])('移除再插入后重新就绪（storage=%s），slot或草稿恢复后ready写入持续有效', async (storage, expectedTexts) => {
-    const element = createElement({ storage }, '<p>重建时的初始正文</p>')
+    ['none', '<p>重建时的初始正文</p>', ['重建时的初始正文', '重建时的初始正文']],
+    ['local', '<p>重建时的初始正文</p>', ['重建时的初始正文', '重建时的初始正文']],
+    ['local', '', ['', '第 1 次 ready 写入']],
+  ])('移除再插入后重新就绪（storage=%s，slot=%s），ready 写入持续有效', async (storage, html, expectedTexts) => {
+    const element = createElement({ storage, storageNamespace: 'ready-test', documentId: 'ready-reload' }, html)
     const initialTexts = []
     const ready = vi.fn(() => {
       initialTexts.push(element.getText())
@@ -136,7 +137,7 @@ describe('Web Component 的 ready 初始化边界', () => {
     expect(ready).toHaveBeenCalledTimes(2)
     expect(element.getInstance()).not.toBe(firstInstance)
     expect(initialTexts).toEqual(expectedTexts)
-    if (storage === 'local') expect(element.getTitle()).toBe('应随草稿恢复的标题')
+    if (storage === 'local' && !html) expect(element.getTitle()).toBe('应随草稿恢复的标题')
     expect(element.getText()).toBe('第 2 次 ready 写入')
     await vi.advanceTimersByTimeAsync(1000)
     expect(element.getText()).toBe('第 2 次 ready 写入')
@@ -273,6 +274,7 @@ describe('Web Component 的 ready 初始化边界', () => {
     element.setTitle('尚未自动保存的标题')
     const latestJSON = element.getJSON()
     expect(persistence.save).not.toHaveBeenCalled()
+    void element.save()
 
     element.options = { ...options, placeholder: '新占位文字' }
     await vi.advanceTimersByTimeAsync(31)

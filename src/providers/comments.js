@@ -1,5 +1,6 @@
 /* global globalThis */
-import { isEmojiGlyph, normalizeEmojiGlyph } from '../core/emoji/identity'
+import { normalizeEmojiGlyph } from '../core/emoji/identity'
+import { isReactionEmoji } from '../core/comments/reaction-ids'
 import { normalizeCommentMetadata } from '../core/comments/mentions'
 /**
  * 评论数据独立于正文保存。anchor 由 blockId 和 Provider 位置抽象组成，
@@ -55,10 +56,19 @@ function wireAnchor(value) {
     !Number.isSafeInteger(value.offset) || value.offset < 0 || !Number.isSafeInteger(value.length) || value.length < 1) throw failure('COMMENT_ANCHOR_REQUIRED')
   return { kind: 'y', blockId: value.blockId, offset: value.offset, length: value.length, from: base64(value.from), to: base64(value.to) }
 }
-function operationId() {
+function editorAnchor(anchor) {
+  const bytes = value => Uint8Array.from(globalThis.atob(value), character => character.charCodeAt(0))
+  return { ...anchor, from: bytes(anchor.from), to: bytes(anchor.to) }
+}
+function operationId({ grantMentionRead, mentions } = {}) {
   if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') throw failure('COMMENT_RANDOM_UNAVAILABLE')
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
-  return `comment-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`
+  const id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  if (!grantMentionRead) return `comment-${id}`
+  // Each bit corresponds to a mention in the existing durable comment receipt.
+  const recipients = new Set(grantMentionRead)
+  const mask = mentions.reduce((value, mention, index) => recipients.has(mention.principalId) ? value | (globalThis.BigInt(1) << globalThis.BigInt(index)) : value, globalThis.BigInt(0))
+  return `comment-mention-read-${id}-${mask.toString(16)}`
 }
 export { operationId as createCommentOperationId }
 
@@ -95,7 +105,7 @@ export function createHttpCommentsProvider(options = {}) {
     // 同一身份的授权刷新/端口替换只留原键和校验元数据，绝不保留正文或重发意图。
     if (['authorization-required', 'provider-replaced'].includes(reason)) {
       for (const [records, recovery] of [[operations, recoverableComments], [followOperations, recoverableFollows]]) {
-        records.forEach(record => recovery.set(record.operationId, { operationId: record.operationId, threadId: record.threadId,
+        records.forEach(record => recovery.set(record.operationId, { operationId: record.operationId, threadId: record.threadId, kind: record.kind,
           principalId: record.principalId, requestHash: record.requestHash, status: 'unknown', body: { expectedRevision: record.body.expectedRevision } }))
       }
     } else { recoverableComments.clear(); recoverableFollows.clear() }
@@ -207,7 +217,7 @@ export function createHttpCommentsProvider(options = {}) {
           (reply.tombstone && (reply.reactions.length || reply.capabilities.canReact))) bad()
         const seen = new Set()
         reply.reactions.forEach(reaction => {
-          if (!reaction || Object.keys(reaction).length !== 3 || !isEmojiGlyph(reaction.emoji) || reaction.emoji !== normalizeEmojiGlyph(reaction.emoji) ||
+          if (!reaction || Object.keys(reaction).length !== 3 || !isReactionEmoji(reaction.emoji) || reaction.emoji !== normalizeEmojiGlyph(reaction.emoji) ||
             !decimal(reaction.count) || reaction.count === '0' || typeof reaction.reactedByMe !== 'boolean' || seen.has(reaction.emoji)) bad()
           seen.add(reaction.emoji)
         })
@@ -216,10 +226,9 @@ export function createHttpCommentsProvider(options = {}) {
         deletedAt: reply.deletedAt === null ? null : Date.parse(reply.deletedAt),
         capabilities: { canEdit: reply.capabilities.canEdit === true, canDelete: reply.capabilities.canDelete === true, ...(hasReactions ? { canReact: reply.capabilities.canReact } : {}) } }
     })
-    const value = { ...copy(raw), anchor: anchor && { ...anchor, from: Uint8Array.from(globalThis.atob(anchor.from), c => c.charCodeAt(0)),
-      to: Uint8Array.from(globalThis.atob(anchor.to), c => c.charCodeAt(0)) }, rawAnchor: anchor, replies,
+    const value = { ...copy(raw), anchor: anchor && editorAnchor(anchor), rawAnchor: anchor, replies,
     createdAt: Date.parse(raw.createdAt), updatedAt: Date.parse(raw.updatedAt),
-    capabilities: Object.fromEntries(['canReply', 'canResolve', 'canReopen', 'canManageParticipants', 'canChangeVisibility'].map(key => [key, raw.capabilities[key] === true])) }
+    capabilities: Object.fromEntries(['canReply', 'canResolve', 'canReopen', 'canManageParticipants', 'canChangeVisibility', 'canDeleteThread'].map(key => [key, raw.capabilities[key] === true])) }
     return value
   }
   function cacheThread(thread) {
@@ -228,11 +237,12 @@ export function createHttpCommentsProvider(options = {}) {
   }
   function allowed(kind, thread, replyId) {
     const flags = typeof options.getCapabilities === 'function' ? options.getCapabilities() : null
-    const gate = kind === 'resolve' || kind === 'reopen' ? 'canResolveComment' : 'canComment'
-    if (!flags || flags[gate] !== true) throw failure('COMMENT_FORBIDDEN', 403)
+    const gate = kind === 'delete-thread' ? 'canManagePermission' : kind === 'resolve' || kind === 'reopen' ? 'canResolveComment' : 'canComment'
+    if (!flags || flags[gate] !== true || (kind === 'delete-thread' && flags.canEdit !== true)) throw failure('COMMENT_FORBIDDEN', 403)
     if (!thread) return
     const action = { reply: 'canReply', resolve: 'canResolve', reopen: 'canReopen', participants: 'canManageParticipants', visibility: 'canChangeVisibility' }[kind]
     if (action && thread.capabilities[action] !== true) throw failure('COMMENT_FORBIDDEN', 403)
+    if (kind === 'delete-thread' && (thread.capabilities.canDeleteThread !== true || thread.tombstone || (!thread.resolved && thread.anchorStatus !== 'orphaned'))) throw failure('COMMENT_FORBIDDEN', 403)
     if (['edit', 'delete', 'reaction'].includes(kind)) {
       const reply = thread.replies.find(item => item.id === replyId)
       if (!reply || reply.capabilities[{ edit: 'canEdit', delete: 'canDelete', reaction: 'canReact' }[kind]] !== true) throw failure('COMMENT_FORBIDDEN', 403)
@@ -244,9 +254,12 @@ export function createHttpCommentsProvider(options = {}) {
     if ((status !== 200 && status !== 201) || !data || data.status !== 'committed' || data.operationId !== record.operationId ||
       !hash(data.requestHash) || (record.requestHash && record.requestHash !== data.requestHash) ||
       !decimal(data.committedRevision) || data.committedRevision !== increment(record.body.expectedRevision)) throw failure('COMMENT_RESULT_UNKNOWN', 'unknown', record.operationId)
-    const thread = decodeThread(data.thread)
-    if ((record.threadId && thread.id !== record.threadId) || !atLeast(thread.threadRevision, data.committedRevision)) throw failure('COMMENT_RESULT_UNKNOWN', 'unknown', record.operationId)
+    const deleting = record.kind === 'delete-thread'
+    const thread = deleting ? null : decodeThread(data.thread)
+    if (deleting ? data.deletedThreadId !== record.threadId || Object.hasOwn(data, 'thread')
+      : (record.threadId && thread.id !== record.threadId) || !atLeast(thread.threadRevision, data.committedRevision)) throw failure('COMMENT_RESULT_UNKNOWN', 'unknown', record.operationId)
     record.requestHash = data.requestHash; record.status = 'committed'; record.committedRevision = data.committedRevision
+    if (deleting) { threads.delete(record.threadId); return true }
     cacheThread(thread)
     return thread
   }
@@ -279,10 +292,17 @@ export function createHttpCommentsProvider(options = {}) {
     }
     if (input.assetIds !== undefined && (!['create', 'reply', 'edit'].includes(kind) || !Array.isArray(input.assetIds) || input.assetIds.length > 9 || new Set(input.assetIds).size !== input.assetIds.length || input.assetIds.some(id => typeof id !== 'string' || !/^asset-[A-Za-z0-9-]{1,128}$/.test(id)))) throw failure('COMMENT_INVALID_ATTACHMENTS')
     if (kind === 'reaction') {
-      if (!isEmojiGlyph(input.emoji) || typeof input.active !== 'boolean') throw failure('COMMENT_INVALID_REACTION')
+      if (!isReactionEmoji(input.emoji) || typeof input.active !== 'boolean') throw failure('COMMENT_INVALID_REACTION')
       input.emoji = normalizeEmojiGlyph(input.emoji)
     }
-    const id = input.operationId === undefined ? operationId() : required(input.operationId, 'operationId')
+    if (input.grantMentionRead !== undefined) {
+      const recipients = input.grantMentionRead
+      if (options.mentionReadGrant !== true || !['create', 'reply', 'edit'].includes(kind) || input.visibility === 'private' ||
+        !Array.isArray(recipients) || !recipients.length || new Set(recipients).size !== recipients.length ||
+        recipients.some(id => !input.mentions?.some(mention => mention.principalId === id))) throw failure('COMMENT_MENTIONS_INVALID')
+      input.grantMentionRead = [...recipients].sort()
+    }
+    const id = input.operationId === undefined ? operationId(input) : required(input.operationId, 'operationId')
     if (retiredComments.has(id)) throw contextChanged(id)
     const pending = preparingComments.get(id)
     if (operations.has(id)) {
@@ -313,6 +333,8 @@ export function createHttpCommentsProvider(options = {}) {
         if (input.references === undefined) delete candidate.references
         else candidate.references = input.references
       }
+      if (input.grantMentionRead) candidate.grantMentionRead = input.grantMentionRead
+      else delete candidate.grantMentionRead
       if (kind === 'reaction') { candidate.emoji = input.emoji; candidate.active = input.active }
       if (kind === 'visibility') candidate.visibility = input.visibility
       const keys = new Set([...Object.keys(candidate), ...Object.keys(prior.body)])
@@ -327,6 +349,7 @@ export function createHttpCommentsProvider(options = {}) {
     if (kind === 'reaction') { intent.emoji = input.emoji; intent.active = input.active }
     if (kind === 'participants') intent.participants = input.participants
     if (kind === 'visibility') intent.visibility = input.visibility
+    if (input.grantMentionRead) intent.grantMentionRead = input.grantMentionRead
     if (pending) return preparingResult(pending, intent, 'expectedRevision', id)
     return startPreparation(preparingComments, id, intent, async ready => {
       let thread = null
@@ -354,6 +377,7 @@ export function createHttpCommentsProvider(options = {}) {
         if (['reply', 'edit'].includes(kind)) body.content = content(input.content, input.assetIds, kind === 'edit' && input.assetIds === undefined && thread.replies.find(reply => reply.id === (input.replyId || input.commentId))?.attachments?.length > 0)
         if (['edit', 'delete', 'reaction'].includes(kind)) body.replyId = required(input.replyId || input.commentId, 'replyId')
       }
+      if (input.grantMentionRead) body.grantMentionRead = input.grantMentionRead
       if (input.mentions !== undefined) body.mentions = input.mentions
       if (input.references !== undefined) body.references = input.references
       if (kind === 'participants' || (kind === 'create' && input.participants !== undefined)) {
@@ -539,20 +563,57 @@ export function createHttpCommentsProvider(options = {}) {
       throw Object.assign(requestFailure(error), { operationId: record.operationId, submitted: true, httpStatus: error && typeof error.status === 'number' ? error.status : null, status: record.status })
     }
   }
+  let summaryRequest
   const provider = {
-    isRemote: true, requiresDurableConfirmation: true,
+    isRemote: true, requiresDurableConfirmation: true, supportsAttachments: true, privateAttachments: true, mentionReadGrant: options.mentionReadGrant === true,
+    ...(Array.isArray(options.translationLanguages) ? { translationLanguages: Object.freeze([...options.translationLanguages]) } : {}),
     getAnchorCodec: editor => typeof options.getAnchorCodec === 'function' ? options.getAnchorCodec(editor) : null,
     getOperation: id => operations.has(id) ? copy(operations.get(id)) : null,
     async list() {
       const epoch = generation
+      const beforeRead = new Map(threads)
       const { data, status } = await send(documentUrl)
       checkContext(epoch)
       if (status !== 200 || !Array.isArray(data)) throw failure(data && data.code || 'COMMENT_INVALID_RESPONSE', status)
-      threads.clear()
-      const result = data.map(decodeThread)
-      result.forEach(cacheThread)
-      return result
+      try {
+        const result = data.map(decodeThread)
+        const visible = new Set(result.map(thread => thread.id))
+        for (const id of threads.keys()) if (!visible.has(id)) threads.delete(id)
+        for (const thread of result) {
+          const cached = threads.get(thread.id), before = beforeRead.get(thread.id)
+          // Keep revisions learned while this read was in flight, for threads it still authorizes.
+          if (cached !== before && (!cached || cached.threadRevision !== thread.threadRevision && atLeast(cached.threadRevision, thread.threadRevision))) continue
+          cacheThread(thread)
+        }
+        return result
+      } catch (error) {
+        threads.clear()
+        throw error
+      }
     },
+    ...(options.deferDetails === true ? {
+      listSummary({ fresh } = {}) {
+        const epoch = generation
+        if (!fresh && summaryRequest?.epoch === epoch) return summaryRequest.work
+        const work = send(`${documentUrl}?summary=1`).then(({ data, status }) => {
+          checkContext(epoch)
+          if (status !== 200 || !Array.isArray(data)) throw failure(data && data.code || 'COMMENT_INVALID_RESPONSE', status)
+          return data.map(row => {
+            if (!row || !['selection', 'document'].includes(row.scope) || typeof row.resolved !== 'boolean' ||
+              typeof row.tombstone !== 'boolean' || !['document', 'attached', 'orphaned'].includes(row.anchorStatus)) {
+              throw failure('COMMENT_INVALID_RESPONSE')
+            }
+            const { scope, resolved, tombstone, anchorStatus } = row
+            return { id: required(row.id, 'threadId'), scope, resolved, tombstone, anchorStatus,
+              anchor: scope === 'selection' ? editorAnchor(wireAnchor(row.rawAnchor)) : null }
+          })
+        }).finally(() => {
+          if (summaryRequest?.work === work) summaryRequest = null
+        })
+        summaryRequest = { epoch, work }
+        return work
+      },
+    } : {}),
     async getThread(id) {
       const epoch = generation
       const { data, status } = await send(`${documentUrl}/${encodeURIComponent(required(id, 'threadId'))}`)
@@ -569,6 +630,7 @@ export function createHttpCommentsProvider(options = {}) {
     reopen: (threadId, args = {}) => write('reopen', { ...args, threadId }),
     editReply: input => write('edit', input),
     deleteReply: input => write('delete', input),
+    deleteThread: input => write('delete-thread', input),
     react: input => write('reaction', input),
     setParticipants: input => write('participants', input),
     setVisibility: input => write('visibility', input),

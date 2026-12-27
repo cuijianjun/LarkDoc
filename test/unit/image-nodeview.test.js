@@ -22,10 +22,37 @@ import { sanitizeHTML, validateDocument } from '../../src/core/documentOperation
 import { getNodeView, setNodeView } from '../../src/core/nodeviews/registry'
 import { dragImageCrop, imageCropGeometry, normalizeImageCrop } from '../../src/core/media/image-crop'
 import { createImageViewer } from '../../src/core/nodeviews/image-viewer'
+import { lazyAtomView } from '../../src/core/nodeviews/lazy-atom'
 const viewerStyles = readFileSync('src/components/lark-doc/lark-doc.css', 'utf8')
 
 const SRC = 'https://cdn.example.com/a.png'
 const ORIGINAL = 'https://cdn.example.com/original.png'
+
+it('uses the original atom DOM and latest node, and never mounts a removed block after loading', async () => {
+  let release
+  const load = vi.fn(() => new Promise(resolve => { release = resolve }))
+  const create = vi.fn(({ node }, dom) => {
+    dom.textContent = node.attrs.blockId
+    return { dom, update: () => true }
+  })
+  const mountAtom = lazyAtomView(load, 'create', 'figure')
+  const type = { spec: {} }
+  const props = { node: { type, attrs: { blockId: 'original' } }, view: { dom: document.body }, editor: { isDestroyed: false } }
+  const first = mountAtom(props)
+  const removed = mountAtom(props)
+  const root = first.dom
+  const next = { type, attrs: { blockId: 'current' } }
+  expect(first.update(next)).toBe(true)
+  removed.destroy()
+  first.selectNode()
+  release({ create })
+  await vi.waitFor(() => expect(root.textContent).toBe('current'))
+  expect(load).toHaveBeenCalledOnce()
+  expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ node: next }), root)
+  expect(first.dom).toBe(root)
+  expect(root.getAttribute('aria-busy')).toBeNull()
+  expect(root.classList.contains('ProseMirror-selectednode')).toBe(true)
+})
 
 it('评论附件可指定100%初始预览，正文继续默认适应窗口', () => {
   for (const initialScale of [undefined, 1]) {
@@ -42,6 +69,51 @@ it('评论附件可指定100%初始预览，正文继续默认适应窗口', () 
       else expect(text).not.toContain('100%')
     } finally { viewer.destroy(); host.remove() }
   }
+})
+
+it.each([true, false])('框选保留完整图片并在导出后确认仍可回复：%s', async permitted => {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const onAnnotate = vi.fn(), context = { drawImage: vi.fn(), strokeRect: vi.fn() }
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
+  let finishExport, allowed = true
+  const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => { finishExport = callback })
+  const viewer = createImageViewer({ host, images: [{ src: SRC }], canAnnotate: () => allowed, onAnnotate })
+  try {
+    const root = viewer.dom, image = root.querySelector('img')
+    const button = name => root.querySelector(`[data-viewer-action="${name}"]`)
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 200 }, complete: { value: true } })
+    image.dispatchEvent(new Event('load'))
+    button('annotate').click()
+    expect(button('insert-annotation').disabled).toBe(true)
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(root.isConnected).toBe(true)
+    expect(root.querySelector('.lark-doc-image-annotation-overlay')).toBeNull()
+    button('annotate').click()
+    const overlay = root.querySelector('.lark-doc-image-annotation-overlay')
+    overlay.getBoundingClientRect = () => ({ left: 20, top: 20, width: 200, height: 100 })
+    const mouse = (type, x, y) => new MouseEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true })
+    overlay.dispatchEvent(mouse('mousedown', 70, 45))
+    window.dispatchEvent(mouse('mouseup', 120, 70))
+    overlay.dispatchEvent(mouse('mousedown', 170, 95))
+    window.dispatchEvent(mouse('mouseup', 120, 70))
+    expect(overlay.children).toHaveLength(2)
+    button('insert-annotation').click()
+    await vi.waitFor(() => expect(finishExport).toBeTypeOf('function'))
+    expect(context.drawImage).toHaveBeenCalledWith(image, 0, 0, 400, 200)
+    expect(context.strokeRect.mock.calls).toEqual([[100, 50, 100, 50], [200, 100, 100, 50]])
+    allowed = permitted
+    finishExport(new Blob(['PNG'], { type: 'image/png' }))
+    await vi.waitFor(() => {
+      if (permitted) {
+        expect(onAnnotate).toHaveBeenCalledWith(expect.objectContaining({ name: '评论标记.png', type: 'image/png' }), { src: SRC })
+        expect(root.isConnected).toBe(false)
+      } else {
+        expect(root.querySelector('[role="status"]').textContent).toMatch(/评论状态已变化/)
+        expect(onAnnotate).not.toHaveBeenCalled()
+      }
+    })
+  } finally { viewer.destroy(); host.remove(); getContext.mockRestore(); toBlob.mockRestore() }
 })
 
 /**
@@ -65,13 +137,13 @@ function mountImageNodeView(attrs = {}, options = {}) {
       if (nodeView) nodeView.update(editor.state.doc.firstChild)
     },
   }
-  const extension = { options: options.resolveImageFile ? { resolveImageFile: options.resolveImageFile } : {} }
+  const extension = { options: { resolveImageFile: options.resolveImageFile, getOptions: options.getOptions } }
   nodeView = createImageNodeView({ editor, view, node: editor.state.doc.firstChild, getPos: () => 0, extension })
   return {
     editor,
     nodeView,
     attrs: () => editor.state.doc.firstChild.attrs,
-    cleanup: () => { nodeView.destroy(); editor.destroy() },
+    cleanup: () => { nodeView.destroy(); nodeView.dom.remove(); editor.destroy() },
   }
 }
 
@@ -93,6 +165,129 @@ function decodedImage(nodeView) {
     image.dispatchEvent(new Event('load'))
     return image
 }
+
+it('139 空图片格复用替换上传，拦截、等待上传与只读不可误判', async () => {
+  const resolveImageFile = vi.fn(async () => ({ src: SRC }))
+  const { nodeView, editor } = mount({ src: null }, { resolveImageFile })
+  const slot = nodeView.dom.querySelector('[aria-label="添加图片"]')
+  expect(slot).toBeTruthy()
+  const input = nodeView.dom.querySelector('input[type=file]')
+  const select = vi.spyOn(input, 'click').mockImplementation(() => {})
+  slot.click()
+  expect(select).toHaveBeenCalledOnce()
+  expect(editor.state.doc.firstChild.attrs.src).toBeNull()
+  Object.defineProperty(input, 'files', { value: [new File(['test'], 'test.png', { type: 'image/png' })] })
+  input.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(editor.state.doc.firstChild.attrs.src).toBe(SRC))
+  expect(nodeView.dom.classList.contains('is-empty-image')).toBe(false)
+  expect(mount({ src: null, originalSrc: SRC }).nodeView.dom.querySelector('[aria-label="添加图片"]')).toBeNull()
+  expect(mount({ src: null, asyncState: 'pending' }).nodeView.dom.querySelector('[aria-label="添加图片"]')).toBeNull()
+  expect(mount({ src: null }, { editable: false, resolveImageFile }).nodeView.dom.querySelector('[aria-label="添加图片"]').disabled).toBe(true)
+})
+
+it('026 桌面飞书图片描述可编辑，取消不修改正文', () => {
+  const { nodeView, editor } = mount()
+  const root = document.createElement('div')
+  root.className = 'lark-doc'; root.dataset.themePreset = 'feishu'
+  document.body.append(root); root.append(nodeView.dom)
+  const before = editor.getJSON()
+  try {
+    nodeView.selectNode()
+    const button = root.querySelector('[data-action="caption"]')
+    expect(button.getAttribute('aria-label')).toBe('图片描述')
+    button.click()
+    const field = root.querySelector('.lark-doc-image-caption')
+    expect(field.placeholder).toBe('输入图片描述')
+    field.value = '暂不提交'
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(editor.getJSON()).toEqual(before)
+  } finally { root.remove() }
+})
+
+it('025 飞书图片转换使用宿主入口，回车打开查看器，组词不触发', async () => {
+  const convert = vi.fn()
+  const { nodeView, editor } = mount({}, { getOptions: () => ({ convert }) })
+  const root = document.createElement('div')
+  root.className = 'lark-doc'; root.dataset.themePreset = 'feishu'
+  document.body.appendChild(root)
+  root.appendChild(nodeView.dom)
+  try {
+    nodeView.selectNode()
+    const press = composing => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: composing, cancelable: true }))
+    // PM itself may consume a composing Enter. Only the image listener must ignore it.
+    editor.view.dom.addEventListener('keydown', event => event.stopImmediatePropagation(), { capture: true, once: true })
+    expect(press(true)).toBe(true)
+    nodeView.dom.querySelector('[data-action="convert"]').click()
+    expect(convert).toHaveBeenCalledWith(0, expect.anything())
+    expect(press(false)).toBe(false)
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-image-viewer-shell')).not.toBeNull())
+  } finally { root.remove() }
+})
+
+it('024 飞书桌面图片悬停只显示四角，选中显示并保留工具条，撤选移除', () => {
+  const { nodeView } = mount()
+  const root = document.createElement('div')
+  root.className = 'lark-doc'
+  root.dataset.themePreset = 'feishu'
+  root.appendChild(nodeView.dom)
+  const toolbar = () => nodeView.dom.querySelector('.lark-doc-image-toolbar')
+  nodeView.dom.dispatchEvent(new MouseEvent('mouseenter'))
+  expect(nodeView.dom.querySelectorAll('.lark-doc-image-resize:not(.is-hidden)')).toHaveLength(4)
+  expect(toolbar()).toBeNull()
+  nodeView.selectNode()
+  expect(toolbar()).not.toBeNull()
+  nodeView.dom.dispatchEvent(new MouseEvent('mouseleave'))
+  expect(nodeView.dom.querySelectorAll('.lark-doc-image-resize:not(.is-hidden)')).toHaveLength(4)
+  nodeView.deselectNode()
+  expect(toolbar()).toBeNull()
+  expect(nodeView.dom.querySelectorAll('.lark-doc-image-resize:not(.is-hidden)')).toHaveLength(0)
+})
+
+it('024 跨断点仅保留当前输入模式可用的图片操作', () => {
+  const { nodeView } = mount()
+  const root = document.createElement('div')
+  root.className = 'lark-doc'
+  root.dataset.themePreset = 'feishu'
+  root.appendChild(nodeView.dom)
+  const toolbar = () => nodeView.dom.querySelector('.lark-doc-image-toolbar')
+  const resize = width => {
+    vi.stubGlobal('innerWidth', width)
+    window.dispatchEvent(new Event('resize'))
+  }
+  try {
+    nodeView.selectNode()
+    resize(760)
+    expect(toolbar()).toBeNull()
+    expect(nodeView.dom.querySelectorAll('.lark-doc-image-resize:not(.is-hidden)')).toHaveLength(0)
+    nodeView.deselectNode()
+    nodeView.dom.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(toolbar()).not.toBeNull()
+    resize(1280)
+    expect(toolbar()).toBeNull()
+    expect(nodeView.dom.querySelectorAll('.lark-doc-image-resize:not(.is-hidden)')).toHaveLength(4)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('024 说明跨断点保留草稿，中文组词回车不提前提交', () => {
+  const { nodeView, attrs } = mount({ caption: '原说明' })
+  const root = document.createElement('div')
+  root.className = 'lark-doc'
+  root.dataset.themePreset = 'feishu'
+  root.appendChild(nodeView.dom)
+  nodeView.selectNode()
+  nodeView.dom.querySelector('figcaption').click()
+  const input = nodeView.dom.querySelector('.lark-doc-image-caption')
+  input.value = '编辑中的说明'
+  try {
+    vi.stubGlobal('innerWidth', 700)
+    window.dispatchEvent(new Event('resize'))
+    expect(input.value).toBe('编辑中的说明')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }))
+    expect(attrs().caption).toBe('原说明')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    expect(attrs().caption).toBe('编辑中的说明')
+  } finally { vi.unstubAllGlobals() }
+})
 
 describe('Feishu inline crop metadata and lifecycle', () => {
   it('uses eight inline handles and commits normalized crop bounds without uploading or changing the source', async () => {
@@ -693,15 +888,37 @@ describe('P2-01 图片预览与销毁', () => {
       expect(scale()).toBeCloseTo(210 / 275, 6)
     } finally { viewer.destroy(); host.remove() }
   })
-  it('预览挂到 .lark-doc 根 / body（脱离图片块，fixed 不被块容器包含）并可关闭', () => {
+  it('预览挂到 .lark-doc 根 / body（脱离图片块，fixed 不被块容器包含）并可关闭', async () => {
     const { nodeView } = mount()
+    document.body.appendChild(nodeView.dom)
     expect(nodeView.openPreview()).toBe(true)
+    await vi.waitFor(() => expect(document.querySelector('.lark-doc-image-viewer-shell')).not.toBeNull())
     const shell = document.querySelector('.lark-doc-image-viewer-shell')
     expect(shell).not.toBeNull()
     expect(shell.getAttribute('role')).toBe('dialog')
     expect(shell.querySelector('img').getAttribute('src')).toBe(SRC)
     expect(document.querySelector('.lark-doc-image-viewer-close')).not.toBeNull()
     nodeView.closePreview()
+    expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeNull()
+  })
+
+  it('关闭请求后，迟到的预览实现不挂载查看器', async () => {
+    const { nodeView } = mount()
+    document.body.appendChild(nodeView.dom)
+    expect(nodeView.openPreview()).toBe(true)
+    nodeView.closePreview()
+    await import('../../src/core/nodeviews/load-image-viewer').then(module => module.loadImageViewer())
+    expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeNull()
+  })
+
+  it('预览加载期间失去原会话时，旧点击不会在新会话中打开', async () => {
+    let active = true
+    const handler = Object.assign(() => {}, { isViewerCurrent: () => active })
+    const { nodeView } = mount({}, { getOptions: () => ({ onComment: handler }) })
+    document.body.appendChild(nodeView.dom)
+    expect(nodeView.openPreview()).toBe(true)
+    active = false
+    await import('../../src/core/nodeviews/load-image-viewer').then(module => module.loadImageViewer())
     expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeNull()
   })
 
@@ -755,18 +972,20 @@ describe('P2-01 图片预览与销毁', () => {
     } finally { viewer.destroy(); host.remove() }
   })
 
-  it('鼠标按下前未选中的图片第一次只选择，第二次点击才预览', () => {
-    const { editor, nodeView } = mountImageNodeView()
+  it('鼠标按下前未选中的图片第一次只选择，第二次点击才预览', async () => {
+    const { nodeView, cleanup } = mountImageNodeView()
+    document.body.appendChild(nodeView.dom)
     try {
       const image = nodeView.dom.querySelector('.lark-doc-image-img')
       image.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, detail: 1 }))
       nodeView.selectNode()
       image.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+      await import('../../src/core/nodeviews/load-image-viewer').then(module => module.loadImageViewer())
       expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeNull()
       image.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, detail: 1 }))
       image.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
-      expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeTruthy()
-    } finally { nodeView.destroy(); editor.destroy() }
+      await vi.waitFor(() => expect(document.querySelector('.lark-doc-image-viewer-shell')).toBeTruthy())
+    } finally { cleanup() }
   })
 
   it('编辑器祖先不拦截预览箭头，预览内的文字输入仍保留自己的方向键', () => {
@@ -810,8 +1029,9 @@ describe('P2-01 图片预览与销毁', () => {
     expect(nodeView.dom.querySelector('.lark-doc-image-viewer-shell')).toBeNull()
   })
 
-  it('destroy 收掉工具条、原位裁剪与预览，移除全局监听', () => {
+  it('destroy 收掉工具条、原位裁剪与预览，移除全局监听', async () => {
     const { nodeView } = mount({ src: SRC, originalSrc: ORIGINAL })
+    document.body.appendChild(nodeView.dom)
     nodeView.mountToolbar()
     expect(nodeView.dom.querySelector('.lark-doc-image-toolbar')).not.toBeNull()
     decodedImage(nodeView)
@@ -820,7 +1040,7 @@ describe('P2-01 图片预览与销毁', () => {
     expect(nodeView.openPreview()).toBe(false)
     nodeView.closeDialog()
     nodeView.openPreview()
-    expect(document.querySelector('.lark-doc-image-viewer-shell')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('.lark-doc-image-viewer-shell')).not.toBeNull())
 
     nodeView.destroy()
     expect(nodeView.dom.querySelector('.lark-doc-image-toolbar')).toBeNull()
@@ -838,18 +1058,21 @@ describe('P2-01 三端装配', () => {
     const extensions = createLarkDocExtensions()
     const image = extensions.find((extension) => extension.name === 'image')
     // Tiptap 扩展实例上配置项挂在 config 上，方法体本身不依赖 this
-    expect(image.config.addNodeView.call(image)).toBe(createImageNodeView)
+    const builtin = image.config.addNodeView.call(image)
+    expect(builtin).toBeTypeOf('function')
 
     const custom = () => ({ dom: document.createElement('div') })
     setNodeView('image', custom)
     expect(createLarkDocExtensions().find((extension) => extension.name === 'image').config.addNodeView()).toBe(custom)
     // 复原，避免污染同文件里后续用例
     setNodeView('image', undefined)
+    expect(image.config.addNodeView.call(image)).toBe(builtin)
   })
 
-  it('真实 Editor 装上后 DOM 里是同一套 class（样式单一命中）', () => {
+  it('真实 Editor 装上后 DOM 里是同一套 class（样式单一命中）', async () => {
     const editor = new Editor({ extensions: createLarkDocExtensions(), content: { type: 'doc', content: [{ type: 'image', attrs: { src: SRC } }] } })
     try {
+      await vi.dynamicImportSettled()
       expect(editor.view.dom.querySelector('figure.lark-doc-image[data-type="image"]')).not.toBeNull()
       expect(editor.view.dom.querySelector('.lark-doc-image-frame .lark-doc-image-img')).not.toBeNull()
     } finally {

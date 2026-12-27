@@ -25,7 +25,7 @@
    写 left/top，个别宿主还会写 display），组件自己的 `display: flex` 又在
    `.lark-doc` 作用域里 —— 用 !important 才能保证「进了 read 态就一定不出现」。 */
 .lark-doc.lark-doc-reading .lark-doc-block-handle,
-.lark-doc.lark-doc-reading .lark-doc-bubble,
+.lark-doc.lark-doc-reading .lark-doc-bubble:not(.is-readonly-comment-selection),
 .lark-doc.lark-doc-reading .lark-doc-command-menu {
   display: none !important;
 }

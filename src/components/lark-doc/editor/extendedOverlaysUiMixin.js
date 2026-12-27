@@ -3,7 +3,7 @@ import { createExtendedOverlays } from '../../../ui/extendedOverlays'
 const stateKeys = [
   'linkHoverOpen', 'linkHoverStyle', 'linkHoverLabel', 'linkHoverSafeHref', 'linkHoverView',
   'linkHoverMenuOpen', 'linkViewModes',
-  'confirmOpen', 'confirmTitle', 'confirmBody', 'confirmExtra', 'confirmExtraChecked',
+  'confirmOpen', 'confirmTitle', 'confirmBody', 'confirmFocusCancel', 'confirmExtra', 'confirmExtraChecked',
   'confirmPrimaryText', 'confirmCancelText',
   'relationOpen', 'relationStep', 'relationBases', 'relationTables', 'relationBaseToken',
   'relationBaseName', 'relationTableId', 'relationLoading', 'relationError', 'relationHint',

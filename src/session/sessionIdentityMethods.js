@@ -5,7 +5,7 @@
  * 代际不符就当作「已经换人了」直接作废。能力（capability）永远跟随身份，身份一换
  * 就整片重置，因此两者放在同一个文件里读。
  */
-import { isIdentityPrincipal } from '../providers/identity'
+import { isIdentityPrincipal, MAX_IDENTITY_LIFETIME_MS } from '../providers/identity'
 import { normalizeRemoteCapabilities } from '../providers/authorization'
 import { DENIED_CAPABILITIES } from '../providers/authorization'
 
@@ -65,7 +65,7 @@ export const identityMethods = {
   _applyIdentity(value, provider, force = false) {
     if (this._destroyed || provider !== this.providers.identity) return
     const authenticated = value?.status === 'authenticated' && isIdentityPrincipal(value.principalId) &&
-      value.canCreate === false && Number.isFinite(value.expiresInMs) && value.expiresInMs > 0 && value.expiresInMs <= 4000
+      value.canCreate === false && Number.isFinite(value.expiresInMs) && value.expiresInMs > 0 && value.expiresInMs <= MAX_IDENTITY_LIFETIME_MS
     const next = { status: authenticated ? 'authenticated' : ['idle', 'authenticating', 'unknown', 'denied', 'signed-out', 'signing-out', 'disposed'].includes(value?.status) ? value.status : 'unknown',
       principalId: authenticated ? value.principalId : null, generation: value?.generation }
     const prior = this._identityState; this._identityState = Object.freeze(next)

@@ -57,9 +57,41 @@ export function renderCommentSegments(node, segments, onReference) {
       part.dataset.commentMention = value.principalId
       if (value.isSelf) part.classList.add('is-self')
       part.appendChild(document.createTextNode(text))
+    } else if (!linkMark && !part.classList.contains('is-code') && text.includes('@')) {
+      let offset = 0
+      for (const match of text.matchAll(/(^|[\s，。！？、（(])(@[\p{L}\p{N}_-]+)/gu)) {
+        const name = document.createElement('span')
+        name.className = 'lark-doc-comment-mention-text'
+        name.textContent = match[2]
+        part.append(text.slice(offset, match.index + match[1].length), name)
+        offset = match.index + match[0].length
+      }
+      part.append(text.slice(offset))
     } else {
       part.appendChild(document.createTextNode(text))
     }
     node.appendChild(part)
   })
+}
+
+export function createCommentMentionReadOption(onChange) {
+  const label = document.createElement('label')
+  label.className = 'lark-doc-comment-mention-read'
+  const checkbox = document.createElement('input')
+  checkbox.type = 'checkbox'
+  let current = null
+  label.hidden = true
+  label.append(checkbox, document.createTextNode('授予提及的人阅读权限'))
+  checkbox.addEventListener('change', () => {
+    if (current && label.isConnected && !checkbox.disabled) onChange(current.key, checkbox.checked)
+  })
+  return {
+    label,
+    update(option, readonly) {
+      current = option || null
+      label.hidden = !current
+      checkbox.checked = current?.checked === true
+      checkbox.disabled = readonly === true
+    },
+  }
 }

@@ -14,6 +14,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
   if (!fs.existsSync(cache)) return null
   const dirs = fs.readdirSync(cache).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
@@ -78,7 +79,7 @@ function editorCall(page, source) {
 
   // demo 页面同时挂了多个编辑器实例，取第一个可见入口。
   await page.locator('.lark-doc-share-entry button').first().evaluate((node) => node.click())
-  await page.waitForTimeout(300)
+  await page.locator('.lark-doc-share-popover').waitFor({ state: 'visible' })
   const share = await page.evaluate(() => {
     const popover = document.querySelector('.lark-doc-share-popover')
     return {
@@ -86,48 +87,24 @@ function editorCall(page, source) {
       role: popover && popover.getAttribute('role'),
       label: popover && popover.getAttribute('aria-label'),
       entry: !!document.querySelector('.lark-doc-share-entry'),
-      options: [...document.querySelectorAll('.lark-doc-share-perm-select option')].map(option => option.textContent),
-      toast: document.querySelector('.lark-doc-share-toast')?.textContent.trim(),
+      status: popover?.querySelector('.lark-doc-share-status')?.textContent.trim(),
+      scopeDisabled: popover?.querySelector('[role="combobox"][aria-label="链接范围"]')?.disabled,
     }
   })
-  // demo 无远端链接服务：下拉只有「未配置」一项，warning toast 是诚实反馈（shareLinkAction）。
-  record('分享入口打开一级 popover，保留 dialog ARIA；链接服务未接入时如实提示',
+  record('分享入口打开一级 popover，保留 dialog ARIA；未接链接服务时如实提示并禁用范围选择',
     share.open && share.role === 'dialog' && share.label === '分享文档' && share.entry &&
-      share.options.length === 1 && share.options[0] === '未配置' &&
-      (!share.toast || share.toast === '链接权限服务尚未接入，当前不可用。'), JSON.stringify(share))
+      share.status?.includes('链接权限服务尚未接入') && share.scopeDisabled === true, JSON.stringify(share))
 
-  // 飞书新版渠道行：桌面端 5 个圆形按钮可见可点，复制链接为药丸按钮。
   const channels = await page.evaluate(() => [...document.querySelectorAll('.lark-doc-share-popover [data-share-channel]')].map(node => ({
     id: node.getAttribute('data-share-channel'), disabled: node.disabled,
     display: getComputedStyle(node).display, radius: getComputedStyle(node).borderRadius,
   })))
-  record('桌面分享弹窗展示飞书新版渠道行：5 个圆形按钮全部可点',
-    channels.length === 5 && channels.every(node => !node.disabled && node.display !== 'none' && node.radius === '50%') &&
-      channels.map(node => node.id).join(',') === 'lark,favorite,wechat,qrcode,secure', JSON.stringify(channels))
+  record('链接服务未接入时微信、扫码和密码渠道显示为禁用',
+    channels.map(node => node.id).join(',') === 'wechat,qrcode,secure' &&
+      channels.every(node => node.disabled && node.display !== 'none' && node.radius === '50%'), JSON.stringify(channels))
 
-  // 二维码按钮：按飞书面板结构渲染返回、标题、扫码提示与 canvas 矩阵。
-  await page.locator('[data-share-channel="qrcode"]').evaluate((node) => node.click())
-  await page.waitForTimeout(200)
-  const qr = await page.evaluate(() => {
-    const dialog = document.querySelector('.lark-doc-share-qr-dialog')
-    const canvas = dialog?.querySelector('canvas')
-    return { open: !!dialog, role: dialog?.getAttribute('role'), title: dialog?.querySelector('.lark-doc-share-qr-title')?.textContent.trim(), desc: dialog?.querySelector('.lark-doc-share-qr-desc')?.textContent.trim(), w: canvas?.width, h: canvas?.height }
-  })
-  record('「分享二维码」进入飞书扫码面板：返回 + 标题 + canvas 矩阵 + 提示',
-    qr.open && qr.role === 'dialog' && qr.title === '扫码分享' && qr.desc === '扫码分享文档' && qr.w > 0 && qr.w === qr.h, JSON.stringify(qr))
-  await page.locator('.lark-doc-share-qr-back').evaluate((node) => node.click())
-  await page.waitForTimeout(60)
-  record('返回后二维码面板不留下残留层', !(await page.locator('.lark-doc-share-qr-dialog').count()))
-
-  // 飞书会话 handler 的真实效果是进入邀请视图并聚焦搜索框，不是 Web Share。
-  await page.locator('[data-share-channel="lark"]').evaluate((node) => node.click())
-  await page.waitForTimeout(120)
-  const inviteFocused = await page.evaluate(() => document.activeElement === document.querySelector('.lark-doc-share-invite input'))
-  record('飞书会话渠道聚焦邀请输入框', inviteFocused)
-  await page.locator('[data-share-channel="favorite"]').evaluate((node) => node.click())
-  await page.waitForTimeout(60)
-  const channelToast = await page.evaluate(() => document.querySelector('.lark-doc-share-toast')?.textContent.trim() || '')
-  record('订阅号渠道无宿主 handler 时给出明确 toast 反馈', /订阅号/.test(channelToast), channelToast)
+  await page.locator('[data-share-channel="qrcode"]').evaluate(node => node.click())
+  record('禁用的扫码按钮不打开面板，也不渲染二维码', await page.locator('.lark-doc-share-qr-dialog').count() === 0)
 
   await page.locator('.lark-doc-share-perm-btn').evaluate((node) => node.click())
   await page.waitForTimeout(80)
@@ -175,15 +152,16 @@ function editorCall(page, source) {
   record('关闭权限 Dialog 后权限层真实移除且 popover 仍由业务层单独控制',
     !(await page.locator('.lark-doc-permission-layer').count()) && !!(await page.locator('.lark-doc-share-popover').count()))
 
-  // L2 面板包拆分后，submitExport 的私有动作工厂挂在 `ui` 包（守选区/顶栏）的
-  // ui.ready 注册表里。真实用户从顶栏「更多 → 下载为」进导出前，选区交互早已
-  // 加载该包；脚本用公开 API 直接开弹窗会跳过这一步，提交时如实抛「导出界面
-  // 尚未加载」。这里先按真实顺序选中正文触发气泡条，等工厂注册完成再开弹窗。
-  await page.locator('.tiptap p').first().dblclick()
-  await page.waitForFunction(() => typeof window.__LARK_DOC_UI_API__?.createExportInteraction === 'function', { timeout: 15000 })
-  await page.keyboard.press('ArrowLeft')
-
-  await editorCall(page, 'editor.openExportDialog("word")')
+  await editorCall(page, 'editor.closeSharePopover()')
+  await page.locator('.lark-doc-share-popover').waitFor({ state: 'detached' })
+  await page.evaluate(() => {
+    const doc = window.__larkDoc.document || window.__larkDoc
+    doc.patchProps({ config: { layout: { ...doc.getConfig().layout, headerVisible: true } } })
+  })
+  await page.locator('.lark-doc-topbar .lark-doc-more-btn').click()
+  const more = page.locator('.lark-doc-topbar-more')
+  await more.getByRole('menuitem', { name: '下载为', exact: true }).hover()
+  await more.getByRole('menuitem', { name: 'Word', exact: true }).click()
   await page.waitForTimeout(80)
   const exportState = await page.evaluate(() => {
     const panel = document.querySelector('.lark-doc-export-panel')

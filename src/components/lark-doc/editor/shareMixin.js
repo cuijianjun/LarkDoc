@@ -50,7 +50,7 @@
  */
 export { SECURE_CONFIRM_MESSAGES, SECURE_LINK_TIP, cloneShareExcerpt } from './shareContent'
 import { safeUrl } from '../../../core/documentOperations'
-import { PERMISSION_SCOPE_OPTIONS, LINK_PERM_OPTIONS, PERMISSION_ITEMS, PERMISSION_ADVANCED_ITEMS, shareEntryMode, shareEntryLabel, passwordRules, shareNetworkKey, INVITE_SCOPES, emptyInvitation, unresolvedInvitation } from './shareModel'
+import { shareEntryMode, shareEntryLabel, passwordRules, shareNetworkKey, INVITE_SCOPES, emptyInvitation, unresolvedInvitation } from './shareModel'
 export {
   SHARE_POPOVER,
   SHARE_ENTRY_BUTTON,
@@ -109,38 +109,22 @@ export default {
       /** 协作者二级弹窗（04 §4.2.3）：管理 → 添加，替换分享 popover 位置。 */
       collaboratorManageOpen: false,
       collaboratorAddOpen: false,
-      collaboratorSubpage: true,
-      collaboratorNotify: true,
-      collaboratorNote: '',
       /** 「更多高级设置」折叠头。 */
       permissionAdvancedOpen: false,
+      sharePolicy: { status: 'idle', snapshot: null, operationId: '', error: '' },
       /** 加密链接状态机：`secureLinkEnabled` + `secureLinkPassword` 同进同退。 */
       secureLinkEnabled: false,
       secureLinkPassword: '',
       /** 「提示」二次确认（只在**开启**加密链接时弹；关闭是直接回落）。 */
       secureLinkConfirmOpen: false,
+      passwordSettingsOpen: false,
+      shareLimitedMode: false,
       /** 修改密码弹窗。 */
       passwordDialogOpen: false,
       passwordDraft: '',
-      /** 权限项取值（④ 文案口径，默认值取实测的「可阅读的用户」）。 */
-      permissionValues: {
-        shareOutsideOrg: false,
-        collaborators: '可阅读的用户',
-        copy: '可阅读的用户',
-        duplicate: '可阅读的用户',
-        comment: '可阅读的用户',
-        ownerLeaderAutoPass: false,
-        ownerLeaderSearchable: false,
-        visitorAvatar: '可阅读的用户',
-        requestAccess: '仅协作者',
-        /** 组织权限服务未接入的两项：只有本地 mock 值，任何路径都不写后端。 */
-        applyEmbed: false,
-      },
       /** 当前 toast：`{ kind: 'success' | 'warning', text }`。 */
       shareToast: null,
       shareQr: null,
-      /** 组织名（④-2 实测「北京八人科技有限公司」）。宿主接了组织服务可覆盖。 */
-      shareOrgName: '链接范围未配置',
       /** 邀请输入框（一级 popover 与二级 Dialog 各有一个，取值分开存）。 */
       shareInviteQuery: '',
       shareMembers: { status: 'idle', items: [], authzVersion: '' },
@@ -148,13 +132,6 @@ export default {
       shareInvitation: emptyInvitation(),
       /** 一级 popover 卡上的链接权限：§4.1 ③ 实测下拉取值为「可编辑」。 */
       shareLinkPerm: '可编辑',
-      /** 二级 Dialog 里「链接分享」scope 文案的权限：§4.1.1 ③ 实测是「可阅读」。
-       *  🔴 两处**不是同一个状态**（Dialog 里没有下拉可改），别合并成 `shareLinkPerm`。 */
-      shareDialogLinkPerm: '可阅读',
-      /** 已有协作者。04 §4.1 ④ 只采到「+2 头像聚合」，真实成员列表属宿主数据。 */
-      shareCollaborators: ['我'],
-      /** 文档链接。宿主可通过 prop/赋值覆盖；缺省取当前地址。 */
-      shareLink: '',
       shareLinkState: null,
       shareLinkBusy: false,
       shareLinkPending: '',
@@ -183,20 +160,6 @@ export default {
     shareEntryLabel() {
       return shareEntryLabel(this.session)
     },
-    /** 渲染用的权限项（④ 全集，文案不改写）。 */
-    sharePermissionItems() {
-      return PERMISSION_ITEMS
-    },
-    sharePermissionAdvancedItems() {
-      return PERMISSION_ADVANCED_ITEMS
-    },
-    sharePermissionOptions() {
-      return PERMISSION_SCOPE_OPTIONS
-    },
-    /** 一级 popover 链接权限下拉的候选项。 */
-    shareLinkPermOptions() {
-      return LINK_PERM_OPTIONS
-    },
     /** 卡片上的权限标签与 scope 文案同源：改下拉两处一起变（04 §4.1 ③）。 */
     shareLinkPermLabel() {
       return this.shareLinkState ? this.shareLinkPerm : '未配置'
@@ -210,17 +173,10 @@ export default {
     },
     /** 一级 popover 的 scope 文案。 */
     shareScopeText() {
-      return this.shareLinkState ? `${this.shareLinkState.audience === 'public' ? '互联网获得链接的人' : '仅协作者'}${this.shareLinkState.permission === 'edit' ? '可编辑' : '可阅读'}` : '链接范围与权限服务尚未配置'
-    },
-    /** 二级 Dialog 里的 scope 文案（取值与一级不同，见 data 注释）。 */
-    shareDialogScopeText() {
-      return this.shareScopeText
-    },
-    /** 头像里显示的字（取首个协作者的首个字符）。04 只采到「+2 聚合」，
-     *  真实头像图属宿主数据，这里退化成文字头像，免得留一个空白圆。 */
-    shareCollaboratorInitial() {
-      const first = this.shareCollaborators && this.shareCollaborators.length ? this.shareCollaborators[0] : ''
-      return Array.from(String(first || ''))[0] || ''
+      if (!this.shareLinkState) return '链接范围与权限服务尚未配置'
+      const labels = { collaborators: '仅协作者', tenant: '本组织内获得链接的人',
+        partner: '本组织及关联组织内获得链接的人', public: '互联网获得链接的人' }
+      return `${labels[this.shareLinkState.audience]}${this.shareLinkState.permission === 'edit' ? '可编辑' : '可阅读'}`
     },
     /** 规则框行：长度 / 字符类 /（不支持字符）。 */
     sharePasswordRules() {
@@ -230,13 +186,16 @@ export default {
     sharePasswordSaveDisabled() {
       return !this.shareLinkWritable || !this.shareLinkState?.cryptoReady
     },
-    /** 加密链接块的高度态：未开启 22，开启 78（⑤-1 步 4 / ⑤-3）。 */
-    shareSecureLinkHeight() {
-      return this.secureLinkEnabled ? 78 : 22
-    },
   },
   watch: {
-    session(value, previous) { if (value !== previous) { this.closeImageShareDialog(); this.resetShareLink(); this.bindShareReads() } },
+    session(value, previous) {
+      if (value === previous) return
+      this.sharePolicy = { status: 'idle', snapshot: null, operationId: '', error: '' }
+      this.clearShareReads()
+      this.closeSharePopover()
+      this.closeImageShareDialog()
+      this.bindShareReads()
+    },
     'session.user.id'() { this.closeImageShareDialog(); this.resetShareLink(); this.closePermissionDialog(); this.closeSharePopover() },
     onImageShare() { if (this.imageShare?.target !== 'selection') this.closeImageShareDialog() },
     onSelectionShare() { if (this.imageShare?.target === 'selection') this.closeImageShareDialog() },

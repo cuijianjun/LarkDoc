@@ -3,13 +3,27 @@
  * editor-crdt-v1 持久协作桥。Hocuspocus 只承载鉴权和 stateless 帧；
  * 禁用默认 sync/update，只有匹配数据库 receipt 才能清除本地 pending。
  */
-import * as Y from 'yjs'
+import { Doc, encodeStateVectorFromUpdate } from 'yjs'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { Awareness, removeAwarenessStates } from 'y-protocols/awareness'
-import { validResourceId as identifier, own, matches, project, hex, payloadHash, isRecord, sendFrame, PRESENCE_PROTOCOL } from './protocol'
+import { validResourceId as identifier, matches, own, hex, payloadHash, isRecord, sendFrame, PRESENCE_PROTOCOL } from './protocol'
 
 export const DURABLE_PROTOCOL_VERSION = 'editor-crdt-v1'
 const pendingSchema = 'pending-snapshot-v1'
+const snapshotFields = ['schemaVersion', 'protocolVersion', 'tenantId', 'docId', 'epoch', 'principalId', 'pending']
+const updateFields = ['operationId', 'updateId', 'epoch', 'payloadBase64', 'payloadHash', 'expectedRevision', 'status', 'mountRepair']
+const renewableFailures = new Set(['TICKET_RENEWAL_LIMIT', 'TICKET_RENEWAL_TIMEOUT', 'AUTHENTICATION_REQUIRED',
+  'PG_SESSION_DENIED', 'PG_DOCUMENT_DENIED', 'PG_PERMISSION_NOT_FOUND', 'RESOURCE_NOT_FOUND'])
+
+function capturePendingRecord(item) {
+  if (!isRecord(item) || Object.keys(item).some(key => !updateFields.includes(key)) ||
+    (own(item, 'mountRepair') && item.mountRepair !== true)) throw new Error('INVALID_PENDING_SNAPSHOT')
+  const { operationId, updateId, epoch, payloadBase64, status } = item
+  const copy = { operationId, updateId, epoch, payloadBase64, status }
+  for (const key of ['payloadHash', 'expectedRevision']) if (own(item, key)) copy[key] = item[key]
+  if (item.mountRepair === true) copy.mountRepair = true
+  return copy
+}
 
 function toBase64(bytes) {
   let text = ''
@@ -45,25 +59,33 @@ export function createDurableCollaborationBridge(options = {}) {
   if (typeof url !== 'string' || !/^wss?:\/\//.test(url) || !identifier(tenantId) || !identifier(docId)) {
     throw new TypeError('持久协作桥需要 url、tenantId 和 docId')
   }
-  const ydoc = new Y.Doc({ gc: false })
+  const ydoc = new Doc({ gc: false })
+  const name = `${tenantId}/${docId}`
   const scope = { protocolVersion: DURABLE_PROTOCOL_VERSION, tenantId, docId }
   const pending = new Map()
+  let offlineEnabled = options.offlineEnabled === true && typeof options.saveOfflineDraft === 'function'
   const data = { status: 'connecting', epoch: null, revision: '0', lastSeq: '0', canWrite: false, principalId: null, commentsEnabled: false }
   let provider, operations, transportGeneration = 0
   let helloStarted = false, restoring = false, restoredScope = false
+  const startup = { base: null, rejected: false }
   let outgoing = Promise.resolve(), incoming = Promise.resolve(), resolveReady, rejectReady
+  let repairingMount = false
   const authority = { notified: false, attempts: 0, timer: null }
-  let connecting = null, failureCode = null, connectionGeneration = 0, retryTimer
-  const closeWaiters = new Set()
+  let connecting = null, failureCode = null, connectionGeneration = 0, retryTimer, isolatedLocalInput = false
   const isolated = () => data.status === 'destroyed' || data.status === 'quarantined'
   const active = () => data.status === 'ready' || data.status === 'blocked'
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
   // 宿主可以稍后等待 ready；先挂拒绝处理，避免网络事件触发未处理 Promise。
   ready.catch(() => {})
   const state = () => ({ status: data.status, epoch: data.epoch, revision: data.revision, lastSeq: data.lastSeq, canWrite: data.canWrite,
-    pending: Array.from(pending.values(), item => project(item, ['updateId', 'status', 'epoch'])),
-    lastReceipt: operations ? operations.lastReceipt() : null })
+    pending: Array.from(pending.values(), ({ updateId, status, epoch }) => ({ updateId, status, epoch })),
+    lastReceipt: operations ? operations.lastReceipt() : null,
+    ...(isolatedLocalInput || (operations && operations.hasLocalInput()) ? { localInputPending: true } : {}),
+    ...(operations && operations.offlineState()) })
   const changed = () => { if (options.onState) options.onState(state()) }
+  const snapshotOf = records => Object.freeze({ schemaVersion: pendingSchema, ...scope, epoch: data.epoch, principalId: data.principalId,
+    pending: Object.freeze(Array.from(records, item => Object.freeze({ ...item }))) })
+  const transport = () => provider.configuration.websocketProvider
   const resetConnection = () => { connectionGeneration++; connecting = null; clearTimeout(retryTimer) }
   const awareness = options.presence === true ? new Awareness(ydoc) : null
   let presence
@@ -88,19 +110,21 @@ export function createDurableCollaborationBridge(options = {}) {
     if (isolated()) return
     // A current-admission failure can arrive as a stateless ERROR before the close frame.
     // Keep the original pending keys and the same bounded renewal path as ticket denial.
-    provider.configuration.websocketProvider.disconnect()
+    transport().disconnect()
     durable.closed(4403)
   }
   function fail(code) {
     if (isolated()) return
-    resetConnection(); transportGeneration++; data.status = 'quarantined'; data.canWrite = false; failureCode = code
+    isolatedLocalInput = isolatedLocalInput || Boolean(operations && operations.hasLocalInput())
+    resetConnection(); transportGeneration++; data.status = 'quarantined'; data.canWrite = false; data.offlineEligible = false; failureCode = code
+    if (operations && operations.hasOfflineEntries() && !renewableFailures.has(code)) data.offlineRecoveryRequired = true
     clearAuthorizationTimer()
     closePresence()
     data.commentsEnabled = false
     if (/AUTHENTICATION|AUTHORIZATION|SESSION_DENIED|DOCUMENT_DENIED|RESOURCE_NOT_FOUND/.test(code) && options.onAuthorizationRequired) options.onAuthorizationRequired()
     const error = new Error(code); error.code = code
     rejectReady(error)
-    provider.configuration.websocketProvider.disconnect()
+    transport().disconnect()
     changed()
     if (options.onError) options.onError(error)
   }
@@ -112,7 +136,7 @@ export function createDurableCollaborationBridge(options = {}) {
       const error = Object.assign(new Error(cause && cause.message || String(cause)), { code: 'COLLABORATION_MODULE_UNAVAILABLE', cause })
       if (!restoring && !isolated() && (!current || current())) {
         resetConnection(); clearAuthorizationTimer()
-        try { provider.configuration.websocketProvider.disconnect() }
+        try { transport().disconnect() }
         finally { durable.closed() }
         if (options.onError) options.onError(error)
       }
@@ -120,7 +144,8 @@ export function createDurableCollaborationBridge(options = {}) {
     }
     if (isolated() || (current && !current())) return null
     if (!operations) {
-      operations = module.createDurableOperations({ data, options, pending, scope, active, changed, ydoc, provider, awareness, state, resolveReady, renewAuthorization, authority, closeWaiters, fail,
+      operations = module.createDurableOperations({ data, options, pending, scope, active, changed, ydoc, provider, awareness, state, resolveReady, renewAuthorization, authority, startup, fail,
+        offlineEnabled: () => offlineEnabled, snapshotOf,
         authorized() { clearAuthorizationTimer(); clearTimeout(retryTimer); authority.notified = false; authority.attempts = 0 },
       })
       presence = operations.presence
@@ -136,11 +161,32 @@ export function createDurableCollaborationBridge(options = {}) {
       }
       transportGeneration++; helloStarted = true
       if (operations) operations.retireQueries()
-      sendFrame(provider, scope, { type: 'HELLO', epoch: data.epoch === null ? undefined : data.epoch, ...(awareness ? { presenceProtocol: PRESENCE_PROTOCOL } : {}), ...(typeof options.onCommentsChanged === 'function' ? { commentsProtocol: 'comments-v1' } : {}) })
+      let offer = {}
+      startup.base = null
+      if (data.epoch === null && !pending.size && !startup.rejected && options.getStartupBase && options.onAuthorizationRequired) {
+        try {
+          const base = options.getStartupBase()
+          if (base && typeof base.payloadBase64 === 'string' && base.payloadBase64.length <= 1398104) {
+            const bytes = Uint8Array.from(globalThis.atob(base.payloadBase64), char => char.charCodeAt(0))
+            const vector = toBase64(encodeStateVectorFromUpdate(bytes))
+            if (vector.length <= 4096) {
+              startup.base = { ...base, bytes }
+              offer = { startupEpoch: base.epoch, startupSeq: base.lastSeq, startupVector: vector }
+            }
+          }
+        } catch (_) { /* 无法验证的客户端快照走原完整 READY。 */ }
+      }
+      sendFrame(provider, scope, {
+        type: 'HELLO', epoch: data.epoch === null ? undefined : data.epoch, ...offer,
+        presenceProtocol: awareness ? PRESENCE_PROTOCOL : undefined,
+        commentsProtocol: typeof options.onCommentsChanged === 'function' ? 'comments-v1' : undefined,
+        eventsProtocol: options.documentEvents ? 'document-events-v1' : undefined,
+      })
     },
     closed(code) {
       if (isolated()) return
       transportGeneration++; data.status = 'disconnected'; data.canWrite = false
+      if (code >= 4000) data.offlineEligible = false
       closePresence()
       data.commentsEnabled = false
       if ([4401, 4403].includes(code)) requireAuthorization()
@@ -149,15 +195,20 @@ export function createDurableCollaborationBridge(options = {}) {
       changed()
     },
     local(update) {
-      if (isolated() || operations?.queueComposition(update)) return
+      if (isolated() || (!repairingMount && operations && operations.queueComposition(update))) return
+      const queued = operations && operations.canEditOffline()
       const id = updateId(), bytes = Uint8Array.from(update)
       const item = { operationId: id, updateId: id, epoch: data.epoch, payloadBase64: toBase64(bytes), payloadHash: null,
-        status: data.status === 'ready' ? 'pending' : 'unknown' }
-      pending.set(id, item); changed()
+        status: queued ? 'queued' : data.status === 'ready' ? 'pending' : 'unknown',
+        ...(repairingMount ? { mountRepair: true } : {}) }
+      pending.set(id, item)
+      if (queued) operations.rememberOffline(id)
+      changed()
       outgoing = outgoing.then(async () => {
         item.payloadHash = await payloadHash(bytes)
         if (isolated()) return
-        if (data.status === 'ready') operations.sendLocal(item)
+        if (item.status === 'queued') operations.flushOffline()
+        else if (data.status === 'ready') operations.sendLocal(item)
       }).catch(error => fail(error.message))
       // Y.Doc已发生修改：先保留原bytes/hash队列，再隔离并使整包导入失败。
       if (restoring) fail('PENDING_RECOVERY_IN_PROGRESS')
@@ -165,22 +216,22 @@ export function createDurableCollaborationBridge(options = {}) {
     fail,
   }
   provider = new DurableProvider({
-    url, name: `${tenantId}/${docId}`, document: ydoc, awareness, token: options.ticket || '', durable, sessionAwareness: false,
+    url, name, document: ydoc, awareness, token: options.ticket || '', durable, sessionAwareness: false,
     autoConnect: false, WebSocketPolyfill: options.WebSocketPolyfill,
     maxAttempts: 5, timeout: 15000,
     onMaxAttemptsFailed: () => {
       clearTimeout(retryTimer)
-      const transport = provider.configuration.websocketProvider
-      if (!transport.shouldConnect || isolated()) return
+      const socketProvider = transport()
+      if (!socketProvider.shouldConnect || isolated()) return
       retryTimer = setTimeout(() => {
-        if (transport.shouldConnect && !isolated()) void transport.connect()
+        if (socketProvider.shouldConnect && !isolated()) void socketProvider.connect()
       }, 5000)
     },
     onMessage: ({ message }) => {
       // 配置也传给socket层，其原始事件尚无message；随后provider层才做帧校验。
       if (!message) return
       // Hocuspocus 4.7.1 在 MessageReceiver.apply 前同步发此事件；抛错阻止 stock sync 应用。
-      if (message.readVarString() !== `${tenantId}/${docId}` || ![2, 5, 7].includes(message.readVarUint())) {
+      if (message.readVarString() !== name || ![2, 5, 7].includes(message.readVarUint())) {
         throw new Error('UNCONTROLLED_FRAME')
       }
     },
@@ -197,36 +248,46 @@ export function createDurableCollaborationBridge(options = {}) {
   })
   const api = {
     ydoc, provider, ready, getState: state,
+    runMountRepair(repair) {
+      const previous = repairingMount
+      repairingMount = true
+      try { return repair() }
+      finally { repairingMount = previous }
+    },
+    supportsDocumentEvents: () => Boolean(operations && operations.supportsDocumentEvents() === true),
+    subscribeNotifications: (...args) => operations && operations.subscribeNotifications(...args),
     exportPending: () => Array.from(pending.values(), item => ({ ...item })),
+    setOfflineEnabled(enabled) {
+      if (typeof options.saveOfflineDraft !== 'function' || (enabled ? !data.canWrite : operations && operations.hasOfflineEntries())) return false
+      offlineEnabled = enabled === true
+      changed()
+      return true
+    },
     async exportPendingSnapshot() {
       if (restoring) throw new Error('PENDING_RECOVERY_IN_PROGRESS')
-      await operations?.finishComposition()
+      await (operations && operations.finishComposition())
       await outgoing
-      return Object.freeze({ schemaVersion: pendingSchema, ...scope, epoch: data.epoch, principalId: data.principalId,
-        pending: Object.freeze(Array.from(pending.values(), item => Object.freeze({ ...item }))) })
+      return snapshotOf(pending.values())
     },
-    async restorePending(snapshot) {
+    async restorePending(snapshot, offlineDraft = false) {
+      if (offlineDraft && typeof options.saveOfflineDraft !== 'function') throw new Error('OFFLINE_DRAFT_NOT_ENABLED')
       if (options.autoConnect !== false || helloStarted || restoring || pending.size || data.status !== 'connecting') {
         throw new Error('PENDING_RECOVERY_NOT_ALLOWED')
       }
-      const fields = ['schemaVersion','protocolVersion','tenantId','docId','epoch','principalId','pending']
-      if (!isRecord(snapshot) || Object.keys(snapshot).length !== fields.length || Object.keys(snapshot).some(key => !fields.includes(key)) ||
-        !matches(snapshot, { schemaVersion: pendingSchema, ...scope }) || !Array.isArray(snapshot.pending)) throw new Error('INVALID_PENDING_SNAPSHOT')
+      if (!isRecord(snapshot) || Object.keys(snapshot).length !== snapshotFields.length || Object.keys(snapshot).some(key => !snapshotFields.includes(key)) ||
+        !Array.isArray(snapshot.pending) || !matches(snapshot, { schemaVersion: pendingSchema, ...scope })) {
+        throw new Error('INVALID_PENDING_SNAPSHOT')
+      }
       // Capture caller-owned fields before loading; input mutation cannot retarget recovery.
-      const captured = { ...snapshot, pending: snapshot.pending.map(item => {
-        if (!isRecord(item) || Object.keys(item).some(key => !['operationId','updateId','epoch','payloadBase64','payloadHash','expectedRevision','status'].includes(key))) throw new Error('INVALID_PENDING_SNAPSHOT')
-        return { ...project(item, ['operationId', 'updateId', 'epoch', 'payloadBase64']),
-          ...(own(item, 'payloadHash') ? { payloadHash: item.payloadHash } : {}),
-          ...(own(item, 'expectedRevision') ? { expectedRevision: item.expectedRevision } : {}), status: 'unknown' }
-      }) }
+      const captured = { ...snapshot, pending: snapshot.pending.map(capturePendingRecord) }
       restoring = true
       try {
         const module = await import('./durable-operations')
-        const records = await module.preparePendingSnapshot(captured, scope, toBase64)
+        const records = await module.preparePendingSnapshot(captured, scope, toBase64, offlineDraft)
         const control = await prepareOperations()
-        if (helloStarted || pending.size || data.status !== 'connecting') throw new Error('PENDING_RECOVERY_INTERRUPTED')
-        data.epoch = captured.epoch; data.principalId = captured.principalId; restoredScope = true
-        control.recover(records)
+        if (!control) throw new Error('PENDING_RECOVERY_INTERRUPTED')
+        control.recover(captured, records, offlineDraft, helloStarted)
+        restoredScope = true
       } finally { restoring = false }
       changed()
       return state()
@@ -237,7 +298,7 @@ export function createDurableCollaborationBridge(options = {}) {
     },
     // Explicit current-authority recovery; corruption/epoch quarantine is never recoverable here.
     resumeAuthorization() {
-      if (data.status === 'quarantined' && ['TICKET_RENEWAL_LIMIT', 'TICKET_RENEWAL_TIMEOUT', 'AUTHENTICATION_REQUIRED', 'PG_SESSION_DENIED', 'PG_DOCUMENT_DENIED', 'PG_PERMISSION_NOT_FOUND', 'RESOURCE_NOT_FOUND'].includes(failureCode)) {
+      if (data.status === 'quarantined' && renewableFailures.has(failureCode)) {
         data.status = 'disconnected'; failureCode = null
       }
       clearAuthorizationTimer(); authority.attempts = 0; authority.notified = false
@@ -248,14 +309,13 @@ export function createDurableCollaborationBridge(options = {}) {
       if (isolated()) return Promise.reject(new Error('COLLABORATION_ISOLATED'))
       if (connecting) return connecting
       const attempt = connectionGeneration
-      const socket = provider.configuration.websocketProvider.webSocket
+      const socket = transport().webSocket
       const closing = socket && socket.readyState === 2
       const current = () => attempt === connectionGeneration && !isolated()
-      const work = (async () => {
-        const control = await prepareOperations(current)
+      const work = prepareOperations(current).then(control => {
         if (!control || !current()) throw new Error(closing && data.status === 'destroyed' ? 'DESTROYED' : 'COLLABORATION_ISOLATED')
         return control.connect(current)
-      })()
+      })
       connecting = work
       const clear = () => { if (connecting === work) connecting = null }
       work.then(clear, clear)
@@ -263,7 +323,7 @@ export function createDurableCollaborationBridge(options = {}) {
     },
     disconnect() {
       resetConnection()
-      try { return provider.configuration.websocketProvider.disconnect() }
+      try { return transport().disconnect() }
       finally { durable.closed() }
     },
     // 显式恢复/代际屏障：只隔离旧连接，绝不重写epoch或把旧pending合到新baseline。
@@ -271,7 +331,7 @@ export function createDurableCollaborationBridge(options = {}) {
     destroy() {
       if (data.status === 'destroyed') return
       resetConnection(); transportGeneration++; data.status = 'destroyed'; data.canWrite = false
-      clearAuthorizationTimer(); closeWaiters.forEach(cancel => cancel())
+      clearAuthorizationTimer(); if (operations) operations.cancelConnect()
       rejectReady(new Error('DESTROYED'))
       if (presence) presence.destroy()
       else if (awareness) { closePresence(); awareness.destroy() }

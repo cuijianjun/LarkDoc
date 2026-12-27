@@ -98,9 +98,11 @@ async function main() {
       (await text()).includes('HTML 导入标题') && (await page.evaluate(() => window.__larkDoc.getTitle?.() || '')) === 'JSON 导入标题',
       { text: await text(), title: await page.evaluate(() => window.__larkDoc.getTitle?.() || '') })
 
+    await importFile('literal.txt', '# 普通文本\r\n- 保留符号', 'text/plain', '# 普通文本')
+    check('纯文本导入原样保留井号及列表符号', (await text()).includes('- 保留符号'))
     await importFile('safe-import.md', '# Markdown 导入标题\n\nMarkdown 正文', 'text/markdown', 'Markdown 导入标题')
     check('Markdown 文件导入转换为可编辑正文', (await text()).includes('Markdown 导入标题') && (await text()).includes('Markdown 正文'), await text())
-    check('三种导入均经过页内确认且未触发阻塞式原生确认', confirmations === 3 && dialogs === 0, { confirmations, dialogs })
+    check('四种导入均经过页内确认且未触发阻塞式原生确认', confirmations === 4 && dialogs === 0, { confirmations, dialogs })
 
     const html = await exportFile('HTML')
     check('HTML 导出产生下载且保留标题正文', /\.html$/i.test(html.filename) && html.body.includes('Markdown 导入标题') && html.body.includes('Markdown 正文'), { filename: html.filename, bytes: html.body.length })

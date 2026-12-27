@@ -257,7 +257,8 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
     }, { key: `${className}-${widgetIds[pos] || pos}-${depth}-${value}-${label}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.LIST_MARKER }))
   }
   ;(prepared?.orderedListNumbers || computeOrderedListNumbers(doc)).forEach((info, pos) => pushListMarker(pos, info.label, info.depth, 'lark-doc-list-number', info.index, info.firstChildIsParagraph))
-  ;(prepared?.bulletItems || computeBulletItems(doc)).forEach((info, pos) => pushListMarker(pos, info.depth === 2 ? '◦' : '•', info.depth, 'lark-doc-list-bullet', undefined, info.firstChildIsParagraph))
+  const bullets = ['•', '◦', '■']
+  ;(prepared?.bulletItems || computeBulletItems(doc)).forEach((info, pos) => pushListMarker(pos, bullets[(info.depth - 1) % bullets.length], info.depth, 'lark-doc-list-bullet', undefined, info.firstChildIsParagraph))
   // The same identity index also resolves stored fold preferences. An empty
   // preference set needs no hidden-range decorations.
   if (storage.folded.size) {

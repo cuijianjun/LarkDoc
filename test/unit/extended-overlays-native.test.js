@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDomRenderer } from '../../src/mount/domRenderer'
 import { createExtendedOverlays } from '../../src/ui/extendedOverlays'
 import { LINK_VIEW_MODES } from '../../src/components/lark-doc/editor/linkHoverMixin'
-import { TOPBAR_MORE_ITEMS, TOPBAR_MORE_SUBPANELS } from '../../src/components/lark-doc/editor/topbarMoreMixin'
+import { TOPBAR_MORE_ITEMS, TOPBAR_MORE_SUBPANELS } from '../../src/components/lark-doc/editor/topbarMoreModel'
 import { CREATE_MENU_ROWS } from '../../src/components/lark-doc/editor/createMenuMixin'
 import { requestCodeLangPicker } from '../../src/components/lark-doc/editor/codeLangSignal'
 import { registerExternalProvider, resetExternalProviders } from '../../src/core/embed/provider-registry'
+import { createMemoryVersioningProvider } from '../../src/core/versioning'
+import { DocumentSession } from '../../src/session/DocumentSession'
 
 // jsdom 不提供 Range 布局几何；`editor.commands.focus()` 走 scrollToSelection 时会读它。
 const zeroRect = () => ({ left: 0, right: 1, top: 0, bottom: 1, width: 1, height: 1 })
@@ -46,6 +48,211 @@ afterEach(() => {
 })
 
 describe('六个旧 Vue 的原生宿主迁移', () => {
+  it('紧凑桌面更多菜单逐层退出，中文组合期间保留菜单', async () => {
+    const { root, vm, tick } = mount({ config: { layout: { compactHeader: true } } })
+    const opener = root.querySelector('.lark-doc-more-btn')
+    opener.click()
+    await tick()
+    const width = root.querySelector('[data-topbar-more-id="width"]')
+    width.click()
+    await tick()
+    const sub = root.querySelector('.lark-doc-topbar-more-submenu')
+    const child = sub.querySelector('button:not(:disabled)')
+    child.focus()
+    const dialog = document.body.appendChild(document.createElement('dialog'))
+    try {
+      dialog.open = true
+      const search = dialog.appendChild(document.createElement('input'))
+      search.focus()
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      search.dispatchEvent(escape)
+      expect(escape.defaultPrevented).toBe(false)
+      expect(vm.topbarMoreSubmenu).toBe('width')
+    } finally { dialog.remove() }
+    child.focus()
+    child.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+    await tick()
+    expect(vm.topbarMoreSubmenu).toBe('width')
+    expect(document.activeElement).toBe(child)
+    press(child, 'Escape')
+    await tick()
+    expect(vm.topbarMoreOpen).toBe(true)
+    expect(vm.topbarMoreSubmenu).toBe('')
+    expect(document.activeElement).toBe(width)
+    press(width, 'Escape')
+    await tick()
+    expect(vm.topbarMoreOpen).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+  it('工具栏悬浮下拉不会截走页宽项收到的首个 Escape', async () => {
+    const { root, vm, tick } = mount({ config: { layout: { compactHeader: true } } })
+    const opener = root.querySelector('.lark-doc-more-btn')
+    opener.click()
+    await tick()
+    const width = root.querySelector('[data-topbar-more-id="width"]')
+    expect(document.activeElement).toBe(width)
+    const lineHeight = root.querySelector('.lark-doc-select-trigger[aria-label="行高"]')
+    lineHeight.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(lineHeight.getAttribute('aria-expanded')).toBe('true')
+    press(width, 'Escape')
+    await tick()
+    expect(lineHeight.getAttribute('aria-expanded')).toBe('false')
+    expect(vm.topbarMoreOpen).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+  it('更多入口聚焦时 Escape 关闭菜单并留在入口', async () => {
+    const { root, vm, tick } = mount({ config: { layout: { compactHeader: true } } })
+    const opener = root.querySelector('.lark-doc-more-btn')
+    opener.click()
+    await tick()
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-topbar-more')).not.toBeNull())
+    opener.focus()
+    expect(vm.topbarMoreOpen).toBe(true)
+    expect(press(opener, 'Escape').defaultPrevented).toBe(true)
+    await tick()
+    expect(vm.topbarMoreOpen).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('更多入口的 Escape 只关闭该实例的菜单', async () => {
+    const first = mount({ config: { layout: { compactHeader: true } } })
+    const second = mount({ config: { layout: { compactHeader: true } } })
+    const opener = first.root.querySelector('.lark-doc-more-btn')
+    for (const host of [first, second]) {
+      host.root.querySelector('.lark-doc-more-btn').click()
+      await host.tick()
+      await vi.waitFor(() => expect(host.root.querySelector('.lark-doc-topbar-more')).not.toBeNull())
+    }
+    opener.focus()
+    expect(press(opener, 'Escape').defaultPrevented).toBe(true)
+    await first.tick()
+    expect(first.vm.topbarMoreOpen).toBe(false)
+    expect(second.vm.topbarMoreOpen).toBe(true)
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('Word 聚焦时首个 Escape 关闭整组菜单并回焦更多按钮', async () => {
+    const { root, vm, tick } = mount({ config: { layout: { compactHeader: true } } })
+    const opener = root.querySelector('.lark-doc-more-btn')
+    opener.click()
+    await tick()
+    root.querySelector('[data-topbar-more-id="download"]').click()
+    await tick()
+    const submenu = root.querySelector('[aria-label="更多-download"]')
+    const word = [...submenu.querySelectorAll('button')].find(node => node.textContent === 'Word')
+    word.focus()
+    expect(document.activeElement).toBe(word)
+    press(word, 'Escape')
+    await tick()
+    expect(vm.topbarMoreSubmenu).toBe('')
+    expect(vm.topbarMoreOpen).toBe(false)
+    expect(opener.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(opener)
+  })
+  it('下载右键展开、左键回到下载行，键盘取消导出时回到更多', async () => {
+    const { root, vm, tick } = mount({ config: { layout: { compactHeader: true } } })
+    const opener = root.querySelector('.lark-doc-more-btn')
+    opener.click()
+    await tick()
+    const download = root.querySelector('[data-topbar-more-id="download"]')
+    download.focus()
+    press(download, 'ArrowRight')
+    await tick()
+    expect(vm.topbarMoreSubmenu).toBe('download')
+    expect(document.activeElement.textContent).toBe('Word')
+    press(document.activeElement, 'ArrowDown')
+    expect(document.activeElement.textContent).toBe('PDF')
+    press(document.activeElement, 'ArrowLeft')
+    await tick()
+    expect(vm.topbarMoreSubmenu).toBe('')
+    expect(document.activeElement).toBe(download)
+    for (const cancelWithEscape of [true, false]) {
+      if (!vm.topbarMoreOpen) { opener.click(); await tick() }
+      download.click()
+      await tick()
+      document.activeElement.click()
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="导出 Word 设置"]')).not.toBeNull())
+      const panel = root.querySelector('[aria-label="导出 Word 设置"]')
+      expect(document.activeElement).toBe(panel)
+      if (cancelWithEscape) {
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+        const submit = panel.querySelector('.lark-doc-export-submit')
+        expect(document.activeElement).toBe(submit)
+        vm.exportBusy = true
+        await tick()
+        expect(submit.disabled).toBe(true)
+        expect(document.activeElement).toBe(panel)
+        vm.exportBusy = false
+        press(panel, 'Escape')
+      } else panel.querySelector('.lark-doc-export-cancel').click()
+      await tick()
+      expect(vm.exportOpen).toBe(false)
+      expect(document.activeElement).toBe(opener)
+    }
+  })
+  it('桌面下载子菜单跨过缝隙时保留，移出 100ms 后收起并可取消', async () => {
+    const action = vi.fn(() => true)
+    action.supportedActions = ['follow']
+    const { root, vm, tick } = mount({ onDocumentAction: action, config: { layout: { compactHeader: true } } })
+    root.querySelector('.lark-doc-more-btn').click()
+    await tick()
+    const row = root.querySelector('[data-topbar-more-id="download"]')
+    const click = () => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    const move = (node, clientX, clientY) => {
+      const event = new MouseEvent('pointermove', { bubbles: true, composed: true, clientX, clientY })
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+      node.dispatchEvent(event)
+    }
+    click()
+    await tick()
+    const menu = row.closest('.lark-doc-topbar-more')
+    const sub = menu.querySelector('[aria-label="更多-download"]')
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ left: 201, right: 374, top: 40, bottom: 68 })
+    vi.spyOn(sub, 'getBoundingClientRect').mockReturnValue({ left: 80, right: 200, top: 38, bottom: 200 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    move(menu, 200, 68)
+    await vi.advanceTimersByTimeAsync(120)
+    expect(vm.topbarMoreSubmenu).toBe('download')
+    move(document.body, 400, 30)
+    await vi.advanceTimersByTimeAsync(75)
+    move(sub.querySelector('button'), 120, 48)
+    await vi.advanceTimersByTimeAsync(75)
+    expect(vm.topbarMoreSubmenu).toBe('download')
+    move(menu, 200, 69)
+    menu.querySelector('[data-topbar-more-id="follow"]').click()
+    await vi.advanceTimersByTimeAsync(99)
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'follow' }))
+    expect(vm.topbarMoreSubmenu).toBe('download')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(vm.topbarMoreSubmenu).toBe('')
+    expect(vm.topbarMoreOpen).toBe(true)
+    click()
+    await tick()
+    move(document.body, 400, 30)
+    press(sub.querySelector('button'), 'Escape')
+    click()
+    await vi.advanceTimersByTimeAsync(120)
+    expect(vm.topbarMoreSubmenu).toBe('download')
+    click()
+    await tick()
+    expect(vm.topbarMoreSubmenu).toBe('')
+  })
+  it('版本恢复权撤销后立即关闭回收站并移除删除者', async () => {
+    const provider = createMemoryVersioningProvider({ author: 'alice' })
+    const session = new DocumentSession({ documentId: 'doc-1', user: { id: 'alice' }, providers: { versioning: provider },
+      capabilities: { canView: true, canEdit: true, canRestoreVersion: true } })
+    const { root, vm, tick } = mount({ session })
+    vm.versionPanelOpen = true
+    vm.versionTrashOpen = true
+    vm.versionDeletedList = [{ id: 'test-trash', deletedBy: 'bob', label: '可恢复版本' }]
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-version-trash')?.textContent).toContain('删除者 bob'))
+    const can = session.can.bind(session)
+    vi.spyOn(session, 'can').mockImplementation(capability => capability !== 'canRestoreVersion' && can(capability))
+    session.emit('capabilities', { ...session.getCapabilities(), canRestoreVersion: false })
+    await tick()
+    expect(root.querySelector('.lark-doc-version-trash')).toBeNull()
+    expect(vm.versionDeletedList).toEqual([])
+  })
   it('新建保留全部混排行、图标和宿主事件，关闭早于事件派发', async () => {
     const create = vi.fn(() => expect(vm.createMenuOpen).toBe(false))
     const { vm, root, tick } = mount({}, { 'create-menu': create })
@@ -66,6 +273,90 @@ describe('六个旧 Vue 的原生宿主迁移', () => {
       expect(create).toHaveBeenLastCalledWith({ id: item.id, label: item.label, action: item.action })
     }
     expect(create).toHaveBeenCalledTimes(11)
+  })
+  it('128 飞书大纲保留标题和可复制的块链接，普通跳转仍走编辑器', async () => {
+    const { vm, root } = mount({ initialTitle: '项目', initialContent: '<h2 data-block-id="section_a">章节</h2><h3>小节</h3>',
+      config: { layout: { compactHeader: true } } })
+    root.dataset.themePreset = 'feishu'
+    vm.refreshPanels()
+    const links = () => [...root.querySelectorAll('.lark-doc-outline-item a')]
+    await vi.waitFor(() => expect(links()).toHaveLength(3))
+    expect(links()[0].getAttribute('href')).toBe('#top')
+    expect(links()[1].getAttribute('href')).toBe('#share-section_a')
+    const jump = vi.spyOn(vm, 'jumpHeading')
+    links()[1].click()
+    expect(jump).toHaveBeenCalledOnce()
+    vm.outlinePending = true
+    vm.refreshPanels()
+    await vi.waitFor(() => expect(root.querySelector('.lark-doc-outline a[href]')).toBeNull())
+    expect(root.querySelector('.lark-doc-outline-item button:last-child').disabled).toBe(true)
+  })
+  it('126 桌面新建菜单悬停左弹上传和导入，直接打开原生文件选择器', async () => {
+    const action = Object.assign(vi.fn(), { supportedActions: ['create'], supportedCreateTypes: ['doc'] })
+    const { root, tick, vm } = mount({ onDocumentAction: action, config: { layout: { compactHeader: true } } })
+    root.dataset.themePreset = 'feishu'
+    vm.refreshTopBar()
+    const opener = root.querySelector('.lark-doc-create-btn')
+    const open = () => { opener.focus(); opener.click() }
+    open()
+    await tick()
+    const menu = root.querySelector('.lark-doc-create-menu')
+    expect(menu.querySelectorAll('ul[role="menu"] > li[role="menuitem"]')).toHaveLength(11)
+    expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+    expect([...menu.querySelectorAll('[title]')].map(n => n.title)).toEqual(['新建知识库'])
+    const trigger = menu.querySelector('[data-create-menu-id="import"]')
+    expect(menu.querySelector('.lark-doc-create-menu-group').hasAttribute('role')).toBe(false)
+    expect(document.activeElement.dataset.createMenuId).toBe('doc')
+    press(document.activeElement, 'End')
+    expect(document.activeElement).toBe(trigger)
+    press(trigger, 'Escape')
+    await tick()
+    expect(menu.isConnected).toBe(true)
+    trigger.dispatchEvent(new MouseEvent('mouseenter'))
+    const child = menu.querySelector('[data-create-menu-id="import-document"]')
+    expect(child).not.toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    press(child, 'Escape')
+    expect(document.activeElement).toBe(trigger)
+    expect(child.isConnected).toBe(false)
+    press(trigger, 'Enter')
+    const pick = vi.spyOn(root.querySelector('input[aria-label="导入文档"]'), 'click')
+    menu.querySelector('[data-create-menu-id="import-document"]').click()
+    await tick()
+    expect(pick).toHaveBeenCalledOnce()
+    expect(action).not.toHaveBeenCalled()
+    expect(menu.isConnected).toBe(false)
+    open()
+    await tick()
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await tick()
+    expect(menu.isConnected).toBe(false)
+  })
+  it('118 已声明可用类型的飞书宿主可从加号新建，仅派发受支持的类型', async () => {
+    const action = Object.assign(vi.fn(() => true), { supportedActions: ['create'], supportedCreateTypes: ['doc'] })
+    const { root, tick, vm } = mount({ onDocumentAction: action, config: { layout: { compactHeader: true } } })
+    root.dataset.themePreset = 'feishu'
+    vm.refreshTopBar()
+    const button = root.querySelector('.lark-doc-create-btn')
+    expect(button).not.toBeNull()
+    button.click()
+    await tick()
+    expect(root.querySelector('[data-create-menu-id="sheet"]').disabled).toBe(true)
+    root.querySelector('[data-create-menu-id="doc"]').click()
+    await vi.waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'create', type: 'doc' })))
+    expect(root.querySelector('.lark-doc-create-menu')).toBeNull()
+  })
+  it('紧凑桌面的更多菜单保留仅监听 create-menu 的宿主新建能力', async () => {
+    const create = vi.fn()
+    const { root, tick } = mount({ config: { layout: { compactHeader: true } } }, { 'create-menu': create })
+    expect(root.querySelector('.lark-doc-create-btn')).toBeNull()
+    root.querySelector('.lark-doc-more-btn').click()
+    await tick()
+    root.querySelector('[data-topbar-more-id="create"]').click()
+    await tick()
+    const doc = [...root.querySelectorAll('.lark-doc-topbar-more-submenu button')].find(button => button.textContent === '文档')
+    doc.click()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith({ id: 'doc', label: '文档', action: 'doc' }))
   })
 
   it('更多收纳主题并保留原有 23 个一级项和分发动作', async () => {
@@ -165,11 +456,11 @@ describe('六个旧 Vue 的原生宿主迁移', () => {
     const duplicate = vi.fn()
     const { vm, root, tick } = mount({}, { 'topbar-more': emitted, 'duplicate-document': duplicate })
     const cases = [
-      ['slides', 'toggleSlides', []], ['find', 'openSearch', ['find']],
+      ['slides', 'toggleSlides', []], ['find', 'openSearch', ['replace']],
       ['width.standard', 'setWidthMode', ['standard']], ['width.wide', 'setWidthMode', ['wide']], ['width.full', 'setWidthMode', ['full']],
       ['export.word', 'openExportDialog', ['word']], ['export.pdf', 'openExportDialog', ['pdf']], ['export.markdown', 'openExportDialog', ['markdown']],
       ['version.open', 'openVersionPanel', []],
-      ['permission.manage', 'toggleSharePopover', [null]], ['permission.settings', 'openPermissionDialog', []], ['print', 'printDocument', []],
+      ['permission.manage', 'openCollaboratorManage', []], ['permission.settings', 'openPermissionDialog', []], ['print', 'printDocument', []],
     ]
     for (const [action, method, args] of cases) {
       const spy = vi.spyOn(vm, method).mockImplementation(() => {})
@@ -185,10 +476,14 @@ describe('六个旧 Vue 的原生宿主迁移', () => {
     await tick()
     root.querySelector('[data-topbar-more-id="more"]').dispatchEvent(new MouseEvent('mouseenter'))
     await tick()
-    // 「更多」子面板里的两个开关；一级项里的「关注文档更新」也是 menuitemcheckbox，故限定子面板范围。
-    const switches = root.querySelectorAll('.lark-doc-topbar-more-submenu [role="menuitemcheckbox"]')
-    switches[0].click()
-    switches[1].click()
+    // 「更多」子面板里的开关（显示引用列表 / 在段落前显示作者 / 设为离线可使用）；一级项里的「关注文档更新」也是 menuitemcheckbox，故限定子面板范围。
+    // 第 125/127 版起子面板多出「显示引用列表」开关（走引用可见性回调），这里按文案定位两个宿主事件开关，不按下标。
+    const switches = [...root.querySelectorAll('.lark-doc-topbar-more-submenu [role="menuitemcheckbox"]')]
+    const switchByLabel = label => switches.find(node => node.querySelector('.lark-doc-topbar-more-item-label')?.textContent === label)
+    expect(switches.map(node => node.querySelector('.lark-doc-topbar-more-item-label')?.textContent))
+      .toEqual(['显示引用列表', '在段落前显示作者', '设为离线可使用'])
+    switchByLabel('在段落前显示作者').click()
+    switchByLabel('设为离线可使用').click()
     await tick()
     expect(emitted).toHaveBeenCalledWith({ action: 'more.show-author', on: true })
     expect(emitted).toHaveBeenCalledWith({ action: 'more.offline', on: true })
@@ -239,6 +534,7 @@ describe('六个旧 Vue 的原生宿主迁移', () => {
     const href = `${window.location.origin}/native-link-views`
     const { vm, root, tick } = mount({ initialContent: `<p data-block-id="native-link">前文<a href="${href}">链接文案</a>后文</p>` })
     const openTools = async () => {
+      await vi.dynamicImportSettled()
       const target = root.querySelector('.ProseMirror [data-type="bookmark"], .ProseMirror [data-type="link-embed"], .ProseMirror a')
       expect(target).toBeTruthy()
       target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))

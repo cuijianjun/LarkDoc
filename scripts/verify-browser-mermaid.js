@@ -29,6 +29,7 @@ const BASE_URL = process.argv[2] || 'http://localhost:8080/lark-doc'
 const SHOT_DIR = process.env.LARK_DOC_EVIDENCE_DIR || path.join(__dirname, '..', '.verify-shots')
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME || '', 'Library', 'Caches', 'ms-playwright')
@@ -225,10 +226,10 @@ async function main() {
         code: code ? getComputedStyle(code) : null,
         codeToolbar: read(code, '.lark-doc-code-toolbar'),
         codeHighlight: read(code, '.lark-doc-code-highlight'),
-        codeKeyword: read(code, '.hljs-keyword:not(.hljs-kw-const,.hljs-kw-function)'),
-        codeConst: read(code, '.hljs-kw-const'),
+        codeKeyword: read(code, '.hljs-keyword'),
+        codeString: read(code, '.hljs-string'),
         tokens: root ? {
-          ...Object.fromEntries(['--ld-text', '--ld-text-secondary', '--ld-text-link'].map(name => {
+          ...Object.fromEntries(['--ld-text', '--ld-text-secondary', '--ld-text-link', '--ld-text-accent'].map(name => {
             const probe = document.createElement('span')
             probe.style.color = `var(${name})`; code.appendChild(probe)
             const color = getComputedStyle(probe).color; probe.remove()
@@ -270,7 +271,9 @@ async function main() {
         content: [{ type: 'text', text: 'const answer = 42 // note\nfunction greet(n) { return "hi" }' }],
       })
     })
-    await page.locator('.lark-doc-code:not(.lark-doc-code-diagram) .hljs-kw-const').waitFor()
+    const code = page.locator('.lark-doc-code:not(.lark-doc-code-diagram)')
+    await code.locator('.hljs-keyword', { hasText: /^const$/ }).waitFor()
+    await code.locator('.hljs-string', { hasText: /hi/ }).waitFor()
 
     const lightPaint = await readDiagramPaint()
     record('浅色档图表已着色', Boolean(lightPaint && lightPaint.fill), JSON.stringify({ fill: lightPaint.fill, cardBg: lightPaint.cardBg }))
@@ -318,7 +321,7 @@ async function main() {
     record(
       '代码正文和语法色在浅深两档各自跟随可读 token',
       [lightPaint, darkPaint].every(paint => paint?.codeHighlight?.color === paint?.tokens?.['--ld-text']
-        && paint?.codeKeyword?.color === paint?.tokens?.['--ld-text-link'] && paint?.codeConst?.color === 'rgb(198, 120, 221)'),
+        && paint?.codeKeyword?.color === paint?.tokens?.['--ld-text-link'] && paint?.codeString?.color === paint?.tokens?.['--ld-text-accent']),
       `浅=${lightPaint && lightPaint.codeHighlight && lightPaint.codeHighlight.color} 深=${darkPaint && darkPaint.codeHighlight && darkPaint.codeHighlight.color}`
     )
     await page.screenshot({ path: path.join(SHOT_DIR, '03-dark-mermaid.png'), fullPage: true })

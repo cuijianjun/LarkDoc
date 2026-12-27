@@ -8,7 +8,7 @@ const evidenceDir = process.env.LARK_DOC_EVIDENCE_DIR || '/tmp/lark-doc-v12e'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined })
   const page = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
   page.setDefaultTimeout(8000)
   const errors = [], requests = []
@@ -19,7 +19,7 @@ async function main() {
     if (route.request().url().endsWith('bad.png')) await route.fulfill({ status: 404, body: '' })
     else await route.fulfill({ status: 200, contentType: 'image/png', body: fixture })
   })
-  const check = (name, passed, detail) => { results.push({ name, passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`); assert(passed, name) }
+  const check = (name, passed, detail) => { results.push({ name, passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'} ${name}${!passed && detail ? ` — ${JSON.stringify(detail)}` : ''}`); assert(passed, name) }
   const panel = page.getByRole('dialog', { name: '提及', exact: true })
   const getMention = () => page.evaluate(() => window.__mentionDoc.getJSON().content.flatMap(node => node.content || []).find(node => node.type === 'mention'))
   const open = async () => {
@@ -53,23 +53,37 @@ async function main() {
     await row.locator('img').waitFor()
     const geometry = await row.evaluate(node => {
       const box = e => e.getBoundingClientRect().toJSON()
+      const list = node.closest('.lark-doc-mention-list')
       const avatar = node.querySelector('.lark-doc-mention-avatar'), main = node.querySelector('.lark-doc-mention-main')
       const name = node.querySelector('.lark-doc-mention-row-name'), dept = node.querySelector('.lark-doc-mention-row-dept')
-      return { row: box(node), avatar: box(avatar), main: box(main), name: box(name), dept: box(dept), nameFont: getComputedStyle(name).fontSize, nameLine: getComputedStyle(name).lineHeight, deptFont: getComputedStyle(dept).fontSize, deptLine: getComputedStyle(dept).lineHeight, radius: getComputedStyle(avatar).borderRadius }
+      return { list: box(list), gutter: list.offsetWidth - list.clientWidth, row: box(node), avatar: box(avatar), main: box(main), name: box(name), dept: box(dept), nameFont: getComputedStyle(name).fontSize, nameLine: getComputedStyle(name).lineHeight, deptFont: getComputedStyle(dept).fontSize, deptLine: getComputedStyle(dept).lineHeight, radius: getComputedStyle(avatar).borderRadius }
     })
-    check('Source candidate row is 360×48 with a 32px avatar at the 16px inset', geometry.row.width === 360 && geometry.row.height === 48 && geometry.avatar.width === 32 && geometry.avatar.height === 32 && geometry.avatar.x - geometry.row.x === 16 && geometry.avatar.y - geometry.row.y === 8 && geometry.main.x - geometry.avatar.right === 8, geometry)
+    check('The 360px candidate list keeps a 16px avatar inset, including with a reserved scrollbar',
+      geometry.list.width === 360 && geometry.row.width + geometry.gutter === 344 && geometry.row.height === 48 &&
+      geometry.avatar.width === 32 && geometry.avatar.height === 32 && geometry.avatar.x - geometry.list.x === 16 &&
+      geometry.avatar.y - geometry.row.y === 8 && geometry.main.x - geometry.avatar.right === 8, geometry)
     check('Name and department match the source stacked 14/22px and 12/20px typography', geometry.nameFont === '14px' && geometry.nameLine === '22px' && geometry.deptFont === '12px' && geometry.deptLine === '20px' && geometry.dept.y === geometry.name.bottom && geometry.main.height === 42, geometry)
     const footerSize = await panel.locator('.lark-doc-mention-footer').evaluate(node => { const button = node.querySelector('button'); return { height: node.getBoundingClientRect().height, button: button.getBoundingClientRect().toJSON(), font: getComputedStyle(button).fontSize, radius: getComputedStyle(button).borderRadius } })
     check('Source footer is 48px with a 52×32 confirmation and 6px corners', footerSize.height === 48 && footerSize.button.width === 52 && footerSize.button.height === 32 && footerSize.font === '14px' && footerSize.radius === '6px', footerSize)
-    const notificationSize = await panel.locator('.lark-doc-mention-notify').evaluate(node => { const input = node.querySelector('input'), text = node.querySelector('span'); return { rect: node.getBoundingClientRect().toJSON(), input: input.getBoundingClientRect().toJSON(), gap: text.getBoundingClientRect().left - input.getBoundingClientRect().right, radius: getComputedStyle(input).borderRadius } })
-    check('Notification control matches the source 16px square, 4px corners and 8px gap', notificationSize.rect.width === 108 && notificationSize.rect.height === 22 && notificationSize.input.width === 16 && notificationSize.input.height === 16 && notificationSize.radius === '4px' && notificationSize.gap === 8, notificationSize)
+    const notificationSize = await panel.locator('.lark-doc-mention-notify').evaluate(node => { const input = node.querySelector('input'), text = node.querySelector('span'); return { rect: node.getBoundingClientRect().toJSON(), input: input.getBoundingClientRect().toJSON(), gap: text.getBoundingClientRect().left - input.getBoundingClientRect().right, radius: getComputedStyle(input).borderRadius, textLineHeight: getComputedStyle(text).lineHeight } })
+    check('Notification control matches the source 16px square, 4px corners and 8px gap', notificationSize.rect.width === 108 && notificationSize.rect.height === 32 && notificationSize.textLineHeight === '22px' && notificationSize.input.width === 16 && notificationSize.input.height === 16 && notificationSize.radius === '4px' && notificationSize.gap === 8, notificationSize)
     check('Offline candidates load only the supplied local avatar', requests.length === 0 && await panel.locator('img').count() === 1)
+    const brokenUrl = 'https://mention-avatar.test/bad.png'
+    const brokenResponse = page.waitForResponse(brokenUrl)
     await page.evaluate(() => window.__mentionDoc.patchProps({ config: { network: { mode: 'open' } } }))
     await page.waitForFunction(() => [...document.querySelectorAll('.lark-doc-mention-row')].find(row => row.textContent.includes('远端用户'))?.querySelector('img')?.naturalWidth === 323)
-    await page.waitForFunction(() => ![...document.querySelectorAll('.lark-doc-mention-row')].find(row => row.textContent.includes('加载失败'))?.querySelector('img'))
-    check('Live network change loads the allowed photo and broken photos retain their initial', requests.length === 2 && (await panel.getByRole('option').filter({ hasText: '加载失败' }).locator('.lark-doc-mention-avatar').innerText()) === '加')
+    const brokenAvatar = panel.getByRole('option').filter({ hasText: '加载失败' }).locator('.lark-doc-mention-avatar')
+    const response = await brokenResponse
+    await brokenAvatar.locator('img').waitFor({ state: 'detached' })
+    const allowed = ['https://mention-avatar.test/avatar.png', brokenUrl]
+    const fallback = await brokenAvatar.innerText()
+    check('Live network change loads the allowed photo and broken photos retain their initial',
+      response.status() === 404 && allowed.every(url => requests.includes(url)) && requests.every(url => allowed.includes(url)) && fallback === '失败',
+      { requests: requests.slice(), fallback })
+    const requestCount = requests.length
     await page.evaluate(() => window.__mentionDoc.patchProps({ config: { network: { mode: 'offline' } } }))
-    check('Revoking remote access removes old avatar sources while keeping local data', await panel.locator('img').count() === 1 && await row.locator('img').count() === 1 && requests.length === 2)
+    check('Revoking remote access removes old avatar sources while keeping local data',
+      await panel.locator('img').count() === 1 && await row.locator('img').count() === 1 && requests.length === requestCount)
     await panel.getByRole('tab', { name: '人', exact: true }).click()
     check('Real mouse tab changes filter candidates and preserve the editor focus', await panel.getByRole('option').count() === 4 && await page.locator('.tiptap').evaluate(node => node.contains(document.activeElement)))
     await row.click()

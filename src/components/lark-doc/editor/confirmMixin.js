@@ -38,6 +38,7 @@ export default {
       confirmOpen: false,
       confirmTitle: '',
       confirmBody: '',
+      confirmFocusCancel: false,
       // `extra` = 「不再提示」勾选行（`confirm-with-no-tips__container` 80×22）。
       // 空串表示这次确认没有勾选项 —— 规格里它是可选件，只有带 `extra` 的调用才有。
       confirmExtra: '',
@@ -62,6 +63,7 @@ export default {
       if (this._confirmResolve) this._confirmResolve(false)
       this.confirmTitle = opts.title || '确认操作'
       this.confirmBody = opts.body || ''
+      this.confirmFocusCancel = opts.focusCancel === true
       this.confirmExtra = opts.extra || ''
       this.confirmExtraChecked = !!opts.extraChecked
       this.confirmPrimaryText = opts.confirmText || '确定'

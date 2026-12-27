@@ -114,9 +114,9 @@ export function createMobileLibrary(options) {
   return {
     el: layer,
     update(next) { if (open() && (!valid() || next.mobileHostHandler !== owner || next.headerVisible === false || window.innerWidth > 760)) close(false); state = next },
-    open() {
+    open(nextScope) {
       if (disposed || open() || window.innerWidth > 760) return
-      scope = options.scope(); if (!scope?.current()) return
+      scope = nextScope ?? options.scope?.(); if (!scope?.current()) return
       owner = state.mobileHostHandler; options.host.append(layer)
       const locks = [...new Set([document.body, options.host.closest('.lark-doc')?.querySelector('.lark-doc-main')].filter(Boolean))].map(lockPageScroll)
       release = () => locks.reverse().forEach(fn => fn()); options.onOpen?.(true); closeButton.focus(); load()

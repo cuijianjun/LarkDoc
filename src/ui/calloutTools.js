@@ -5,6 +5,7 @@
  * visible / emojiOpen 都是真挂载语义；业务状态与 ProseMirror 操作由 mixin 负责。
  */
 import { applyStyle, mountNode, setAttr, syncChildren } from './dom'
+import { iconNode } from './icon'
 import { CALLOUT_COLOR_OPTIONS } from './palette'
 
 const SEP = '\u0001'
@@ -98,7 +99,38 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
   reset.textContent = '↺'
   const remove = button('删除高亮块', '', () => handlers.onDelete && handlers.onDelete())
   remove.textContent = '⌫'
-  root.append(...labels, emojiButton, reset, remove)
+  const styles = [...labels, emojiButton, reset, remove]
+  let expanded = false
+  const tool = (label, icon, click) => {
+    const node = button(label, '', click)
+    node.replaceChildren(iconNode(icon, 18))
+    return node
+  }
+  const palette = tool('高亮块样式', 'palette', () => {
+    if (state.emojiOpen) handlers.onToggleEmoji?.()
+    expanded = !expanded
+    paintTools()
+  })
+  const actions = [
+    tool('复制链接', 'link', () => state.actions?.copy?.()),
+    tool('引用', 'block-quote', () => state.actions?.reference?.()),
+    tool('评论', 'mode-comment', () => state.actions?.comment?.()),
+  ]
+  function paintTools() {
+    const active = state.actions
+    palette.setAttribute('aria-expanded', String(expanded))
+    actions[0].disabled = !active?.copy
+    actions[1].disabled = !active?.reference
+    actions[2].disabled = !active?.comment
+    const tools = active ? [palette, ...(expanded ? styles : actions)] : [...styles]
+    if (state.emojiOpen) tools.push(picker)
+    syncChildren(root, tools.map(node => ({ node, on: true })))
+  }
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !expanded || state.emojiOpen || event.isComposing) return
+    event.preventDefault(); event.stopPropagation()
+    expanded = false; paintTools(); palette.focus()
+  })
 
   const picker = createPicker(handlers)
   const state = { visible: false, emojiOpen: false, placement: 'below', query: '', category: 'all', categories: [], items: [] }
@@ -147,7 +179,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     }
     data.itemNodes.forEach((node) => {
       const item = node.__ldItem
-      // 表情选择器是 role=menu 弹窗：只留 aria-label，原生 title 会弹黑底提示。
+      setAttr(node, 'title', next.actions ? item.label : null)
       setAttr(node, 'aria-label', item.label)
     })
     if (!items.length) {
@@ -174,10 +206,12 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
   return {
     el: root,
     update(next = {}) {
+      if (!next.visible || next.actions?.node !== state.actions?.node) expanded = false
+      if (next.emojiOpen && next.actions) expanded = true
       Object.assign(state, next)
+      paintTools()
       paint(state)
       mountNode(host, root, !!state.visible)
-      mountNode(root, picker, !!state.emojiOpen)
     },
     destroy() {
       if (root.parentNode) root.parentNode.removeChild(root)

@@ -9,6 +9,7 @@ import { applyStyle, mountNode, setAttr, setText, syncChildren } from './dom'
 import { iconNode } from './icon'
 import { handlerCaller, onMouseDownPrevent } from './panelShared'
 import { createTooltip } from './tooltip'
+import { coverImageStyle } from '../components/lark-doc/editor/coverMixin'
 
 /* ═══════════════════════ ② 历史记录全屏层 ═══════════════════════ */
 
@@ -40,8 +41,8 @@ export function createVersionPanel(options = {}) {
   const host = options.host || null
   const win = (host?.ownerDocument || document).defaultView
   const mobile = () => win.innerWidth <= 760
-  let mobileView = 'list', mobileSelectedId = '', previewRecord = null, releasePreview = null, mountedPolicy = null, destroyed = false
-  function clearDocument() { releasePreview?.(); releasePreview = null; previewRecord = null; mountedPolicy = null; documentBody.replaceChildren(); lastChangeIndex = -1 }
+  let mobileView = 'list', mobileSelectedId = '', previewRecord = null, releasePreview = null, mountedPolicy = null, destroyed = false, opener = null
+  function clearDocument() { clearChangeMarks(); releasePreview?.(); releasePreview = null; previewRecord = null; mountedPolicy = null; documentBody.replaceChildren(); previewBox.classList.remove('has-change-anchor'); lastChangeIndex = -1 }
   const call = handlerCaller(options.handlers || {})
 
   const state = {
@@ -63,9 +64,20 @@ export function createVersionPanel(options = {}) {
   el.setAttribute('aria-modal', 'true')
   el.setAttribute('tabindex', '-1')
   el.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return
-    event.stopPropagation()
-    event.preventDefault()
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      event.preventDefault()
+    }
+    if (event.key === 'Tab' && state.historyWorkspace) {
+      const items = [...el.querySelectorAll('button, a[href], [tabindex]')].filter(node =>
+        node.tabIndex >= 0 && !node.disabled && !node.closest('[inert]') && node.getClientRects().length)
+      const index = items.indexOf(el.getRootNode().activeElement)
+      if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
+        event.preventDefault()
+        const next = items[event.shiftKey ? items.length - 1 : 0] || el
+        next.focus({ preventScroll: true })
+      }
+    }
   })
 
   // ── 左栏 ──
@@ -79,23 +91,37 @@ export function createVersionPanel(options = {}) {
   backButton.type = 'button'
   backButton.className = 'lark-doc-version-back'
   backButton.setAttribute('aria-label', '返回文档')
-  backButton.appendChild(iconNode('undo', 24))
+  let historyBack = false
+  let backIcon = iconNode('undo', 24)
+  backButton.appendChild(backIcon)
   // 飞书这里是「箭头 + 返回文档」的文字按钮，不是一个裸图标。
   const backLabel = document.createElement('span')
   backLabel.className = 'lark-doc-version-back-label'
   backLabel.textContent = '返回文档'
   backButton.appendChild(backLabel)
-  backButton.addEventListener('mousedown', (event) => {
-    event.preventDefault()
-    if (mobile() && mobileView === 'preview') { mobileView = 'list'; render(); return }
+  function goBack() {
+    if (mobile() && mobileView === 'preview') {
+      mobileView = 'list'; render()
+      if (state.historyWorkspace) (timeline.querySelector('[aria-current="true"]') || backButton).focus({ preventScroll: true })
+      return
+    }
     call('onClose')
+  }
+  backButton.addEventListener('mousedown', (event) => {
+    if (!state.historyWorkspace) { event.preventDefault(); goBack() }
   })
+  backButton.addEventListener('click', (event) => { if (state.historyWorkspace || event.detail === 0) goBack() })
   const restoreButton = document.createElement('button')
   restoreButton.type = 'button'
   restoreButton.className = 'lark-doc-version-restore'
   restoreButton.textContent = '还原此历史记录'
   restoreButton.setAttribute('data-capability', 'canRestoreVersion')
-  onMouseDownPrevent(restoreButton, () => { if (!restoreButton.disabled) call('onRestore') })
+  restoreButton.addEventListener('mousedown', (event) => {
+    if (!state.historyWorkspace && !restoreButton.disabled) { event.preventDefault(); call('onRestore') }
+  })
+  restoreButton.addEventListener('click', (event) => {
+    if ((state.historyWorkspace || event.detail === 0) && !restoreButton.disabled) call('onRestore')
+  })
 
   const pager = document.createElement('div')
   pager.className = 'lark-doc-version-pager'
@@ -136,6 +162,11 @@ export function createVersionPanel(options = {}) {
   const previewBox = document.createElement('div')
   previewBox.className = 'lark-doc-version-preview'
 
+  const previewCover = document.createElement('div')
+  previewCover.className = 'lark-doc-version-preview-cover'
+  previewCover.setAttribute('role', 'img')
+  previewCover.setAttribute('aria-label', '历史版本封面')
+
   const previewHead = document.createElement('div')
   previewHead.className = 'lark-doc-version-preview-head'
   const previewTitle = document.createElement('span')
@@ -150,6 +181,12 @@ export function createVersionPanel(options = {}) {
   previewMeta.className = 'lark-doc-version-preview-meta'
   const metaSpans = [0, 1, 2, 3].map(() => document.createElement('span'))
   metaSpans.forEach((span) => previewMeta.appendChild(span))
+  const historyInfo = document.createElement('details')
+  historyInfo.className = 'lark-doc-version-info'
+  const historyInfoLabel = document.createElement('summary')
+  historyInfoLabel.append(iconNode('menu-info', 16), '文档信息')
+  const historyInfoText = document.createElement('p')
+  historyInfo.append(historyInfoLabel, historyInfoText)
 
   const degradedNode = document.createElement('p')
   degradedNode.className = 'lark-doc-version-degraded'
@@ -176,6 +213,8 @@ export function createVersionPanel(options = {}) {
   const documentBody = document.createElement('div'); documentBody.className = 'lark-doc-version-document'
   const changePager = document.createElement('footer'); changePager.className = 'lark-doc-version-change-pager'
   const changePrev = document.createElement('button'), changeNext = document.createElement('button'), changeCursor = document.createElement('span')
+  changeCursor.className = 'lark-doc-version-change-cursor'
+  changeCursor.setAttribute('aria-live', 'polite')
   changePrev.type = changeNext.type = 'button'; changePrev.textContent = '上一项'; changeNext.textContent = '下一项'
   changePrev.setAttribute('aria-label', '上一项编辑'); changeNext.setAttribute('aria-label', '下一项编辑')
   changePrev.addEventListener('click', () => { if (!changePrev.disabled && !destroyed) call('onChangePrev') })
@@ -184,6 +223,7 @@ export function createVersionPanel(options = {}) {
   const changesMessage = document.createElement('p'); changesMessage.className = 'lark-doc-version-changes-message'; changesMessage.setAttribute('role', 'status')
   const changesList = document.createElement('ol'); changesList.className = 'lark-doc-version-changes'
   let changesSignature = '', lastChangeIndex = -1
+  const historyLabelState = new Map()
   const restoreConfirmMask = document.createElement('div'); restoreConfirmMask.className = 'lark-doc-version-restore-mask'
   restoreConfirmMask.addEventListener('mousedown', event => { if (event.target === restoreConfirmMask) event.preventDefault() })
   const restoreConfirm = document.createElement('section'); restoreConfirm.className = 'lark-doc-version-restore-dialog'
@@ -202,14 +242,14 @@ export function createVersionPanel(options = {}) {
     if (destroyed || !restoreConfirmMask.isConnected) return
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); call('onCancelRestore'); return }
     if (event.key !== 'Tab') return
-    const choices = [restoreCancel, restoreConfirmButton].filter(button => !button.disabled), index = choices.indexOf(document.activeElement)
+    const choices = [restoreCancel, restoreConfirmButton].filter(button => !button.disabled), index = choices.indexOf(el.getRootNode().activeElement)
     if (index < 0 || (event.shiftKey ? index === 0 : index === choices.length - 1)) {
       event.preventDefault(); choices[event.shiftKey ? choices.length - 1 : 0].focus({ preventScroll: true })
     }
   })
   function renderRestoreConfirm() {
     const open = !!state.open && state.restoreConfirm?.open === true
-    if (open && !restoreWasOpen) restoreFocus = document.activeElement
+    if (open && !restoreWasOpen) restoreFocus = el.getRootNode().activeElement
     left.inert = right.inert = open
     setText(restoreConfirmText, open ? state.restoreConfirm.text : '')
     restoreConfirmButton.disabled = !!state.restoreConfirm?.disabled
@@ -312,7 +352,7 @@ export function createVersionPanel(options = {}) {
   trashHeader.appendChild(trashClose)
   const trashEmpty = document.createElement('p')
   trashEmpty.className = 'lark-doc-version-empty'
-  trashEmpty.textContent = '回收站为空'
+  setAttr(trashEmpty, 'role', 'status')
   const trashList = document.createElement('ul')
   trashList.className = 'lark-doc-version-trash-list'
   let trashSignature = null
@@ -320,15 +360,28 @@ export function createVersionPanel(options = {}) {
   function renderTrash() {
     const stateTrash = state.trash
     const items = stateTrash ? stateTrash.items || [] : []
-    const signature = JSON.stringify({ items, busy: stateTrash?.busy, canManage: stateTrash?.canManage })
+    setText(trashEmpty, stateTrash?.reason || (stateTrash?.busy ? '正在加载版本回收站…' : '回收站为空'))
+    const signature = JSON.stringify({ items, busy: stateTrash?.busy, canManage: stateTrash?.canManage, canPurge: stateTrash?.canPurge })
     if (signature !== trashSignature) {
       trashSignature = signature
       const rows = items.map(item => {
         const row = document.createElement('li')
         const label = document.createElement('span')
         setText(label, `${item.name || ''} · ${item.label || '未命名版本'}`)
+        if (item.deletedBy) {
+          const actor = document.createElement('small')
+          setText(actor, `（删除者 ${item.deletedBy}）`)
+          label.appendChild(actor)
+        }
+        if (Number.isInteger(item.remainingDays) && item.remainingDays > 0) {
+          const remaining = document.createElement('small')
+          setText(remaining, `（剩余 ${item.remainingDays} 天）`)
+          label.appendChild(remaining)
+        }
         row.appendChild(label)
-        ;[['恢复', 'onRestoreDeleted'], ['彻底删除', 'onPurgeDeleted']].forEach(([title, handler]) => {
+        const actions = [['恢复', 'onRestoreDeleted']]
+        if (stateTrash.canPurge ?? typeof options.handlers?.onPurgeDeleted === 'function') actions.push(['彻底删除', 'onPurgeDeleted'])
+        actions.forEach(([title, handler]) => {
           const action = document.createElement('button')
           action.type = 'button'
           action.textContent = title
@@ -343,7 +396,7 @@ export function createVersionPanel(options = {}) {
     }
     syncChildren(trash, [
       { node: trashHeader, on: true },
-      { node: trashEmpty, on: !items.length },
+      { node: trashEmpty, on: !items.length || !!stateTrash?.reason },
       { node: trashList, on: !!items.length },
     ])
     syncChildren(el, [
@@ -387,7 +440,9 @@ export function createVersionPanel(options = {}) {
 
   function selectVersionId(id) {
     if (destroyed) return
+    if (state.historyWorkspace && state.preview?.id !== id) leftContent.scrollTop = 0
     mobileView = 'preview'; mobileSelectedId = id; call('onSelect', id); render()
+    if (state.historyWorkspace && mobile()) backButton.focus({ preventScroll: true })
   }
 
   function itemClass(item, ...extra) {
@@ -412,10 +467,13 @@ export function createVersionPanel(options = {}) {
     const box = document.createElement('div')
     box.className = 'lark-doc-version-group'
     const foldable = Array.isArray(node.children) && node.children.length > 0
-    const open = foldable && expandedGroups.has(node.id)
+    const expansionKey = JSON.stringify([node.id, node.head.id])
+    const open = foldable && expandedGroups.has(expansionKey)
     const head = document.createElement('button')
     head.type = 'button'
     head.className = itemClass(node.head, foldable ? 'has-children' : '')
+    head.dataset.versionId = node.head.id
+    if (node.head.cls === 'selected') head.setAttribute('aria-current', 'true')
     head.addEventListener('click', () => selectVersionId(node.head.id))
     if (foldable) {
       const toggle = document.createElement('span')
@@ -424,15 +482,21 @@ export function createVersionPanel(options = {}) {
       // 只有 `aria-expanded` 供读屏，不加 `title`（那会弹浏览器原生灰气泡）。
       toggle.setAttribute('aria-hidden', 'true')
       toggle.appendChild(iconNode('version-group-arrow', 12))
-      toggle.addEventListener('click', (event) => {
-        // 拦在这里就等于把「折叠」从整行上摘下来：否则这一下会冒到父行按钮，
-        // 变成「展开的同时把组头选中」。
-        event.stopPropagation()
+      const toggleGroup = () => {
         if (destroyed) return
-        if (open) expandedGroups.delete(node.id); else expandedGroups.add(node.id)
+        if (open) expandedGroups.delete(expansionKey); else expandedGroups.add(expansionKey)
         const next = buildGroup(node)
         box.replaceWith(next)
         next.querySelector('.lark-doc-version-item.has-children')?.focus({ preventScroll: true })
+      }
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation()
+        toggleGroup()
+      })
+      head.addEventListener('keydown', (event) => {
+        if (event.key !== (open ? 'ArrowLeft' : 'ArrowRight')) return
+        event.preventDefault()
+        toggleGroup()
       })
       head.appendChild(toggle)
       head.setAttribute('aria-expanded', String(open))
@@ -444,7 +508,10 @@ export function createVersionPanel(options = {}) {
         const row = document.createElement('button')
         row.type = 'button'
         // 子行缩进 56px（父行 40 + 三角占位 16，真身实测父 1187 / 子 1203）。
-        row.className = itemClass(child, 'has-padding')
+        const current = child.cls === 'selected' && (!state.historyWorkspace || child.id !== node.head.id)
+        row.className = itemClass(current ? child : { ...child, cls: '' }, 'has-padding')
+        row.dataset.versionId = child.id
+        if (current) row.setAttribute('aria-current', 'true')
         row.addEventListener('click', () => selectVersionId(child.id))
         fillItemRow(row, child)
         box.appendChild(row)
@@ -468,23 +535,38 @@ export function createVersionPanel(options = {}) {
   }
 
   function renderTimeline() {
-    const signature = JSON.stringify({ error: state.timelineError, days: state.days })
+    const signature = JSON.stringify({ error: state.timelineError, days: state.days, workspace: state.historyWorkspace })
     if (signature === daysSignature) return
     daysSignature = signature
+    const active = el.getRootNode().activeElement
+    const focusId = timeline.contains(active) && active.dataset.versionId
+    const focusChild = focusId && active.classList.contains('has-padding')
     setText(timelineError, state.timelineError)
     syncChildren(timeline, [
       { node: timelineError, on: !!state.timelineError },
       ...(state.days || []).map((day) => ({ node: buildDay(day), on: true })),
     ])
+    if (focusId) [...timeline.querySelectorAll('[data-version-id]')].find(row =>
+      row.dataset.versionId === focusId && row.classList.contains('has-padding') === focusChild)?.focus({ preventScroll: true })
   }
 
   function renderPreview() {
     const preview = mobile() && mobileView === 'preview' && mobileSelectedId && state.preview?.id !== mobileSelectedId ? {} : state.preview || {}
     const decoded = !!preview.document && typeof options.renderDocument === 'function'
     previewBox.classList.toggle('has-document', decoded)
-    setText(previewTitle, preview.title || '未命名版本')
+    const title = state.historyWorkspace && preview.titleKnown && !preview.document?.title ? '未命名文档' : preview.document?.title
+    const blankCreation = state.historyWorkspace && preview.historyEvent === 'create' && preview.titleKnown && !preview.document?.title
+    setText(previewTitle, blankCreation ? '' : (state.historyWorkspace && title) || preview.title || '未命名版本')
+    setAttr(previewTitle, 'role', state.historyWorkspace && decoded ? 'heading' : null)
+    setAttr(previewTitle, 'aria-level', state.historyWorkspace && decoded ? '1' : null)
     setText(previewKind, preview.kind)
     const meta = preview.meta || []
+    const history = state.historyWorkspace && decoded
+    const info = meta.slice(0, 2)
+    previewCover.removeAttribute('style')
+    if (decoded && preview.coverView) applyStyle(previewCover, coverImageStyle(preview.coverView))
+    if (history && !preview.titleKnown && !preview.document.title) info.push('标题未随此快照保存')
+    setText(historyInfoText, info.filter(Boolean).join(' · '))
     metaSpans.forEach((span, index) => {
       if (index < meta.length) setText(span, meta[index])
     })
@@ -492,54 +574,103 @@ export function createVersionPanel(options = {}) {
     setText(degradedNode, preview.degraded)
     const degradedOn = !!preview.degraded
     const showChanges = state.showChanges !== false
+    if (!state.historyWorkspace) previewBox.classList.remove('has-change-anchor')
     // 关掉「显示更改」= 只看版式：差异行、改动清单、翻页器和高亮一起让位。
     if (!showChanges) {
-      documentBody.querySelectorAll('.is-version-change').forEach(node => node.classList.remove('is-version-change'))
+      clearChangeMarks()
+      previewBox.classList.remove('has-change-anchor')
       lastChangeIndex = -1
     }
+    const policy = state.historyWorkspace ? `history:${state.previewPolicyKey}` : state.previewPolicyKey
+    if (previewRecord !== preview.document || mountedPolicy !== policy || !decoded) {
+      clearDocument()
+      historyInfo.open = false
+      if (decoded) {
+        previewRecord = preview.document; mountedPolicy = policy
+        releasePreview = options.renderDocument(documentBody, preview.document, state.historyWorkspace ? previewBox : undefined) || null
+      }
+    }
+    const changes = preview.changes || [], at = preview.changeIndex || 0
+    const canRenderDetails = !state.historyWorkspace || !!releasePreview
     // `v-if` / 组件外的兄弟：降级文案与 diff 段各自独立。
     syncChildren(previewBox, [
+      { node: previewCover, on: decoded && Boolean(preview.coverView) },
       { node: previewHead, on: true },
+      { node: historyInfo, on: history },
       { node: previewMeta, on: !decoded },
       { node: degradedNode, on: degradedOn },
       { node: diffBox, on: !decoded && showChanges && !!preview.diff },
       { node: bodyBox, on: true },
-      { node: changesMessage, on: showChanges }, { node: changesList, on: showChanges && !!preview.changes?.length }, { node: changePager, on: showChanges },
+      { node: changesMessage, on: showChanges && (!state.historyWorkspace || !!preview.changesError) },
+      { node: changesList, on: showChanges && canRenderDetails && !!changes.length },
+      { node: changePager, on: showChanges && !state.historyWorkspace },
     ])
     if (preview.diff) setText(diffRow, preview.diff.row)
     // `payload` 非空 = 该版本正文是可解码的二进制快照（模板里的 `v-if`）；空则走兜底文案。
     const payload = preview.payload || ''
     if (payload) setText(binaryPayload, payload)
-    if (previewRecord !== preview.document || mountedPolicy !== state.previewPolicyKey || !decoded) {
-      clearDocument()
-      if (decoded) { previewRecord = preview.document; mountedPolicy = state.previewPolicyKey; releasePreview = options.renderDocument(documentBody, preview.document) || null }
-    }
     syncChildren(bodyBox, [
       { node: documentBody, on: !!decoded },
       { node: binaryPayload, on: !decoded && !!payload },
       { node: binaryMissing, on: !decoded && !payload },
     ])
-    const changes = preview.changes || [], at = preview.changeIndex || 0
     setText(changeCursor, preview.changeCursor || '编辑记录 0/0')
-    changePrev.disabled = !!preview.changesLoading || at <= 1
-    changeNext.disabled = !!preview.changesLoading || at >= changes.length
-    setText(changesMessage, preview.changesLoading ? '正在载入版本差异…' : preview.changesError || (!changes.length ? '没有编辑差异' : ''))
-    const signature = JSON.stringify(changes)
+    changePrev.disabled = !canRenderDetails || !!preview.changesLoading || at <= 1
+    changeNext.disabled = !canRenderDetails || !!preview.changesLoading || at >= changes.length
+    setText(changesMessage, preview.changesLoading ? '正在载入版本差异…' : preview.changesError || (!changes.length && !state.historyWorkspace ? '没有编辑差异' : ''))
+    const signature = JSON.stringify([!!state.historyWorkspace, changes])
     if (signature !== changesSignature) {
       changesSignature = signature; changesList.replaceChildren(); lastChangeIndex = -1
       changes.forEach((change, index) => {
         const row = document.createElement('li'); row.className = 'lark-doc-version-change'; row.dataset.changeIndex = String(index + 1)
-        const title = document.createElement('strong'), path = document.createElement('code'), value = document.createElement('pre')
-        setText(title, ({ add: '添加', remove: '删除', replace: '修改' })[change.kind] || '变更'); setText(path, change.path)
-        setText(value, [Object.hasOwn(change, 'before') ? JSON.stringify(change.before, null, 2) : '', Object.hasOwn(change, 'after') ? JSON.stringify(change.after, null, 2) : ''].filter(Boolean).join(' → '))
-        row.append(title, path, value); changesList.appendChild(row)
+        const title = document.createElement('strong')
+        setText(title, state.historyWorkspace ? historyLabel(change) : changeLabel(change))
+        if (state.historyWorkspace) {
+          const text = document.createElement('p')
+          setText(text, historyContentText(change.before) || '无可显示的文本')
+          row.append(title, text)
+        } else {
+          const path = document.createElement('code'), value = document.createElement('pre')
+          setText(path, change.path)
+          setText(value, [Object.hasOwn(change, 'before') ? JSON.stringify(change.before, null, 2) : '', Object.hasOwn(change, 'after') ? JSON.stringify(change.after, null, 2) : ''].filter(Boolean).join(' → '))
+          row.append(title, path, value)
+        }
+        changesList.appendChild(row)
       })
     }
     changesList.querySelectorAll('[data-change-index]').forEach(row => row.classList.toggle('is-active', Number(row.dataset.changeIndex) === at))
     if (at !== lastChangeIndex && at > 0 && showChanges) {
-      documentBody.querySelectorAll('.is-version-change').forEach(node => node.classList.remove('is-version-change'))
+      clearChangeMarks()
       lastChangeIndex = at
       const change = changes[at - 1]
+      const behavior = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+      if (state.historyWorkspace && changes.some(item => item.title || item.indexes)) {
+        releasePreview?.setHistoryRanges?.(changes.flatMap((item, index) => item.range ? [{ ...item, index }] : []))
+        const blocks = documentBody.querySelector('.ProseMirror')?.children || []
+        const labelsByNode = new Map()
+        let target = null
+        changes.forEach((item, index) => {
+          const active = at === index + 1
+          if (item.kind === 'remove') return
+          const inline = item.range ? Array.from(documentBody.querySelectorAll(`[data-history-range="${index}"]`)) : []
+          const nodes = inline.length ? inline : item.title ? [previewTitle] : (item.indexes || []).map(position => blocks[position]).filter(Boolean)
+          nodes.forEach(node => node.classList.add('has-version-change'))
+          const labels = inline.length ? [blocks[item.indexes[0]] || nodes[0]] : nodes
+          labels.forEach(node => {
+            if (inline.length) node.classList.add('has-inline-history-label')
+            if (active || !labelsByNode.has(node)) labelsByNode.set(node, historyLabel(item))
+          })
+          if (active && nodes.length) {
+            target = nodes[0]
+            nodes.forEach(node => node.classList.add('is-version-change'))
+            labels[0].classList.add('is-history-label-anchor')
+          }
+        })
+        labelsByNode.forEach((label, node) => markChangeLabel(node, label))
+        previewBox.classList.toggle('has-change-anchor', !!target)
+        ;(target || changesList.children[at - 1])?.scrollIntoView?.({ block: 'center', behavior })
+        return
+      }
       let value = preview.document?.content, blockId = value?.attrs?.blockId
       if (change?.kind !== 'remove' && typeof change?.path === 'string') {
         for (const part of change.path.split('/').slice(1).map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'))) {
@@ -549,14 +680,60 @@ export function createVersionPanel(options = {}) {
       } else blockId = null
       const target = blockId ? [...documentBody.querySelectorAll('[data-block-id]')].find(node => node.getAttribute('data-block-id') === blockId) : null
       target?.classList.add('is-version-change')
-      ;(target || changesList.children[at - 1])?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      previewBox.classList.toggle('has-change-anchor', !!target)
+      ;(target || changesList.children[at - 1])?.scrollIntoView?.({ block: 'center', behavior })
     }
+  }
+
+  function changeLabel(change) {
+    return ({ add: '添加', remove: '删除', replace: '修改', move: '顺序调整' })[change.kind] || '变更'
+  }
+
+  function historyLabel(change) {
+    return [change.author, changeLabel(change)].filter(Boolean).join(' ')
+  }
+
+  function markChangeLabel(node, label) {
+    historyLabelState.set(node, node.getAttribute('aria-description'))
+    node.dataset.historyChangeLabel = label
+    node.setAttribute('aria-description', label)
+    if (!node.hasAttribute('tabindex') && node.tabIndex < 0) {
+      node.dataset.historyChangeFocus = ''
+      node.tabIndex = 0
+    }
+  }
+
+  function historyContentText(value) {
+    if (typeof value === 'string') return value
+    if (Array.isArray(value)) return value.map(historyContentText).filter(Boolean).join('\n')
+    return value?.text || value?.attrs?.label || value?.attrs?.alt || value?.content?.map(historyContentText).join('') || ''
+  }
+
+  function clearChangeMarks() {
+    releasePreview?.setHistoryRanges?.([])
+    previewBox.querySelectorAll('.has-version-change, .is-version-change, .has-inline-history-label').forEach(node => {
+      node.classList.remove('has-version-change', 'is-version-change', 'has-inline-history-label', 'is-history-label-anchor')
+      delete node.dataset.historyChangeLabel
+      if (Object.hasOwn(node.dataset, 'historyChangeFocus')) {
+        delete node.dataset.historyChangeFocus
+        node.removeAttribute('tabindex')
+      }
+    })
+    historyLabelState.forEach((description, node) => setAttr(node, 'aria-description', description))
+    historyLabelState.clear()
   }
 
   function render() {
     el.classList.toggle('is-phone-list', mobile() && mobileView === 'list')
     el.classList.toggle('is-phone-preview', mobile() && mobileView === 'preview')
     el.classList.toggle('is-saved-versions', state.kind === 'saved')
+    el.classList.toggle('is-history-workspace', !!state.historyWorkspace)
+    if (historyBack !== !!state.historyWorkspace) {
+      historyBack = !!state.historyWorkspace
+      const icon = historyBack ? iconNode('version-preview-exit', 18) : iconNode('undo', 24)
+      backIcon.replaceWith(icon)
+      backIcon = icon
+    }
     backButton.setAttribute('aria-label', mobile() && mobileView === 'preview' ? '返回版本列表' : '返回文档')
     backLabel.textContent = mobile() && mobileView === 'preview' ? '返回列表' : '返回文档'
     setText(rightTitle, state.kind === 'saved' ? '已存版本' : '历史记录')
@@ -564,6 +741,9 @@ export function createVersionPanel(options = {}) {
     el.setAttribute('aria-label', state.kind === 'saved' ? '已存版本' : '历史记录')
     // 「显示更改」开关的当前态：视觉靠 `.on`，语义靠 `aria-checked`。
     const showChanges = state.showChanges !== false
+    pager.hidden = !!state.historyWorkspace
+    if (state.historyWorkspace || changePager.parentNode === leftHeader) mountNode(leftHeader, changePager,
+      !!state.historyWorkspace && showChanges && state.view === 'preview' && !!state.preview?.changes?.length)
     showChangesToggle.setAttribute('aria-checked', String(showChanges))
     showChangesToggle.classList.toggle('on', showChanges)
     setText(cursorLabel, state.pager.cursor)
@@ -580,10 +760,11 @@ export function createVersionPanel(options = {}) {
     setText(emptyNode, state.emptyText)
     syncChildren(leftContent, [
       { node: errorNode, on: state.view === 'error' },
-      { node: emptyNode, on: state.view === 'empty' },
-      { node: previewBox, on: state.view === 'preview' },
+      { node: emptyNode, on: state.view === 'empty' || (!!state.historyWorkspace && !!state.previewLoading && !state.preview?.id) },
+      { node: previewBox, on: state.view === 'preview' && !(state.historyWorkspace && state.previewLoading && !state.preview?.id) },
     ])
-    if (state.view === 'preview') renderPreview(); else { clearDocument(); previewBox.classList.remove('has-document') }
+    if (previewBox.parentNode === leftContent) renderPreview(); else { clearDocument(); previewBox.classList.remove('has-document', 'has-change-anchor') }
+    if (state.historyWorkspace && state.previewLoading && !state.preview?.id) setText(emptyNode, '正在载入历史正文…')
     renderTimeline()
     renderTrash()
     renderRestoreConfirm()
@@ -592,17 +773,33 @@ export function createVersionPanel(options = {}) {
   function update(patch) {
     if (destroyed) return
     const opening = !state.open && patch?.open, changed = patch?.contextKey !== undefined && patch.contextKey !== state.contextKey
+    const closingWorkspace = state.open && state.historyWorkspace && patch?.open === false
+    const wasWorkspace = state.open && state.historyWorkspace
     if (opening || changed) { mobileView = 'list'; mobileSelectedId = ''; clearDocument(); changesSignature = ''; lastChangeIndex = -1; expandedGroups.clear() }
     Object.assign(state, patch || {})
+    const isWorkspace = state.open && state.historyWorkspace
+    if (isWorkspace && !wasWorkspace) win.addEventListener('resize', render)
+    if (!isWorkspace && wasWorkspace) win.removeEventListener('resize', render)
+    if (opening && state.historyWorkspace) opener = host?.getRootNode().activeElement || document.activeElement
     mountNode(host, el, !!state.open)
-    if (!state.open) { clearDocument(); restoreWasOpen = false; left.inert = right.inert = false; restoreConfirmMask.remove(); setText(restoreConfirmText, ''); return }
+    if (!state.open) {
+      clearDocument(); restoreWasOpen = false; left.inert = right.inert = false; restoreConfirmMask.remove(); setText(restoreConfirmText, '')
+      if (closingWorkspace) {
+        const trigger = mobile() ? '.lark-doc-mobile-actions-toggle' : '.lark-doc-more-btn'
+        const target = opener?.isConnected && opener !== document.body ? opener : host?.closest('.lark-doc')?.querySelector(trigger)
+        target?.focus({ preventScroll: true })
+        opener = null
+      }
+      return
+    }
     render()
+    if (opening && state.historyWorkspace) backButton.focus({ preventScroll: true })
   }
 
   return {
     el,
     update,
-    destroy() { if (destroyed) return; destroyed = true; helpTip?.destroy(); clearDocument(); restoreConfirmMask.remove(); setText(restoreConfirmText, ''); if (el.parentNode) el.parentNode.removeChild(el) },
+    destroy() { if (destroyed) return; destroyed = true; win.removeEventListener('resize', render); helpTip?.destroy(); clearDocument(); restoreConfirmMask.remove(); setText(restoreConfirmText, ''); if (el.parentNode) el.parentNode.removeChild(el) },
   }
 }
 

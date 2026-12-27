@@ -101,8 +101,8 @@ function nodesOf(doc) {
   return []
 }
 
-/** Markdown「仅文本」档要丢掉的节点类型（附件类在 markdown.js 的 BLOCK_SKIP 里已经不落盘）。 */
-const TEXT_ONLY_DROP_TYPES = Object.freeze(['image'])
+/** Markdown「仅文本」档不读取图片及附件。 */
+const TEXT_ONLY_DROP_TYPES = Object.freeze(['image', 'fileBlock'])
 
 /**
  * 深拷一份去掉指定类型节点的块数组。
@@ -188,13 +188,23 @@ export async function collectImages(doc, options = {}) {
  * @param {object|Array} doc 文档内容
  * @param {object} [options]
  * @param {string} [options.fileName] 不含扩展名的文件名
- * @param {string} [options.scope] 内容范围：`textOnly` = 仅文本（丢图片；附件类在
- *        markdown.js 的 BLOCK_SKIP 里本来就不落盘），其它值 = 所有内容
- * @returns {{ fileName: string, markdown: string, scope: string }|Promise} Element 独立特性加载时返回 Promise
+ * @param {string} [options.scope] `textOnly` 导出文本，`all` 把正文和媒体打成 ZIP。
+ * @returns {{ fileName: string, markdown: string, scope: string }|Promise} 打包或按需加载时返回 Promise
  */
 export function exportMarkdown(doc, options) {
   const settings = options || {}
   const scope = typeof settings.scope === 'string' ? settings.scope : ''
+  if (scope === 'all') {
+    return loadFeature('office.markdownZip', () => import('./markdown-zip.js'))
+      .then(({ buildMarkdownZip }) => buildMarkdownZip({ type: 'doc', content: nodesOf(doc) }, settings, serializeMarkdown))
+      .then(async result => {
+        if (typeof settings.authorizeDownload === 'function') await settings.authorizeDownload()
+        settings.signal?.throwIfAborted()
+        if (settings.shouldDownload && !settings.shouldDownload()) return null
+        downloadBlob(result.blob, result.fileName)
+        return result
+      })
+  }
   const source = scope === 'textOnly' ? stripNodeTypes(nodesOf(doc), TEXT_ONLY_DROP_TYPES) : doc
   const result = serializeMarkdown(source)
   const fileName = withExtension(settings.fileName, 'md')
@@ -202,6 +212,12 @@ export function exportMarkdown(doc, options) {
     if (typeof settings.shouldDownload === 'function' && !settings.shouldDownload()) return null
     downloadText(markdown, fileName, 'text/markdown;charset=utf-8')
     return { fileName, markdown, scope }
+  }
+  if (typeof settings.authorizeDownload === 'function') {
+    return Promise.resolve(result).then(async markdown => {
+      await settings.authorizeDownload()
+      return finish(markdown)
+    })
   }
   return result && typeof result.then === 'function' ? result.then(finish) : finish(result)
 }
@@ -258,6 +274,7 @@ export async function exportDocx(doc, options) {
   assertCurrent()
   const comments = scope === 'withComments' ? normalizeExportComments(settings.comments) : []
   const blob = await buildDocx(withCommentAppendix(source, comments), { images, title: settings.title || settings.fileName, comments, report, shouldDownload: current })
+  if (typeof settings.authorizeDownload === 'function') await settings.authorizeDownload()
   assertCurrent()
   downloadBlob(blob, fileName)
   const warnings = []

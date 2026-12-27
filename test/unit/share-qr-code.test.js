@@ -35,4 +35,21 @@ describe('分享二维码编码器', () => {
     expect(qr).not.toBeNull()
     expect(qr.size).toBe(37) // v5 = 5*4+17，v4-L 仅 80 字节不够
   })
+
+  it.each([[149, 45], [190, 49], [256, 57], [310, 61]])('可编码 %d 字节文档链接', (bytes, size) => {
+    const qr = encodeQrMatrix('x'.repeat(bytes))
+    expect(qr?.size).toBe(size)
+    expect(qr.modules).toHaveLength(size * size)
+  })
+
+  it('版本 8 的两份版本信息和时序轴校正图形完整', () => {
+    const { size, modules } = encodeQrMatrix('x'.repeat(190))
+    const at = (x, y) => modules[y * size + x]
+    for (let i = 0; i < 18; i += 1) {
+      const x = size - 11 + i % 3, y = Math.floor(i / 3)
+      expect(at(x, y)).toBe(Boolean(0x085bc >>> i & 1))
+      expect(at(y, x)).toBe(at(x, y))
+    }
+    expect([at(4, 24), at(5, 24), at(6, 24), at(7, 24), at(8, 24)]).toEqual([true, false, true, false, true])
+  })
 })

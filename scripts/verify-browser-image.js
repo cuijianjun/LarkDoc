@@ -17,8 +17,12 @@ async function main() {
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const errors = []
+  const viewerRequests = []
   let diagnostic = null
   page.on('pageerror', error => errors.push(error.message))
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/lark-doc-element.umd.min.mediaViewer.js')) viewerRequests.push(request.url())
+  })
   const check = (name, passed, detail) => { results.push({ name, passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`); assert(passed, name) }
   const image = () => page.locator('.lark-doc-image').first()
   const attrs = () => page.evaluate(() => window.__imageDoc.getJSON().content.find(node => node.type === 'image').attrs)
@@ -35,6 +39,7 @@ async function main() {
   try {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
+    const classic = await page.evaluate(() => Array.from(document.scripts).some(script => script.src.endsWith('/lark-doc-element.umd.min.js')))
     await page.evaluate(() => {
       const Facade = window.__larkDoc.document?.constructor || window.__larkDoc.constructor
       window.__larkDoc.destroy()
@@ -236,9 +241,12 @@ async function main() {
     await panel.waitFor({ state: 'detached' })
     check('Deleting the final image reply removes the thread from provider storage', (await page.evaluate(() => window.__imageComments.list())).length === 0)
     await page.evaluate(() => window.__imageDoc.setReadonly(true))
+    if (classic) check('Classic Element does not fetch the viewer during inline image and comment work', viewerRequests.length === 0, viewerRequests.slice())
     await click(image().locator('.lark-doc-image-img'))
     const viewer = page.locator('.lark-doc-image-viewer-shell')
     await viewer.waitFor()
+    if (classic) check('First preview loads exactly one viewer script from the current origin', viewerRequests.length === 1 &&
+      new URL(viewerRequests[0]).origin === new URL(baseUrl).origin, viewerRequests.slice())
     check('Read mode image click opens viewer without mutation controls', await image().locator('.lark-doc-image-toolbar').count() === 0 && await viewer.getAttribute('role') === 'dialog')
     const projection = await viewer.locator('.lark-doc-image-viewer-projection').boundingBox()
     check('Viewer projects the saved cropped region rather than exposing full image', Math.abs(projection.width - (323 * (1 - saved.content.find(node => node.type === 'image').attrs.crop[0]) * 2.55)) < 1)
@@ -603,7 +611,7 @@ async function main() {
       await page.mouse.move(points.to, points.y, { steps: 12 }); await page.mouse.up()
     }
     await selectText(page.locator('.tiptap p').filter({ hasText: '需要改写的文字' }))
-    await click(page.locator('.lark-doc-bubble').getByRole('button', { name: '问问AI', exact: true }))
+    await click(page.locator('.lark-doc-bubble').getByRole('button', { name: '问问豆包', exact: true }))
     const rewriteAI = page.getByRole('region', { name: 'AI 助手', exact: true })
     await rewriteAI.waitFor()
     await page.waitForFunction(() => window.__imageAiRequests.length === 1)

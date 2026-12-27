@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LarkDoc } from '../../src/LarkDoc'
 import { isAutoSaveEnabled } from '../../src/components/lark-doc/larkDocConfig'
 import { createDocumentSession } from '../../src/session/DocumentSession'
+import { createPersistenceWorkspace } from '../../src/providers/persistence'
 
 const DRAFT_KEY = 'tiptap-vue2:lark-doc:draft'
 const mounted = []
@@ -18,14 +19,14 @@ function seedDraft(text) {
   return value
 }
 
-function mount(options = {}) {
+function mount(options = {}, omitContent = false) {
   const element = document.createElement('div')
   document.body.appendChild(element)
   let resolveReady
   const ready = new Promise(resolve => { resolveReady = resolve })
   const doc = new LarkDoc({
     element,
-    content: '<p>本次传入的正文</p>',
+    ...(omitContent ? {} : { content: '<p>本次传入的正文</p>' }),
     ...options,
     onReady: payload => { options.onReady?.(payload); resolveReady() },
   })
@@ -169,13 +170,68 @@ describe('storage: none 是持久化总闸', () => {
     expect(renderer.update).toHaveBeenLastCalledWith(expect.any(HTMLElement), { config: { features: { outline: false, persistence: false } } })
   })
 
-  it('默认 storage:local 仍按原语义恢复草稿（对照组）', async () => {
-    seedDraft('上一次的旧草稿正文')
-    const { doc, ready } = mount()
+  it('默认不读取旧草稿，显式空正文保持为空', async () => {
+    const seeded = seedDraft('上一次的旧草稿正文')
+    const reads = vi.spyOn(Storage.prototype, 'getItem')
+    const writes = vi.spyOn(Storage.prototype, 'setItem')
+    const a = mount({ title: 'A 新版' })
+    const b = mount({ title: 'B', content: '<h2>B 正文</h2>' })
+    const c = mount({ title: 'C', content: '' })
+    await Promise.all([a.ready, b.ready, c.ready])
+    expect([a.doc.getText(), b.doc.getText(), c.doc.getText()].map(text => text.trim())).toEqual(['本次传入的正文', 'B 正文', ''])
+    expect([a.doc.getTitle(), b.doc.getTitle(), c.doc.getTitle()]).toEqual(['A 新版', 'B', 'C'])
+    expect(a.doc.config.features.persistence).toBe(false)
+    await Promise.all([a.doc.save(), b.doc.save(), c.doc.save()])
+    expect(reads.mock.calls.some(([key]) => key.startsWith(DRAFT_KEY))).toBe(false)
+    expect(writes.mock.calls.some(([key]) => key.startsWith(DRAFT_KEY))).toBe(false)
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(seeded)
+  })
 
-    expect(doc.config.features.persistence).toBe(true)
+  it('本地草稿按账号和文档恢复，传入正文优先；旧草稿经确认才迁入当前文档', async () => {
+    const old = seedDraft('旧草稿')
+    const options = { storage: 'local', storageNamespace: 'sdk-test', autosave: { enabled: false } }
+    const a = mount({ ...options, documentId: 'A', user: { id: 'alice' }, title: 'A', content: '<p>A 已存正文</p>' })
+    await a.ready
+    expect(await a.doc.save()).toBe(true)
+    const opened = mount({ ...options, documentId: 'A', user: { id: 'alice' } }, true)
+    const supplied = mount({ ...options, documentId: 'A', user: { id: 'alice' }, content: '' })
+    const other = mount({ ...options, documentId: 'A', user: { id: 'bob' }, content: '' })
+    await Promise.all([opened.ready, supplied.ready, other.ready])
+    expect(opened.doc.getText()).toBe('A 已存正文')
+    expect(supplied.doc.getText()).toBe('')
+    expect(await other.doc.readLocalDraft()).toBeNull()
+    expect(await supplied.doc.readLocalDraft({ legacy: true })).toMatchObject({ title: '上一次的草稿' })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    expect(await supplied.doc.restoreLocalDraft({ legacy: true })).toBe(false)
+    expect(supplied.doc.getText()).toBe('')
+    expect(await supplied.doc.restoreLocalDraft({ legacy: true })).toBe(true)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(supplied.doc.getText()).toBe('旧草稿')
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(old)
+  })
+
+  it('显式本地模式缺少稳定归属时显示状态并拒绝写入', async () => {
+    const { doc, element, ready } = mount({ storage: 'local' })
     await ready
-    expect(doc.getText()).toBe('上一次的旧草稿正文')
+    expect(element.textContent).toContain('本地保存需配置稳定的文档归属')
+    expect(await doc.save()).toBe(false)
+  })
+
+  it('显式本地配置也不能覆盖协作或 Provider 失败', async () => {
+    const options = { storage: 'local', storageNamespace: 'sdk-test', documentId: 'no-fallback' }
+    const scoped = createPersistenceWorkspace({ storage: localStorage, scope: JSON.stringify(['local', 'sdk-test', null, 'no-fallback']) })
+    const backend = hostAdapter()
+    backend.load.mockRejectedValueOnce(new Error('读取失败'))
+    backend.save.mockRejectedValueOnce(new Error('保存失败'))
+    const host = mount({ ...options, persistence: backend })
+    const collab = mount({ ...options, mode: 'collaborative', persistence: backend })
+    await Promise.all([host.ready, collab.ready])
+    expect(backend.load).toHaveBeenCalledOnce()
+    await host.doc.save()
+    await collab.doc.save()
+    expect(backend.save).toHaveBeenCalledOnce()
+    expect(scoped.load()).toBeNull()
+    expect(await host.doc.save()).toBe(true)
   })
 
   it('宿主注入 persistence 适配器时，storage:none 仍走宿主落点', async () => {

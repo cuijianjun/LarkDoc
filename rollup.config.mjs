@@ -13,6 +13,8 @@ import { parse } from 'acorn'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(ROOT, 'dist')
+const COLLAB_PROTOCOL_SOURCE = resolve(ROOT, 'src/collab/protocol.js')
+const LAZY_COLLAB_PROTOCOL = '\0lark-doc-collab-protocol-lazy'
 const builtins = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)])
 const collabPeers = new Set([
   'yjs',
@@ -23,19 +25,27 @@ const collabPeers = new Set([
   'y-protocols',
   'lib0',
 ])
+// 协同 peer 一律外置的四个目标：主体两个 + 评论锚点按需子入口两个。
+const COLLAB_PEER_TARGETS = new Set(['collab', 'collabCjs', 'collabAnchors', 'collabAnchorsCjs'])
 export const featureNames = ['math', 'mermaid', 'highlight', 'markdown', 'office', 'ui', 'document']
 // Element 侧的面板包：`ui` 守选区/悬浮/表格/顶栏，`uiPanels` 守侧栏面板与对话框。
 // uiPanels 只有 UMD 形态——非 Element 宿主统一走 features/ui.js 全量出口。
 // export / uiExtra / background 同样只有 UMD 形态：它们装的是源码里本就写成
 // `await import()` 的懒边界（点导出、开浮层、发起上传与转换），非 Element 宿主的
 // es/cjs 产物本来就是多 chunk，那条边界天生成立，不需要包。
-const elementOnlyPackNames = ['uiPanels', 'uiOverlays', 'export', 'uiExtra', 'background']
+const blockPackNames = ['mediaBlocks', 'interactiveBlocks', 'embeddedBlocks', 'codeBlocks']
+const blockPackTargets = blockPackNames.map(name => `feature:${name}:umd`)
+const elementOnlyPackNames = ['uiActions', 'uiPanels', 'uiComments', 'uiHistory', 'uiOverlays', 'uiTopbarMenus', 'uiReminder', 'uiSearch', 'export', 'uiExtra', 'background', 'mediaViewer', ...blockPackNames]
 export const elementPackNames = [...featureNames, ...elementOnlyPackNames]
-export const elementPackStyles = { ui: 'lark-doc-element.ui.css', uiPanels: 'lark-doc-element.panels.css' }
-// UMD 入口未必与特性同名：ui 的两半各有一个入口，es 形态仍用 ui.js 全集。
-const FEATURE_UMD_ENTRY = { ui: 'ui-core', uiPanels: 'ui-panels', uiOverlays: 'ui-overlays' }
+export const elementPackStyles = { ui: 'lark-doc-element.ui.css', uiPanels: 'lark-doc-element.panels.css', uiComments: 'lark-doc-element.comments.css', uiHistory: 'lark-doc-element.history.css', uiExtra: 'lark-doc-element.information.css', uiOverlays: 'lark-doc-element.overlays.css' }
+// 经典 UMD 按交互拆分 UI，ESM 形态仍用 ui.js 全集。
+const FEATURE_UMD_ENTRY = { ui: 'ui-core', uiPanels: 'ui-panels', uiComments: 'ui-comments', uiHistory: 'ui-history', uiOverlays: 'ui-overlays', uiTopbarMenus: 'ui-topbar-menus', uiReminder: 'ui-reminder' }
 const ELEMENT_UI_ENTRY = '\0lark-doc-element-ui:'
+const DEFERRED_SHARE_VIEW = '\0lark-doc-deferred-share-view'
 const UI_FALLBACK_ENTRY = '\0lark-doc-ui-fallback'
+const TOPBAR_MORE_MODEL_ENTRY = '\0lark-doc-topbar-more-model'
+const REMINDER_MODEL_ENTRY = '\0lark-doc-reminder-model'
+const REMINDER_MODEL_SOURCE = resolve(ROOT, 'src/components/lark-doc/editor/reminderModel.js')
 const PANEL_PRESENTATION_ENTRY = '\0lark-doc-panel-presentation'
 const PANEL_PRESENTATION_SOURCE = resolve(ROOT, 'src/components/lark-doc/editor/panelPresentation.js')
 const TABLE_PRESENTATION_ENTRY = '\0lark-doc-table-presentation'
@@ -72,6 +82,8 @@ const elementUiModules = {
   workspacePanels: ['createWorkspacePanels'],
   calloutTools: ['createCalloutTools'],
   topBarMenus: ['createTopBarMenus'],
+  topBarVersion: ['createTopBarVersion'],
+  topBarTranslation: ['createTopBarTranslation'],
   desktopHeaderDetails: ['createDesktopHeaderDetails'],
   scrollNavigator: ['createScrollNavigator'],
   blockHandleMenus: ['createBlockHandleMenus'],
@@ -80,7 +92,7 @@ const elementUiModules = {
 // 其余（选区、悬浮块、表格工具、顶栏菜单、命令面板、callout 工具）都要在
 // 鼠标一动时立刻出现，留在 ui 包。
 const uiPanelPackGroups = new Set(['panels', 'dialogs', 'templateLibrary', 'workspacePanels',
-  'reminder', 'searchPanel', 'revision', 'isvPanel', 'calendarSearch', 'notifications', 'desktopHeaderDetails', 'scrollNavigator'])
+  'searchPanel', 'revision', 'isvPanel', 'calendarSearch', 'notifications', 'desktopHeaderDetails', 'scrollNavigator'])
 const uiOverlayPackGroups = new Set(['extendedOverlays', 'colorPalette', 'overlays'])
 
 /**
@@ -111,25 +123,27 @@ export const sharedHostModules = {
   'src/ui/select.js': 'ui.select',
   'src/core/emoji/identity-data.js': 'core.emojiIdentityData',
   'src/core/emoji/identity.js': 'core.emojiIdentity',
+  'src/core/themeSignal.js': 'core.themeSignal',
   'src/core/policy/url.js': 'core.policyUrl',
   'src/core/policy/network.js': 'core.policyNetwork',
   'src/core/media/image-crop.js': 'core.imageCrop',
-  'src/components/lark-doc/editor/commentImages.js': 'editor.commentImages',
+  'src/components/lark-doc/larkDocConfig.js': 'editor.config',
+  'src/core/listNumbering.js': 'core.listNumbering',
+  'src/core/media/upload.js': 'core.upload',
   'src/components/lark-doc/editor/constants.js': 'editor.constants',
 }
 const SHARED_HOST_ENTRY = '\0lark-doc-shared-host:'
 // 与内核同版本部署的按需包复用内核实现。标准构建仍自带实现。
-const SHARED_HOST_TARGETS = new Set(['feature:ui:umd', 'feature:uiPanels:umd', 'feature:uiOverlays:umd', 'feature:uiExtra:umd', 'feature:export:umd', 'feature:background:umd'])
+const SHARED_HOST_TARGETS = new Set(['feature:ui:umd', 'feature:uiPanels:umd', 'feature:uiComments:umd', 'feature:uiHistory:umd', 'feature:uiOverlays:umd', 'feature:uiTopbarMenus:umd', 'feature:uiReminder:umd', 'feature:uiSearch:umd', 'feature:uiExtra:umd', 'feature:export:umd', 'feature:background:umd', 'feature:mediaViewer:umd', ...blockPackTargets])
 const sharedHostPaths = new Map(Object.entries(sharedHostModules).map(([file, name]) => [resolve(ROOT, file), name]))
 const sharedHostNames = new Map(Object.entries(sharedHostModules).map(([file, name]) => [name, resolve(ROOT, file)]))
 const lazyRuntimeExports = {
   '@tiptap/core': ['getTextBetween', 'getTextSerializersFromSchema'],
   '@tiptap/pm/history': ['closeHistory'],
   '@tiptap/pm/model': ['DOMSerializer', 'Fragment'],
-  '@tiptap/pm/state': ['Plugin', 'PluginKey', 'TextSelection'],
+  '@tiptap/pm/state': ['Plugin', 'PluginKey', 'NodeSelection', 'TextSelection'],
   '@tiptap/pm/view': ['Decoration', 'DecorationSet'],
-  'ui.imageViewer': ['createImageViewer'],
-  'core.featureRegistration': ['registerFeature'],
+  'core.featureRegistration': ['loadFeature', 'readFeature', 'registerFeature'],
 }
 const backgroundRuntimeImporters = new Set([
   'src/core/media/file-upload-tasks.js', 'src/core/media/image-insert.js', 'src/editor/documentSnapshot.js',
@@ -222,27 +236,47 @@ export function createBlockInteraction(dependencies){
 
 function deferredVersioningPresentation(shape, element) {
   const actions = shape.methods.filter(name => !['mountVersionDocumentPreview', 'versionItemName', 'versionItemDesc', 'versionKindLabel', 'versionActorLabel', 'versionTimelineClass'].includes(name))
-  const loader = element ? 'loadFeature("ui.panels")' : 'loadFeature("ui",dependencies.loadVersionUi)'
+  const cleanup = ['unmountVersionPreviewPage', 'closeSaveVersion', 'closeRenameVersion', 'closeVersionRestoreConfirm', 'closeVersionTrash']
+  const loader = element ? 'loadFeature("ui.history")' : 'loadFeature("ui",dependencies.loadVersionUi)'
   return `import {loadFeature,readFeature} from ${JSON.stringify(resolve(ROOT, 'src/core/features/registry.js'))};
 export function createVersioningPresentation(dependencies){
  let implementation;
+ const initialized=new WeakSet();
+ function apply(owner,namespace,name,args){
+  if(namespace==='methods'&&!initialized.has(owner)){
+   initialized.add(owner);
+   owner.panelPresentationRevision=(owner.panelPresentationRevision||0)+1;
+  }
+  return implementation[namespace][name].apply(owner,args);
+ }
  return Object.fromEntries(Object.entries(${JSON.stringify(shape)}).map(([namespace,keys])=>[namespace,Object.fromEntries(keys.map(name=>[name,function(...args){
   void this.panelPresentationRevision;
-  if(implementation)return implementation[namespace][name].apply(this,args);
+  if(implementation)return apply(this,namespace,name,args);
   const factory=readFeature('ui.ready')?.createVersioningPresentation;
-  if(typeof factory==='function'){implementation=factory(dependencies);return implementation[namespace][name].apply(this,args);}
-  if(name==='loadVersions'||name==='selectVersion'){
-   const scope=this.versionOperationScope(), session=this.session, editor=this.editor;
-   const current=()=>!this._isBeingDestroyed&&this.session===session&&this.editor===editor&&this.versionContextMatches(session,this.versionProvider,editor)&&scope===this.versionOperationScope();
+  if(typeof factory==='function'){implementation=factory(dependencies);return apply(this,namespace,name,args);}
+  if(name==='loadVersions'||name==='selectVersion'||name==='enterVersionPreview'||name==='openNamedVersion'){
+   const {session,versionProvider:provider,editor,documentId}=this;
+   const context={session,provider,editor,documentId,scope:this.versionOperationScope()};
+   const opening=name==='enterVersionPreview'||name==='openNamedVersion';
+   const unavailable=()=>name==='loadVersions'?[]:opening?false:null;
+   const current=()=>!this._isBeingDestroyed&&this.versionOperationMatches(context)
+    &&(name!=='openNamedVersion'||this.versionCanSave&&args[2]());
+   if(name==='enterVersionPreview'&&(!provider||typeof args[0]!=='string'||!args[0]))return Promise.resolve(false);
+   if(!current())return Promise.resolve(unavailable());
    return ${loader}.then(api=>{
-    if(!current())return name==='loadVersions'?[]:null;
+    if(!current())return unavailable();
     implementation||=api.createVersioningPresentation(dependencies);
-    return implementation.methods[name].apply(this,args);
+    return apply(this,namespace,name,args);
    },()=>{
-    if(current())this[name==='loadVersions'?'versionError':'versionPreviewError']='版本界面暂时无法加载，请重试';
-    return name==='loadVersions'?[]:null;
+    if(current()){
+     const message='版本界面暂时无法加载，请重试';
+     if(opening)this.showDocumentToast?.(message,'info');
+     else this[name==='loadVersions'?'versionError':'versionPreviewError']=message;
+    }
+    return unavailable();
    });
   }
+  if(${JSON.stringify(cleanup)}.includes(name))return;
   if(${JSON.stringify(actions)}.includes(name))throw new Error('版本界面尚未加载');
   if(name==='mountVersionDocumentPreview')throw new Error('版本预览界面尚未加载');
   if(name==='versionGroups')return [];
@@ -380,10 +414,10 @@ export function isRuntimeChunk(chunk) {
 }
 
 function compatibilityPlugins(format) {
-  const babel = getBabelOutputPlugin({ allowAllFormats: true, compact: true, presets: [['@babel/preset-env', { targets: { chrome: '64', node: '14.21' }, modules: false, bugfixes: true }]] })
+  const babel = getBabelOutputPlugin({ allowAllFormats: true, compact: true, assumptions: { noDocumentAll: true }, presets: [['@babel/preset-env', { targets: { chrome: '64', node: '14.21' }, modules: false, bugfixes: true }]] })
   // webpack4未正确识别具名类表达式的内部作用域，短类名与import别名撞名会构造错误对象。
   // UMD 中 Babel 生成的辅助函数需封在局部作用域，避免污染宿主全局并允许安全改名。
-  const minify = terser({ maxWorkers: 2, ecma: 2018, keep_classnames: format === 'es', enclose: format === 'umd', format: { comments: false }, compress: { passes: format === 'umd' ? 3 : 1 } })
+  const minify = terser({ maxWorkers: 2, ecma: 2018, keep_classnames: format === 'es', enclose: format === 'umd', format: { comments: false }, compress: { passes: 3 } })
   return [{
     ...babel,
     renderChunk(code, chunk, output) {
@@ -462,6 +496,9 @@ function sharedHostShim(name, names = declaredExports(readFileSync(sharedHostNam
  * 因此不产生任何「UI 未到时显示什么」的新语义。
  */
 export const LAZY_PACKAGE_CALLERS = new Map([
+  [resolve(ROOT, 'src/ui/topBar.js'), [
+    ['src/ui/workspaceSearch.js', 'ui.workspaceSearch'],
+  ]],
   [resolve(ROOT, 'src/components/lark-doc/ai/index.js'), [
     ['src/components/lark-doc/ai/http.js', 'ui.aiHttp'],
   ]],
@@ -486,18 +523,32 @@ export const LAZY_PACKAGE_CALLERS = new Map([
   [resolve(ROOT, 'src/components/lark-doc/editor/headingNumberMenuUiMixin.js'), [
     ['src/ui/headingNumberMenu.js', 'ui.headingNumberMenu'],
   ]],
+  [resolve(ROOT, 'src/components/lark-doc/editor/mentionMixin.js'), [
+    ['src/ui/dialogs.js', 'ui.topbarMenus'],
+  ]],
   [resolve(ROOT, 'src/components/lark-doc/editor/topbarMoreMixin.js'), [
+    ['src/ui/dialogs.js', 'ui.topbarMenus'],
     ['src/ui/documentInformation.js', 'ui.documentInformation'],
+    ['src/components/lark-doc/editor/documentMenuActions.js', 'ui.documentMenuActions'],
+  ]],
+  [resolve(ROOT, 'src/ui/documentInformation.js'), [
+    ['src/ui/documentInformationRecords.js', 'ui.documentRecords'],
   ]],
   [resolve(ROOT, 'src/components/lark-doc/editor/bubbleMenuMixin.js'), [
     ['src/ui/dialogs.js', 'ui.panels'],
   ]],
   [resolve(ROOT, 'src/components/lark-doc/editor/versioningMixin.js'), [
-    ['src/ui/dialogs.js', 'ui.panels'],
-    ['src/features/ui.js', 'ui.panels'],
+    ['src/ui/dialogs.js', 'ui.history'],
+    ['src/features/ui.js', 'ui.history'],
   ]],
   [resolve(ROOT, 'src/components/lark-doc/editor/isvMixin.js'), [
     ['src/ui/dialogs.js', 'ui.panels'],
+  ]],
+  [resolve(ROOT, 'src/components/lark-doc/editor/commentsThreadMethods.js'), [
+    ['src/components/lark-doc/editor/commentImages.js', 'editor.commentImages'],
+  ]],
+  [resolve(ROOT, 'src/components/lark-doc/editor/notifyMixin.js'), [
+    ['src/components/lark-doc/editor/notificationActions.js', 'editor.notificationActions'],
   ]],
   [resolve(ROOT, 'src/core/media/upload.js'), [
     ['src/core/media/http-upload.js', 'media.httpUpload'],
@@ -514,6 +565,11 @@ export const LAZY_PACKAGE_CALLERS = new Map([
   [resolve(ROOT, 'src/core/nodeviews/image-viewer.js'), [
     ['src/core/media/image-output.js', 'media.imageOutput'],
   ]],
+  [resolve(ROOT, 'src/core/nodeviews/load-image-viewer.js'), [
+    ['src/core/nodeviews/image-viewer.js', 'media.imageViewer'],
+  ]],
+  ...['image', 'file-block', 'poll', 'sheet', 'bitable', 'calendar-event', 'bookmark', 'card-embed', 'isv', 'link-embed', 'web-embed', 'code-block'].map(name =>
+    [resolve(ROOT, `src/core/blocks/${name}.js`), [[`src/core/nodeviews/${name}.js`, `nodeview.${name}`]]]),
   [resolve(ROOT, 'src/core/nodeviews/file-block.js'), [
     ['src/core/nodeviews/video-popups.js', 'media.videoPopups'],
     ['src/core/nodeviews/file-download.js', 'media.fileDownload'],
@@ -540,6 +596,8 @@ export const LAZY_PACKAGE_CALLERS = new Map([
 
 function packageAlias(target = '') {
   const element = target === 'element' || target === 'elementRuntime'
+  const classicCodeBlocks = target === 'feature:codeBlocks:umd'
+  const deferredCollab = target === 'collab' || target === 'collabCjs'
   // export 特性包只服务 Element：它装的是内核首屏那两块懒代码。包内不再打包 markdown
   // 序列化与 docx —— Element 里这两条边本来就走 markdown / office 特性包，内核留的那份
   // import 只是给非 Element 宿主的兜底；照抄进包会白白多下一次 docx（gzip ~90 KiB）。
@@ -549,7 +607,7 @@ function packageAlias(target = '') {
     ['lark-doc/katex.css', resolve(ROOT, 'src/styles/vendor/katex.css')],
     ['lark-doc/mermaid-vendor', resolve(ROOT, exportFeature || target === 'feature:office:umd'
       ? 'src/core/features/stub.js' : 'src/assets/vendor/mermaid/mermaid.min.js')],
-    ...(target === 'lite' || element ? [
+    ...(target === 'lite' || element || classicCodeBlocks ? [
       ['katex', resolve(ROOT, 'src/core/features/stub.js')],
       ['docx', resolve(ROOT, 'src/core/features/stub.js')],
       ['marked', resolve(ROOT, 'src/core/features/stub.js')],
@@ -582,13 +640,28 @@ function packageAlias(target = '') {
   return {
     name: 'lark-doc-package-alias',
     resolveId(source, importer) {
-      if (SHARED_HOST_TARGETS.has(target) && importer === resolve(ROOT, 'src/features/ui-registry.js') && source === '../core/features/registry') return SHARED_HOST_ENTRY + 'core.featureRegistration'
+      // These helpers carry no state. A local copy in the cold chunk avoids a
+      // back edge from that chunk into the public entry, and its extra facade.
+      if (deferredCollab && source === './protocol' &&
+        (importer === resolve(ROOT, 'src/collab/durable-operations.js') || importer === resolve(ROOT, 'src/collab/presence.js'))) {
+        return LAZY_COLLAB_PROTOCOL
+      }
+      if (SHARED_HOST_TARGETS.has(target) && (
+        (source === '../core/features/registry' && (['ui-registry.js', 'ui-core.js', 'ui-panels.js', 'uiExtra.js', 'ui-topbar-menus.js', 'mediaViewer.js', ...blockPackNames.map(name => `${name}.js`)]).some(file => importer === resolve(ROOT, 'src/features', file))) ||
+        (target === 'feature:uiExtra:umd' && importer === resolve(ROOT, 'src/ui/documentInformation.js') && source === resolve(ROOT, 'src/core/features/registry.js'))
+      )) return SHARED_HOST_ENTRY + 'core.featureRegistration'
+      if (blockPackTargets.includes(target) && importer?.startsWith(resolve(ROOT, 'src') + '/') &&
+        ['@tiptap/pm/model', '@tiptap/pm/state', '@tiptap/pm/history'].includes(source))
+        return SHARED_HOST_ENTRY + source
+      if (classicCodeBlocks && importer && source.startsWith('.') &&
+        [resolve(ROOT, 'src/core/features/registry'), resolve(ROOT, 'src/core/features/registry.js')].includes(resolve(dirname(importer), source)))
+        return SHARED_HOST_ENTRY + 'core.featureRegistration'
       if (target === 'feature:background:umd') {
         if (backgroundRuntimeImporters.has(importer) && Object.prototype.hasOwnProperty.call(lazyRuntimeExports, source)) return SHARED_HOST_ENTRY + source
       }
       if (target === 'feature:uiOverlays:umd') {
         if (importer === resolve(ROOT, 'src/editor/templateSave.js') && source === '@tiptap/pm/model') return SHARED_HOST_ENTRY + source
-        if (importer === resolve(ROOT, 'src/ui/stage.js') && source === '../core/nodeviews/image-viewer') return SHARED_HOST_ENTRY + 'ui.imageViewer'
+        if (importer === resolve(ROOT, 'src/ui/overlays.js') && source === './shareView') return DEFERRED_SHARE_VIEW
       }
       // 与内核同版本部署的两支 UI 包：重复模块只留转发 shim，实现体读内核那一份。
       if (SHARED_HOST_TARGETS.has(target) && importer && source.startsWith('.') && !importer.startsWith('\0')) {
@@ -604,9 +677,16 @@ function packageAlias(target = '') {
         const file = resolve(dirname(importer), source)
         if (file === PAGED_IMPORT_RUNTIME_SOURCE || `${file}.js` === PAGED_IMPORT_RUNTIME_SOURCE) return PAGED_IMPORT_ENTRY
       }
-      if (element && importer === resolve(ROOT, 'src/components/lark-doc/editor/blockMenuMixin.js') && source === '../../../features/ui') return UI_FALLBACK_ENTRY
+      // Element 从已注册的 ui 和 ui.overlays 获取工厂，不能内联普通宿主的全量回退。
+      if (element && source === '../../../features/ui' &&
+        (importer === resolve(ROOT, 'src/components/lark-doc/editor/blockMenuMixin.js') ||
+         importer === resolve(ROOT, 'src/components/lark-doc/editor/mentionMixin.js'))) return UI_FALLBACK_ENTRY
       if (deferredUi && importer === resolve(ROOT, 'src/ui/workspace.js') && source === './workspacePanels') return ELEMENT_UI_ENTRY + 'workspacePanels'
       if (deferredUi && importer === resolve(ROOT, 'src/ui/topBar.js') && source === './topBarMenus') return ELEMENT_UI_ENTRY + 'topBarMenus'
+      if (deferredUi && importer === resolve(ROOT, 'src/ui/topBar.js') && source === './topBarVersion') return ELEMENT_UI_ENTRY + 'topBarVersion'
+      if (deferredUi && importer === resolve(ROOT, 'src/ui/topBar.js') && source === './topBarTranslation') return ELEMENT_UI_ENTRY + 'topBarTranslation'
+      if (deferredUi && importer === resolve(ROOT, 'src/components/lark-doc/editor/topbarMoreMixin.js') && source === './topbarMoreModel') return TOPBAR_MORE_MODEL_ENTRY
+      if (deferredUi && importer === resolve(ROOT, 'src/components/lark-doc/editor/reminderMixin.js') && source === './reminderModel') return REMINDER_MODEL_ENTRY
       if (deferredUi && importer === resolve(ROOT, 'src/ui/topBar.js') && source === './desktopHeaderDetails') return ELEMENT_UI_ENTRY + 'desktopHeaderDetails'
       if (deferredUi && importer === resolve(ROOT, 'src/ui/topBar.js') && source === './scrollNavigator') return ELEMENT_UI_ENTRY + 'scrollNavigator'
       if (deferredUi && importer === resolve(ROOT, 'src/ui/blockHandle.js') && source === './blockHandleMenus') return ELEMENT_UI_ENTRY + 'blockHandleMenus'
@@ -621,19 +701,21 @@ function packageAlias(target = '') {
         if (file === EXPORT_INTERACTION_SOURCE || `${file}.js` === EXPORT_INTERACTION_SOURCE) return EXPORT_INTERACTION_ENTRY
         if (file === BLOCK_INTERACTION_SOURCE || `${file}.js` === BLOCK_INTERACTION_SOURCE) return BLOCK_INTERACTION_ENTRY
       }
-      if ((target === 'lite' || element) && importer === resolve(ROOT, 'src/core/nodeviews/code-languages.js') && source === '../../features/highlight') {
+      if ((target === 'lite' || element || classicCodeBlocks) && importer === resolve(ROOT, 'src/core/nodeviews/code-languages.js') && source === '../../features/highlight') {
         return resolve(ROOT, 'src/core/features/stub.js')
       }
       if (deferredUi && importer?.startsWith(resolve(ROOT, 'src/components/lark-doc/editor') + '/') && source.startsWith('../../../ui/')) {
         const name = source.slice('../../../ui/'.length).replace(/\.js$/, '')
         // These async callers await the original dialog factory before opening.
-        if (name === 'dialogs' && ['bubbleMenuMixin.js', 'versioningMixin.js', 'isvMixin.js'].some(file =>
+        if (name === 'dialogs' && ['bubbleMenuMixin.js', 'versioningMixin.js', 'isvMixin.js', 'mentionMixin.js', 'topbarMoreMixin.js', 'documentMenuActions.js'].some(file =>
           importer === resolve(ROOT, 'src/components/lark-doc/editor', file))) return null
         if (elementUiModules[name]) return ELEMENT_UI_ENTRY + name
       }
       // 独立 Element 已注册同目录特性脚本；只替换出口层的重复实现，不影响特性包自身。
       if ((element || exportFeature) && importer === resolve(ROOT, 'src/utils/export/index.js') &&
         (source === './markdown.js' || source === './docx.js')) return resolve(ROOT, 'src/core/features/stub.js')
+      if ((element || exportFeature || target === 'lite') && importer === resolve(ROOT, 'src/utils/export/index.js') &&
+        source === './markdown-zip.js') return resolve(ROOT, 'src/core/features/stub.js')
       if (aliases.has(source)) return aliases.get(source)
       if (source.startsWith('lark-doc/')) {
         const relative = source.slice('lark-doc/'.length)
@@ -646,7 +728,12 @@ function packageAlias(target = '') {
       // These callers already await a module. Classic Element may load its
       // pure model through the existing script registry without changing any
       // synchronous model export or introducing another PM instance.
-      if (!element) return null
+      const deferredViewer = ['feature:uiPanels:umd', 'feature:uiComments:umd', 'feature:uiOverlays:umd', 'feature:mediaBlocks:umd'].includes(target) &&
+        id === resolve(ROOT, 'src/core/nodeviews/load-image-viewer.js')
+      const viewerOutput = target === 'feature:mediaViewer:umd' && id === resolve(ROOT, 'src/core/nodeviews/image-viewer.js')
+      const deferredBlockActions = blockPackTargets.includes(target) &&
+        ['file-block.js', 'poll.js'].some(file => id === resolve(ROOT, 'src/core/nodeviews', file))
+      if (!element && !deferredViewer && !viewerOutput && !deferredBlockActions && !(target === 'feature:uiExtra:umd' && id === resolve(ROOT, 'src/ui/documentInformation.js'))) return null
       const modelCaller = id === resolve(ROOT, 'src/mount/domRenderer.js')
       const pagedCaller = [resolve(ROOT, 'src/editor/pagedDocumentSource.js'), resolve(ROOT, 'src/components/lark-doc/editor/viewModesMixin.js')].includes(id)
       const importCaller = [resolve(ROOT, 'src/editor/EditorController.js'), resolve(ROOT, 'src/workspace/workspaceTransferMethods.js')].includes(id)
@@ -696,7 +783,8 @@ function packageAlias(target = '') {
         const replacement = namespace ? `${loaded}.then(()=>${code.slice(node.start, node.end)})` : loaded
         code = code.slice(0, node.start) + replacement + code.slice(node.end)
       }
-      return { code: `import {loadFeature as __larkDocLoadDocumentFeature} from ${JSON.stringify(resolve(ROOT, 'src/core/features/registry.js'))};\n${code}`, map: null }
+      const registry = resolve(ROOT, 'src/core/features/registry.js')
+      return { code: `import {loadFeature as __larkDocLoadDocumentFeature} from ${JSON.stringify(registry)};\n${code}`, map: null }
     },
     load(id) {
       if (id.startsWith(SHARED_HOST_ENTRY)) {
@@ -708,6 +796,10 @@ function packageAlias(target = '') {
       if (id === PAGED_IMPORT_ENTRY) {
         this.addWatchFile?.(PAGED_IMPORT_RUNTIME_SOURCE)
         return deferredPagedImportRuntime()
+      }
+      if (id === LAZY_COLLAB_PROTOCOL) {
+        this.addWatchFile?.(COLLAB_PROTOCOL_SOURCE)
+        return readFileSync(COLLAB_PROTOCOL_SOURCE, 'utf8')
       }
       if (id === UI_FALLBACK_ENTRY) return 'export const uiApi = null;'
       if (id === PAGED_VIEW_ENTRY) {
@@ -746,23 +838,53 @@ function packageAlias(target = '') {
         this.addWatchFile?.(BLOCK_INTERACTION_SOURCE)
         return deferredBlockInteraction()
       }
+      if (id === DEFERRED_SHARE_VIEW) return `import { createDeferredUi } from ${JSON.stringify(resolve(ROOT, 'src/features/element-ui.js'))};
+export const createShareView = options => createDeferredUi('createShareView', options, state => state.sharePopoverOpen || state.permissionDialogOpen || state.collaboratorManageOpen || state.collaboratorAddOpen, undefined, 'ui.share');`
+      if (id === TOPBAR_MORE_MODEL_ENTRY) return `import {readFeature} from ${JSON.stringify(resolve(ROOT, 'src/core/features/registry.js'))};
+export const readReferenceMoreModel=()=>readFeature('ui.ready')?.readReferenceMoreModel?.();
+export const topbarMoreComputed=Object.fromEntries(['topbarMoreItems','topbarMoreRows','topbarMoreSubmenuItems'].map(name=>[name,function(){
+  if(!this.topbarMoreOpen)return [];
+  void this.topbarMoreRevision;
+  return readFeature('ui.ready')?.topbarMoreComputed?.[name].call(this)||[];
+}]));`
+      if (id === REMINDER_MODEL_ENTRY) {
+        this.addWatchFile?.(REMINDER_MODEL_SOURCE)
+        const shape = privatePresentationShape(readFileSync(REMINDER_MODEL_SOURCE, 'utf8'), 'createReminderModel', { computed: 'computed', methods: 'methods' })
+        return `import {readFeature} from ${JSON.stringify(resolve(ROOT, 'src/core/features/registry.js'))};
+export function createReminderModel(toDate){
+  let model;
+  const resolve=()=>{const factory=readFeature('ui.ready')?.createReminderModel;return model||(factory&&(model=factory(toDate)));};
+  const computed=Object.fromEntries(${JSON.stringify(shape.computed)}.map(name=>[name,function(){
+    if(!this.reminderOpen)return;
+    void this.reminderModelRevision;
+    return resolve()?.computed[name].call(this);
+  }]));
+  const methods=Object.fromEntries(${JSON.stringify(shape.methods)}.map(name=>[name,function(...args){
+    return resolve()?.methods[name].apply(this,args);
+  }]));
+  return {computed,methods};
+}`
+      }
       if (!id.startsWith(ELEMENT_UI_ENTRY)) return null
       const name = id.slice(ELEMENT_UI_ENTRY.length)
       const visible = name === 'extendedOverlays' ? ',s=>s.linkHoverOpen||s.confirmOpen||s.relationOpen||s.codeLangOpen'
         : name === 'revision' ? ',s=>s.items&&s.items.length>0'
-          : name === 'overlays' ? ',s=>s.sharePopoverOpen||s.permissionDialogOpen||s.secureLinkConfirmOpen||s.passwordDialogOpen||s.exportOpen||s.exportToast||s.exportPendingOperationId||s.imageShare'
+          : name === 'overlays' ? ',s=>s.sharePopoverOpen||s.permissionDialogOpen||s.collaboratorManageOpen||s.collaboratorAddOpen||s.secureLinkConfirmOpen||s.passwordDialogOpen||s.exportOpen||s.exportToast||s.exportPendingOperationId||s.imageShare'
             : name === 'cellPlusTools' || name === 'calloutTools' ? ',s=>s.visible'
-              : name === 'workspacePanels' ? ',s=>(s.templateOpen&&s.templatesEnabled)||(s.historyOpen&&s.historyEnabled)||(s.aiOpen&&s.aiEnabled)||s.importOpener||s.notice'
-                : name === 'topBarMenus' ? ',s=>s.headerVisible!==false&&((s.createMenuOpen&&!s.readonly)||(s.topbarMoreOpen&&!s.moreDismissed))'
+              : name === 'workspacePanels' ? ',s=>(s.templateOpen&&s.templatesEnabled)||(s.historyOpen&&(s.localSnapshotsAvailable??s.historyEnabled))||(s.aiOpen&&s.aiEnabled)||s.importOpener||s.notice'
+                : name === 'topBarMenus' ? ',s=>s.headerVisible!==false&&((s.createMenuOpen&&!s.readonly)||(s.topbarMoreOpen&&!s.moreDismissed)||s.docToast||s.docToasts?.length)'
+                  : name === 'topBarVersion' ? ',s=>s.open'
+                    : name === 'topBarTranslation' ? ',s=>s.open'
                   : name === 'scrollNavigator' ? ',s=>s.enabled&&s.content?.isConnected&&window.matchMedia?.("(max-width: 760px) and (pointer: coarse)").matches'
                     : name === 'blockHandleMenus' ? ',s=>s.open'
           : ''
       return `import {createDeferredUi} from ${JSON.stringify(resolve(ROOT, 'src/features/element-ui.js'))};` +
         (name === 'panels' ? `export {createOutlinePanel} from ${JSON.stringify(resolve(ROOT, 'src/ui/outlinePanel.js'))};` : '') +
         elementUiModules[name].map(factory => {
-          const predicate = factory === 'createCommentPanel' ? ',s=>s.open||s.documentInline||s.launcher?.visible'
+          const predicate = factory === 'createCommentPanel' ? ',s=>s.open||s.documentInline||s.launcher?.visible||s.reference?.available'
             : factory === 'createVersionToast' ? ',s=>s.open||s.notice' : visible
-          const elementPack = uiOverlayPackGroups.has(name) ? 'ui.overlays' : uiPanelPackGroups.has(name) ? 'ui.panels' : 'ui'
+          const history = factory === 'createVersionPanel' || factory === 'createVersionToast'
+          const elementPack = name === 'topBarMenus' || name === 'topBarVersion' || name === 'topBarTranslation' ? 'ui.topbarMenus' : name === 'reminder' ? 'ui.reminder' : factory === 'createCommentPanel' ? 'ui.comments' : history ? 'ui.history' : uiOverlayPackGroups.has(name) ? 'ui.overlays' : uiPanelPackGroups.has(name) ? 'ui.panels' : 'ui'
           const pack = element ? elementPack : 'ui'
           const fallback = element ? 'undefined' : `()=>import(${JSON.stringify(resolve(ROOT, 'src/features/ui.js'))}).then(module=>module.uiApi)`
           const signature = name === 'bubbleBar' ? '(host,options)' : 'options'
@@ -792,14 +914,15 @@ function externals(target, format) {
     if (builtins.has(id)) return true
     if (id === 'lark-doc/mermaid-vendor' && mermaidTarget(target)) return true
     if (target !== 'pm' && format !== 'umd' && (id.startsWith('@tiptap/pm/') || id.startsWith('prosemirror-'))) return true
-    if ((target === 'collab' || target === 'collabCjs') && (collabPeers.has(id) || [...collabPeers].some((peer) => id.startsWith(`${peer}/`)))) return true
+    if (COLLAB_PEER_TARGETS.has(target) && (collabPeers.has(id) || [...collabPeers].some((peer) => id.startsWith(`${peer}/`)))) return true
     if ((target === 'plugin' || target === 'pluginCjs') && isBare(id)) return true
     return false
   }
 }
 
 const deferredElementStyles = new Set(['src/styles/versioning.css', 'src/styles/deferred-ui.css',
-  'src/styles/panel-tools.css', 'src/components/lark-doc/template-library.css'].map(file => resolve(ROOT, file)))
+  'src/styles/panel-tools.css', 'src/styles/document-information.css', 'src/styles/overlay-actions.css',
+  'src/styles/comment-panel.css', 'src/components/lark-doc/template-library.css'].map(file => resolve(ROOT, file)))
 
 export function inlineCssImports({ deferredVersioning = false } = {}) {
   return {
@@ -872,7 +995,7 @@ export function cssInjection(target) {
  */
 function stubShareQrCode(target) {
   const qrEncoder = ['element', 'elementRuntime'].includes(target)
-  const qrView = target === 'feature:uiOverlays:umd'
+  const qrView = target === 'feature:document:umd'
   if (!qrEncoder && !qrView) return null
   return {
     name: 'lark-doc-stub-share-qr',
@@ -881,9 +1004,149 @@ function stubShareQrCode(target) {
       // ESM/CDN 路径（含本地预览）保留真实现；UMD 形态走「复制分享文案」降级。
       if (qrEncoder && id.includes('/utils/shareQrCode.js')) return { code: 'export function encodeQrMatrix(){ return null }', map: { mappings: '' } }
       if (qrView && id.includes('/ui/shareQrView.js')) return {
-        code: 'export function createShareQrView(){ const el=document.createElement("div"); return {el,update(){}} }', map: { mappings: '' },
+        code: 'export function createShareQrView(handlers){const el=document.createElement("div");el.className="lark-doc-share-qr-dialog";const back=document.createElement("button");back.type="button";back.className="lark-doc-share-qr-back";back.textContent="返回";back.onclick=()=>handlers.onCloseShareQrCode?.();el.append(back," 此版本请使用复制链接分享。");return {el,update(){}}}', map: { mappings: '' },
       }
       return null
+    },
+  }
+}
+
+// Only callbacks of mounted optional views belong here. Commands exposed by
+// the editor, keyboard handlers and initial state builders must stay eager.
+// Keep imports (including dynamic imports) in their original module: actions
+// use the editor's exact schema, permissions, clipboard and provider instances.
+const viewActions = {
+  translationModeMixin: 'saveTranslationPreferences toggleTranslationLanguageMenu selectTranslationLanguage openTranslationPreferences focusTranslationTrigger setTranslationDisplay syncTranslationPreferencesDialog renderTranslationPreferencesDialog translationAIProvider translationNetworkBlocked requestTranslationText translateTranslationText registerTranslationBilingual translationBilingualDecorations collectTranslationBlocks refreshTranslationBilingual refreshTranslationComments insertAllTranslations openTranslationConfirm renderTranslationConfirm confirmTranslationInsert collectTranslationCommentTargets performInsertAllTranslations registerTranslationInsert translationInsertDecorations translationInsertEntriesAlive handleTranslationInsertTransaction restoreTranslationInsertSnapshot loadTranslationPreferences openTranslationMode',
+  topbarMoreMixin: 'loadSavedVersionsMenu onTopbarMoreItem hoverTopbarMoreItem measureTopbarMoreSubmenu onTopbarMoreSubmenuItem runTopbarMoreAction translateSavedVersion openPrintOptionsDialog printDocument openDocumentInformation',
+  versioningMixin: 'openRenameVersion deletePreviewVersion toggleVersionParagraphAuthors',
+  bubbleMenuMixin: 'openBubbleAlignMenu bubbleAlignAction openBubbleHeadingMenu toggleBubbleHeadingMenu bubbleStyleAction bubbleHeadingAction blockPosById selectionTranslationCurrent contentCopyContext bubbleStyleRange bubbleStyleOptions bubbleHeadingTargets convertListItemToBlock bubbleCopy openSelectionTranslation runSelectionTranslation copySelectionTranslationResult bubbleHeadingCurrent bubbleSelectionGuard scheduleBubbleHoverClose scheduleBubbleHeadingClose scheduleBubbleAlignClose',
+  blockMenuMixin: 'openBlockTemplateSave openBlockAlignMenuOnHover openBlockColorMenuOnHover positionBlockAlignMenu positionBlockColorMenu requestBlockAI copyBlock applyBlockAttribute',
+  linkToolsUiMixin: 'shareHoveredLink commentHoveredLink openHoveredLink copyHoveredLink updateHoveredLink removeHoveredLink setLinkEmbedView',
+  commentsThreadMethods: 'setCommentMentionReadChoice quoteCommentReply focusCommentImageClose goComment cancelCommentImageUpload removeCommentDraftImage retryCommentImage openCommentImage loadCommentFollowPreference setCommentDraft',
+  commentsCapabilityMethods: 'createDocumentComment submitCommentDraft resolveComment reopenComment deleteCommentReply toggleDocumentCommentLike',
+  shareDialogMethods: 'openCollaboratorManage backFromCollaboratorManage setShareInviteQuery setShareLinkPerm toggleAdvancedSettings toggleSecureLink confirmSecureLink applySecureLink openPasswordDialog setPasswordDraft randomizePasswordDraft saveSharePassword shareViaChannel handleSharePasswordSetting enableShareQrPublicRead copyLinkAndPassword copyManagedShareLink',
+  shareLinkMethods: 'setPermissionValue writeSharePolicy showShareQrCode setShareLinkAudience searchImageShareRecipients openSelectionShareDialog',
+  notifyMixin: 'writeNotifications queryPendingNotification requestCommentAiReply openNotificationTarget openNotification loadMoreNotifications markAllNotifyRead toggleNotifyMute',
+  tableToolsMixin: 'tableBoundaryAction focusTableBoundaryCell deleteActiveTable clearCellContent distributeColumns tableAction',
+  commentsMixin: 'deleteCommentThread',
+  commentsSessionMethods: 'setCommentDocumentDraft consumeDocumentCommentReplyTarget setCommentCreatePrivate setCommentEditContent setCommentTranslationLanguage setCommentCreateDraft',
+  headingNumberMixin: 'headingNumberAction applyHeadingNumberValue onHeadingNumberInputKeydown stepHeadingNumberDraft applyBlockNumberStart',
+  isvMixin: 'runDocumentWidget onIsvButtonTextInput onIsvLinkInput chooseIsvButtonColor toggleIsvActionSelect chooseIsvAction confirmIsvButton',
+  revisionMixin: 'enterRevisionPanel leaveRevisionPanel runRevisionButton goRevision decideRevision copyRevisionAnchor copyRevisionAnchorFallback',
+  tableLineMethods: 'selectTableLine deleteSelectedTableLine onTableSelectLine onTableReorderMove onTableReorderCancel onTableReorderEnd tableTextAction',
+  tableOverlayMethods: 'onTableScrollRatio',
+  toolbarMenusMixin: 'applyLink removeLink applyEmbedDialog openEmbedHelp',
+  calloutColorMixin: 'pickRandomCalloutEmoji setCalloutEmojiQuery setCalloutEmojiCategory setCalloutEmoji resetCalloutStyle deleteActiveCallout setCalloutColor',
+  reminderMixin: 'applyReminder',
+  createMenuMixin: 'onCreateMenuItem',
+  calendarMixin: 'setCalendarActive moveCalendarActive onCalendarBlur onCalendarQueryInput chooseCalendarEvent',
+  toolbarUiMixin: 'useDocumentTemplate'
+}
+
+function actionSource(name) {
+  return resolve(ROOT, 'src/components/lark-doc/editor/' + name + '.js')
+}
+
+function splitActions(name, source) {
+  const { body } = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
+  const methods = body.find(n => n.type === 'ExportDefaultDeclaration')?.declaration.properties.find(p => p.key?.name === 'methods')?.value
+    || body.find(n => n.declaration?.declarations?.[0]?.id.name === name).declaration.declarations[0].init
+  const keys = viewActions[name].split(' ')
+  const selected = methods.properties.filter(p => keys.includes(p.key?.name))
+  if (selected.length !== keys.length || selected.some(p => !p.method || p.computed)) throw new Error('Invalid optional actions: ' + name)
+  // Match actual identifiers and import expressions. Strings and comments
+  // must never become executable imports or trigger variable capture.
+  const identifiers = new Set(), loaders = []
+  function collect(node, imports) {
+    if (node.type === 'Identifier') identifiers.add(node.name)
+    if (node.type === 'ImportExpression') {
+      if (node.source.type !== 'Literal') throw new Error('Unsupported action import: ' + name)
+      imports.push(node)
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(child => { if (child?.type) collect(child, imports) })
+      else if (value?.type) collect(value, imports)
+    }
+  }
+  const actions = selected.map(property => {
+    const imports = []
+    collect(property, imports)
+    let code = source.slice(property.start, property.end)
+    for (const { start, end } of imports.reverse()) {
+      loaders.push('()=>' + source.slice(start, end))
+      code = code.slice(0, start - property.start) + '__load' + loaders.length + '()' + code.slice(end - property.start)
+    }
+    return code
+  }).join(',\n')
+  const dependencies = []
+  for (const statement of body) {
+    const node = statement.declaration || statement
+    const bindings = node.type === 'ImportDeclaration' ? node.specifiers.map(s => s.local)
+      : node.declarations?.map(d => d.id) || [node.id]
+    for (const binding of bindings) {
+      if (!binding || !identifiers.has(binding.name)) continue
+      if (binding.type !== 'Identifier' || node.kind === 'let') throw new Error('Unsupported action binding in ' + name)
+      dependencies.push(binding.name)
+    }
+  }
+  const parameters = [...dependencies, ...loaders.map((_,i) => '__load'+(i+1))]
+  const factory = name + ':(' + parameters.join(',') + ')=>({' + actions + '})'
+  const proxy = '...__deferred(' + JSON.stringify(name) + ',' + JSON.stringify(viewActions[name]) + ',()=>[' + [...dependencies,...loaders].join(',') + '])'
+  const properties = methods.properties.filter(p => !selected.includes(p)).map(p => source.slice(p.start,p.end))
+  const code = source.slice(0,methods.start+1) + properties.concat(proxy).join(',\n') + source.slice(methods.end-1)
+  return { code, factory }
+}
+
+function optionalViewActions(target) {
+  const files = new Map(Object.keys(viewActions).map(name => [actionSource(name), name]))
+  const registry = JSON.stringify(resolve(ROOT, 'src/core/features/registry.js'))
+  const entry = '\0lark-doc-view-actions'
+  const element = target === 'elementRuntime'
+  const deferred = element || ['esm', 'lite', 'cjs', 'legacy', 'legacyEsm', 'full', 'fullCjs', 'elementEsm'].includes(target)
+  const helper = '\0lark-doc-optional-actions'
+  return {
+    name: 'lark-doc-optional-actions',
+    resolveId(id) { return id === entry || id === helper ? id : null },
+    load(id) {
+      if (id === helper) return `import {readFeature, loadFeature} from ${registry};
+        export function bind(name,keys,args){
+          let methods;
+          return Object.fromEntries(keys.split(' ').map(key => [key, function(...values){
+            if (methods) return methods[key].apply(this, values);
+            const actions = readFeature('ui.actions.ready');
+            const invoke = api => {
+              methods = api[name](...args());
+              return methods[key].apply(this, values);
+            };
+            if (actions) return invoke(actions);
+            // The template banner can be clicked before any panel has mounted.
+            const session = this.session, doc = session?.documentId, identity = session?._privateIdentityGeneration;
+            const current = () => !this._isDestroyed && !this._isBeingDestroyed && this.nativeScopeValid !== false &&
+              this.session === session && session?.documentId === doc && session?._privateIdentityGeneration === identity;
+            return loadFeature('ui.actions'${element ? '' : ',()=>import(' + JSON.stringify(entry) + ').then(()=>readFeature("ui.actions.ready"))'})
+              .then(api => current() && invoke(api), () => {
+                if (current()) this.showDocumentToast?.('加载失败，请重试', 'error');
+                return false;
+              });
+          }]));
+        }`
+      if (id !== entry) return null
+      const factories = []
+      for (const [file, name] of files) {
+        this.addWatchFile(file)
+        factories.push(splitActions(name,readFileSync(file,'utf8')).factory)
+      }
+      return `import {registerFeature} from ${registry};
+        const actions={${factories.join(',')}};
+        registerFeature('ui.actions.ready',()=>actions);
+        registerFeature('ui.actions',()=>actions);`
+    },
+    transform(source, id) {
+      if (id === resolve(ROOT, 'src/features/ui.js') ||
+          deferred && !element && id === resolve(ROOT, 'src/ui/headingNumberMenu.js')) return 'import ' + JSON.stringify(entry) + ';\n' + source
+      const name = files.get(id)
+      if (!name || !deferred) return null
+      return 'import {bind as __deferred} from ' + JSON.stringify(helper) + ';\n' + splitActions(name, source).code
     },
   }
 }
@@ -902,6 +1165,7 @@ function plugins(target, cssFile) {
       resolveId(id) { return id.startsWith(PM_ENTRY) ? id : null },
       load(id) { return id.startsWith(PM_ENTRY) ? `export * from '@tiptap/pm/${id.slice(PM_ENTRY.length)}'` : null },
     }] : []),
+    optionalViewActions(target),
     packageAlias(target),
     noWebpackGlobals(),
     nodeResolve({ browser: !target.startsWith('plugin'), preferBuiltins: target.startsWith('plugin'), extensions: ['.mjs', '.js', '.json'] }),
@@ -914,7 +1178,7 @@ function plugins(target, cssFile) {
       }] : [])],
       inject: cssInjection(target),
       extract: cssFile || false,
-      minimize: ['element', 'elementRuntime', 'elementEsm', 'feature:math:umd', 'feature:ui:umd', 'feature:uiPanels:umd'].includes(target),
+      minimize: ['element', 'elementRuntime', 'elementEsm', 'feature:math:umd'].includes(target) || Object.keys(elementPackStyles).some(name => target === `feature:${name}:umd`),
       sourceMap: false,
     }),
   ]
@@ -1052,6 +1316,23 @@ const targets = {
     inlineDynamicImports: true,
     css: null,
   },
+  // 评论锚点按需子入口（P6b）：接评论才用，不接就不下这份代码。
+  collabAnchors: {
+    input: resolve(ROOT, 'src/collab/anchors-entry.js'),
+    format: 'es',
+    file: 'lark-doc-collab-anchors.esm.js',
+    entryFileNames: 'lark-doc-collab-anchors.esm.js',
+    inlineDynamicImports: false,
+    css: null,
+  },
+  collabAnchorsCjs: {
+    input: resolve(ROOT, 'src/collab/anchors-entry.js'),
+    format: 'cjs',
+    file: 'lark-doc-collab-anchors.common.js',
+    entryFileNames: 'lark-doc-collab-anchors.common.js',
+    inlineDynamicImports: false,
+    css: null,
+  },
   pm: {
     input: Object.fromEntries(PM_NAMES.map(name => [`pm/${name}`, `${PM_ENTRY}${name}`])),
     format: 'es',
@@ -1085,7 +1366,7 @@ targets.fullCjs = { ...targets.cjs, input: resolve(ROOT, 'src/full.js'), file: '
 function featureTarget(name, format = 'es') {
   const entry = format === 'umd' ? FEATURE_UMD_ENTRY[name] || name : name
   return {
-    input: resolve(ROOT, `src/features/${entry}.js`),
+    input: name === 'uiActions' ? '\0lark-doc-view-actions' : resolve(ROOT, `src/features/${entry}.js`),
     format,
     ...(format === 'umd' ? { file: `lark-doc-element.umd.min.${name}.js` } : { dir: DIST }),
     entryFileNames: format === 'umd' ? `lark-doc-element.umd.min.${name}.js` : `features/${name}.js`,
@@ -1121,7 +1402,7 @@ export function getRollupConfig(target = process.env.ROLLUP_TARGET || 'esm') {
       }
       const name = pmName(id)
       if (!name || normalizedTarget === 'pm' || selected.format === 'umd') return id
-      if (selected.format === 'cjs' || normalizedTarget === 'collab') return `@tiptap/pm/${name}`
+      if (selected.format === 'cjs' || COLLAB_PEER_TARGETS.has(normalizedTarget)) return `@tiptap/pm/${name}`
       return `${normalizedTarget.startsWith('feature:') ? '..' : '.'}/pm/${name}.js`
     },
     ...(['esm', 'cjs', 'full', 'fullCjs', 'lite', 'legacy', 'legacyEsm', 'elementEsm'].includes(normalizedTarget) ? { manualChunks(id) {

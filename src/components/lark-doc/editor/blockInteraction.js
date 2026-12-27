@@ -1,19 +1,32 @@
 /** Private actions reached from mounted block-menu rows. Original references stay host-owned. */
+import { orderedListNumbersAt, preserveConvertedListNumbers } from '../../../core/listNumbering'
+import { isCommandEnabled } from '../larkDocConfig'
+
 export function createBlockInteraction(dependencies) {
-  const { closeHistory, isBlockActionEnabled, nodeAtSafe, wrapContainerAllowed, TextSelection, blockAiAllowed, moveBlockRange, BLOCK_ID_PATTERN, safeUrl, stepBlockIndent } = dependencies
+  const { closeHistory, isBlockActionEnabled, nodeAtSafe, wrapContainerAllowed, TextSelection, blockAiAllowed, moveBlockRange, BLOCK_ID_PATTERN, safeColor, safeUrl, stepBlockIndent, dispatchIsolatedHistory, stopCollaborationUndoCapture } = dependencies
   const methods = {
-    blockTypeAction(id) {
+    openHoveredBlockComment(range = this.handleRange) {
+      if (!this.commentEntryAvailable || !this.editor || this.editor.isDestroyed) return false
+      const text = this.blockTypeTextRange(range)
+      if (!text || text.from >= text.to) return false
+      this.savedSelection = null
+      this.editor.commands.setTextSelection(text)
+      return this.openSelectionComment()
+    },
+    blockTypeAction(id, explicitRange) {
       const feature = id === 'codeBlock' ? 'codeBlocks' : id === 'callout' ? 'callouts' : /^heading/.test(id) ? 'headings' : 'blockStyle'
       if (!this.writable() || !this.featureEnabled('blockStyle') || !this.featureEnabled(feature) || !isBlockActionEnabled(this.larkDocConfig, id)) return false
       if (!this.blockTypeActions.some(item => item.id === id) && !/^heading[1-9]$/.test(id)) return false
-      const range = this.handleActionRange()
+      const range = explicitRange || this.handleActionRange()
       const node = nodeAtSafe(this.editor?.state?.doc, range?.from)
       const text = this.blockTypeTextRange(range)
       if (!text) return false
       this.closeBlockMenu()
       this.savedSelection = null
-      if (id === 'orderedList' && node.type.name === 'heading') return this.editor.commands.toggleLarkDocHeadingNumber(range.from)
-      if (this.blockTypeActive(id)) return true
+      if (id === 'orderedList' && node.type.name === 'heading' && range.to === range.from + node.nodeSize) return this.editor.commands.toggleLarkDocHeadingNumber(range.from)
+      if (range.to === range.from + node.nodeSize && this.blockTypeActive(id, range)) return true
+      const numbers = /^heading/.test(id) && node.type.name === 'listItem' && range.to === range.from + node.nodeSize
+        ? orderedListNumbersAt(this.editor.state.doc, range.from) : null
       // Each chain step gets the updated selection/doc. Keep lifting and type
       // conversion in one transaction, and abort it entirely if either fails.
       const chain = this.editor.chain().command(({ tr }) => { closeHistory(tr); return true }).setTextSelection(text)
@@ -40,6 +53,9 @@ export function createBlockInteraction(dependencies) {
         else if (!wrapContainerAllowed({ doc: tr.doc }, tr.selection.from, tr.selection.to, 1)) { this.error = '容器嵌套最多 5 层'; ok = false }
         else ok = commands.wrapIn(id)
         if (!ok) { tr.setMeta('preventDispatch', true); return false }
+        if (numbers && tr.selection.$from.parent.type.name === 'heading') {
+          preserveConvertedListNumbers(tr, tr.selection.$from.before(), numbers)
+        }
         return true
       })
       // Keep the original text block identity through lifting and conversion;
@@ -51,11 +67,20 @@ export function createBlockInteraction(dependencies) {
       this.editor.view.focus()
       return changed
     },
-    blockAction(id) {
+    moveCurrentBlock(direction) {
+      if (!this.writable() || !this.featureEnabled('blockHandle')) return false
+      const { selection, doc } = this.editor.state
+      if (!(selection instanceof TextSelection) || !selection.empty) return false
+      const range = this.rangeAt(selection.from)
+      if (!range) return false
+      this.blockAction(direction, range, true)
+      return this.editor.state.doc !== doc
+    },
+    blockAction(id, explicitRange, keepCaret = false) {
       if (!this.writable() || !isBlockActionEnabled(this.larkDocConfig, id)) return
       if (id === 'translate' && !blockAiAllowed(this)) return
       this.closeBlockMenu()
-      const selectedRange = this.handleActionRange()
+      const selectedRange = explicitRange || this.handleActionRange()
       const sectionRange = ['copy', 'cut', 'duplicate', 'moveUp', 'moveDown', 'saveTemplate'].includes(id) ? this.headingActionRange(selectedRange) : null
       const range = id === 'delete'
         ? (this.columnsRangeFor(selectedRange) || this.detailsRangeFor(selectedRange) || selectedRange)
@@ -79,17 +104,17 @@ export function createBlockInteraction(dependencies) {
       const editor = this.editor, before = editor.state.doc, ownerDocument = editor.view.dom.ownerDocument
       const focused = ownerDocument.activeElement, root = this.$refs?.root || editor.view.dom
       const focusOwned = focused === ownerDocument.body || root.contains(focused)
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      const tr = this.editor.state.tr
-      if (id === 'duplicate') { const slice = this.editor.state.doc.slice(from, to); tr.insert(to, (this.editor.storage.larkDoc?.pagedView?.copySlice(slice) || slice).content); this.editor.view.dispatch(tr) }
+      if (id === 'duplicate') {
+        const slice = before.slice(from, to)
+        const content = (editor.storage.larkDoc?.pagedView?.copySlice(slice) || slice).content
+        dispatchIsolatedHistory(editor, editor.state.tr.insert(to, content))
+      }
       else if (id === 'addBelow') {
-        const paragraph = this.editor.schema.nodes.paragraph?.createAndFill()
-        if (paragraph) {
-          tr.insert(to, paragraph)
-          // Fitting a paragraph between list items can split the list. Resolve
-          // the inserted text position in the new document, not the old range.
-          tr.setSelection(TextSelection.near(tr.doc.resolve(tr.mapping.map(to, -1)), 1))
-          this.editor.view.dispatch(tr)
+        const tr = closeHistory(editor.state.tr)
+        if (this.placeParagraphBelow(tr, to)) {
+          // Keep the new paragraph and the command applied to it in the same group.
+          stopCollaborationUndoCapture(editor)
+          editor.view.dispatch(tr)
         }
       }
 
@@ -98,17 +123,65 @@ export function createBlockInteraction(dependencies) {
         const resolved = this.editor.state.doc.resolve(from)
         if (paged?.isDocument(this.editor.state.doc) && ['doc', 'documentSegment'].includes(resolved.parent.type.name)) {
           const target = paged.moveTarget(from, to, id)
-          if (target !== null && moveBlockRange(this.editor, from, to, target)) this.editor.view.focus()
+          if (target !== null && moveBlockRange(this.editor, from, to, target, keepCaret)) this.editor.view.focus()
           return
         }
         const index = resolved.index()
         const endIndex = this.editor.state.doc.resolve(to).index()
         const targetIndex = id === 'moveUp' ? index - 1 : endIndex + 1
-        if (targetIndex >= 0 && targetIndex <= resolved.parent.childCount) moveBlockRange(this.editor, from, to, resolved.posAtIndex(targetIndex, resolved.depth))
+        if (targetIndex >= 0 && targetIndex <= resolved.parent.childCount) moveBlockRange(this.editor, from, to, resolved.posAtIndex(targetIndex, resolved.depth), keepCaret)
       }
       const active = ownerDocument.activeElement
       if (focusOwned && this.editor === editor && !editor.isDestroyed && this.writable() && editor.view.dom.isConnected &&
         editor.state.doc !== before && (active === focused || active === ownerDocument.body || editor.view.dom.contains(active))) editor.view.focus()
+    },
+    openBlockAssetPicker(kind, block) {
+      const source = kind === 'image' ? this.$refs.imageInput : this.$refs.fileInput
+      if (!source?.isConnected) return
+      this._disposeBlockPicker?.()
+      // Each block picker owns its result, even if another entry opens a chooser.
+      const input = source.cloneNode(false)
+      input.removeAttribute('id')
+      input.tabIndex = -1
+      input.value = ''
+      const dispose = () => {
+        input.removeEventListener('change', onChange)
+        input.removeEventListener('cancel', dispose)
+        input.remove()
+        if (this._disposeBlockPicker === dispose) this._disposeBlockPicker = null
+      }
+      const onChange = () => {
+        const files = Array.from(input.files || [])
+        dispose()
+        if (!files.length) return
+        if (kind === 'file') return this.insertFileBlocks(files, undefined, block)
+        if (this.prepareAssetPickerBlock(block, kind)) return this.insertImageFiles(files)
+      }
+      input.addEventListener('change', onChange)
+      input.addEventListener('cancel', dispose)
+      this._disposeBlockPicker = dispose
+      source.after(input)
+      input.click()
+    },
+    prepareAssetPickerBlock(block, kind) {
+      if (!this.blockInsertCurrent(block) || !isCommandEnabled(this.larkDocConfig, kind, kind === 'image' ? 'images' : 'files')) {
+        this.error = '原位置已变化，请重新选择要上传的文件'
+        return false
+      }
+      this.blockAction('addBelow', block.range)
+      return this.editor.state.doc !== block.doc
+    },
+    placeParagraphBelow(transaction, to, content = null) {
+      const paragraph = this.editor.schema.nodes.paragraph?.createAndFill(null, content)
+      if (!paragraph) return false
+      const steps = transaction.steps.length
+      transaction.insert(to, paragraph)
+      if (transaction.steps.length === steps) return false
+      // Fitting between list items may split the list and move the new text position.
+      const side = content ? 1 : -1
+      const position = transaction.mapping.slice(steps).map(to, side)
+      transaction.setSelection(TextSelection.near(transaction.doc.resolve(position), -side))
+      return true
     },
     tableHandleAction(id) {
       if (!this.writable() || !this.featureEnabled('tables')) return
@@ -181,22 +254,47 @@ export function createBlockInteraction(dependencies) {
       if (!target) return
       this.applyBlockAttribute(target, 'textAlign', id)
     },
-    blockColorAction(value) {
-      if (!this.writable() || !this.featureEnabled('blockStyle')) return
-      const range = this.handleActionRange()
-      const target = this.blockTextblockTarget(range)
-      if (!target) return
-      const from = target.pos + 1
-      const to = Math.max(from, target.pos + target.node.nodeSize - 1)
+    blockColorAction(value, kind = 'text') {
+      if (!this.writable() || !this.featureEnabled('blockStyle') || value && !safeColor(value)) return false
+      const target = this.blockTextblockTarget(this.handleActionRange())
+      if (!target) return false
       this.closeBlockMenu()
-      this.editor.commands.setTextSelection({ from, to })
-      if (value) this.editor.chain().focus().setColor(value).run()
-      else this.editor.chain().focus().unsetColor().run()
+      if (kind === 'background') return this.applyBlockAttribute(target, 'backgroundColor', value)
+      const from = target.pos + 1
+      const to = target.pos + target.node.nodeSize - 1
+      const chain = this.editor.chain().command(({ tr }) => { closeHistory(tr); return true }).setTextSelection({ from, to })
+      if (value) chain.setColor(value)
+      else {
+        if (target.node.attrs.backgroundColor) chain.command(({ tr }) => { tr.setNodeAttribute(target.pos, 'backgroundColor', null); return true })
+        chain.unsetColor()
+      }
+      const changed = chain.run()
       this.editor.view.focus()
+      return changed
     },
     openBlockInsertMenu(event) {
       if (!this.writable() || !this.featureEnabled('insert') || !isBlockActionEnabled(this.larkDocConfig, 'addBelow')) return false
-      const rect = event?.currentTarget?.getBoundingClientRect?.(), before = this.editor.state.doc
+      const trigger = event?.currentTarget
+      const editor = this.editor, doc = editor.state.doc
+      if (trigger?.ownerDocument.defaultView?.matchMedia?.('(min-width: 761px) and (hover: hover)').matches) {
+        const hover = event.type === 'mouseenter'
+        this.cancelPopupHoverClose('command')
+        const range = this.handleActionRange(), context = this._blockInsertContext
+        if (!range) return false
+        if (context?.trigger === trigger && this.menuOpen && context.range.from === range.from
+          && context.range.to === range.to && this.blockInsertCurrent(context)) {
+          if (!hover) this._commandMenuUi?.focusSearch()
+          return true
+        }
+        const session = this.session
+        this.blockAlignMenuOpen = false
+        this.blockColorMenuOpen = false
+        this.openCommandMenu('plus', event, { editor, doc, range, session, documentId: this.documentId, trigger, hover,
+          sessionDocumentId: session?.documentId, actorId: session?.user?.id, identity: session?._identityGeneration,
+          privateIdentity: session?._privateIdentityGeneration, authorization: session?._authorizationGeneration })
+        return true
+      }
+      const rect = trigger?.getBoundingClientRect?.(), before = doc
       this.blockAction('addBelow')
       if (this.editor.state.doc === before) return false
       this.openCommandMenu('plus')
@@ -207,6 +305,15 @@ export function createBlockInteraction(dependencies) {
       this.$nextTick(() => this.positionCommandMenu())
       return true
 
+    },
+    blockInsertCurrent(context) {
+      const session = this.session
+      return this.editor === context.editor && this.editor.state.doc === context.doc && session === context.session
+        && session?.documentId === context.sessionDocumentId && session?.user?.id === context.actorId
+        && session?._identityGeneration === context.identity && session?._privateIdentityGeneration === context.privateIdentity
+        && session?._authorizationGeneration === context.authorization
+        && this.documentId === context.documentId && this.writable() && this.featureEnabled('insert')
+        && isBlockActionEnabled(this.larkDocConfig, 'addBelow')
     },
   }
   return { methods }

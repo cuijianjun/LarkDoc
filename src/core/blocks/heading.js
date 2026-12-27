@@ -23,6 +23,12 @@ const LarkDocHeading = Heading.extend({
           return start ? { 'data-numbering-start': start } : {}
         },
       },
+      numberingStandalone: {
+        default: false,
+        validate: validateAttribute('heading.numberingStandalone', value => typeof value === 'boolean'),
+        parseHTML: (el) => el.getAttribute('data-numbering-standalone') === 'true',
+        renderHTML: ({ numberingStandalone }) => numberingStandalone ? { 'data-numbering-standalone': 'true' } : {},
+      },
       numberingLevel: {
         default: null,
         validate: validateAttribute('heading.numberingLevel', value => value === null || (Number.isInteger(value) && levels.includes(value))),

@@ -6,6 +6,14 @@ export function columnLayoutWritable(editor) {
   return !editor.isDestroyed && editor.isEditable && extension?.options?.isEnabled?.() !== false
 }
 
+function paintPercentages(columns) {
+  const total = columns.reduce((sum, column) => sum + Number(column.dataset.width), 0)
+  for (const column of columns) {
+    const label = column.querySelector(':scope > .lark-doc-column-percentage')
+    if (label) label.textContent = Math.round(Number(column.dataset.width) / total * 100) + '%'
+  }
+}
+
 export function createColumnsNodeView({ node, editor }) {
   const dom = document.createElement('div')
   dom.setAttribute('data-type', 'columns')
@@ -14,7 +22,17 @@ export function createColumnsNodeView({ node, editor }) {
     if (current.attrs.blockId) dom.setAttribute('data-block-id', current.attrs.blockId)
     else dom.removeAttribute('data-block-id')
   }
-  const refresh = () => paint(node)
+  let rendered
+  function refresh() {
+    paint(node)
+    if (rendered === node || dom.classList.contains('is-resizing')) return
+    const columns = dom.querySelectorAll(':scope > [data-type="column"]')
+    if (columns.length !== node.childCount) return
+    rendered = node
+    paintPercentages([...columns])
+  }
+  // PM 在父 NodeView 返回后才挂入子列，首次绘制只更新读数，不重写旧权重。
+  queueMicrotask(refresh)
   editor.storage.columns.refreshers.add(refresh)
   editor.on('transaction', refresh)
   editor.on('update', refresh)
@@ -65,17 +83,16 @@ export function createColumnNodeView({ node, editor, getPos }) {
       return live?.type === node.type && live.eq(node) ? pos : null
     } catch (_) { return null }
   }
-  function cancelResize() {
-    if (!resize) return
+  function cancelResize(event) {
+    if (!resize || (event && event.pointerId !== resize.pointerId)) return
     const previous = resize
     resize = null
     dom.classList.remove('is-resizing')
     dom.parentElement?.classList.remove('is-resizing')
-    paint()
-    previous.columns.forEach(column => {
-      column.element.style.flexGrow = column.style
-      column.element.querySelector('.lark-doc-column-percentage').textContent = `${Math.round(column.width)}%`
-    })
+    // 同步更新可能已重绘相邻列，取消时不能写回拖动前的旧权重。
+    const columns = previous.columns.map(column => column.element)
+    for (const column of columns) column.style.flexGrow = column.dataset.width
+    paintPercentages(columns)
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', finish)
     window.removeEventListener('pointercancel', cancelResize)
@@ -86,7 +103,7 @@ export function createColumnNodeView({ node, editor, getPos }) {
   }
   function escape(event) { if (event.key === 'Escape' && resize) { event.preventDefault(); event.stopPropagation(); cancelResize() } }
   function move(event) {
-    if (!resize) return
+    if (!resize || event.pointerId !== resize.pointerId) return
     if (!columnLayoutWritable(editor) || editor.state.doc !== resize.doc) { cancelResize(); return }
     const total = resize.firstWidth + resize.secondWidth
     // Source clamps both two- and five-column layouts to one of 24 width units.
@@ -96,11 +113,11 @@ export function createColumnNodeView({ node, editor, getPos }) {
     dom.style.flexGrow = String(width)
     resize.next.style.flexGrow = String(total - width)
     percentage.textContent = `${Math.round(width)}%`
-    resize.next.querySelector('.lark-doc-column-percentage').textContent = `${Math.round(total - width)}%`
+    resize.next.querySelector(':scope > .lark-doc-column-percentage').textContent = `${Math.round(total - width)}%`
   }
-  function finish() {
+  function finish(event) {
     const previous = resize
-    if (!previous) return
+    if (!previous || event.pointerId !== previous.pointerId) return
     const live = position(), nextNode = editor.state.doc.nodeAt(previous.nextPos)
     const commit = !destroyed && columnLayoutWritable(editor) && editor.state.doc === previous.doc && live === previous.pos && nextNode === previous.second && previous.value !== null
     cancelResize()
@@ -113,7 +130,7 @@ export function createColumnNodeView({ node, editor, getPos }) {
     editor.view.dispatch(tr)
   }
   divider.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !columnLayoutWritable(editor)) return
+    if (event.button !== 0 || event.isPrimary === false || dom.parentElement?.classList.contains('is-resizing') || !columnLayoutWritable(editor)) return
     const pos = position(), next = dom.nextElementSibling
     if (pos === null || !next?.matches('[data-type="column"]')) return
     const nextPos = pos + node.nodeSize, second = editor.state.doc.nodeAt(nextPos)
@@ -128,10 +145,10 @@ export function createColumnNodeView({ node, editor, getPos }) {
     parent.forEach((column, offset, index) => {
       const element = dom.parentElement.children[index]
       const width = Math.abs(total - 100) < 1e-7 ? column.attrs.width : column.attrs.width / total * 100
-      columns.push({ node: column, pos: $pos.start() + offset, element, style: element.style.flexGrow, width })
+      columns.push({ node: column, pos: $pos.start() + offset, element, width })
       element.style.flexGrow = String(width)
     })
-    resize = { pos, nextPos, second, columns, firstWidth: columns[$pos.index()].width, secondWidth: columns[$pos.index() + 1].width, startX: event.clientX, pixels, next, value: null, doc: editor.state.doc }
+    resize = { pointerId: event.pointerId, pos, nextPos, second, columns, firstWidth: columns[$pos.index()].width, secondWidth: columns[$pos.index() + 1].width, startX: event.clientX, pixels, next, value: null, doc: editor.state.doc }
     dom.classList.add('is-resizing')
     dom.parentElement.classList.add('is-resizing')
     window.addEventListener('pointermove', move)

@@ -12,7 +12,7 @@ const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
 const settle = async () => { for (let i = 0; i < 24; i++) await Promise.resolve() }
 const cleanups = []
 
-function fixture({ initialLocal = false } = {}) {
+function fixture({ initialLocal = false, businessFolders } = {}) {
   document.body.innerHTML = '<button class="h5-demo-controls">测试环境</button><button data-backend-action="login-alice">Alice</button><button data-backend-action="login-bob">Bob</button><button data-backend-action="seed-comment">seed</button><button data-backend-action="query-business">查询原业务操作</button><button data-backend-action="restore-document">恢复文档</button><span id="backend-status"></span><lark-doc id="editor-c"><div class="lark-doc-header-actions"></div></lark-doc>'
   const listeners = new Set(), events = new Map()
   let state = { status: 'idle', principalId: null, generation: 0 }, caps = { canView: false, canComment: false }
@@ -102,14 +102,14 @@ function fixture({ initialLocal = false } = {}) {
     businessRequests.push({ url, ...init })
     const respond = (status, data) => ({ status, json: async () => data })
     if (url.endsWith('/business-stream')) return respond(403, {})
-    if (url.endsWith('/business-folders')) return respond(200, { items: [{ id: 'folder-write', name: '<授权目录>', canWrite: true }, { id: 'folder-read', name: '只读目录', canWrite: false }] })
+    if (url.endsWith('/business-folders')) return respond(200, { items: businessFolders ?? [{ id: 'folder-write', parentId: 'folder-read', name: '<授权目录>', canWrite: true }, { id: 'folder-read', name: '只读目录', canWrite: false }] })
     if (url.endsWith('/business-ownership-candidates')) return respond(200, { tenantId: 'local-production', docId: 'local-document', ownerId: 'alice', revision: '3', authzVersion: '8', eligibilityRevision: 'org-1', items: [{ principalId: 'bob', displayName: '<Bob>' }] })
     if (url.includes('/business-operations/')) return respond(200, latestOperation)
     if (init.method !== 'POST') {
       const result = respond(200, { ...businessState, principalId: state.principalId })
       return holdBusiness ? new Promise(resolve => businessReads.push(() => resolve(result))) : result
     }
-    if (businessDenied) return respond(403, { code: 'BUSINESS_FORBIDDEN' })
+    if (businessDenied) return respond(403, { code: 'CSRF_DENIED' })
     const input = JSON.parse(init.body), revision = String(BigInt(input.expectedRevision) + 1n)
     latestOperation = { status: 'committed', kind: input.kind, operationId: input.operationId, revision, requestHash: 'sha256:' + 'a'.repeat(64), replayed: false,
       ...(input.kind === 'pin' ? { pinned: input.value } : {}), ...(input.kind === 'shortcut' ? { shortcutId: 'shortcut-1', folderId: input.folderId } : {}),
@@ -184,10 +184,32 @@ describe('Docker demo 身份与评论入口', () => {
     const running = f.options().onDocumentAction({ action, actorId: 'alice', documentId: 'local-document' }); await settle()
     const dialog = document.querySelector('dialog'), folders = dialog.querySelector('select[name="folderId"]')
     expect([...folders.options].map(value => value.value)).toEqual(['', 'folder-write'])
-    expect(folders.textContent).toContain('<授权目录>')
+    expect(folders.textContent).toContain('只读目录 / <授权目录>')
     expect(folders.querySelector('授权目录')).toBeNull()
+    const search = dialog.querySelector('input[aria-label="搜索目标位置"]')
+    const submit = dialog.querySelector('button[type="submit"]')
+    const name = dialog.querySelector('input[name="name"]')
+    expect(dialog.classList.contains('larkdoc-location-dialog')).toBe(true)
+    expect(search).not.toBeNull()
+    expect(submit.disabled).toBe(true)
+    expect(document.activeElement).toBe(name || search)
+    if (name) {
+      expect([name.selectionStart, name.selectionEnd]).toEqual([0, name.value.length - ' 副本'.length])
+      name.value = '  '; name.dispatchEvent(new Event('input', { bubbles: true }))
+    }
     folders.value = 'folder-write'
-    dialog.querySelector('button[type="submit"]').click()
+    folders.dispatchEvent(new Event('change', { bubbles: true }))
+    if (name) {
+      expect(submit.disabled).toBe(false)
+      name.value = ''; name.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(submit.disabled).toBe(true)
+      name.value = '测试文档 副本'; name.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    search.value = 'no-result'; search.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(dialog.querySelector('[role="status"]').textContent).toBe('未找到匹配的目标位置')
+    expect(folders.value).toBe('folder-write')
+    expect(submit.disabled).toBe(false)
+    submit.click()
     expect(await running).toBe(true)
     const writes = f.businessRequests.filter(value => value.method === 'POST')
     expect(writes).toHaveLength(1)
@@ -195,11 +217,65 @@ describe('Docker demo 身份与评论入口', () => {
       ...(action === 'duplicate' ? { name: '测试文档 副本', sourceEpoch: '1', sourceRevision: '1' } : {}) })
   })
 
+  it.each(['move', 'shortcut'])('reconciles an unacknowledged enterprise %s with a CSRF-bound request', async kind => {
+    const move = { kind, operationId: 'original-operation', expectedRevision: '3', folderId: 'folder-write' }
+    const identity = kind === 'shortcut' ? { shortcutId: 'shortcut-test' } : {}
+    const acknowledged = { ...move, ...identity, status: 'committed', revision: kind === 'shortcut' ? '5' : '4', requestHash: 'sha256:' + 'a'.repeat(64), replayed: false,
+      javaReceipt: { ...identity, folderId: move.folderId, workspaceRevision: '5', policyRevision: '2', requestHash: 'sha256:' + 'b'.repeat(64) } }
+    const reply = (status, data) => ({ status, json: async () => data })
+    const unknown = { status: 'unknown', operationId: move.operationId }
+    const request = vi.fn().mockResolvedValueOnce(reply(503, unknown)).mockResolvedValueOnce(reply(200, unknown)).mockResolvedValueOnce(reply(200, acknowledged))
+    const port = createHttpDocumentBusinessProvider({ tenantId: 'test', docId: 'doc', workspaceMoveReconciliation: true, csrfToken: () => 'test-csrf', request })
+    port.bindContext(() => ({ authenticated: true, principalId: 'alice', generation: 1 }))
+    expect(await port.execute(move)).toMatchObject(unknown)
+    const result = await port.query(move.operationId)
+    expect(result.javaReceipt).toEqual(acknowledged.javaReceipt)
+    expect(request.mock.calls[1][1].method).toBe('GET')
+    const [url, options] = request.mock.calls[2]
+    expect(url).toMatch(/original-operation\/reconcile$/)
+    expect(options).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'test-csrf', 'Idempotency-Key': move.operationId } })
+    expect(JSON.parse(options.body)).toEqual({ operationId: move.operationId })
+    expect(port.getPending()).toEqual([])
+  })
+
+  it('groups Java workspace targets and keeps browsable folders out of the submit choices', async () => {
+    const f = fixture({ businessFolders: [
+      { id: 'my-root', parentId: null, name: '我的空间', canWrite: true, kind: 'personal', spaceId: 'my-space' },
+      { id: 'team-root', parentId: null, name: '团队协作', canWrite: true, kind: 'shared', spaceId: 'team-space' },
+      { id: 'wiki-root', parentId: null, name: '团队手册', canWrite: false, kind: 'wiki', spaceId: 'wiki-space' },
+    ] })
+    f.tap('login-alice'); await settle()
+    const running = f.options().onDocumentAction({ action: 'move', actorId: 'alice', documentId: 'local-document' }); await settle()
+    const dialog = document.querySelector('dialog'), nav = dialog.querySelector('nav[aria-label="目录分类"]')
+    const submit = dialog.querySelector('button[type="submit"]')
+    const choices = () => [...dialog.querySelectorAll('.larkdoc-move-folder')].map(button => button.firstChild.textContent)
+    expect([...nav.querySelectorAll('button')].map(button => button.textContent)).toEqual(['我的文件夹', '共享文件夹', '全部知识库'])
+    expect(choices()).toEqual(['我的空间'])
+    nav.querySelectorAll('button')[2].click()
+    expect(choices()).toEqual(['团队手册'])
+    dialog.querySelector('.larkdoc-move-folder').click()
+    expect(submit.disabled).toBe(true)
+    nav.querySelectorAll('button')[1].click()
+    expect(choices()).toEqual(['团队协作'])
+    dialog.querySelector('.larkdoc-move-folder').click()
+    expect(submit.disabled).toBe(false)
+    submit.click()
+    expect(await running).toBe(true)
+    expect(JSON.parse(f.businessRequests.find(value => value.method === 'POST').body).folderId).toBe('team-root')
+  })
+
   it.each(['move', 'duplicate', 'delete', 'transfer-ownership'])('%s Cancel closes its native chooser with zero writes', async action => {
     const f = fixture(); f.tap('login-alice'); await settle()
     const running = f.options().onDocumentAction({ action }); await settle()
-    expect(document.querySelector('dialog')).not.toBeNull()
-    document.querySelector('dialog button[type="button"]').click()
+    const dialog = document.querySelector('dialog')
+    expect(dialog).not.toBeNull()
+    const search = dialog.querySelector('input[type="search"]')
+    if (search) {
+      search.value = '不应该提交的搜索'
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+      expect(dialog.isConnected).toBe(true)
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    } else dialog.querySelector('button[type="button"]').click()
     expect(await running).toBe(false)
     expect(document.querySelector('dialog')).toBeNull()
     expect(f.businessRequests.filter(value => value.method === 'POST')).toEqual([])
@@ -264,7 +340,9 @@ describe('Docker demo 身份与评论入口', () => {
   it('rejects an actor change and a changed duplicate source before any command, and disposes the owned port on pagehide', async () => {
     const f = fixture(); f.tap('login-alice'); await settle()
     const duplicating = f.options().onDocumentAction({ action: 'duplicate' }); await settle()
-    document.querySelector('select[name="folderId"]').value = 'folder-write'
+    const folders = document.querySelector('select[name="folderId"]')
+    folders.value = 'folder-write'
+    folders.dispatchEvent(new Event('change', { bubbles: true }))
     f.bridge.setState({ revision: '2' })
     document.querySelector('dialog button[type="submit"]').click()
     expect(await duplicating).toBe(false)

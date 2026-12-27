@@ -11,6 +11,7 @@ import { containerDepthAt, maxContainerDepthWithin, CONTAINER_NESTING_MAX, wrapC
 import { collectBlockIdFixes, sanitizeHTML } from '../../../core/documentOperations'
 import { createNetworkPolicy } from '../../../core/policy/network'
 import { getTransactionMetadata, TRANSACTION_ORIGINS } from '../../../core/transactionMetadata'
+import { stopCollaborationUndoCapture } from '../../../core/editorHistory'
 import { createTemplateLibrary } from '../../../ui/templateLibrary'
 import { filterCommands, commandFeatureOf } from '../commands'
 import { boardProviderOf } from '../../../core/embed/board-diagram'
@@ -35,7 +36,11 @@ export default {
     diagramMenuOpen: false, diagramMenuStyle: {}, diagramTypes,
   } },
   computed: {
-    filteredCommands() { return filterCommands(this.menuQuery, this.menuKind || 'slash', this.larkDocConfig, this._mobileEditorMedia?.matches ? (this.editor?.isActive('table') ? 'phone-cell' : 'phone') : (this.editor?.isActive('table') ? 'cell' : 'block')) },
+    filteredCommands() {
+      const cell = this.editor?.isActive('table')
+      const context = this._mobileEditorMedia?.matches ? (cell ? 'phone-cell' : 'phone') : (cell ? 'cell' : 'block')
+      return filterCommands(this.menuQuery, this.menuKind || 'slash', this.larkDocConfig, context, !!this._blockInsertContext)
+    },
     activeCommandId() { return this.filteredCommands[this.activeCommandIndex]?.id || '' },
     menuStyle() { return { left: `${this.menuPosition.left}px`, top: `${this.menuPosition.top}px`, ...(this.menuMaxHeight ? { maxHeight: `${this.menuMaxHeight}px` } : {}) } },
   },
@@ -48,6 +53,11 @@ export default {
   },
   beforeDestroy() { this.closeTemplateLibrary(false); this.stopTemplateMenuTracking() },
   methods: {
+    selectionColumnChoices() {
+      if (!this.writable() || !this.featureEnabled('insert') || !this.featureEnabled('columns') ||
+        !(this.editor.state.selection instanceof TextSelection) || this.editor.view.composing) return []
+      return [2, 3, 4, 5].filter(n => commandEnabled(this.larkDocConfig, 'columns' + n))
+    },
     templateInsertionAllowed() {
       return !!this.editor && !this.editor.isDestroyed && this.writable()
         && this.session?.can?.('canView') !== false && this.session?.can?.('canEdit') !== false
@@ -57,19 +67,22 @@ export default {
       if (this.menuOpen && this.menuKind === 'plus' && this._templateMenuScope) return this.templateInsertionCurrent(this._templateMenuScope) ? this._templateMenuScope : null
       if (!this.templateInsertionAllowed()) return null
       const editor = this.editor, doc = editor.state.doc
+      const block = this._blockInsertContext
+      if (block && !this.blockInsertCurrent(block)) return null
       const range = this.menuKind === 'slash' && this.slashMatch ? this.slashMatch
         : this.menuKind === 'plus' && this.savedSelection ? this.savedSelection : editor.state.selection
       try {
-        const selection = TextSelection.create(doc, range.from, range.to)
+        const selection = block ? TextSelection.near(doc.resolve(block.range.to), -1) : TextSelection.create(doc, range.from, range.to)
         return { editor, session: this.session, documentId: this.documentId, sessionDocumentId: this.session?.documentId,
           actorId: this.session?.user?.id, identityGeneration: this.session?._identityGeneration,
           privateIdentityGeneration: this.session?._privateIdentityGeneration, authorizationGeneration: this.session?._authorizationGeneration,
           templates: this.templates, network: JSON.stringify(this.larkDocConfig.network || {}), imageProxy: this.larkDocConfig.network?.imageProxy,
-          bookmark: selection.getBookmark(), doc, library: false }
+          bookmark: selection.getBookmark(), blockTo: block?.range.to, doc, library: false }
       } catch (_) { return null }
     },
     templateInsertionCurrent(scope) {
       return !!scope && !scope.invalid && (!scope.library || this._templateInsertion === scope) && this.templateInsertionAllowed()
+        && (scope.blockTo == null || this.isBlockActionEnabled('addBelow'))
         && this.editor === scope.editor && this.session === scope.session && this.documentId === scope.documentId
         && this.session?.documentId === scope.sessionDocumentId && this.templates === scope.templates
         && this.session?.user?.id === scope.actorId && this.session?._identityGeneration === scope.identityGeneration
@@ -85,9 +98,14 @@ export default {
       container.innerHTML = network.filterHtml(sanitizeHTML(template.html))
       return this.editor.schema.nodeFromJSON(network.applyDocument(DOMParser.fromSchema(this.editor.schema).parse(container).toJSON()))
     },
-    closeTemplateHistory(editor) {
-      // The PM and optional collaboration histories must both isolate a template insertion.
-      editor.state.plugins.forEach(plugin => plugin.getState(editor.state)?.undoManager?.stopCapturing?.())
+    stopCollaborationUndoCapture(editor) {
+      stopCollaborationUndoCapture(editor)
+    },
+    assignInsertedBlockIds(tr) {
+      collectBlockIdFixes(tr.doc, { doc: tr.before, mapping: tr.mapping }).forEach(({ pos, id }) => {
+        const node = tr.doc.nodeAt(pos)
+        tr.setNodeMarkup(pos, node.type, { ...node.attrs, blockId: id })
+      })
     },
     mapTemplateInsertion(scope, transaction) {
       if (!this.templateInsertionCurrent(scope)) return false
@@ -101,6 +119,11 @@ export default {
         const bookmark = scope.bookmark.map(transaction.mapping)
         const next = bookmark.resolve(scope.editor.state.doc)
         if (!previous.empty && transaction.before.textBetween(previous.from, previous.to) !== scope.editor.state.doc.textBetween(next.from, next.to)) return false
+        if (scope.blockTo != null) {
+          const block = transaction.mapping.mapResult(scope.blockTo, -1)
+          if (block.deletedBefore) return false
+          scope.blockTo = block.pos
+        }
         scope.bookmark = bookmark
         scope.doc = scope.editor.state.doc
         return true
@@ -133,9 +156,15 @@ export default {
           this.error = '容器嵌套最多 5 层'
           return false
         }
-        this.closeTemplateHistory(editor)
-        const inserted = editor.chain().command(({ tr }) => { closeHistory(tr); return true })
-          .insertContentAt({ from: selection.from, to: selection.to }, content.content.toJSON(), { updateSelection: true })
+        this.stopCollaborationUndoCapture(editor)
+        const inserted = editor.chain().command(({ commands, tr }) => {
+          closeHistory(tr)
+          if (scope.blockTo != null && !this.placeParagraphBelow(tr, scope.blockTo)) return false
+          const { from, to } = scope.blockTo == null ? selection : tr.selection
+          const accepted = commands.insertContentAt({ from, to }, content.content.toJSON(), { updateSelection: true })
+          if (!accepted) tr.setMeta('preventDispatch', true)
+          return accepted
+        })
           .command(({ tr }) => {
             // StarterKit's TrailingNode would append an unkeyed node in a second
             // transaction. Include that same node before assigning IDs so a
@@ -148,15 +177,13 @@ export default {
               }
             }
             if (this.effectiveMaxLength > 0 && editor.storage.characterCount.characters({ node: tr.doc }) > this.effectiveMaxLength) { tr.setMeta('preventDispatch', true); return false }
-            collectBlockIdFixes(tr.doc, { doc: tr.before, mapping: tr.mapping }).forEach(({ pos, id }) => {
-              const node = tr.doc.nodeAt(pos)
-              tr.setNodeMarkup(pos, node.type, { ...node.attrs, blockId: id })
-            })
+            this.assignInsertedBlockIds(tr)
             return true
           }).run()
         if (!inserted) { this.error = '模板未插入，请检查正文长度或当前编辑权限'; return false }
         editor.view.dispatch(closeHistory(editor.state.tr))
-        this.closeTemplateHistory(editor)
+        this.stopCollaborationUndoCapture(editor)
+        if (scope.blockTo != null) this.closeBlockMenu()
         this.closeCommandMenu(false)
         this.closeTemplateLibrary(false)
         this.savedSelection = null
@@ -168,6 +195,7 @@ export default {
       const scope = this.templateInsertionScope()
       if (!scope) return false
       this.closeTemplateLibrary(false)
+      if (scope.blockTo != null) this.closeBlockMenu()
       this.closeCommandMenu(false)
       scope.library = true
       this._templateInsertion = scope
@@ -229,10 +257,12 @@ export default {
         editor.view.focus()
       }
     },
-    openCommandMenu(kind, event) {
+    openCommandMenu(kind, event, blockInsert = null) {
       if (!this.writable() || !this.featureEnabled('insert')) return
       this.cancelPopupHoverClose('command')
-      if (this.menuOpen && this.menuKind === kind) { this.closeCommandMenu(true); return }
+      if (this.menuOpen && this.menuKind === kind && !this._blockInsertContext && !blockInsert) { this.closeCommandMenu(true); return }
+      if (this._blockInsertContext || blockInsert && this.menuOpen) this.closeCommandMenu()
+      this._blockInsertContext = blockInsert
       this.menuRevision += 1
       this.rememberSelection(kind === 'plus')
       this.menuKind = kind
@@ -246,7 +276,7 @@ export default {
       this.menuOpen = true
       this.headingOpen = false
       this.headingStyle = {}
-      this.closeBlockMenu()
+      if (!blockInsert) this.closeBlockMenu()
       this.trackTemplateMenu()
       this.onCommandMenuReady(this._commandMenuUi)
     },
@@ -257,7 +287,7 @@ export default {
         if (this._isBeingDestroyed || this._isDestroyed || this.effectiveReadonly || !this.menuOpen
           || revision !== this.menuRevision || kind !== this.menuKind || ui !== this._commandMenuUi || !ui.el?.isConnected) return
         this.positionCommandMenu()
-        if (kind === 'plus') {
+        if (kind === 'plus' && !this._blockInsertContext?.hover) {
           const touch = ui.el.ownerDocument.defaultView?.matchMedia?.('(max-width: 760px) and (pointer: coarse)')?.matches
           if (touch) ui.focusClose()
           else ui.focusSearch()
@@ -266,12 +296,14 @@ export default {
     },
     openEmptyBlockInsertMenu(event) {
       if (!this.writable() || !this.handleIsEmptyParagraph) return
+      if (this._blockInsertContext) this.closeCommandMenu()
       this.cancelPopupHoverClose('command')
       this.closeBlockMenu()
       const cursor = this.handleRange.from + 1
       // Hover opens this menu before the pointer click event; keep the same
       // insertion menu instead of treating that click as a second toggle.
       if (this.menuOpen && this.menuKind === 'plus') {
+        if (event?.type === 'mouseenter') this.activeCommandIndex = -1
         this.savedSelection = { from: cursor, to: cursor }
         this.trackTemplateMenu()
         this.menuTrigger = event?.currentTarget || this.menuTrigger
@@ -289,6 +321,8 @@ export default {
       if (!this.featureEnabled('insert')) { this.closeCommandMenu(); return }
       this.slashMatch = match
       if (!match || !this.writable()) { if (this.menuKind === 'slash') this.closeCommandMenu(); return }
+      if (this._blockInsertContext) this.closeCommandMenu()
+      this.slashMatch = match
       const coords = this.editor.view.coordsAtPos(match.from)
       this.menuKind = 'slash'
       this.menuQuery = match.query
@@ -315,6 +349,10 @@ export default {
       const margin = 8
       const plus = this.menuKind === 'plus'
       const win = menu.ownerDocument.defaultView
+      if (this._blockInsertContext && (!this.menuTrigger?.isConnected || win.innerWidth <= 760)) {
+        this.closeCommandMenu()
+        return
+      }
       const viewport = plus ? win.visualViewport : null
       const viewLeft = (viewport?.offsetLeft || 0) + margin
       const viewTop = (viewport?.offsetTop || 0) + margin
@@ -329,6 +367,16 @@ export default {
       const below = Math.max(0, viewBottom - anchorBottom)
       const above = Math.max(0, anchorTop - viewTop)
       const width = Math.min(rect.width || 232, viewRight - viewLeft)
+      const parent = this._blockInsertContext?.trigger.closest('.lark-doc-block-menu')?.getBoundingClientRect()
+      if (parent?.width) {
+        const right = parent.right - 1, left = parent.left - width + 1
+        if (right + width <= viewRight || left >= viewLeft) {
+          const height = Math.min(desiredHeight, 547, viewportSpace - 4)
+          this.menuPosition = { left: right + width <= viewRight ? right : left, top: Math.max(viewTop, Math.min(anchorTop, viewBottom - height - 4)) }
+          this.menuMaxHeight = height
+          return
+        }
+      }
       const sideLeft = anchorLeft - width - 4
       if (plus && sideLeft >= viewLeft && Math.max(above, below) < desiredHeight + 6) {
         const centeredTop = (anchorTop + anchorBottom - desiredHeight) / 2
@@ -358,6 +406,7 @@ export default {
       this.cancelPopupHoverClose()
       this.stopTemplateMenuTracking()
       this.menuOpen = false
+      this._blockInsertContext = null
       this.menuKind = ''
       this.menuTrigger = null
       this.menuAnchor = null
@@ -388,7 +437,22 @@ export default {
       this.activeCommandIndex = index
     },
     onEditorKeydown(event) {
-      if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !this.editor?.view.composing
+      const shortcutReady = !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !this.editor?.view.composing
+      if (shortcutReady && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey
+        && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && event.target === this.editor?.view.dom
+        && this.featureEnabled('shortcuts') && this.moveCurrentBlock?.(event.key === 'ArrowUp' ? 'moveUp' : 'moveDown')) {
+        event.preventDefault()
+        return
+      }
+      if (shortcutReady
+        && !event.repeat && event.metaKey !== event.ctrlKey && event.altKey && !event.shiftKey
+        && (event.code === 'KeyH' || (event.key || '').toLowerCase() === 'h')
+        && !event.getModifierState?.('AltGraph') && event.target === this.editor?.view.dom
+        && this.featureEnabled('shortcuts') && this.toggleSelectionBackground?.()) {
+        event.preventDefault()
+        return
+      }
+      if (shortcutReady
         && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.key || '').toLowerCase() === 'k'
         && this.featureEnabled('shortcuts') && this.writable() && this.linkCommandEnabled?.() !== false) {
         const field = event.target?.closest?.('input, textarea, select, [role="textbox"], [contenteditable="true"], [contenteditable="plaintext-only"]')
@@ -421,6 +485,12 @@ export default {
       // Picker callbacks may outlive a config or selection change. Apply the
       // same execution gate as direct commands before restoring/deleting text.
       if (item.id === 'table' && item.tableSize && (!this.menuOpen || !['plus', 'slash'].includes(this.menuKind) || !this.filteredCommands.some(entry => entry.id === 'table' && entry.submenuType === 'table'))) return
+      const block = this._blockInsertContext
+      if (block && !this.blockInsertCurrent(block)) {
+        this.closeCommandMenu(true)
+        this.error = '原位置已变化，请重新选择要添加内容的块'
+        return
+      }
       if (item.id === 'template') return item.templateLibrary ? this.openTemplateLibrary() : this.insertEditorTemplate(item.templateId)
       /**
        * P5-06：skip 项不可执行。菜单里它们本来就 `disabled`（鼠标点不动），
@@ -434,6 +504,26 @@ export default {
         return
       }
       const isTableSize = item.id === 'table' && item.tableSize
+      if (block && item.id === 'link') {
+        this.closeBlockMenu()
+        this.closeCommandMenu()
+        return this.openLinkDialog(true, block)
+      }
+      if (block && (item.id === 'blockBookmark' || item.id === 'blockWebEmbed')) {
+        this.closeBlockMenu()
+        this.closeCommandMenu()
+        return this.openEmbedDialog(item.id, block)
+      }
+      if (block && ['image', 'file'].includes(item.id)) {
+        this.closeBlockMenu()
+        this.closeCommandMenu()
+        return this.openBlockAssetPicker(item.id, block)
+      }
+      if (block) {
+        this.blockAction('addBelow', block.range)
+        if (this.editor.state.doc === block.doc) return
+        this.rememberSelection(true)
+      }
       // 开浮层 / 开选择器型命令不抢焦点（浮层自己要聚焦输入框）。
       // 🔴 内嵌网页 15 条走 commandFeatureOf 派生，**别**把 15 个 id 手抄进数组：
       // 那会和 EMBED_MENU_ITEMS 形成第二份清单，改一条就漂。

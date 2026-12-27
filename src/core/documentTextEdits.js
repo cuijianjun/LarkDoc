@@ -4,7 +4,9 @@
  * 从 `core/documentOperations.js` 原样搬出（函数体一行未改）。
  */
 import { Fragment } from '@tiptap/pm/model'
+import { TextSelection } from '@tiptap/pm/state'
 import { moveDepthAllowed } from './blocks/container-depth'
+import { dispatchIsolatedHistory } from './editorHistory'
 import { collectHeadingEntries, computeHeadingNumbers } from './headingNumbering'
 
 
@@ -25,7 +27,7 @@ export function getSlashMatch(state) {
  *
  * 与 `getSlashMatch` 的三处差异都是 02 §19.3 的行为差异，不是随手放松：
  *   1. **标题 / 列表项里也能 @**（飞书支持），所以只排除代码块，不限定 paragraph；
- *   2. `@` 前必须是词边界（行首或空白）—— 否则 `a@b.com` 一敲就弹面板；
+ *   2. 英文或数字后需空格再输入 `@`，避免在邮件地址中误触发。
  *   3. `@` 后不吞空白：查询串只到下一个空白/`@` 为止（飞书输入「@张 三」时
  *      面板会关掉，不存在「带空格查询」）。
  *
@@ -38,14 +40,19 @@ export function getMentionMatch(state) {
   const parent = $from.parent
   if (!parent.isTextblock || parent.type.name === 'codeBlock') return null
   const before = parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
-  const match = /(?:^|\s)@([^@\s]*)$/.exec(before)
+  const match = /@([^@\s]*)$/.exec(before)
   if (!match) return null
   let inCode = false
   const start = $from.parentOffset - match[1].length - 1
+  if (start > 0 && /[\p{Script=Latin}\p{Number}@]/u.test(before[match.index - 1] || '')) return null
   parent.nodesBetween(start, $from.parentOffset, (node) => {
     if (node.marks.some((mark) => mark.type.name === 'code')) inCode = true
   })
   return inCode ? null : { from: $from.pos - match[1].length - 1, to: $from.pos, query: match[1] }
+}
+
+export function literalSearchPattern(query) {
+  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
 }
 
 /**
@@ -57,7 +64,7 @@ export function getMentionMatch(state) {
 export function findTextMatches(doc, query, ranges = null) {
   if (typeof query !== 'string' || !query) return []
   const matches = []
-  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const pattern = literalSearchPattern(query)
   const occurrences = (value, push) => {
     pattern.lastIndex = 0
     let match
@@ -108,7 +115,7 @@ export function replaceText(editor, query, replacement, all = false, preparedMat
 }
 
 /** 把 [from, to) 的完整块整体移动到 target 位置；结构非法时返回 false 不动文档。 */
-export function moveBlockRange(editor, from, to, target) {
+export function moveBlockRange(editor, from, to, target, keepCaret = false) {
   let { doc } = editor.state
   if (!editor.isEditable || ![from, to, target].every(Number.isInteger) || from < 0 || from >= to || to > doc.content.size || target < 0 || target > doc.content.size || (target >= from && target <= to)) return false
   const tr = editor.state.tr
@@ -125,6 +132,7 @@ export function moveBlockRange(editor, from, to, target) {
   if (start.pos !== start.posAtIndex(first) || end.pos !== end.posAtIndex(last) || dest.pos !== dest.posAtIndex(dest.index())) return false
   const slice = doc.slice(from, to)
   if (slice.openStart || slice.openEnd) return false
+  const caret = tr.selection
   let filler = Fragment.empty
   if (!start.parent.canReplace(first, last)) {
     const empty = start.parent.type.contentMatch.defaultType?.createAndFill()
@@ -138,8 +146,11 @@ export function moveBlockRange(editor, from, to, target) {
   const destination = tr.doc.resolve(insertAt)
   if (!destination.parent.canReplace(destination.index(), destination.index(), slice.content)) return false
   tr.insert(insertAt, slice.content)
+  if (keepCaret && caret instanceof TextSelection && caret.empty && caret.from > from && caret.from < to) {
+    tr.setSelection(TextSelection.create(tr.doc, insertAt + caret.from - from)).scrollIntoView()
+  }
   tr.doc.check()
-  editor.view.dispatch(tr)
+  dispatchIsolatedHistory(editor, tr)
   return true
 }
 
@@ -164,8 +175,10 @@ export function collectOutlineState(doc) {
   for (const { node, pos, level, hidden } of headings) {
     maxHeadingLevel = Math.max(maxHeadingLevel, level)
     if (hidden) continue
-    const text = headingOutlineText(node), label = numbers.get(pos)?.label
-    outline.push({ pos, level, text: label ? `${label} ${text || '无标题'}` : text })
+    const text = headingOutlineText(node)
+    if (!text.trim()) continue
+    const label = numbers.get(pos)?.label
+    outline.push({ pos, level, text: label ? `${label} ${text}` : text })
   }
   return { outline, maxHeadingLevel }
 }

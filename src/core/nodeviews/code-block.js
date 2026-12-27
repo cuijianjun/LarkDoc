@@ -27,7 +27,7 @@ export { CODE_BLOCK_LANGUAGES, codeBlockLanguageOptions, filterCodeBlockLanguage
 /** 图表渲染防抖：源码连打时只渲染最后一帧。 */
 const DIAGRAM_DEBOUNCE = 300
 
-export function createCodeBlockNodeView(props) {
+export function createCodeBlockNodeView(props, shell) {
   const { editor, node, view, getPos, extension } = props
   const options = (extension && extension.options) || {}
   let currentNode = node
@@ -49,7 +49,8 @@ export function createCodeBlockNodeView(props) {
   // 渲染用的正文轨主题：mermaid 的 SVG 是固化色，换档必须重渲染（12 T3-01）。
   let contentTheme = readContentTheme()
   // 图表块（mermaid）直接渲染预览，与 Vditor 行为一致；「编辑源码」可切回编辑。
-  let previewShown = isDiagramLanguage(currentNode.attrs.language) && options.diagram !== false
+  const activeSource = shell && view.hasFocus() && shell.contentDOM.contains(shell.dom.ownerDocument.getSelection()?.anchorNode)
+  let previewShown = !activeSource && isDiagramLanguage(currentNode.attrs.language) && options.diagram !== false
   let toolbarMode = null // 'diagram' | 'code' —— 只有形态变了才重建工具条
   let previewMounted = false
   let collapsed = false
@@ -63,7 +64,7 @@ export function createCodeBlockNodeView(props) {
   let messageTimer = null
 
   /* ---------- DOM 骨架 ---------- */
-  const dom = el('div', 'lark-doc-code')
+  const dom = shell ? shell.dom : el('div', 'lark-doc-code')
   const ownerWindow = dom.ownerDocument.defaultView
   const phoneMedia = ownerWindow.matchMedia?.('(max-width: 760px) and (pointer: coarse)')
   const isPhone = () => Boolean(phoneMedia?.matches && ownerWindow.innerWidth <= 760)
@@ -115,18 +116,19 @@ export function createCodeBlockNodeView(props) {
   languageMenu.appendChild(languageSearchRow)
   languageMenu.appendChild(languageList)
 
-  const body = el('div', 'lark-doc-code-body')
+  const body = shell ? shell.body : el('div', 'lark-doc-code-body')
   // 高亮层只接收 highlight.js 已转义的输出；正文始终由 Tiptap 的 contentDOM 管理。
   const highlightPre = el('pre', 'lark-doc-code-highlight', { 'aria-hidden': 'true', contenteditable: 'false' })
   const highlightCode = el('code')
   highlightPre.appendChild(highlightCode)
-  const contentDOM = el('pre', 'lark-doc-code-input', { spellcheck: 'false' })
+  const contentDOM = shell ? shell.contentDOM : el('pre', 'lark-doc-code-input', { spellcheck: 'false' })
   const lineNumbers = markUi(el('div', 'lark-doc-code-line-numbers', { 'aria-hidden': 'true', contenteditable: 'false' }))
-  body.appendChild(lineNumbers)
-  body.appendChild(highlightPre)
-  body.appendChild(contentDOM)
-  dom.appendChild(toolbar)
-  dom.appendChild(body)
+  body.prepend(lineNumbers, highlightPre)
+  dom.prepend(toolbar)
+  if (!shell) {
+    body.appendChild(contentDOM)
+    dom.appendChild(body)
+  }
 
   const preview = el('div', 'lark-doc-diagram', { contenteditable: 'false' })
 
@@ -418,7 +420,8 @@ export function createCodeBlockNodeView(props) {
   /* ---------- 全量同步：把内部状态一次性刷到 DOM ---------- */
   function syncDom() {
     const diagram = isDiagram()
-    dom.className = diagram ? 'lark-doc-code lark-doc-code-diagram' : 'lark-doc-code'
+    dom.classList.remove('is-loading-controls')
+    dom.classList.toggle('lark-doc-code-diagram', diagram)
     dom.classList.toggle('is-wrapped', currentNode.attrs.wrap === true)
     dom.classList.toggle('is-collapsed', collapsed && !diagram)
     dom.classList.toggle('is-revision-delete', Boolean(currentNode.attrs.deletionRevisionId))
@@ -604,9 +607,10 @@ export function createCodeBlockNodeView(props) {
     syncDom()
   }
   function copyCode() {
-    if (destroyed || editor?.isDestroyed) return Promise.resolve()
+    if (destroyed || editor?.isDestroyed || options.canCopy?.() === false) return Promise.resolve()
     const text = currentNode.textContent
     const fallback = () => {
+      if (options.canCopy?.() === false) throw new Error('当前无权复制代码')
       const input = document.createElement('textarea')
       const previous = document.activeElement
       input.value = text

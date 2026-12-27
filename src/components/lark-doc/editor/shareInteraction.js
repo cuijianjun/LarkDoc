@@ -1,50 +1,115 @@
 /** Private actions reached only from the mounted sharing UI. */
 /* global globalThis */
+import { nextRevision } from '../../../providers/revision'
+import { editableShareSource, isApprovalShareSource } from './shareContent'
+
 export function createShareInteraction(dependencies) {
   const { INVITE_SCOPES, emptyInvitation, unresolvedInvitation, safeUrl } = dependencies
   const methods = {
-    async selectShareInviteCandidate(principalId) {
+    async selectShareInviteCandidate(selection) {
       if (unresolvedInvitation(this.shareInvitation) || this.shareInvitation.status === 'preparing' || !this.shareCan('canView') || !this.shareCan('canManagePermission')) return false
-      const candidate = this.shareDirectory.status === 'ready' && this.shareDirectory.items.find(item => item.principalId === principalId && item.kind !== 'chat' && item.kind !== 'document')
-      if (!candidate || !/^[A-Za-z0-9._-]{1,128}$/.test(candidate.principalId)) return false
+      const provider = this.session?.getProvider?.('authorization')
+      const batch = provider?.shareInviteOptions?.batch === true
+      const allowed = ['user', 'department', ...['group', 'user-group', 'agent'].filter(kind => provider?.shareSubjectKinds?.includes(kind))]
+      const selected = Array.isArray(selection) && batch ? selection : this.shareDirectory.status === 'ready'
+        ? this.shareDirectory.items.filter(item => item.principalId === selection) : []
+      if (!selected.length || selected.length > 20 || selected.some(item => !item || item.browseOnly || !/^[A-Za-z0-9._-]{1,128}$/.test(item.principalId) ||
+        ['chat', 'document'].includes(item.kind) || batch && !allowed.includes(item.kind || 'user')) ||
+        new Set(selected.map(item => item.principalId)).size !== selected.length) return false
+      const candidates = selected.map(({ principalId, displayName, kind, isExternal }) => ({ principalId, displayName: displayName || principalId, kind: kind || 'user', ...(isExternal ? { isExternal: true } : {}) }))
+      const [candidate] = candidates
       const current = this.shareReadCurrent('invitation', false)
       this._shareInviteCurrent = current
-      this.shareInvitation = { ...emptyInvitation(), candidate: { principalId, displayName: candidate.displayName || principalId }, status: 'preparing' }
+      this.shareInvitation = { ...emptyInvitation(), options: this.shareInvitation.options, candidate, status: 'preparing' }
       await this.loadShareMembers()
       if (!current() || !this.shareCan('canView') || !this.shareCan('canManagePermission')) return false
-      if (this.shareMembers.status !== 'ready' || !/^(0|[1-9][0-9]*)$/.test(this.shareMembers.authzVersion)) {
+      if (this.shareMembers.status !== 'ready' || typeof this.shareMembers.authzVersion !== 'string' || !/^(0|[1-9][0-9]*)$/.test(this.shareMembers.authzVersion)) {
         this.shareInvitation = { ...this.shareInvitation, status: 'failed', error: '无法确认当前协作者版本，请重新选择。' }; return false
       }
-      const existing = this.shareMembers.items.find(member => member.principalId === principalId)
-      const fullyRevoked = existing && existing.scopes?.length === 0 && existing.sources?.length > 0 && existing.sources.every(source => source.revoked === true && source.sourceGap === false)
-      if (existing && !fullyRevoked) {
-        this.shareInvitation = { ...this.shareInvitation, status: 'failed', error: '该用户已是协作者，请在成员管理中核对现有权限。' }; return false
+      for (const person of candidates) {
+        const existing = this.shareMembers.items.find(member => member.principalId === person.principalId)
+        if (!existing) continue
+        if ((existing.kind || 'user') !== person.kind) {
+          this.shareInvitation = { ...this.shareInvitation, status: 'failed', error: '协作者身份类型无法核对，请刷新后重新选择。' }; return false
+        }
+        const fullyRevoked = existing.scopes?.length === 0 && existing.sources?.length > 0 && existing.sources.every(source => source.revoked === true && source.sourceGap === false)
+        if (!fullyRevoked) {
+          this.shareInvitation = { ...this.shareInvitation, status: 'failed', error: batch ? `${person.displayName} 已是协作者，请在成员管理中核对现有权限。` : '该用户已是协作者，请在成员管理中核对现有权限。' }; return false
+        }
       }
       if (typeof globalThis.crypto?.randomUUID !== 'function') {
         this.shareInvitation = { ...this.shareInvitation, status: 'failed', error: '当前环境无法安全创建邀请。' }; return false
       }
-      // Each invitation owns a new source. Never reuse or overwrite Java/direct grants.
-      this.shareInvitation = { ...this.shareInvitation, status: 'confirm', expectedRevision: this.shareMembers.authzVersion, sourceGrantKey: `ui-share-${globalThis.crypto.randomUUID()}`, operationId: `share-${globalThis.crypto.randomUUID()}` }
+      const sourceGrantKey = `ui-share-${globalThis.crypto.randomUUID()}`
+      const items = batch ? candidates.map((person, index) => ({
+        ...(candidates.length > 1 && provider.shareInviteOptions.individualRoles === true ? { role: 'read' } : {}),
+        subject: person.principalId, kind: person.kind, sourceGrantKey: index === 0 ? sourceGrantKey : `ui-share-${globalThis.crypto.randomUUID()}`, sourceRevision: '1',
+      })) : null
+      this.shareInvitation = { ...this.shareInvitation, status: 'confirm', expectedRevision: this.shareMembers.authzVersion,
+        sourceGrantKey, operationId: `share-${globalThis.crypto.randomUUID()}`, ...(items ? { items, candidates } : {}) }
       return true
     },
-    setShareInviteRole(role) {
-      if (this.shareInvitation.status === 'confirm' && Object.hasOwn(INVITE_SCOPES, role)) this.shareInvitation = { ...this.shareInvitation, role }
+    prepareShareMemberChange(principalId) {
+      if (!this.collaboratorManageOpen || unresolvedInvitation(this.shareInvitation) || !this.shareCan('canView') ||
+        !this.shareCan('canManagePermission') || typeof globalThis.crypto?.randomUUID !== 'function' || principalId === this.session?.user?.id) return false
+      const member = this.shareMembers.status === 'ready' && this.shareMembers.items.find(item => item.principalId === principalId)
+      const source = editableShareSource(member)
+      if (!source || typeof source.sourceRevision !== 'string' || !/^(0|[1-9][0-9]*)$/.test(source.sourceRevision) ||
+        typeof this.shareMembers.authzVersion !== 'string' || !/^(0|[1-9][0-9]*)$/.test(this.shareMembers.authzVersion)) return false
+      this._shareInviteCurrent = this.shareReadCurrent('invitation', false)
+      this.shareInvitation = { ...emptyInvitation(), status: 'confirm', changeMember: true,
+        candidate: { principalId, displayName: member.displayName || principalId, kind: member.kind || 'user' },
+        role: source.scopes.includes('grant.manage') ? 'manage' : source.scopes.includes('document.write') ? 'edit' : 'read',
+        expectedRevision: this.shareMembers.authzVersion, sourceGrantKey: source.sourceGrantKey,
+        sourceRevision: nextRevision(source.sourceRevision),
+        ...(member.kind === 'department' ? { items: [{ subject: principalId, kind: 'department', sourceGrantKey: source.sourceGrantKey,
+          sourceRevision: nextRevision(source.sourceRevision) }] } : {}), operationId: `share-${globalThis.crypto.randomUUID()}` }
+      return true
+    },
+    setShareInviteRole(role, subject) {
+      const invitation = this.shareInvitation
+      if (invitation.items?.some(item => item.role)) {
+        if (invitation.status !== 'confirm' || !Object.hasOwn(INVITE_SCOPES, role) ||
+          !invitation.items.some(item => item.subject === subject && (item.kind !== 'department' || role !== 'manage'))) return
+        this.shareInvitation = { ...invitation, items: invitation.items.map(item => item.subject === subject ? { ...item, role } : item) }
+        return
+      }
+      if (this.shareInvitation.status === 'confirm' && Object.hasOwn(INVITE_SCOPES, role) &&
+        (role !== 'manage' || !isApprovalShareSource(this.shareInvitation) &&
+          !this.shareInvitation.items?.some(item => item.kind === 'department'))) this.shareInvitation = { ...this.shareInvitation, role }
+    },
+    setShareInviteOption(key, value) {
+      const invitation = this.shareInvitation, capabilities = this.session?.getProvider?.('authorization')?.shareInviteOptions
+      if (!this.shareCan('canManagePermission') || invitation.changeMember || !['idle', 'preparing', 'confirm'].includes(invitation.status)) return
+      if (key === 'note' ? capabilities?.notify !== true || invitation.options?.notify === false :
+        !['notify', 'includeSubpages'].includes(key) || capabilities?.[key] !== true) return
+      this.shareInvitation = { ...invitation, options: { ...invitation.options, [key]: key === 'note' ? String(value).slice(0, 500) : value === true } }
     },
     cancelShareInvitation() {
       if (!unresolvedInvitation(this.shareInvitation)) { delete this._shareReadTokens?.invitation; this._shareInviteCurrent = null; this.shareInvitation = emptyInvitation() }
     },
-    async submitShareInvitation() {
+    async submitShareInvitation(remove = false) {
       const invitation = this.shareInvitation, current = this._shareInviteCurrent
-      if (invitation.status !== 'confirm' || !current?.() || !this.shareCan('canView') || !this.shareCan('canManagePermission') || !Object.hasOwn(INVITE_SCOPES, invitation.role)) return false
-      this.shareInvitation = { ...invitation, status: 'sending', error: '' }
+      if (invitation.status !== 'confirm' || remove && !invitation.changeMember || !current?.() || !this.shareCan('canView') || !this.shareCan('canManagePermission') || !Object.hasOwn(INVITE_SCOPES, invitation.role)) return false
+      const capabilities = this.session.getProvider?.('authorization')?.shareInviteOptions
+      if (invitation.items?.some(item => item.role) && !capabilities?.individualRoles) return false
+      const notify = capabilities?.notify === true && invitation.options?.notify !== false
+      const delivery = !invitation.changeMember && (capabilities?.notify === true || capabilities?.includeSubpages === true) ? {
+        notify, includeSubpages: capabilities.includeSubpages === true && invitation.options?.includeSubpages === true,
+        note: notify ? invitation.options?.note || '' : '',
+      } : null
+      this.shareInvitation = { ...invitation, delivery, remove, status: 'sending', error: '' }
       try {
-        const result = await this.session.requestShare({ operationId: invitation.operationId, subject: invitation.candidate.principalId, originType: 'share', sourceGrantKey: invitation.sourceGrantKey,
-          expectedRevision: invitation.expectedRevision, sourceRevision: '1', scopes: INVITE_SCOPES[invitation.role].slice() })
+        const result = await this.session.requestShare({ operationId: invitation.operationId, subject: invitation.candidate.principalId,
+          ...(invitation.items ? { items: invitation.items } : invitation.candidate.kind && invitation.candidate.kind !== 'user' ? { subjectKind: invitation.candidate.kind } : {}),
+          originType: 'share', sourceGrantKey: invitation.sourceGrantKey,
+          expectedRevision: invitation.expectedRevision, sourceRevision: invitation.sourceRevision || '1',
+          scopes: remove ? [] : INVITE_SCOPES[invitation.role].slice(), ...(remove ? { revoked: true } : {}), ...(delivery ? { invitation: delivery } : {}) })
         if (!current()) return false
         return this.finishShareInvitation(result)
       } catch (error) {
         if (!current()) return false
-        this.shareInvitation = { ...invitation, status: error.status !== 'rejected' ? 'unknown' : 'failed', error: error.status !== 'rejected' ? '邀请结果尚未确认，请查询原操作。' : '邀请未提交成功，请刷新协作者后重新选择。' }
+        this.shareInvitation = { ...invitation, delivery, remove, status: error.status !== 'rejected' ? 'unknown' : 'failed', error: error.status !== 'rejected' ? '邀请结果尚未确认，请查询原操作。' : '邀请未提交成功，请刷新协作者后重新选择。' }
         return false
       }
     },
@@ -67,9 +132,19 @@ export function createShareInteraction(dependencies) {
       if (result.status === 'committed') {
         await this.loadShareMembers()
         if (!this._shareInviteCurrent?.() || this.shareInvitation.operationId !== invitation.operationId) return false
-        const member = this.shareMembers.items.find(item => item.principalId === invitation.candidate.principalId)
-        const source = member?.sources?.find(item => item.originType === 'share' && item.sourceGrantKey === invitation.sourceGrantKey && !item.revoked && !item.sourceGap && item.sourceRevision === '1')
-        const verified = !!source && INVITE_SCOPES[invitation.role].every(scope => source.scopes.includes(scope))
+        const entries = invitation.items || [{ subject: invitation.candidate.principalId, kind: invitation.candidate.kind,
+          sourceGrantKey: invitation.sourceGrantKey, sourceRevision: invitation.sourceRevision || '1' }]
+        const sourcesConfirmed = entries.every(entry => {
+          const member = this.shareMembers.items.find(item => item.principalId === entry.subject && (item.kind || 'user') === entry.kind)
+          const source = member?.sources?.find(item => item.originType === 'share' && item.sourceGrantKey === entry.sourceGrantKey &&
+            !item.sourceGap && item.sourceRevision === entry.sourceRevision)
+          const expected = INVITE_SCOPES[entry.role || invitation.role]
+          return !!source && (invitation.remove ? source.revoked === true : !source.revoked && expected.every(scope => source.scopes.includes(scope)) &&
+            (!entry.role || source.scopes.length === expected.length))
+        })
+        const delivery = invitation.delivery, receipt = result.invitation
+        const deliveryConfirmed = !delivery || receipt?.includeSubpages === delivery.includeSubpages && receipt?.notification === (delivery.notify ? 'queued' : 'skipped')
+        const verified = deliveryConfirmed && sourcesConfirmed
         this.shareInvitation = { ...this.shareInvitation, verified, error: verified ? '' : '邀请已提交，成员权限回读尚未确认，请查询原操作。' }
       }
       return result.status === 'committed'

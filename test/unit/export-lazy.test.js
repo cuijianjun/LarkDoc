@@ -6,6 +6,7 @@ import Paragraph from '@tiptap/extension-paragraph'
 import Text from '@tiptap/extension-text'
 import { DocumentSession } from '../../src/session/DocumentSession'
 import { createMemoryCommentsProvider } from '../../src/core/comments/memory-provider'
+import { versionReadScope } from '../../src/core/versioning/types'
 
 let exportLoads, loadExport, exportMarkdown, exportDocx, exportPdf
 const hosts = []
@@ -100,7 +101,7 @@ describe('exportMixin 按需加载与固定来源', () => {
       doc.setContent(content)
       await host.$nextTick()
       await vi.waitFor(() => expect(doc.getText()).toBe('QA模板库前正文'))
-      expect(host.session.user).toBeNull()
+      expect(host.session.user).toEqual({ id: 'qa-export-user', name: 'QA export' })
       expect(host.exportCanExport).toBe(true)
       expect(host.remoteExportProvider()).toBeNull()
       const before = doc.getJSON(), source = editor.state.doc
@@ -166,10 +167,10 @@ describe('exportMixin 按需加载与固定来源', () => {
     expect(host.editor.getJSON()).toEqual(source)
   })
 
-  it('real complete UI graph keeps export implementation loaders and PM in the original host', async () => {
+  it('the overlay pack owns export actions while the original host retains loaders and PM', async () => {
     const { rollup } = await import('rollup')
     const { getRollupConfig } = await import('../../rollup.config.mjs')
-    const config = getRollupConfig('feature:ui:umd')
+    const config = getRollupConfig('feature:uiOverlays:umd')
     const { output, ...input } = config
     const bundle = await rollup(input)
     try {
@@ -582,6 +583,95 @@ describe('受控远端导出接线', () => {
     expect(exportDocx).toHaveBeenCalledOnce()
     expect(provider.requestExport).not.toHaveBeenCalled()
   })
+  it('已存版本的下载在原快照上执行受控导出并按原键查询，版本切换时丢弃旧输出', async () => {
+    const { host, provider, download } = await remoteHost()
+    host.versionPreviewPageId = 'named-a'
+    host.versionPreviewPageLabel = '历史A'
+    host.versionPageReady = true
+    host._versionPageRead = {}
+    host.openExportDialog('word')
+    expect(host.exportRoute).toBe('remote')
+    host.selectExportRoute('local')
+    await host.submitExport()
+    expect(provider.requestExport).toHaveBeenCalledExactlyOnceWith({ format: 'docx', versionId: 'named-a' })
+    const gate = deferred()
+    provider.downloadConversion.mockReturnValue(gate.promise)
+    const pending = host.queryRemoteExport()
+    await vi.waitFor(() => expect(provider.downloadConversion).toHaveBeenCalledOnce())
+    host._versionPageRead = {}
+    gate.resolve({ status: 'downloaded', operationId: 'export-original', bytes: new Uint8Array([1]), mimeType: 'application/docx' })
+    await pending
+    expect(provider.queryConversion).toHaveBeenCalledExactlyOnceWith('export-original')
+    expect(download).not.toHaveBeenCalled()
+    expect(exportDocx).not.toHaveBeenCalled()
+  })
+  it.each(['markdown', 'word', 'pdf'])('本地预览的 %s 导出固定使用已存快照，并保持下载和打印策略', async format => {
+    const { host, provider } = await remoteHost()
+    const snapshot = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '快照正文' }] }] }
+    const versionHost = document.createElement('div')
+    host.$refs.root.appendChild(versionHost)
+    host.$refs.versionPreviewHost = versionHost
+    host.versionPreviewPageId = 'named-local'
+    host.versionPreviewPageLabel = '已存版本'
+    host.versionPageReady = true
+    host._versionPageRead = {}
+    host._versionPageEditor = { getJSON: () => snapshot }
+    host.larkDocConfig = { importExport: { browserOnlyExport: true } }
+    host.session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canExport: true }) })
+    await host.session.refreshCapabilities()
+    host.versionPreview = { id: 'named-local', readScope: versionReadScope(host.session) }
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    host.openExportDialog(format)
+    expect(host.exportRoute).toBe('local')
+    expect(host.exportScopeOptions.every(option => option.value !== 'withComments')).toBe(true)
+    host.selectExportScope('withComments')
+    await host.submitExport()
+    if (format === 'markdown') expect(exportMarkdown).toHaveBeenCalledExactlyOnceWith(snapshot, expect.objectContaining({ fileName: '已存版本', scope: 'textOnly' }))
+    if (format === 'word') expect(exportDocx).toHaveBeenCalledExactlyOnceWith(snapshot, expect.objectContaining({ fileName: '已存版本', scope: 'contentOnly' }))
+    if (format === 'pdf') {
+      expect(exportPdf).toHaveBeenCalledExactlyOnceWith(versionHost, expect.objectContaining({ title: '已存版本', scope: 'contentOnly' }))
+      expect(print).toHaveBeenCalledOnce()
+      window.dispatchEvent(new window.Event('afterprint'))
+    }
+    expect(provider.requestExport).not.toHaveBeenCalled()
+    expect(host.editor.getText()).toBe('固定来源正文')
+    host.session.providers.security = { policy: { [format === 'pdf' ? 'canPrint' : 'canDownload']: false } }
+    expect(host.canExportSavedVersion(format)).toBe(false)
+    delete host.session.providers.security
+    await host.session.refreshCapabilities(true)
+    expect(host.exportCanExport).toBe(true)
+    expect(host.canExportSavedVersion(format)).toBe(false)
+    expect(host.createExportContext(format, 'contentOnly')).toBeNull()
+    host.versionPreview.readScope = versionReadScope(host.session)
+    expect(host.canExportSavedVersion(format)).toBe(true)
+    host.session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canExport: false }) })
+    await host.session.refreshCapabilities()
+    expect(host.canExportSavedVersion(format)).toBe(false)
+  })
+  it('宿主可复核已加载版本的新输出权限，文档、版本服务和身份仍需匹配', async () => {
+    const { host } = await remoteHost()
+    host.larkDocConfig = { importExport: { browserOnlyExport: true } }
+    host.versionPreviewPageId = 'named-local'
+    host.versionPageReady = true
+    host.session.setProvider('authorization', {
+      getCapabilities: async () => ({ canView: true, canExport: true }),
+      authorizeExport: async () => true,
+    })
+    await host.session.refreshCapabilities()
+    const previous = versionReadScope(host.session)
+    host.versionPreview = { id: 'named-local', readScope: previous }
+    await host.session.refreshCapabilities(true)
+    expect(versionReadScope(host.session)).not.toBe(previous)
+    expect(host.canExportSavedVersion('word')).toBe(true)
+    for (const index of [0, 1, 3]) {
+      const differentOwner = JSON.parse(previous)
+      differentOwner[index] = 'different'
+      host.versionPreview.readScope = JSON.stringify(differentOwner)
+      expect(host.canExportSavedVersion('word')).toBe(false)
+    }
+    host.versionPreview.readScope = 'invalid'
+    expect(host.canExportSavedVersion('word')).toBe(false)
+  })
   it('未知提交保留原键，换格式或标题后也只查询并下载原任务', async () => {
     const { host, provider, download } = await remoteHost()
     provider.requestExport.mockRejectedValue(Object.assign(Error('lost'), { status: 'unknown', operationId: 'export-original' }))
@@ -655,8 +745,12 @@ describe('受控远端导出接线', () => {
     const source = { versionId: 'immutable-one', sourceEpoch: '1', sourceRevision: '2', capturedSeq: '3', schemaVersion: '1', stateHash: 'sha256:' + '1'.repeat(64), contentHash: 'sha256:' + '2'.repeat(64) }
     let intent
     const request = vi.fn(async (url, options) => {
-      if (url.endsWith('/versions')) return { status: 200, json: async () => [{ ...source, tenantId: 'tenant', docId: 'doc-export', operationId: 'snapshot-one',
-        createdBy: 'alice', createdAt: '2026-11-15T00:00:00.000Z', label: 'fixed', purpose: 'manual', kind: 'manual', status: 'durable', protocolVersion: 'editor-crdt-v1', sizeBytes: 1 }] }
+      const path = new URL(url, 'https://fixture.test')
+      if (path.pathname.endsWith('/versions')) {
+        expect(path.searchParams.get('versionEvents')).toBe('title-v1')
+        return { status: 200, json: async () => [{ ...source, tenantId: 'tenant', docId: 'doc-export', operationId: 'snapshot-one',
+          createdBy: 'alice', createdAt: '2026-11-15T00:00:00.000Z', label: 'fixed', purpose: 'manual', kind: 'manual', status: 'durable', protocolVersion: 'editor-crdt-v1', sizeBytes: 1 }] }
+      }
       if (url.includes('/content?')) return { status: 200, arrayBuffer: async () => (corrupt ? new Uint8Array([7, 8, 0]) : bytes).buffer }
       intent = JSON.parse(options.body)
       return { status: 200, json: async () => ({ status: 'ready', operation: 'export', operationId: intent.operationId, tenantId: 'tenant', docId: 'doc-export',

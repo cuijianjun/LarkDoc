@@ -845,6 +845,13 @@ describe('large document snapshots preserve the public codecs', () => {
     expect(await reader.read(editor.state.doc, () => false)).toBeNull()
   })
 
+  it('omits empty headings in both foreground and background outlines without changing body numbering', async () => {
+    const editor = makeEditor('<h1 data-numbering="true">&nbsp;</h1><h1 data-numbering="true">章节</h1>')
+    const outline = collectOutline(editor.state.doc)
+    expect(outline.map(item => item.text)).toEqual(['2. 章节'])
+    expect((await createDocumentStatsReader().read(editor.state.doc)).outline).toEqual(outline)
+  })
+
   it('keeps outline labels aligned with body numbering across cached edits, restart and levels', async () => {
     const editor = makeEditor('<h1 data-numbering="true">你好</h1><h2 data-numbering="true"><strong>子标题😀</strong></h2><blockquote><h1 data-numbering="true">容器标题</h1></blockquote><h1 data-numbering="true" data-numbering-start="7">我也好</h1><h1>3. 原文编号</h1><h1 data-numbering="true">她也好</h1>')
     const reader = createDocumentStatsReader()

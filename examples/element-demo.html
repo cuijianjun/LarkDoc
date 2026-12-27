@@ -66,6 +66,8 @@
       <lark-doc
         id="editor-a"
         document-id="element-demo-attributes"
+        storage="local"
+        storage-namespace="larkdoc-element-demo"
         title="属性驱动的文档"
         theme="light"
         placeholder="试着输入正文，或输入 / 唤出命令菜单"
@@ -282,7 +284,7 @@
       },
     })
 
-    const documentHost = createHttpDocumentHost({ ...common, getIdentityState: () => identity.getState(), getSession: () => session,
+    const documentHost = createHttpDocumentHost({ ...common, documentReportImages: true, getIdentityState: () => identity.getState(), getSession: () => session,
       documentUrl: (target, { standalone = false } = {}) => { const url = new URL(location.href); url.searchParams.set('docId', target); if (standalone) url.searchParams.set('standalone', '1'); return url.href },
       reportUrl: () => { const url = new URL('./document-report.html', location.href); url.searchParams.set('tenantId', tenantId); url.searchParams.set('docId', docId); return url.href },
     })

@@ -6,6 +6,145 @@ import { normalizeReply } from '../../src/core/comments/thread'
 import { createMemoryCommentsProvider } from '../../src/core/comments/memory-provider'
 
 describe('document mention lookup state', () => {
+  const pickerHost = () => ({
+    ...commentsMixin.data(), ...commentsMixin.methods, commentRemote: true,
+    commentCan: () => true, commentAllowed: () => true,
+    $set: (object, key, value) => { object[key] = value },
+    session: { documentId: 'source', user: { id: 'alice' }, resolveMentions: vi.fn(async () => ({
+      status: 'resolved', candidates: [{ principalId: 'bob', displayName: 'Bob' }, { principalId: 'lin', displayName: '林' }],
+    })) },
+  })
+  it('056 回复 [[ 仅查文档，保留前后提及及 UTF-16 偏移', async () => {
+    const vm = pickerHost()
+    vm.onDocumentAction = vi.fn(async () => ({ status: 'resolved', candidates: [{ docId: 'p', displayName: '计划' }] }))
+    const draft = '😀 @甲 [[Pl @乙'
+    vm.setCommentDraft('thread', draft, [{ principalId: 'a', from: 3, to: 5 }, { principalId: 'b', from: 11, to: 13 }])
+    await vm.updateCommentMentionPicker('thread', draft, 10)
+    expect(vm.onDocumentAction).toHaveBeenCalledWith({ action: 'resolve-document-references', query: 'Pl', sourceDocumentId: 'source', actorId: 'alice' })
+    expect(vm.session.resolveMentions).not.toHaveBeenCalled()
+    expect(vm.commentMentionKeydown('thread', 'Enter')).toBe(true)
+    expect(vm.commentDrafts.thread).toBe('😀 @甲 计划 @乙')
+    expect(vm.commentDraftReferences.thread).toEqual([{ from: 6, to: 8, docId: 'p' }])
+    expect(vm.commentDraftMentions.thread).toEqual([{ principalId: 'a', from: 3, to: 5 }, { principalId: 'b', from: 9, to: 11 }])
+  })
+  it('056 连写 @甲[[计划 只替换最后的引用', async () => {
+    const vm = pickerHost()
+    vm.onDocumentAction = async () => ({ status: 'resolved', items: [{ docId: 'p', name: '计划书' }] })
+    vm.setCommentDraft('thread', '@甲[[计划', [{ principalId: 'a', from: 0, to: 2 }])
+    await vm.updateCommentMentionPicker('thread', '@甲[[计划')
+    expect(vm.session.resolveMentions).not.toHaveBeenCalled()
+    vm.commentMentionKeydown('thread', 'Enter')
+    expect(vm.commentDrafts.thread).toBe('@甲计划书')
+    expect(vm.commentDraftMentions.thread).toEqual([{ principalId: 'a', from: 0, to: 2 }])
+  })
+  it('057 单条回复编辑失权后保留原草稿', async () => {
+    const vm = pickerHost()
+    vm.commentEditingReply = { threadId: 't', replyId: 'r' }
+    vm.commentEditContent = '@'
+    await vm.updateDocumentMentionPicker('edit/t/r', '@')
+    vm.commentAllowed = (action, thread, reply) => !(action === 'edit' && thread === 't' && reply === 'r')
+    expect(vm.chooseDocumentMention(vm.commentMentionPicker.candidates[0])).toBe(false)
+    expect(vm.commentEditContent).toBe('@')
+  })
+  it('058 原操作已明确拒绝时保留同次查询的可读文档', async () => {
+    const vm = pickerHost()
+    const provider = { searchDocuments: async () => ({ items: [{ docId: 'p' }] }) }
+    vm.session.getProvider = () => provider
+    vm.session.resolveMentions.mockRejectedValueOnce({ status: 'unknown', operationId: 'original' })
+    vm.session.queryMentionResolution = vi.fn().mockRejectedValue({ status: 'rejected', operationId: 'original' })
+    await vm.updateDocumentMentionPicker('document', '@')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.commentMentionPicker).toMatchObject({ status: 'ready', candidates: [{ docId: 'p' }] })
+    expect(vm.session.resolveMentions).toHaveBeenCalledOnce()
+  })
+  it('056 回复支持仅有目录服务的文档查询，取消和换宿主丢弃迟到结果', async () => {
+    const vm = pickerHost()
+    let finish
+    delete vm.session.resolveMentions
+    const provider = { searchDocuments: vi.fn(async () => ({ items: [{ docId: 'p', displayName: '计划' }] })) }
+    vm.session.getProvider = () => provider
+    vm.setCommentDraft('thread', '[[计')
+    await vm.updateCommentMentionPicker('thread', '[[计')
+    expect(vm.commentMentionPicker?.status).toBe('ready')
+    expect(vm.commentMentionKeydown('thread', 'Escape')).toBe(true)
+    vm.onDocumentAction = () => new Promise(resolve => { finish = resolve })
+    const pending = vm.updateCommentMentionPicker('thread', '[[计')
+    vm.onDocumentAction = null
+    finish({ status: 'resolved', items: [{ docId: 'secret' }] })
+    await pending
+    expect(vm.commentMentionPicker?.candidates || []).toEqual([])
+    expect(vm.commentDrafts.thread).toBe('[[计')
+  })
+  it.each(['document','selection','edit/thread/reply','reply'])('057 %s 选中前复核会话和原输入位置', async scope => {
+    const vm = pickerHost()
+    const reply = scope === 'reply'
+    const set = text => {
+      if (reply) vm.setCommentDraft('thread', text)
+      else if (scope === 'selection') vm.commentCreateDraft = text
+      else if (scope === 'document') vm.commentDocumentDraft = text
+      else vm.commentEditContent = text
+    }
+    const search = () => reply ? vm.updateCommentMentionPicker('thread','@') : vm.updateDocumentMentionPicker(scope,'@')
+    const choose = () => reply ? vm.chooseCommentMention(vm.commentMentionPicker.candidates[0]) : vm.chooseDocumentMention(vm.commentMentionPicker.candidates[0])
+    set('@')
+    await search()
+    set('新草稿')
+    expect(choose()).toBe(false)
+    set('@')
+    await search()
+    vm.session._authorizationGeneration = 2
+    expect(choose()).toBe(false)
+    await search()
+    const key = value => reply ? vm.commentMentionKeydown('thread', value) : vm.documentMentionKeydown(scope, value)
+    key('ArrowDown')
+    expect(key('Enter')).toBe(true)
+    expect(vm.commentMentionPicker).toBeNull()
+  })
+  it('058 无编号的拒绝无法证明原操作已结束，保留原编号继续查', async () => {
+    const vm = pickerHost()
+    vm.session.resolveMentions.mockRejectedValueOnce({ status: 'unknown', operationId: 'original' })
+    vm.session.queryMentionResolution = vi.fn().mockRejectedValue({ status: 'rejected' })
+    await vm.updateDocumentMentionPicker('document', '@')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.commentMentionPicker).toMatchObject({ status: 'unknown', operationId: 'original' })
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.session.resolveMentions).toHaveBeenCalledOnce()
+    expect(vm.session.queryMentionResolution).toHaveBeenCalledTimes(2)
+  })
+  it('058 无编号的 blocked 不能再次提交，有编号的只查原操作，明确拒绝后可重新查询', async () => {
+    const vm = pickerHost()
+    vm.session.resolveMentions.mockRejectedValueOnce({ status: 'blocked' })
+      .mockResolvedValueOnce({ status: 'blocked', operationId: 'original' })
+    vm.session.queryMentionResolution = vi.fn(async () => ({ status: 'rejected', operationId: 'original' }))
+    await vm.updateDocumentMentionPicker('document', '@')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.session.resolveMentions).toHaveBeenCalledOnce()
+    await vm.updateDocumentMentionPicker('document', '@')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.session.queryMentionResolution).toHaveBeenCalledWith({ operationId: 'original' })
+    expect(vm.commentMentionPicker.operationId).toBeNull()
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.session.resolveMentions).toHaveBeenCalledTimes(3)
+    expect(vm.commentMentionPicker.status).toBe('ready')
+  })
+  it('058 人员回执丢失时保留文档候选与原操作，拒绝不匹配的查询回执', async () => {
+    const vm = pickerHost()
+    const provider = { searchDocuments: async () => ({ items: [{ docId: 'p', displayName: '计划' }] }) }
+    vm.session.getProvider = () => provider
+    vm.session.resolveMentions.mockRejectedValueOnce({ status: 'unknown', operationId: 'original' })
+    vm.session.queryMentionResolution = vi.fn(async () => ({ status: 'resolved', operationId: 'original', candidates: [{ principalId: 'a' }] }))
+      .mockResolvedValueOnce({ status: 'resolved', operationId: 'other', candidates: [{ principalId: 'wrong' }] })
+    await vm.updateDocumentMentionPicker('document', '@')
+    expect(vm.commentMentionPicker.status).toBe('unknown')
+    expect(vm.commentMentionPicker.candidates[0].docId).toBe('p')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.commentMentionPicker.operationId).toBe('original')
+    expect(vm.commentMentionPicker.status).toBe('unknown')
+    await vm.retryCommentMentionPicker('document')
+    expect(vm.session.resolveMentions).toHaveBeenCalledOnce()
+    expect(vm.session.queryMentionResolution.mock.calls).toEqual([[{ operationId: 'original' }], [{ operationId: 'original' }]])
+    expect(vm.commentMentionPicker.candidates.map(item => item.docId || item.principalId)).toEqual(['a','p'])
+  })
   it.each(['document', 'reply'])('queries the original unknown %s operation without another submit', async scope => {
     const resolveMentions = vi.fn(async () => { throw Object.assign(new Error('lost response'), { operationId: 'mention-original', status: 'unknown' }) })
     const queryMentionResolution = vi.fn(async () => ({ status: 'resolved', operationId: 'mention-original', candidates: [{ principalId: 'bob', displayName: 'Bob' }] }))
@@ -126,6 +265,32 @@ describe('comment mention UTF-16 metadata and safe text projections', () => {
     expect(vm.commentDrafts.thread).toBe('@Bob')
     expect(vm.commentDraftMentions.thread).toEqual([{ principalId: 'bob', from: 0, to: 4 }])
   })
+  it('offers readable documents alongside people and inserts a reply document without granting access', async () => {
+    const person = { principalId: 'bob', displayName: 'Bob' }
+    const document = { docId: 'plan', displayName: 'Plan' }
+    const searchDocuments = vi.fn(async () => ({ items: [document] }))
+    const authorization = { searchDocuments }
+    const vm = { ...commentsMixin.data(), ...commentsMixin.methods, commentRemote: true, commentAllowed: () => true,
+      $set: (object, key, value) => { object[key] = value }, loadCommentMentionReadAccess: vi.fn(),
+      session: { getProvider: () => authorization, resolveMentions: async () => ({ status: 'resolved', candidates: [person] }) } }
+    vm.setCommentDraft('thread', '😀 @')
+    await vm.updateCommentMentionPicker('thread', '😀 @', 4)
+    expect(searchDocuments).toHaveBeenCalledWith({ query: '' })
+    expect(vm.commentMentionPicker.candidates).toEqual([person, document])
+    expect(vm.chooseCommentMention(document)).toBe(true)
+    expect(vm.commentDrafts.thread).toBe('😀 Plan')
+    expect(vm.commentDraftReferences.thread).toEqual([{ docId: 'plan', from: 3, to: 7 }])
+    expect(vm.commentDraftMentions.thread).toEqual([])
+    expect(vm.loadCommentMentionReadAccess).not.toHaveBeenCalled()
+    vm.setCommentDraft('thread', '@ 😀 Plan', [], [{ docId: 'plan', from: 5, to: 9 }])
+    searchDocuments.mockResolvedValueOnce({ items: [{ docId: 'agenda', displayName: 'Agenda' }] })
+    await vm.updateCommentMentionPicker('thread', '@ 😀 Plan', 1)
+    expect(vm.chooseCommentMention(document)).toBe(false)
+    expect(vm.chooseCommentMention({ docId: 'agenda', displayName: 'Agenda' })).toBe(true)
+    expect(vm.commentDraftReferences.thread).toEqual([
+      { docId: 'agenda', from: 0, to: 6 }, { docId: 'plan', from: 10, to: 14 },
+    ])
+  })
   it.each(['mention', 'reference'])('cancelling the document draft invalidates pending %s candidates', async kind => {
     let finish
     const lookup = new Promise(resolve => { finish = resolve })
@@ -206,6 +371,32 @@ describe('whole document reply action uses the shared rich composer', () => {
     expect(ed.commentDrafts).toBeUndefined()
     ed.commentAllowed = () => false
     expect(commentsMixin.methods.beginDocumentCommentReply.call(ed, 'thread', 'reply')).toBe(false)
+  })
+  it('replaces the generated desktop reply mention when retargeting and keeps the rest of the draft', () => {
+    const thread = { id: 'thread', visibility: 'document', replies: [
+      { id: 'one', author: { id: 'alice', name: 'Alice' } },
+      { id: 'two', author: { id: 'bo', name: 'Bo' } },
+    ] }
+    const ed = {
+      commentThreads: [thread], commentCan: () => true, commentAllowed: () => true,
+      commentDocumentDraft: '给 @Chen 看资料', commentDocumentMentions: [{ principalId: 'chen', from: 2, to: 7 }],
+      commentDocumentReferences: [{ docId: 'source', from: 9, to: 11 }],
+      setCommentDocumentDraft(value, mentions, references) {
+        this.commentDocumentDraft = value
+        this.commentDocumentMentions = mentions
+        this.commentDocumentReferences = references
+      },
+    }
+    const begin = reply => commentsMixin.methods.beginDocumentCommentReply.call(ed, 'thread', reply, { mention: true })
+    expect(begin('one')).toBe(true)
+    expect(ed.commentDocumentDraft).toBe('@Alice 给 @Chen 看资料')
+    expect(begin('two')).toBe(true)
+    expect(begin('two')).toBe(true)
+    expect(ed.commentDocumentDraft).toBe('@Bo 给 @Chen 看资料')
+    expect(ed.commentDocumentMentions).toEqual([
+      { principalId: 'bo', displayName: 'Bo', from: 0, to: 3 }, { principalId: 'chen', from: 6, to: 11 },
+    ])
+    expect(ed.commentDocumentReferences).toEqual([{ docId: 'source', from: 13, to: 15 }])
   })
   it('Enter while editing saves, while IME/modifier keys never save', () => {
     let saves = 0; const vm = { ed: { saveEditedComment() { saves++ } } }

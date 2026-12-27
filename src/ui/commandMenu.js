@@ -378,8 +378,10 @@ export function createCommandMenu(options = {}) {
     grid.setAttribute('role', 'group')
     grid.setAttribute('aria-label', '选择表格行列')
     const cells = []
-    for (let row = 1; row <= 9; row += 1) {
-      for (let col = 1; col <= 9; col += 1) {
+    const size = host?.closest('[data-theme-preset="feishu"]') && window.innerWidth > 760 ? 10 : 9
+    if (size === 10) grid.classList.add('is-ten')
+    for (let row = 1; row <= size; row += 1) {
+      for (let col = 1; col <= size; col += 1) {
         const button = document.createElement('button')
         button.type = 'button'
         button.setAttribute('role', 'menuitem')
@@ -392,10 +394,10 @@ export function createCommandMenu(options = {}) {
         button.addEventListener('mousedown', event => event.preventDefault())
         button.addEventListener('click', () => { if (activeTarget(button)) call('onChoose', { id: 'table', tableSize: { rows: row, cols: col } }) })
         button.addEventListener('keydown', event => {
-          const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[event.key]
+          const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -size, ArrowDown: size }[event.key]
           if (!delta) return
           event.preventDefault(); event.stopPropagation()
-          cells[Math.max(0, Math.min(80, (row - 1) * 9 + col - 1 + delta))].node.focus()
+          cells[Math.max(0, Math.min(cells.length - 1, (row - 1) * size + col - 1 + delta))].node.focus()
         })
         cells.push({ row, col, node: button })
         grid.appendChild(button)
@@ -497,7 +499,7 @@ export function createCommandMenu(options = {}) {
     if (!submenuEl) return
     if (state.submenuType === 'table') {
       const hover = state.tableHover
-      submenuLive.output.textContent = hover ? `${hover.cols} x ${hover.rows}` : ''
+      submenuLive.output.textContent = hover ? (submenuLive.cells.length === 100 ? `${hover.rows} × ${hover.cols}` : `${hover.cols} x ${hover.rows}`) : ''
       submenuLive.cells.forEach(cell => cell.node.classList.toggle('is-preview', !!hover && cell.row <= hover.rows && cell.col <= hover.cols))
       return
     }
@@ -619,7 +621,7 @@ export function createCommandMenu(options = {}) {
 
   function renderRoot() {
     const plus = state.kind === 'plus'
-    const cls = `lark-doc-command-menu${plus ? ' is-plus' : ''}${state.kind === 'slash' ? ' is-slash' : ''}`
+    const cls = `lark-doc-command-menu${plus ? ' is-plus' : ''}${state.kind === 'slash' ? ' is-slash' : ''}${state.blockInsert ? ' is-block-insert' : ''}`
     if (el.className !== cls) el.className = cls
     if (plus && closeButton.parentNode !== head) head.prepend(closeButton)
     else if (!plus) closeButton.remove()
@@ -719,7 +721,7 @@ export function createCommandMenu(options = {}) {
 
   function mount() {
     if (!host) return
-    if (state.kind === 'plus') host.insertBefore(backdrop, el.parentNode === host ? el : anchor && anchor.parentNode === host ? anchor : null)
+    if (state.kind === 'plus' && !state.blockInsert) host.insertBefore(backdrop, el.parentNode === host ? el : anchor && anchor.parentNode === host ? anchor : null)
     else backdrop.remove()
     if (el.parentNode !== host) host.insertBefore(el, anchor && anchor.parentNode === host ? anchor : null)
     if (!listening) {

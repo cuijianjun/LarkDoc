@@ -114,6 +114,7 @@ function validateAttrs(type, attrs, definition) {
     else if (key === 'numbering') valid = typeof value === 'boolean'
     else if (key === 'numberingStart') valid = Number.isInteger(value) && value >= 1 && value <= HEADING_VALUE_MAX
     else if (type === 'heading' && key === 'numberingLevel') valid = Number.isInteger(value) && value >= 1 && value <= 9
+    else if (type === 'heading' && key === 'numberingStandalone') valid = typeof value === 'boolean'
     // 列表项起点（等价 <li value>）：null = 继续前序，数字 = 从该值起算。
     else if (key === 'numberStart') valid = value === null || (Number.isInteger(value) && value >= 1 && value <= HEADING_NUMBER_MAX)
     else if (key === 'target') valid = ['_blank', '_self'].includes(value)
@@ -311,7 +312,7 @@ export function sanitizeHTML(html) {
     'data-view-type': value => FILE_VIEW_TYPES.includes(value),
   }
   const revisionAttributes = new Set(['data-revision-id', 'data-revision-author', 'data-revision-kind', 'data-deletion-revision-id', 'data-deletion-author'])
-  const attributes = new Set(['href', 'src', 'alt', 'title', 'width', 'colspan', 'rowspan', 'colwidth', 'start', 'value', 'open', 'type', 'checked', 'disabled', 'data-type', 'data-level', 'data-width', 'data-align', 'data-original-src', 'data-attch-id', 'data-original-attch-id', 'data-crop', 'data-natural-width', 'data-natural-height', 'data-caption', 'data-code-wrap', 'data-latex', 'data-name', 'data-emoji', 'data-checked', 'data-colwidth', 'data-color', 'data-language', 'data-indent', 'data-block-id', 'data-numbering', 'data-numbering-start', 'data-numbering-level', 'data-continue-from', 'data-token', 'data-mention-kind', 'data-mention-id', 'data-department', 'data-notify', 'data-remind-at', 'data-repeat', 'data-has-time', 'data-notify-offset', 'data-item-id', 'data-duration-minutes', 'class'])
+  const attributes = new Set(['href', 'src', 'alt', 'title', 'width', 'colspan', 'rowspan', 'colwidth', 'start', 'value', 'open', 'type', 'checked', 'disabled', 'data-type', 'data-level', 'data-width', 'data-align', 'data-original-src', 'data-attch-id', 'data-original-attch-id', 'data-crop', 'data-natural-width', 'data-natural-height', 'data-caption', 'data-code-wrap', 'data-latex', 'data-name', 'data-emoji', 'data-checked', 'data-colwidth', 'data-color', 'data-language', 'data-indent', 'data-block-id', 'data-numbering', 'data-numbering-start', 'data-numbering-level', 'data-numbering-standalone', 'data-continue-from', 'data-token', 'data-mention-kind', 'data-mention-id', 'data-department', 'data-notify', 'data-remind-at', 'data-repeat', 'data-has-time', 'data-notify-offset', 'data-item-id', 'data-duration-minutes', 'class'])
   Array.from(container.querySelectorAll('*')).forEach((element) => {
     if (!container.contains(element)) return
     const tag = element.tagName.toUpperCase()
@@ -370,6 +371,7 @@ export function sanitizeHTML(html) {
       else if ((name === 'data-attch-id' || name === 'data-original-attch-id') && (!['IMG', 'FIGURE'].includes(tag) || !safeAttachmentId(attribute.value))) element.removeAttribute(name)
       else if (name === 'class' && !/^(language-[\w+-]+|tiptap-mathematics-render)$/.test(attribute.value)) element.removeAttribute(name)
       else if (name === 'data-numbering-level' && !/^[1-9]$/.test(attribute.value)) element.removeAttribute(name)
+      else if (name === 'data-numbering-standalone' && attribute.value !== 'true') element.removeAttribute(name)
       else if (name === 'data-align' && !['left', 'center', 'right'].includes(attribute.value)) element.removeAttribute(name)
       // 提及（P4-01）：身份属性必须落进 schema 认识的形态 —— 放行一个畸形值，
       // 结果是「粘贴一段带 @ 的富文本 → 整篇 setContent 抛错」，比丢掉 attr 严重得多。

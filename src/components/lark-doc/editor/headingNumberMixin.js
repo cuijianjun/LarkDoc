@@ -10,6 +10,8 @@
  * computeHeadingNumbers / computeOrderedListNumbers 每帧算出来 —— 删除、移动、
  * 插入后编号自动更新，不需要任何补丁逻辑。
  */
+import { withIsolatedHistory } from '../../../core/editorHistory'
+
 // 编号值上限，与 documentOperations.HEADING_NUMBER_MAX 保持一致。
 const NUMBER_MAX = 999
 
@@ -33,6 +35,10 @@ export default {
   methods: {
     headingNumberTargetPos() {
       const pos = this.headingNumberMenu.pos
+      if (this.headingNumberMenu.kind === 'list' && this._headingNumberMenuDocument !== this.editor?.state.doc) {
+        this.closeHeadingNumberMenu({ restoreFocus: true })
+        return -1
+      }
       if (this.editor && Number.isInteger(pos) && pos >= 0) return pos
       return this.handleRange?.from ?? -1
     },
@@ -43,6 +49,7 @@ export default {
     /** 由编号按钮的 click 回调触发（extensions.js 里的 widget 拿不到 Vue 实例）。 */
     openHeadingNumberMenu(payload) {
       if (!this.writable() || !payload) return
+      this._headingNumberMenuDocument = this.editor?.state.doc
       const value = Number(payload.value)
       this.headingNumberMenu = {
         open: true,
@@ -65,6 +72,7 @@ export default {
     },
     closeHeadingNumberMenu({ restoreFocus = false } = {}) {
       if (!this.headingNumberMenu.open) return
+      this._headingNumberMenuDocument = null
       this.headingNumberMenu = { open: false, kind: 'heading', pos: -1, label: '', level: 1, value: null, canContinue: false, rect: null }
       this.headingNumberMenuStyle = {}
       this.headingNumberEditing = false
@@ -90,16 +98,20 @@ export default {
      */
     applyBlockNumberStart(pos, value) {
       if (!this.editor || !Number.isInteger(pos)) return false
-      if (this.headingNumberMenu.kind === 'list') return this.editor.commands.setLarkDocListItemNumber(pos, value)
+      if (this.headingNumberMenu.kind === 'list') {
+        return withIsolatedHistory(this.editor, () => this.editor.commands.setLarkDocListItemNumber(pos, value))
+      }
       return this.editor.commands.setLarkDocHeadingNumber(pos, { numbering: true, numberingStart: value })
     },
     headingNumberAction(id) {
       const pos = this.headingNumberTargetPos()
       if (!this.writable() || pos < 0 || !this.editor) return
       if (id === 'continue') {
-        // 列表的「继续编号」多一种语义：首项可以接上**前面紧邻**的另一个列表的序号
+        // 列表的「继续编号」多一种语义：首项可以接上同容器上一个列表的序号
         //（两个相邻列表都从 1. 开始时，只清起点等于什么都没做）。
-        if (this.headingNumberMenu.kind === 'list') this.editor.commands.continueLarkDocListNumber(pos)
+        if (this.headingNumberMenu.kind === 'list') {
+          withIsolatedHistory(this.editor, () => this.editor.commands.continueLarkDocListNumber(pos))
+        }
         else this.applyBlockNumberStart(pos, null)
         this.closeHeadingNumberMenu({ restoreFocus: true })
         return
@@ -165,7 +177,7 @@ export default {
       const node = this.editor.state.doc.nodeAt(pos)
       if (!node || node.type.name !== 'heading') { this.error = '只有标题可以加编号'; return false }
       this.editor.commands.toggleLarkDocHeadingNumber(pos)
-      this.$nextTick(() => this.positionBlockHandle(this.handleRange || this.currentBlockRange()))
+      this.$nextTick(() => this.positionBlockHandle(this.handleRange, true))
       return true
     },
     headingNumberingActive() {

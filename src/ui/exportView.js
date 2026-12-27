@@ -9,6 +9,7 @@ import { attr, button, callHandler, makeClose, text } from './overlayShared'
 function createExportView(options) {
   const handlers = options.handlers || {}
   let current = {}
+  let returnFocus = null
   const visible = () => panel.isConnected && current.exportOpen
   const layer = text('div', 'lark-doc-export-layer')
   const toast = text('div', 'lark-doc-export-toast'); attr(toast, 'role', 'status'); attr(toast, 'aria-live', 'polite')
@@ -20,6 +21,16 @@ function createExportView(options) {
   const backdrop = text('div', 'lark-doc-export-backdrop')
   backdrop.addEventListener('click', (event) => { if (visible() && event.target === backdrop) callHandler(handlers, 'onCancelExport') })
   const panel = text('section', 'lark-doc-export-panel'); attr(panel, 'role', 'dialog'); attr(panel, 'aria-modal', 'true')
+  panel.tabIndex = -1
+  panel.addEventListener('keydown', event => {
+    if (!returnFocus || !visible() || event.key !== 'Tab' || event.defaultPrevented || event.isComposing) return
+    const controls = [...panel.querySelectorAll('button:not(:disabled), select:not(:disabled), input:checked:not(:disabled)')]
+      .filter(control => !control.closest('[hidden]'))
+    const first = controls[0], last = controls.at(-1)
+    if (!first || (event.shiftKey ? event.target !== first && event.target !== panel : event.target !== last)) return
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus({ preventScroll: true })
+  })
   const header = text('header', 'lark-doc-export-header')
   const title = text('strong', 'lark-doc-export-title')
   header.appendChild(title)
@@ -49,13 +60,16 @@ function createExportView(options) {
   panel.appendChild(header); panel.appendChild(formats); panel.appendChild(routeBox); panel.appendChild(body); panel.appendChild(footer); backdrop.appendChild(panel)
   layer.appendChild(toast); layer.appendChild(backdrop)
   function update(state) {
+    const active = panel.getRootNode().activeElement
+    const ownedFocus = panel.contains(active)
+    const focusedScope = returnFocus && radios.contains(active) ? active.value : null
     current = state
     setText(toastMessage, state.exportToast || (state.exportPendingOperationId ? state.exportCanExport ? '原导出请求待查询。' : '原导出请求已保留，当前无权查询。' : ''))
     query.hidden = !state.exportPendingOperationId
     query.disabled = !state.exportCanExport || !!state.exportBusy
     routeBox.hidden = !!state.exportFormatPicker || !state.exportRemoteAvailable && state.exportRoute !== 'remote'
     route.value = state.exportRoute === 'remote' ? 'remote' : 'local'
-    route.disabled = !state.exportCanExport || !!state.exportBusy
+    route.disabled = !state.exportCanExport || !!state.exportBusy || state.exportRouteLocked === true
     route.querySelector('[value=remote]').disabled = !state.exportRemoteAvailable
     setText(description, state.exportRouteDescription)
     setText(title, state.exportPanelTitle)
@@ -83,6 +97,19 @@ function createExportView(options) {
       radio.appendChild(input); radio.appendChild(wallpaper); label.appendChild(radio); label.appendChild(text('span', 'lark-doc-export-option-text', option.label)); radios.appendChild(label)
     })
     syncChildren(layer, [{ node: toast, on: !!state.exportToast || !!state.exportPendingOperationId }, { node: backdrop, on: !!state.exportOpen }])
+    if (!state.exportOpen) {
+      const trigger = returnFocus
+      returnFocus = null
+      if (trigger?.isConnected && !trigger.disabled && ownedFocus) trigger.focus({ preventScroll: true })
+    } else if (!returnFocus && state.exportReturnFocus?.isConnected) {
+      returnFocus = state.exportReturnFocus
+      panel.focus({ preventScroll: true })
+    } else if (focusedScope !== null) {
+      const next = [...radios.querySelectorAll('input:not(:disabled)')].find(input => input.value === focusedScope)
+      ;(next || panel).focus({ preventScroll: true })
+    } else if (returnFocus && ownedFocus && (!active.isConnected || active.disabled || active.closest('[hidden]'))) {
+      panel.focus({ preventScroll: true })
+    }
   }
   return { el: layer, update, destroy() { if (layer.parentNode) layer.parentNode.removeChild(layer) } }
 }

@@ -16,10 +16,12 @@ export function commentAttachmentNodes(items, draft, call) {
     const root = document.createElement('div')
     root.className = 'lark-doc-comment-attachment'
     root.classList.toggle('is-draft', draft)
+    const loading = !draft && item.imageKey && !item.url && !item.retryable && !item.blocked
+    if (loading) root.dataset.commentImageKey = item.imageKey
     if (attachment?.url) {
       const image = document.createElement('img')
       image.src = attachment.url
-      image.alt = attachment.name || item.name || '评论图片'
+      image.alt = item.imageKey ? '评论图片' : attachment.name || item.name || '评论图片'
       if (draft) root.appendChild(image)
       else {
         const preview = document.createElement('button')
@@ -27,9 +29,30 @@ export function commentAttachmentNodes(items, draft, call) {
         preview.className = 'lark-doc-comment-attachment-preview'
         preview.setAttribute('aria-label', `预览评论图片${index + 1}`)
         preview.appendChild(image)
-        onMouseDownPrevent(preview, () => call?.('onPreviewAttachment', index))
+        if (item.imageKey) {
+          preview.addEventListener('mousedown', event => event.stopPropagation())
+          preview.addEventListener('click', event => {
+            event.stopPropagation()
+            call?.('onPreviewAttachment', index)
+          })
+        } else {
+          onMouseDownPrevent(preview, () => call?.('onPreviewAttachment', index))
+          preview.addEventListener('click', event => { if (event.detail === 0) call?.('onPreviewAttachment', index) })
+        }
         root.appendChild(preview)
       }
+    } else if (loading) {
+      root.classList.add('is-loading')
+      root.setAttribute('role', 'img')
+      root.setAttribute('aria-label', '正在加载评论图片')
+      root.setAttribute('aria-busy', 'true')
+    } else if (!draft && item.retryable) {
+      const retry = document.createElement('button')
+      retry.type = 'button'
+      retry.className = 'lark-doc-comment-attachment-retry'
+      retry.textContent = '重试加载图片'
+      retry.addEventListener('click', () => call?.('onPreviewAttachment', index))
+      root.appendChild(retry)
     } else {
       const label = document.createElement('span')
       label.textContent = attachment?.blocked ? attachment.blockedReason || '图片被当前网络策略拦截' : item.error || `${item.name || '图片'}${item.status === 'uploading' ? ` ${item.progress || 0}%` : ''}`

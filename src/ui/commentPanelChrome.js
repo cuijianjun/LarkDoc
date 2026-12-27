@@ -1,3 +1,4 @@
+import { createCommentMentionReadOption } from './commentPanelParts'
 /**
  * 评论面板的静态骨架 —— 容器壳体、移动端卡片、侧栏头、两个输入区、图片预览、表情选择器。
  *
@@ -7,12 +8,13 @@
  */
 
 import { iconNode } from './icon'
+import { playDocumentLikeConfetti } from './documentLikeConfetti'
 import { COMMENT_IMAGE_ACCEPT } from '../components/lark-doc/editor/commentImages'
 
 export function createCommentChrome(ctx) {
   const {
     el, state, call, onAction, richInput, richInputs, bindSubmitShortcut, bindViewerEscape,
-    isInlineDocument, hasInlineDocument, isDocumentMentionOpen, isReferenceDrawer,
+    isInlineDocument, hasInlineDocument, hasDesktopDocument, isDocumentMentionOpen, isReferenceDrawer,
     update, setNativeThreadOpen, isDestroyed,
   } = ctx
 
@@ -22,7 +24,12 @@ export function createCommentChrome(ctx) {
   const launcher = document.createElement('div'); launcher.className = 'lark-doc-comment-launcher'
   const launcherButton = document.createElement('button'); launcherButton.type = 'button'
   launcherButton.setAttribute('aria-label', '展开评论'); launcherButton.setAttribute('aria-expanded', 'false')
-  launcherButton.appendChild(iconNode('mode-comment', 18)); launcher.appendChild(launcherButton)
+  launcherButton.title = '展开评论'
+  const launcherLabel = document.createElement('span')
+  launcherLabel.className = 'lark-doc-comment-launcher-label'
+  launcherLabel.textContent = '评论'
+  launcherButton.append(launcherLabel, iconNode('comment-sidebar', 18), iconNode('comment-launcher', 18, 'lark-doc-comment-launcher-outline'))
+  launcher.appendChild(launcherButton)
   launcherButton.addEventListener('mousedown', event => event.preventDefault())
   launcherButton.addEventListener('click', () => {
     if (!isDestroyed() && launcherButton.isConnected && state.launcher?.visible && !state.sidebarOpen && !state.composer?.open) call('onToggleSidebar')
@@ -35,6 +42,7 @@ export function createCommentChrome(ctx) {
   notice.setAttribute('aria-atomic', 'true')
   documentHeading.className = 'lark-doc-document-comment-heading'
   documentHeading.textContent = '全文评论'
+  documentHeading.tabIndex = -1
   const mobileSheet = document.createElement('section')
   mobileSheet.className = 'lark-doc-comment-mobile-sheet'
   mobileSheet.setAttribute('role', 'dialog')
@@ -66,7 +74,8 @@ export function createCommentChrome(ctx) {
   collapseButton.type = 'button'
   collapseButton.className = 'lark-doc-comment-sidebar-collapse'
   collapseButton.setAttribute('aria-label', '收起评论侧栏')
-  collapseButton.appendChild(iconNode('chevron-right', 18))
+  collapseButton.title = '收起评论'
+  collapseButton.appendChild(iconNode('chevron-right', 16))
   collapseButton.addEventListener('click', () => call('onToggleSidebar'))
   const threadReader = document.createElement('button')
   threadReader.type = 'button'; threadReader.textContent = '逐条查看'; threadReader.setAttribute('aria-label', '逐条查看评论')
@@ -79,9 +88,88 @@ export function createCommentChrome(ctx) {
   const documentLike = document.createElement('section')
   documentLike.className = 'lark-doc-document-like'
   const likeButton = document.createElement('button'); likeButton.type = 'button'
-  likeButton.appendChild(iconNode('document-like', 32))
-  onAction(likeButton, () => { if (el.isConnected && hasInlineDocument() && !likeButton.disabled) call('onDocumentLike') })
+  const likeBurst = document.createElement('span'); likeBurst.className = 'lark-doc-document-like-burst'
+  likeBurst.setAttribute('aria-hidden', 'true')
+  for (let index = 0; index < 8; index++) {
+    const particle = document.createElement('i')
+    particle.style.setProperty('--particle-angle', `${index * 45}deg`)
+    particle.style.setProperty('--particle-delay', `${index * 33.33}ms`)
+    likeBurst.appendChild(particle)
+  }
+  likeButton.append(iconNode('document-like', 60), likeBurst)
+  const likeDocument = likeButton.ownerDocument
+  const likeView = likeDocument.defaultView
+  const mobileLike = /mobile|android|iphone|ipad|phone|openharmony/i.test(likeView.navigator.userAgent)
+  let likeHoverStarted, likeTouchStart, likeActivation, stopConfetti, likeUnlockTimer
+  const unlockLike = () => {
+    likeView.clearTimeout(likeUnlockTimer)
+    likeUnlockTimer = undefined
+    likeButton.classList.remove('is-celebrating')
+  }
+  const endLikeCelebration = event => {
+    if (event.target === likeButton && event.animationName === 'ld-document-like-circle') unlockLike()
+  }
+  likeButton.addEventListener('animationend', endLikeCelebration)
+  likeButton.addEventListener('animationcancel', endLikeCelebration)
+  likeButton.addEventListener('pointerenter', () => { likeHoverStarted = likeView.performance.now() })
+  likeButton.addEventListener('pointerleave', () => { likeHoverStarted = undefined })
+  likeButton.addEventListener('pointerdown', event => {
+    likeTouchStart = event.pointerType === 'touch' ? { x: event.clientX, y: event.clientY, time: likeView.performance.now() } : undefined
+    likeButton.classList.toggle('is-like-touch-hover', !!likeTouchStart)
+  })
+  likeButton.addEventListener('pointerup', () => likeButton.classList.remove('is-like-touch-hover'))
+  likeButton.addEventListener('pointercancel', () => {
+    likeTouchStart = undefined
+    likeButton.classList.remove('is-like-touch-hover')
+  })
+  const updateLikeMotion = (play = false) => {
+    stopConfetti?.()
+    stopConfetti = undefined
+    unlockLike()
+    likeButton.classList.remove('is-like-touch-hover')
+    if (play && likeActivation && !likeDocument.hidden && !likeView.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      likeButton.classList.add('is-celebrating')
+      // A host stylesheet can suppress the 1133ms CSS animation and its end event.
+      likeUnlockTimer = likeView.setTimeout(unlockLike, 1200)
+      stopConfetti = playDocumentLikeConfetti(likeButton, {
+        ...likeActivation, delay: Math.max(0, 400 - (likeView.performance.now() - likeActivation.time)),
+      })
+    }
+    likeActivation = undefined
+  }
+  const cancelHiddenLikeMotion = () => {
+    if (likeDocument.hidden) {
+      likeHoverStarted = undefined
+      likeTouchStart = undefined
+      updateLikeMotion()
+    }
+  }
+  likeDocument.addEventListener('visibilitychange', cancelHiddenLikeMotion)
+  const destroyLikeMotion = () => {
+    likeDocument.removeEventListener('visibilitychange', cancelHiddenLikeMotion)
+    updateLikeMotion()
+  }
+  onAction(likeButton, event => {
+    event.stopPropagation()
+    if (!el.isConnected || !hasInlineDocument() || likeButton.disabled || likeButton.classList.contains('is-celebrating')) return
+    const time = likeView.performance.now()
+    const liked = likeButton.getAttribute('aria-pressed') === 'true'
+    const touch = event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents
+    const start = likeTouchStart
+    likeTouchStart = undefined
+    if (touch && start && (Math.abs(event.clientX - start.x) > 5 || Math.abs(event.clientY - start.y) > 5 || (liked && time - start.time >= 300))) return
+    updateLikeMotion()
+    if (!liked) {
+      const hoverStart = touch ? start?.time : likeHoverStarted
+      likeActivation = {
+        time, mobile: mobileLike || !!touch,
+        hoverTime: event.detail && hoverStart !== undefined ? Math.max(0, time - hoverStart - 300) : 0,
+      }
+    }
+    call('onDocumentLike')
+  })
   const likeCaption = document.createElement('p'); likeCaption.textContent = '真诚点赞，手留余香'
+  likeCaption.setAttribute('aria-live', 'polite')
   const likeCount = document.createElement('span'), likeStatus = document.createElement('span'); likeStatus.setAttribute('role', 'status')
   documentLike.append(likeButton, likeCount, likeCaption, likeStatus)
 
@@ -94,6 +182,10 @@ export function createCommentChrome(ctx) {
   }
   const composerHead = document.createElement('div')
   composerHead.className = 'lark-doc-comment-head'
+  const composerPrivateIndicator = iconNode('comment-private', 14, 'lark-doc-comment-private')
+  composerPrivateIndicator.setAttribute('role', 'img')
+  composerPrivateIndicator.setAttribute('aria-label', '私有评论')
+  composerPrivateIndicator.hidden = true
   const composerQuote = document.createElement('span')
   composerQuote.className = 'lark-doc-comment-quote'
   const composerCancelEmpty = document.createElement('button')
@@ -102,10 +194,24 @@ export function createCommentChrome(ctx) {
   composerCancelEmpty.setAttribute('aria-label', '取消新评论')
   composerCancelEmpty.textContent = '×'
   composerCancelEmpty.addEventListener('click', () => callComposer('onComposerCancel'))
-  composerHead.append(composerQuote, composerCancelEmpty)
+  composerHead.append(composerPrivateIndicator, composerQuote, composerCancelEmpty)
   const composerAuthor = document.createElement('div')
   composerAuthor.className = 'lark-doc-comment-composer-author'
-  const composerInput = richInput('lark-doc-comment-input-zone', '输入评论', '输入评论', value => callComposer('onComposerDraft', value))
+  const composerAvatar = document.createElement('span')
+  composerAvatar.className = 'lark-doc-comment-avatar has-initials'
+  composerAvatar.setAttribute('aria-hidden', 'true')
+  const composerAuthorName = document.createElement('span')
+  composerAuthor.append(composerAvatar, composerAuthorName)
+  const composerInput = richInput('lark-doc-comment-input-zone', '输入评论', '输入评论', (value, event) => callComposer('onComposerDraft', value, event))
+  composerInput.addEventListener('comment-keydown', ({ detail: event }) => {
+    if (!event.isComposing && call('onDocumentMentionKeydown', 'selection', event.key) === true) event.preventDefault()
+  })
+  const composerMentionPicker = document.createElement('div')
+  composerMentionPicker.className = 'lark-doc-comment-mention-picker'
+  composerMentionPicker.setAttribute('role', 'listbox')
+  composerMentionPicker.setAttribute('aria-label', '提及候选人')
+  composerMentionPicker.hidden = true
+  const selectionMentionRead = createCommentMentionReadOption((key, checked) => callComposer('onCommentMentionReadChange', 'selection', key, checked))
   const composerInputRow = document.createElement('div')
   composerInputRow.className = 'lark-doc-comment-input'
   composerInputRow.appendChild(composerInput)
@@ -119,12 +225,16 @@ export function createCommentChrome(ctx) {
   composerImageInput.type = 'file'; composerImageInput.multiple = true
   composerImageInput.accept = COMMENT_IMAGE_ACCEPT
   composerImageInput.className = 'lark-doc-file-input'
+  composerImageInput.hidden = true
   composerImageInput.dataset.commentImageScope = 'selection'
   composerImageInput.setAttribute('aria-label', '选择评论图片')
   composerImageInput.addEventListener('change', event => callComposer('onUploadImage', 'selection', event))
   composerInputRow.append(composerImageButton, composerImageInput)
   const composerImageDrafts = document.createElement('div')
   composerImageDrafts.className = 'lark-doc-comment-attachments'
+  const composerField = document.createElement('div')
+  composerField.className = 'lark-doc-comment-selection-field'
+  composerField.append(composerInputRow, composerImageDrafts, selectionMentionRead.label)
 
   const composerActions = document.createElement('div')
   composerActions.className = 'lark-doc-comment-edit-actions'
@@ -133,6 +243,49 @@ export function createCommentChrome(ctx) {
   composerPrivate.type = 'checkbox'
   composerPrivate.addEventListener('change', event => callComposer('onComposerPrivate', event.target.checked))
   composerPrivateLabel.append(composerPrivate, document.createTextNode('私密评论'))
+  const composerMore = document.createElement('details')
+  composerMore.className = 'lark-doc-comment-draft-more'
+  const composerMoreTrigger = document.createElement('summary')
+  composerMoreTrigger.setAttribute('aria-label', '评论设置')
+  composerMoreTrigger.appendChild(iconNode('more', 16))
+  const composerPrivateMenu = document.createElement('div')
+  composerPrivateMenu.className = 'lark-doc-comment-draft-options'
+  const composerPrivateRow = document.createElement('div')
+  const composerPrivateIcon = iconNode('comment-private', 18)
+  composerPrivateIcon.setAttribute('aria-hidden', 'true')
+  const composerPrivateTitle = document.createElement('span')
+  composerPrivateTitle.textContent = '私有评论'
+  const composerPrivateSwitch = document.createElement('button')
+  composerPrivateSwitch.type = 'button'
+  composerPrivateSwitch.className = 'lark-doc-comment-switch'
+  composerPrivateSwitch.setAttribute('role', 'switch')
+  composerPrivateSwitch.setAttribute('aria-label', '私有评论')
+  const switchHandle = document.createElement('span')
+  switchHandle.className = 'lark-doc-comment-switch-handler'
+  switchHandle.setAttribute('aria-hidden', 'true')
+  composerPrivateSwitch.appendChild(switchHandle)
+  onAction(composerPrivateSwitch, () => {
+    if (composerMore.open) callComposer('onComposerPrivate', state.composer?.privateOn !== true)
+  })
+  const composerPrivateHint = document.createElement('p')
+  composerPrivateRow.append(composerPrivateIcon, composerPrivateTitle, composerPrivateSwitch)
+  composerPrivateMenu.append(composerPrivateRow, composerPrivateHint)
+  composerMore.append(composerMoreTrigger, composerPrivateMenu)
+  composerMoreTrigger.addEventListener('mousedown', event => event.preventDefault())
+  composerMoreTrigger.addEventListener('click', event => {
+    if (event.detail === 0 || event.pointerType === 'touch' || event.pointerType === 'pen') return
+    event.preventDefault()
+    composerMore.open = true
+  })
+  composerMore.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') composerMore.open = true
+  })
+  composerMore.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse' && !composerMore.contains(composerMore.getRootNode().activeElement)) composerMore.open = false
+  })
+  composerMore.addEventListener('focusout', event => {
+    if (!composerMore.contains(event.relatedTarget) && !composerMore.matches(':hover')) composerMore.open = false
+  })
   const composerCancel = document.createElement('button')
   composerCancel.type = 'button'
   composerCancel.className = 'lark-doc-comment-action is-outlined'
@@ -148,7 +301,7 @@ export function createCommentChrome(ctx) {
   bindSubmitShortcut(composerInput, composerSend)
   bindViewerEscape(composerInput)
   composerActions.append(composerPrivateLabel, composerCancel, composerSend)
-  composer.append(composerHead, composerAuthor, composerInputRow, composerImageDrafts, composerActions)
+  composer.append(composerHead, composerAuthor, composerField, composerMentionPicker, composerActions)
 
   const documentComposer = document.createElement('section')
   documentComposer.className = 'lark-doc-document-composer'
@@ -211,15 +364,50 @@ export function createCommentChrome(ctx) {
   documentComposerTools.append(documentComposerImageButton, documentComposerImageInput)
   const documentComposerMore = document.createElement('button'); documentComposerMore.type = 'button'
   documentComposerMore.className = 'lark-doc-document-comment-more'; documentComposerMore.setAttribute('aria-label', '更多全文评论操作'); documentComposerMore.setAttribute('aria-expanded', 'false')
-  documentComposerMore.appendChild(iconNode('more', 20))
+  const documentMoreIcon = iconNode('more', 20)
+  documentComposerMore.appendChild(documentMoreIcon)
+  const documentPrivateDialog = document.createElement('div')
+  documentPrivateDialog.className = 'lark-doc-comment-draft-options lark-doc-document-comment-options'
+  documentPrivateDialog.setAttribute('role', 'dialog'); documentPrivateDialog.setAttribute('aria-label', '私有评论设置')
+  documentPrivateDialog.hidden = true; documentPrivateDialog.tabIndex = -1
+  const documentPrivateRow = document.createElement('div')
+  const documentPrivateTitle = document.createElement('span'); documentPrivateTitle.textContent = '私有评论'
+  const documentPrivateSwitch = document.createElement('button'); documentPrivateSwitch.type = 'button'
+  documentPrivateSwitch.className = 'lark-doc-comment-switch'; documentPrivateSwitch.setAttribute('role', 'switch'); documentPrivateSwitch.setAttribute('aria-label', '私有评论')
+  const documentPrivateHandle = document.createElement('span'); documentPrivateHandle.className = 'lark-doc-comment-switch-handler'; documentPrivateHandle.setAttribute('aria-hidden', 'true')
+  documentPrivateSwitch.appendChild(documentPrivateHandle)
+  onAction(documentPrivateSwitch, () => callDocumentComposer('onDocumentComposerPrivate', state.documentComposer?.privateOn !== true))
+  const documentPrivateHint = document.createElement('p'); documentPrivateHint.textContent = '开启后，仅提及的协作者、文档所有者、有文档管理权限的用户可见。'
+  documentPrivateRow.append(documentPrivateTitle, documentPrivateSwitch); documentPrivateDialog.append(documentPrivateRow, documentPrivateHint)
+  const closeDocumentOptions = (restoreFocus = false) => {
+    if (documentPrivateDialog.hidden) return
+    documentPrivateDialog.hidden = true
+    documentComposerMore.setAttribute('aria-expanded', 'false')
+    if (restoreFocus) documentComposerMore.focus({ preventScroll: true })
+  }
   onAction(documentComposerMore, () => {
     if (!el.isConnected || !hasInlineDocument()) return
+    if (hasDesktopDocument()) {
+      if (!documentPrivateDialog.hidden) { closeDocumentOptions(true); return }
+      documentPrivateDialog.hidden = false
+      documentComposerMore.setAttribute('aria-expanded', 'true')
+      ;(documentPrivateSwitch.disabled ? documentPrivateDialog : documentPrivateSwitch).focus({ preventScroll: true })
+      return
+    }
     const open = documentComposerMore.getAttribute('aria-expanded') !== 'true'
     documentComposerMore.setAttribute('aria-expanded', String(open)); documentComposerActions.hidden = !open
+  })
+  documentComposer.addEventListener('keydown', event => {
+    if (documentPrivateDialog.hidden || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+    event.preventDefault(); event.stopPropagation(); closeDocumentOptions(true)
+  }, true)
+  documentComposer.addEventListener('focusout', event => {
+    if (!documentPrivateDialog.contains(event.relatedTarget) && event.relatedTarget !== documentComposerMore) closeDocumentOptions()
   })
   const backToTop = document.createElement('button'); backToTop.type = 'button'
   backToTop.className = 'lark-doc-comment-back-top'; backToTop.setAttribute('aria-label', '返回顶部'); backToTop.title = '返回顶部'
   backToTop.appendChild(iconNode('move-up', 22)); onAction(backToTop, () => { if (el.isConnected && hasInlineDocument()) call('onBackToTop') })
+  const documentMentionRead = createCommentMentionReadOption((key, checked) => callDocumentComposer('onCommentMentionReadChange', 'document', key, checked))
   const documentComposerImages = document.createElement('div')
   documentComposerImages.className = 'lark-doc-comment-attachments'
   const documentComposerActions = document.createElement('div')
@@ -234,7 +422,7 @@ export function createCommentChrome(ctx) {
   documentComposerSend.type = 'button'; documentComposerSend.textContent = '发送'; onAction(documentComposerSend, () => callDocumentComposer('onDocumentComposerSubmit'))
   bindSubmitShortcut(documentComposerInput, documentComposerSend)
   documentComposerActions.append(documentComposerPrivateLabel, documentComposerCancel, documentComposerSend)
-  documentComposer.append(documentComposerTarget, documentComposerInputWrap, documentComposerPreview, documentMentionSheet, documentComposerTools, documentComposerImages, documentComposerActions)
+  documentComposer.append(documentComposerTarget, documentComposerInputWrap, documentPrivateDialog, documentComposerPreview, documentMentionSheet, documentComposerTools, documentComposerImages, documentMentionRead.label, documentComposerActions)
 
   const imageStatus = document.createElement('div')
   imageStatus.className = 'lark-doc-comment-media-status'; imageStatus.setAttribute('role', 'status')
@@ -285,7 +473,10 @@ export function createCommentChrome(ctx) {
   reactionTitle.textContent = '默认表情'
   const reactionGrid = document.createElement('div')
   reactionGrid.className = 'lark-doc-comment-reaction-grid'
-  reactionScroll.append(reactionTitle, reactionGrid)
+  const reactionStatus = document.createElement('div')
+  reactionStatus.className = 'lark-doc-comment-reaction-title'
+  reactionStatus.setAttribute('role', 'status')
+  reactionScroll.append(reactionTitle, reactionGrid, reactionStatus)
   const reactionRecentTitle = document.createElement('div')
   reactionRecentTitle.className = 'lark-doc-comment-reaction-title'
   reactionRecentTitle.textContent = '最近使用'
@@ -314,21 +505,31 @@ export function createCommentChrome(ctx) {
     emptyState,
     documentLike,
     likeButton,
+    updateLikeMotion,
+    destroyLikeMotion,
     likeCaption,
     likeCount,
     composer,
     composerHead,
+    composerPrivateIndicator,
     composerQuote,
     composerCancelEmpty,
     composerAuthor,
+    composerAvatar,
+    composerAuthorName,
     composerInput,
     composerInputRow,
     composerImageButton,
     composerImageInput,
-    composerImageDrafts,
+    composerImageDrafts, composerMentionPicker, selectionMentionRead,
     composerActions,
     composerPrivateLabel,
     composerPrivate,
+    composerMore,
+    composerMoreTrigger,
+    composerPrivateMenu,
+    composerPrivateHint,
+    composerPrivateSwitch,
     composerCancel,
     composerSend,
     documentComposer,
@@ -345,8 +546,12 @@ export function createCommentChrome(ctx) {
     documentComposerImageButton,
     documentComposerImageInput,
     documentComposerMore,
+    documentMoreIcon,
+    documentPrivateDialog,
+    documentPrivateSwitch,
+    closeDocumentOptions,
     backToTop,
-    documentComposerImages,
+    documentComposerImages, documentMentionRead,
     documentComposerActions,
     documentComposerPrivateLabel,
     documentComposerPrivate,
@@ -365,6 +570,7 @@ export function createCommentChrome(ctx) {
     reactionPicker,
     reactionScroll,
     reactionGrid,
+    reactionStatus,
     reactionRecent,
     mobileNext,
     mobileClose,

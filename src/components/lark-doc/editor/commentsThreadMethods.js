@@ -67,6 +67,66 @@ export const commentsThreadMethods = {
     return true
   },
 
+  commentMentionReadAvailable() {
+    return this.commentProvider()?.mentionReadGrant === true && this.commentCan('canManagePermission') &&
+      typeof this.session?.getProvider?.('authorization')?.listMembers === 'function'
+  },
+  currentCommentMentionReadAccess() {
+    const read = this.commentMentionReadAccess
+    return read?.session === this.session && read?.generation === this.session?._authorizationGeneration ? read : null
+  },
+  loadCommentMentionReadAccess(scope) {
+    if (!this.commentMentionReadAvailable()) return
+    this.$set(this.commentMentionReadChoices, scope, '')
+    if (this.currentCommentMentionReadAccess()?.pending) return
+    const session = this.session
+    const generation = session._authorizationGeneration
+    const current = this.commentOperationCurrent()
+    this.commentMentionReadAccess = { session, generation, readers: null, pending: true }
+    const read = this.commentMentionReadAccess
+    void session.listMembers().then(({ members }) => {
+      if (current() && generation === session._authorizationGeneration && this.commentMentionReadAccess === read) {
+        this.commentMentionReadAccess = { ...read, readers: new Set(members.filter(member => member.scopes.includes('document.read')).map(member => member.principalId)), pending: null }
+        if (this.commentMessage === '正在核对被提及者的阅读权限，请稍后发送。') this.commentMessage = ''
+        this.refreshPanels?.()
+      }
+    }).catch(() => {
+      if (current() && generation === session._authorizationGeneration && this.commentMentionReadAccess === read) {
+        this.commentMentionReadAccess = null
+        if (this.commentMessage === '正在核对被提及者的阅读权限，请稍后发送。') {
+          this.commentMessage = '暂时无法核对阅读权限，请重试发送。'
+        }
+        this.refreshPanels?.()
+      }
+    })
+  },
+  commentMentionReadOption(scope, mentions, privateComment) {
+    if (privateComment || !mentions?.length || !this.commentMentionReadAvailable()) return null
+    const read = this.currentCommentMentionReadAccess()
+    if (!read?.readers) return null
+    const missing = [...new Set(mentions.map(item => item.principalId))].filter(id => id !== this.session.user?.id && !read.readers.has(id)).sort()
+    if (!missing.length) return null
+    const key = JSON.stringify(missing)
+    return { missing, key, checked: this.commentMentionReadChoices[scope] === key }
+  },
+  setCommentMentionReadChoice(scope, key, checked) {
+    if (this.commentMentionReadAvailable()) this.$set(this.commentMentionReadChoices, scope, checked ? key : '')
+  },
+  commentMentionReadPayload(scope, mentions, privateComment) {
+    if (!mentions?.length || privateComment || !this.commentMentionReadAvailable()) return mentions === undefined ? {} : { mentions }
+    const read = this.currentCommentMentionReadAccess()
+    if (!read?.readers) {
+      if (!read?.pending) this.loadCommentMentionReadAccess(scope)
+      this.commentMessage = '正在核对被提及者的阅读权限，请稍后发送。'
+      return null
+    }
+    const option = this.commentMentionReadOption(scope, mentions, privateComment)
+    if (!option) return { mentions }
+    if (option.checked) return { mentions, grantMentionRead: option.missing }
+    // 未授权的对象保留在评论文字中，跳过结构化通知，不扩大文档权限。
+    return { mentions: mentions.filter(item => !option.missing.includes(item.principalId)) }
+  },
+
   // —— 草稿 ——
   setCommentDraft(threadId, text, mentions = this.commentDraftMentions[threadId] || [], references = this.commentDraftReferences[threadId] || []) {
     if (!threadId || !this.commentAllowed('reply', threadId)) return
@@ -79,7 +139,8 @@ export const commentsThreadMethods = {
   },
   /** 引用回复：把被引用作者写成结构化 mention（文本仍是 `@名字 `，但带身份），再顺延既有区间。 */
   quoteCommentReply(threadId, replyId) {
-    const reply = this.commentThreads.find(thread => thread.id === threadId)?.replies.find(item => item.id === replyId)
+    const thread = this.commentThreads.find(item => item.id === threadId)
+    const reply = thread?.replies.find(item => item.id === replyId)
     if (!reply) return false
     const name = this.commentAuthorName(reply.author), prefix = `@${name} `
     this.$set(this.commentReplyTargets, threadId, { commentId: reply.id, authorId: reply.author.id, authorName: name })
@@ -90,6 +151,7 @@ export const commentsThreadMethods = {
       ...(this.commentDraftMentions[threadId] || []).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))]
     const references = (this.commentDraftReferences[threadId] || []).map(item => ({ ...item, from: item.from + shift, to: item.to + shift }))
     this.setCommentDraft(threadId, prefix + draft, mentions, references)
+    if (thread.visibility !== 'private' && !this.currentCommentMentionReadAccess()?.readers) this.loadCommentMentionReadAccess(`reply/${threadId}`)
     return true
   },
   clearCommentDraft(threadId, submittedImages) {
@@ -97,6 +159,7 @@ export const commentsThreadMethods = {
     this.clearCommentDraftImages(threadId, submittedImages)
     this.$set(this.commentDrafts, threadId, '')
     this.$set(this.commentDraftMentions, threadId, [])
+    if (this.commentMentionReadChoices) this.$set(this.commentMentionReadChoices, `reply/${threadId}`, '')
     this.$set(this.commentDraftReferences, threadId, [])
     this.commentDropKey(this.commentReplyTargets, threadId)
     if (this.commentMentionPicker?.threadId === threadId) this.commentMentionPicker = null
@@ -116,9 +179,24 @@ export const commentsThreadMethods = {
   activateComment(threadId) {
     const next = threadId || ''
     const thread = this.commentThreads.find(item => item.id === next)
+    const preview = !thread && next && this.commentSummary?.find(item => item.id === next && !item.tombstone)
+    if (preview) {
+      this.commentSidebarOpen = true
+      this.commentMobileOpen = true
+      this.commentMobileScope = preview.scope
+      this.commentActiveThreadId = next
+      this.markCommentRead(next)
+      this.updateCommentPanels()
+      const current = this.commentOperationCurrent()
+      void this.loadComments().then(threads => {
+        if (current() && this.commentSidebarOpen && this.commentActiveThreadId === next &&
+          threads.some(item => item.id === next)) this.activateComment(next)
+      }).catch(() => {})
+      return
+    }
     if (next) this.commentMobileOpen = true
     if (thread) this.commentMobileScope = thread.scope === 'document' ? 'document' : 'selection'
-    if ((this.commentRemote || this._mobileEditorMedia?.matches) && thread && thread.scope !== 'document') { this.commentSidebarOpen = true; this.commentHistorical = thread.anchorStatus === 'orphaned'; this.commentHistory = !this.commentHistorical && thread.resolved === true }
+    if ((this.commentRemote || this.compactHeader || this._mobileEditorMedia?.matches) && thread && thread.scope !== 'document') { this.commentSidebarOpen = true; this.commentHistorical = thread.anchorStatus === 'orphaned'; this.commentHistory = !this.commentHistorical && thread.resolved === true }
     if (next === this.commentActiveThreadId) { this.updateCommentPanels(); return }
     this.commentActiveThreadId = next
     if (next) this.markCommentRead(next)
@@ -130,17 +208,21 @@ export const commentsThreadMethods = {
     if (!threadId || this.commentReadIds.indexOf(threadId) !== -1) return
     this.commentReadIds = this.commentReadIds.concat([threadId])
   },
+  commentNavigationThreads() {
+    if (!this.commentRemote || (this.compactHeader && !this._mobileEditorMedia?.matches && !this.imageCommentCurrent?.())) return this.commentPanels
+    return this.commentThreads.filter(thread => !thread.tombstone)
+  },
   /** 面板头「下一条 / 上一条」：只在面板顺序里前后跳，跳出去不动（同修订面板口径）。 */
   goComment(threadId, direction) {
-    const list = this.commentRemote ? this.commentThreads.filter(thread => !thread.tombstone) : this.commentPanels
+    const list = this.commentNavigationThreads()
     const index = list.findIndex((item) => item.id === threadId)
     if (index === -1) return
     const next = list[index + (direction < 0 ? -1 : 1)]
     if (!next) return
     this.activateComment(next.id)
-    if (next.bound) this.scrollCommentIntoView(next.blockId)
+    if (next.bound) this.scrollCommentIntoView(next.blockId, next.id)
   },
-  scrollCommentIntoView(blockId) {
+  scrollCommentIntoView(blockId, threadId) {
     if (!this.editor) return
     const pos = this.commentBlockPos(blockId)
     if (pos < 0) return
@@ -150,7 +232,10 @@ export const commentsThreadMethods = {
       const direct = this.editor.view.nodeDOM?.(pos) || at.node
       const node = direct && direct.nodeType === 3 ? direct.parentNode : direct
       this.editor.storage?.larkDoc?.projection?.revealNode?.(node)
-      if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center' })
+      const mark = threadId && Array.from(node?.querySelectorAll?.('.lark-doc-comment[data-thread-id]') || [])
+        .find(element => element.dataset.threadId === threadId)
+      const target = mark || node
+      target?.scrollIntoView?.({ block: 'center' })
     } catch (error) {
       // 滚不动不影响点亮结果，静默（没有 toast 位）。
     }
@@ -231,10 +316,27 @@ export const commentsThreadMethods = {
     }
     if (this._commentImageUploadScope === scope && !this._commentImageInFlight) { this._commentImageUploadController?.abort(); this._commentImageUploadController = null; this._commentImageUploadScope = ''; this.commentImageBusy = false }
   },
-  commentImageCanCancel() { return Boolean(this._commentImageUploadController && this._commentImageUploadScope) },
+  commentImageCanCancel() {
+    return Boolean(this._commentImageUploadController && this._commentImageUploadScope) ||
+      [...(this._commentAttachmentTasks?.values() || [])].some(task => task.privateAttachment && task.running && !task.controller.signal.aborted)
+  },
   cancelCommentImageUpload() {
     const scope = this._commentImageUploadScope
     if (scope) this.invalidateCommentImageUpload(scope)
+    const privateScopes = new Set()
+    this._commentAttachmentTasks?.forEach(task => {
+      if (task.privateAttachment && task.running) privateScopes.add(task.scope)
+    })
+    for (const key of privateScopes) {
+      const drafts = this.commentDraftImages(key).map(image => {
+        const task = this._commentAttachmentTasks?.get(image.id)
+        if (!task?.privateAttachment || !['pending', 'uploading'].includes(image.status)) return image
+        if (task.batch) task.batch.invalidated = true
+        task.controller?.abort()
+        return { ...image, status: 'error', error: '已取消上传，可重试。' }
+      })
+      this.$set(this.commentImageDrafts, key, drafts)
+    }
   },
   clearCommentDraftImages(scope, submittedImages) {
     if (submittedImages) {
@@ -247,7 +349,7 @@ export const commentsThreadMethods = {
     this.dropCommentAttachmentTasks(scope)
     this.commentDraftImages(scope).forEach(image => {
       this._commentAttachmentFiles?.delete(image.id)
-      if (image.previewUrl) URL.revokeObjectURL(image.previewUrl)
+      if (image.previewOwned !== false && image.previewUrl) URL.revokeObjectURL(image.previewUrl)
     })
     this.$set(this.commentImageDrafts, scope, [])
   },
@@ -263,16 +365,25 @@ export const commentsThreadMethods = {
   removeCommentDraftImage(scope, id) {
     const list = this.commentDraftImages(scope)
     this.dropCommentAttachmentTasks(scope, id)
-    list.filter(image => image.id === id).forEach(image => { if (image.previewUrl) URL.revokeObjectURL(image.previewUrl) })
+    list.filter(image => image.id === id).forEach(image => { if (image.previewOwned !== false && image.previewUrl) URL.revokeObjectURL(image.previewUrl) })
     this._commentAttachmentFiles?.delete(id)
     this.$set(this.commentImageDrafts, scope, list.filter(image => image.id !== id))
   },
-  /** 与基线一致：图片能力只看评论服务是否声明 supportAttachments，不依赖 assets Provider。 */
-  commentCanAttach() { return this.commentCan('canView') && this.commentProvider?.()?.supportsAttachments === true },
+  commentCanAttach() {
+    const provider = this.commentProvider?.()
+    if (!this.commentCan('canView') || provider?.supportsAttachments !== true) return false
+    if (!provider.privateAttachments) return true
+    const assets = this.session?.getProvider?.('assets')
+    return typeof assets?.uploadCommentImage === 'function' && typeof assets.getContent === 'function' &&
+      typeof this.session.uploadCommentImage === 'function' && this.commentCan('canComment')
+  },
   commentCanUploadImage(scope) {
-    if (!this.commentCanAttach() || this.commentImageBusy || this.commentDraftImages(scope).length >= 9) return false
+    if (typeof scope !== 'string' || !this.commentCanAttach() || this.commentImageBusy || this.commentDraftImages(scope).length >= 9) return false
     if (scope.startsWith('edit/')) { const [, threadId, replyId] = scope.split('/'); return this.commentAllowed('edit', threadId, replyId) }
     return ['document', 'selection'].includes(scope) ? this.commentAllowed('create') : this.commentAllowed('reply', scope)
+  },
+  commentHasUnfinishedPrivateImages(scope) {
+    return this.commentProvider()?.privateAttachments === true && this.commentDraftImages(scope).some(image => image.status !== 'ready')
   },
 
   commentImageScopeCurrent(scope, draftGeneration, context) {
@@ -299,7 +410,7 @@ export const commentsThreadMethods = {
     // 指针一清，权限回收时就再也找不到这块预览层了：先销毁，再撤掉切换文档时的回收钩子。
     this._commentAttachmentViewer?.destroy?.(false)
     if (this._commentAttachmentRetire) this._imageViewerRetire?.delete(this._commentAttachmentRetire)
-    this._commentAttachmentViewer = null; this._commentAttachmentRetire = null
+    this._commentAttachmentViewer = null; this._commentAttachmentViewerKeys = null; this._commentAttachmentRetire = null; this._commentAttachmentPreviewRequest = null
     this.commentImageDrafts = {}; this.commentImageDraftGenerations = {}; this.commentImageUrls = {}; this.commentImageErrors = {}; this.commentImageViewer = null; this._commentImageViewerAnchor = null; this.commentImageBusy = false
     this.commentPendingImage = preservePending && original ? { operationId: original.operationId, kind: original.kind, ...(original.beginOperationId ? { beginOperationId: original.beginOperationId } : {}), scope: null } : null
   },
@@ -309,32 +420,62 @@ export const commentsThreadMethods = {
   focusCommentImageClose() { this.$el.querySelector('[aria-label="关闭图片预览"]')?.focus() },
   retryCommentImage(thread, reply, asset) {
     const key = this.commentImageKey(thread, reply, asset), entry = this._commentImageEntries?.get(key)
-    if (!entry || !this.commentImageErrors[key] || !this.commentCan('canView')) return
-    entry.controller.abort(); this._commentImageEntries.delete(key); this.$set(this.commentImageErrors, key, ''); this.syncCommentImages()
+    if (!this.commentCan('canView') || entry && !this.commentImageErrors[key]) return
+    entry?.controller.abort(); this._commentImageEntries?.delete(key); this.$set(this.commentImageErrors, key, ''); this.syncCommentImages(key)
   },
   openCommentImage(thread, reply, asset, event) {
     if (!this.commentImageUrl(thread, reply, asset)) return this.retryCommentImage(thread, reply, asset)
     const key = this.commentImageKey(thread, reply, asset)
     if (this.commentImageUrls[key]) { this.closeCommentMenus(); this._commentImageViewerAnchor = event?.currentTarget; this.commentImageViewer = { key, url: this.commentImageUrls[key], fileName: asset.fileName }; this.$nextTick(() => this.focusCommentImageClose()) }
   },
-  syncCommentImages() {
+  syncCommentImages(requestedKey) {
+    this._commentAttachmentTasks?.forEach((task, id) => {
+      if (!task.privateAttachment || !task.running || task.controller.signal.aborted || task.current?.() !== false) return
+      task.controller.abort('comment-scope-changed')
+      const drafts = this.commentDraftImages(task.scope).map(image => image.id === id && image.status === 'uploading'
+        ? { ...image, status: 'error', error: '评论权限或状态已改变。' } : image)
+      this.$set(this.commentImageDrafts, task.scope, drafts)
+    })
     if (!this._commentImageEntries) this._commentImageEntries = new Map()
     const wanted = new Map()
-    this.commentThreads.forEach(thread => thread.replies.forEach(reply => (reply.attachments || []).forEach(asset => wanted.set(this.commentImageKey(thread, reply, asset), { thread, reply, asset }))))
+    if (this.commentCan('canView')) this.commentThreads.filter(thread => !thread.tombstone).forEach(thread =>
+      thread.replies.filter(reply => !reply.tombstone).forEach(reply =>
+        (reply.attachments || []).forEach(asset => wanted.set(this.commentImageKey(thread, reply, asset), { thread, reply, asset }))))
+    if (this._commentAttachmentViewerKeys?.some(key => !wanted.has(key))) {
+      const viewer = this._commentAttachmentViewer
+      this._commentAttachmentViewer = null; this._commentAttachmentViewerKeys = null
+      viewer?.destroy(false)
+      if (this._commentAttachmentRetire) this._imageViewerRetire?.delete(this._commentAttachmentRetire)
+      this._commentAttachmentRetire = null
+    }
     this._commentImageEntries.forEach((entry, key) => {
       if (!wanted.has(key)) { entry.controller.abort(); if (entry.url) URL.revokeObjectURL(entry.url); this._commentImageEntries.delete(key); this.$set(this.commentImageUrls, key, ''); this.$set(this.commentImageErrors, key, '') }
     })
     if (this.commentImageViewer && !wanted.has(this.commentImageViewer.key)) this.commentImageViewer = null
-    wanted.forEach(({ thread, reply, asset }, key) => {
-      if (this._commentImageEntries.has(key)) return
-      const entry = { controller: new AbortController(), url: '' }, generation = this.commentImageGeneration, session = this.session
-      this._commentImageEntries.set(key, entry)
+    const privateAttachments = this.commentProvider()?.privateAttachments === true
+    for (const key of wanted.keys()) {
+      if ((key === requestedKey || !privateAttachments) && !this._commentImageEntries.has(key)) {
+        this._commentImageEntries.set(key, { controller: new AbortController(), url: '', stage: 'queued' })
+      }
+    }
+    let active = [...this._commentImageEntries.values()].filter(entry => entry.stage === 'loading').length
+    for (const [key, entry] of this._commentImageEntries) {
+      if (active >= 3) break
+      if (entry.stage !== 'queued') continue
+      const { thread, reply, asset } = wanted.get(key)
+      const generation = this.commentImageGeneration, session = this.session
+      entry.stage = 'loading'
+      active++
       const current = () => generation === this.commentImageGeneration && this._commentImageEntries.get(key) === entry && session === this.session && this.commentCan('canView')
       void loadCommentImages().then(operations => {
         if (current()) return operations.loadCommentImage.call(this, { asset, session, entry, thread, reply, current, key })
         return undefined
       }).catch(() => { if (current()) this.$set(this.commentImageErrors, key, '图片加载失败，请重试。') })
-    })
+        .finally(() => {
+          entry.stage = 'done'
+          if (generation === this.commentImageGeneration && session === this.session) this.syncCommentImages()
+        })
+    }
   },
   closeCommentReaction(restoreFocus = false) {
     const anchor = this._commentReactionAnchor, context = this.commentReactionContext
@@ -375,6 +516,13 @@ export const commentsThreadMethods = {
     }
     if (this.commentImageViewer && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); this.closeCommentImage(true); return }
     if (event.key === 'Escape' && (this.commentMoreThreadId || this.commentMenuThreadId)) {
+      const languageToggle = root?.querySelector('[data-comment-language-toggle][aria-expanded="true"]')
+      if (languageToggle) {
+        event.preventDefault(); event.stopPropagation()
+        languageToggle.click(); languageToggle.focus({ preventScroll: true })
+        return
+      }
+      if (this.commentMenuThreadId && root?.querySelector(':is(.is-desktop-sidebar, .is-desktop-document) [data-comment-reply-control="more"][aria-expanded="true"]')) return
       const anchor = this._commentMoreMenuAnchor || this._commentReplyMenuAnchor
       const threadId = this.commentMenuThreadId, replyId = this.commentMenuCommentId
       event.preventDefault(); event.stopPropagation(); this.closeCommentMenus(); this.restoreCommentReplyFocus(threadId, replyId, anchor); return

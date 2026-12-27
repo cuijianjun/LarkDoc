@@ -101,6 +101,7 @@ function createStreamProvider(config, hook) {
     kind: 'stream',
     protocol: config.protocol || 'custom',
     contentFormat: normalizeContentFormat(config.contentFormat),
+    config,
     stream(args) {
       const handle = hook.call(config, args)
       if (typeof handle === 'function') return { cancel: handle }
@@ -158,6 +159,7 @@ export function buildAIRequest(config, protocol, args) {
       prompt: args.prompt,
       language: args.language,
       range: args.range,
+      ...(config.supportsDocumentContext === true && args.context?.docContext ? { docContext: args.context.docContext } : {}),
       ...(args.images?.length ? { images: args.images } : {}),
       ...(isPlainObject(config.params) ? config.params : {}),
     }
@@ -321,6 +323,7 @@ function runDirectRequestStream(config, protocol, args) {
   const finishBody = () => {
     if (settled || cancelled) return
     try {
+      if (config.requireTerminal) throw new Error('AI 服务未完成响应，请重试。')
       if (mode === 'sse') decoder.end()
       else if (mode === 'whole' || mode === null) {
         const whole = extractWholeBody(raw || pending)

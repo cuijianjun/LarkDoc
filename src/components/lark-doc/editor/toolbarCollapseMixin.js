@@ -88,11 +88,11 @@ export default {
       if (this.toolbarEnabled('insert') && isCommandEnabled(this.larkDocConfig, 'diagram', 'diagram')) {
         diagramTypes.forEach((type) => insertItems.push({ label: `图表 · ${type.label}`, disabled: ro, run: () => this.insertDiagramType(type.id) }))
       }
-      if (this.toolbarEnabled('ai')) insertItems.push({ label: 'AI 助手', disabled: ro, run: () => this.$emit('ai-request', 'rewrite') })
+      if (this.toolbarEnabled('ai')) insertItems.push({ label: 'AI 助手', disabled: ro, run: () => this.openDesktopToolbarAI() })
       if (insertItems.length) sections.push({ id: 'insert', title: '插入', items: insertItems })
       const toolItems = []
       if (!this.compactHeader && this.toolbarEnabled('search')) toolItems.push({ label: '查找', icon: 'search', run: () => { this.toggleSearchOpen(); this.$nextTick(() => this.focusSearchPanel()) } })
-      if (!this.compactHeader && this.toolbarEnabled('outline')) toolItems.push({ label: '目录', icon: 'outline', checked: this.outlineOpen, run: () => this.toggleOutlineOpen() })
+      if (!this.compactHeader && this.outlineAvailable && this.toolbarEnabled('outline')) toolItems.push({ label: '目录', icon: 'outline', checked: this.outlineOpen, run: () => this.toggleOutlineOpen() })
       if (this.toolbarEnabled('viewModes')) {
         if (!this.compactHeader) this.widthModeOptions.forEach((option) => toolItems.push({ label: option.label, radio: true, checked: this.widthMode === option.value, run: () => this.setWidthMode(option.value) }))
         // `modes.allow` 摘掉 read 后这条没有意义（`setMode('read')` 会被拦），跟着隐藏。
@@ -128,6 +128,13 @@ export default {
     this.teardownMoreMenu()
   },
   methods: {
+    openDesktopToolbarAI() {
+      if (this.larkDocConfig.layout.aiToolbarOpensChat) {
+        const request = this.editor?.state.selection.empty === false ? { action: 'chat' } : 'chat'
+        this.$emit('ai-request', request, 'desktop-toolbar')
+      }
+      else this.$emit('ai-request', 'rewrite')
+    },
     bindToolbarObserver() {
       // disconnect/cancelRAF 无法取消已经停在 nextTick 的布局任务。
       this._toolbarFitEpoch = (this._toolbarFitEpoch || 0) + 1

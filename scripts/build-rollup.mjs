@@ -175,14 +175,14 @@ function assertNodeVersion() {
 export function targetsFor(name) {
   if (name.includes(',')) return [...new Set(name.split(',').map(target => target.trim()).filter(Boolean).flatMap(targetsFor))]
   let names
-  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementPolyfills', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'collab', 'collabCjs', 'collabBrowser', 'plugin', 'pluginCjs', ...FEATURE_TARGETS]
+  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementPolyfills', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'collab', 'collabCjs', 'collabBrowser', 'collabAnchors', 'collabAnchorsCjs', 'plugin', 'pluginCjs', ...FEATURE_TARGETS]
   else if (name === 'element' || name === 'elementRuntime') names = [...(name === 'element' ? ['element'] : []), 'elementRuntime', 'elementPolyfills', ...elementPackNames.map(feature => `feature:${feature}:umd`)]
   else if (name === 'full') names = ['full', 'fullCjs']
   else if (name === 'core') names = ['esm', 'cjs']
   else if (name === 'features') names = FEATURE_TARGETS
   else if (name === 'plugin') names = ['plugin', 'pluginCjs']
   else if (name === 'vue2' || name === 'legacy') names = ['legacy', 'legacyEsm']
-  else if (name === 'collab') names = ['collab', 'collabCjs']
+  else if (name === 'collab') names = ['collab', 'collabCjs', 'collabAnchors', 'collabAnchorsCjs']
   else names = [name]
   const needsPM = names.some(target => ['esm', 'full', 'lite', 'legacyEsm', 'elementEsm', 'adapters', 'plugin', 'collabBrowser'].includes(target) ||
     (target.startsWith('feature:') && !target.endsWith(':umd')))
@@ -207,6 +207,8 @@ function expectedFiles(name) {
     collab: ['lark-doc-collab.esm.js'],
     collabCjs: ['lark-doc-collab.common.js'],
     collabBrowser: ['lark-doc-collab.browser.esm.js'],
+    collabAnchors: ['lark-doc-collab-anchors.esm.js'],
+    collabAnchorsCjs: ['lark-doc-collab-anchors.common.js'],
     pm: PM_NAMES.map(name => `pm/${name}.js`),
     plugin: ['plugin.mjs'],
     pluginCjs: ['plugin.cjs'],
@@ -336,7 +338,7 @@ function writeManifest(names) {
       umd: `lark-doc-element.umd.min.${name}.js`,
     }])),
     full: { esm: 'lark-doc-full.esm.js', cjs: 'lark-doc-full.common.js' },
-    collab: { esm: 'lark-doc-collab.esm.js', cjs: 'lark-doc-collab.common.js', browser: 'lark-doc-collab.browser.esm.js' },
+    collab: { esm: 'lark-doc-collab.esm.js', cjs: 'lark-doc-collab.common.js', browser: 'lark-doc-collab.browser.esm.js', anchors: 'lark-doc-collab-anchors.esm.js', anchorsCjs: 'lark-doc-collab-anchors.common.js' },
     pm: Object.fromEntries(PM_NAMES.map(name => [name, `pm/${name}.js`])),
     mermaid: MERMAID_FILES,
     built: names,

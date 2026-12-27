@@ -225,7 +225,7 @@ function loadCjsRuntime() {
   }
 }
 
-function mountSharedEditors(runtime, { caret = false, bridge } = {}) {
+function mountSharedEditors(runtime, { caret = false, bridge, separatePeers = false } = {}) {
   const websocket = vi.fn(() => { throw new Error('本测试不允许 WebSocket') })
   const fetch = vi.fn(() => { throw new Error('本测试不允许 HTTP 请求') })
   vi.stubGlobal('WebSocket', websocket)
@@ -238,6 +238,15 @@ function mountSharedEditors(runtime, { caret = false, bridge } = {}) {
     getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }),
   }))
   const ydoc = bridge?.ydoc || new runtime.Y.Doc({ gc: false })
+  const peer = separatePeers ? new runtime.Y.Doc({ gc: false }) : ydoc
+  if (separatePeers) {
+    const remote = Symbol('remote update')
+    const relay = target => (update, origin) => {
+      if (origin !== remote) runtime.Y.applyUpdate(target, update, remote)
+    }
+    ydoc.on('update', relay(peer))
+    peer.on('update', relay(ydoc))
+  }
   const awareness = bridge?.provider.awareness || (caret ? new runtime.Awareness(ydoc) : null)
   const elements = [document.createElement('div'), document.createElement('div')]
   elements.forEach(element => document.body.appendChild(element))
@@ -248,6 +257,7 @@ function mountSharedEditors(runtime, { caret = false, bridge } = {}) {
     editors.forEach(editor => expect(editor.isDestroyed).toBe(true))
     if (bridge) bridge.destroy()
     else { awareness?.destroy(); ydoc.destroy() }
+    if (separatePeers) peer.destroy()
     elements.forEach(element => element.remove())
     expect(websocket).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
@@ -256,7 +266,7 @@ function mountSharedEditors(runtime, { caret = false, bridge } = {}) {
   try {
     for (const [index, element] of elements.entries()) {
       const extensions = runtime.createCollabExtensions({
-        ydoc,
+        ydoc: index ? peer : ydoc,
         ...(awareness ? { provider: bridge?.provider || { awareness }, user: { name: `User ${index}`, color: '#336699' } } : {}),
       })
       const doc = new runtime.LarkDoc({
@@ -324,6 +334,58 @@ it('真实 CJS root/collab 共享 Y.Doc 同步、undo/redo、销毁且不连接�
     fixture.docs[0].destroy()
     second.commands.insertContentAt(1, 'AFTER_DESTROY ')
     expect(fixture.docs[1].getText()).toContain('AFTER_DESTROY')
+  } finally { fixture.destroy() }
+})
+
+it('协同撤销复原跨行清格选区，支持远端插入和再次撤销', async () => {
+  const runtime = loadCjsRuntime()
+  const fixture = mountSharedEditors(runtime, { separatePeers: true })
+  const [first, second] = fixture.editors
+  const host = fixture.docs[0]._handle.nativeHost.host
+  const highlighted = () => [...first.view.dom.querySelectorAll('td.selectedCell')].map(cell => cell.textContent).join('')
+  try {
+    first.commands.setContent('<table><tr><td rowspan="2">A</td><td>B</td><td rowspan="2">C</td></tr><tr><td>D</td></tr><tr><td>E</td><td>F</td><td>G</td></tr></table>')
+    await vi.waitFor(() => expect(second.state.doc.firstChild.textContent).toBe('ABCDEFG'))
+    runtime.yUndoPluginKey.getState(first.state).undoManager.stopCapturing()
+    first.commands.insertContentAt(0, '<p>Local</p>')
+    const tablePos = first.state.doc.firstChild.nodeSize
+    expect(host.selectTableLine('row', 2, 1, { pos: tablePos, node: first.state.doc.nodeAt(tablePos) })).toBe(true)
+    expect(highlighted()).toBe('DEFG')
+    host.onTableDeleteKeyDown({ key: 'Backspace', target: first.view.dom, preventDefault() {}, stopPropagation() {} })
+    await vi.waitFor(() => expect(second.state.doc.textContent).toBe('LocalABC'))
+
+    second.commands.insertContentAt(0, '<p>Peer</p>')
+    expect(first.state.doc.firstChild.textContent).toBe('Peer')
+    expect(first.commands.undo()).toBe(true)
+    expect(second.state.doc.textContent).toBe('PeerLocalABCDEFG')
+    await vi.waitFor(() => expect(highlighted()).toBe('DEFG'))
+    expect(first.state.selection.$anchorCell.pos).toBeGreaterThan(first.state.selection.$headCell.pos)
+    expect(first.commands.redo()).toBe(true)
+    await vi.waitFor(() => expect(second.state.doc.textContent).toBe('PeerLocalABC'))
+    expect(first.commands.undo()).toBe(true)
+    await vi.waitFor(() => expect(highlighted()).toBe('DEFG'))
+    expect(second.state.doc.textContent).toBe('PeerLocalABCDEFG')
+  } finally { fixture.destroy() }
+})
+
+it('视图更新不会重复发送已经投影的协同位置迁移', async () => {
+  const runtime = loadCjsRuntime()
+  const fixture = mountSharedEditors(runtime, { separatePeers: true })
+  const [first, second] = fixture.editors
+  const updates = vi.fn()
+  try {
+    await seedEditors(fixture)
+    fixture.ydoc.on('update', updates)
+    first.commands.setTextSelection(7)
+    expect(first.commands.splitBlock()).toBe(true)
+    const sync = runtime.ySyncPluginKey.getState(first.state)
+    expect(sync.positionMigration?.doc).toBe(first.state.doc)
+    expect(second.state.doc.firstChild.textContent).toBe('first ')
+    const committed = updates.mock.calls.length
+    expect(committed).toBeGreaterThan(0)
+    first.view.updateState(first.view.state)
+    first.view.updateState(first.view.state)
+    expect(updates).toHaveBeenCalledTimes(committed)
   } finally { fixture.destroy() }
 })
 
@@ -425,6 +487,7 @@ it('桌面持久协作区分整块与文字选区，并让重合的本地输入�
       { type: 'paragraph', content: [{ type: 'text', text: '后一行' }] },
     ] })).toBe(true)
     await vi.waitFor(() => expect(editor.getJSON().content.map(node => node.type)).toContain('fileBlock'))
+    await vi.waitFor(() => expect(editor.view.dom.querySelector('figure[data-type="file"]')).not.toBeNull())
     const file = editor.view.dom.querySelector('figure[data-type="file"]')
     expect(file).not.toBeNull()
     const filePos = editor.state.doc.firstChild.nodeSize

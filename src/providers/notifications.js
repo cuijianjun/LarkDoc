@@ -1,4 +1,5 @@
 /* global globalThis */
+import { isReactionEmoji } from '../core/comments/reaction-ids'
 /** 当前文档的站内通知。游标仅作服务端不透明续流凭据，不表示外部送达。 */
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value)
 const text = value => typeof value === 'string' && value.length > 0 && !value.includes('\0')
@@ -7,6 +8,9 @@ const copy = value => JSON.parse(JSON.stringify(value))
 const fail = (code, status) => Object.assign(new Error(code), { code, status })
 const atLeast = (value, minimum) => value.length > minimum.length || (value.length === minimum.length && value >= minimum)
 const hash = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value)
+const targetKinds = ['body', 'comment', 'document-comment', 'comment-history', 'suggestion', 'report', 'document']
+const messageTypes = ['comment', 'whole-comment', 'mention', 'mention-comment', 'reply', 'resolved', 'whole-resolved',
+  'reopened', 'whole-reopened', 'reaction', 'content-reaction', 'suggestion', 'suggestion-accepted', 'suggestion-rejected', 'ai-reply', 'comment-report-result', 'document-update']
 function increment(value) {
   const digits = value.split('')
   let carry = 1
@@ -41,9 +45,11 @@ export function createHttpNotificationsProvider(options = {}) {
   const request = options.request || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null)
   if (typeof request !== 'function') throw new TypeError('notifications: 需要fetch-compatible request')
   const items = new Map(), eventIds = new Map(), listeners = new Set(), requests = new Set(), operations = new Map(), retiredOperations = new Set()
+  const aiOperations = new Map()
   let order = [], generation = 0, contextGeneration = 0, destroyed = false, status = 'idle', connection = 'idle', reason = null
   let principalId = null, preference = null, cursor = null, pageCursor = null, hasMore = false, unreadCount = null
-  let stream = null, reconnectTimer = null, retries = 0, resetRequired = false, historyBusy = false
+  let aiReplyAvailable = false
+  let stream = null, realtimeStream = false, reconnectTimer = null, retries = 0, resetRequired = false, historyBusy = false
   const canView = () => typeof options.getCapabilities === 'function' && options.getCapabilities()?.canView === true
   const current = value => {
     if (destroyed || value !== generation) return false
@@ -51,7 +57,7 @@ export function createHttpNotificationsProvider(options = {}) {
     return !destroyed && value === generation
   }
   const state = () => ({ status, connection, reason, generation, resetRequired, items: order.map(id => copy(items.get(id))),
-    unreadCount, preference: preference && copy(preference), principalId, cursor, pageCursor, hasMore, historyBusy })
+    unreadCount, preference: preference && copy(preference), principalId, cursor, pageCursor, hasMore, historyBusy, aiReplyAvailable })
   const emit = () => listeners.forEach(listener => listener(state()))
   const contextChanged = () => fail('NOTIFICATION_CONTEXT_CHANGED')
   function checkContext(context) { if (destroyed || context !== contextGeneration) throw contextChanged() }
@@ -63,16 +69,18 @@ export function createHttpNotificationsProvider(options = {}) {
       return
     }
     operations.forEach((record, id) => retiredOperations.add(id)); operations.clear()
+    aiOperations.clear()
   }
   function clear(nextReason = 'reset', nextStatus = 'idle', notifyReset = false) {
     generation++
     if (nextStatus === 'denied' || ['authorization-required', 'disposed', 'unsubscribed'].includes(nextReason)) invalidateOperations(nextReason === 'disposed' ? 'disposed' : 'authorization-required')
     if (stream) stream.abort()
-    stream = null
+    stream = null; realtimeStream = false
     clearTimeout(reconnectTimer); reconnectTimer = null
     requests.forEach(controller => controller.abort()); requests.clear()
     items.clear(); eventIds.clear(); order = []; preference = null; principalId = null
     cursor = null; pageCursor = null; hasMore = false; unreadCount = null; historyBusy = false
+    aiReplyAvailable = false
     status = nextStatus; connection = 'stopped'; reason = nextReason; resetRequired = notifyReset
     emit()
   }
@@ -80,7 +88,7 @@ export function createHttpNotificationsProvider(options = {}) {
     if (destroyed) throw fail('NOTIFICATION_DISPOSED')
     if (!canView()) { clear('authorization-required', 'denied', true); throw fail('NOTIFICATION_NOT_VISIBLE', 404) }
   }
-  async function deadline(work, controller) {
+  async function deadline(work, controller, timeoutMs = 15000) {
     let timer, abort
     const cancelled = new Promise((resolve, reject) => {
       abort = () => reject(fail('NOTIFICATION_REQUEST_ABORTED'))
@@ -89,11 +97,11 @@ export function createHttpNotificationsProvider(options = {}) {
     })
     try {
       return await Promise.race([work, cancelled, new Promise((resolve, reject) => {
-        timer = setTimeout(() => { reject(fail('NOTIFICATION_TIMEOUT')); controller.abort() }, 15000)
+        timer = setTimeout(() => { reject(fail('NOTIFICATION_TIMEOUT')); controller.abort() }, timeoutMs)
       })])
     } finally { clearTimeout(timer); controller.signal.removeEventListener('abort', abort) }
   }
-  async function json(url, body) {
+  async function json(url, body, timeoutMs) {
     const context = contextGeneration; checkContext(context)
     const headers = { Accept: 'application/json' }
     if (body) {
@@ -113,7 +121,7 @@ export function createHttpNotificationsProvider(options = {}) {
         try { data = await response.json() } catch { throw fail('NOTIFICATION_INVALID_RESPONSE', response.status) }
         checkContext(context)
         return { status: response.status, data }
-      })(), controller)
+      })(), controller, timeoutMs)
     } catch (error) { checkContext(context); throw error } finally { requests.delete(controller) }
   }
   function count(value) {
@@ -123,8 +131,42 @@ export function createHttpNotificationsProvider(options = {}) {
   function item(raw) {
     if (!raw || !text(raw.notificationId) || !text(raw.eventId) || raw.resourceRef !== docId || !text(raw.type) ||
       typeof raw.read !== 'boolean' || !decimal(raw.readRevision) || (raw.threadId !== undefined && !text(raw.threadId))) throw fail('NOTIFICATION_INVALID_ITEM')
-    return { notificationId: raw.notificationId, eventId: raw.eventId, resourceRef: docId, type: raw.type,
+    const value = { notificationId: raw.notificationId, eventId: raw.eventId, resourceRef: docId, type: raw.type,
       read: raw.read, readRevision: raw.readRevision, ...(raw.threadId === undefined ? {} : { threadId: raw.threadId }) }
+    if (raw.type === 'comment-report-result') {
+      const allowed = ['notificationId', 'eventId', 'resourceRef', 'type', 'read', 'readRevision', 'targetKind', 'createdAt', 'actor', 'reportId', 'reviewStatus']
+      if (raw.targetKind !== 'report' || typeof raw.reportId !== 'string' || !/^report-[0-9a-f]{64}(?![\s\S])/.test(raw.reportId) ||
+        !['upheld', 'dismissed'].includes(raw.reviewStatus) || raw.actor?.id !== 'moderation' ||
+        !Number.isFinite(Date.parse(raw.createdAt)) || Object.keys(raw).some(key => !allowed.includes(key))) throw fail('NOTIFICATION_INVALID_ITEM')
+      return { ...value, targetKind: 'report', createdAt: raw.createdAt, reportId: raw.reportId, reviewStatus: raw.reviewStatus }
+    }
+    if (raw.targetKind === 'report' || raw.reportId !== undefined || raw.reviewStatus !== undefined) throw fail('NOTIFICATION_INVALID_ITEM')
+    if ((raw.type === 'document-update') !== (raw.targetKind === 'document') ||
+      (raw.type === 'document-update' && raw.threadId !== undefined)) throw fail('NOTIFICATION_INVALID_ITEM')
+    if (raw.targetKind === undefined) return value
+    if (!targetKinds.includes(raw.targetKind) || !messageTypes.includes(raw.type) || !Number.isFinite(Date.parse(raw.createdAt)) ||
+      !text(raw.actor?.id) || raw.actor.id.length > 128) throw fail('NOTIFICATION_INVALID_ITEM')
+    value.targetKind = raw.targetKind
+    value.createdAt = raw.createdAt
+    value.actor = { id: raw.actor.id, name: text(raw.actor.name) && raw.actor.name.length <= 128 ? raw.actor.name : raw.actor.id }
+    for (const field of ['replyId', 'blockId', 'mentionId', 'revisionId', 'quote', 'body', 'excerpt', 'excerptAuthor', 'suggestionText']) {
+      if (raw[field] === undefined) continue
+      const bound = field.endsWith('Id') || field === 'excerptAuthor' ? 128 : 1000
+      if (typeof raw[field] !== 'string' || raw[field].length > bound * 2 ||
+        Array.from(raw[field]).length > bound || raw[field].includes('\0')) throw fail('NOTIFICATION_INVALID_ITEM')
+      value[field] = raw[field]
+    }
+    if ((raw.targetKind === 'body' && !value.blockId && !value.mentionId) ||
+      (raw.targetKind === 'suggestion' && !value.revisionId) ||
+      (raw.targetKind.startsWith('comment') || raw.targetKind === 'document-comment') && !value.threadId) throw fail('NOTIFICATION_INVALID_ITEM')
+    if (['resolved', 'deleted', 'no-permission', 'expired'].includes(raw.status)) value.status = raw.status
+    if (['insert', 'delete'].includes(raw.suggestionKind)) value.suggestionKind = raw.suggestionKind
+    if (Number.isSafeInteger(raw.restCount) && raw.restCount > 0) value.restCount = raw.restCount
+    if (Array.isArray(raw.reactions)) {
+      value.reactions = raw.reactions.slice(0, 10).filter(reaction => isReactionEmoji(reaction?.glyph))
+        .map(reaction => ({ glyph: reaction.glyph, count: Number.isSafeInteger(reaction.count) && reaction.count > 0 ? reaction.count : 1 }))
+    }
+    return value
   }
   function pref(raw, expectedPrincipal = principalId) {
     if (!raw || raw.tenantId !== tenantId || raw.docId !== docId || !text(raw.principalId) ||
@@ -133,7 +175,8 @@ export function createHttpNotificationsProvider(options = {}) {
   }
   function upsert(value, history = false) {
     const prior = items.get(value.notificationId)
-    if (prior && (prior.eventId !== value.eventId || prior.type !== value.type || prior.threadId !== value.threadId)) throw fail('NOTIFICATION_IDENTITY_MISMATCH')
+    if (prior && (prior.eventId !== value.eventId || prior.type !== value.type || prior.threadId !== value.threadId ||
+      prior.reportId !== value.reportId || prior.reviewStatus !== value.reviewStatus)) throw fail('NOTIFICATION_IDENTITY_MISMATCH')
     if (prior && prior.readRevision === value.readRevision && prior.read !== value.read) throw fail('NOTIFICATION_INVALID_ITEM')
     if (eventIds.has(value.eventId) && eventIds.get(value.eventId) !== value.notificationId) return
     if (prior && !atLeast(value.readRevision, prior.readRevision)) return
@@ -166,6 +209,7 @@ export function createHttpNotificationsProvider(options = {}) {
       principalId = nextPreference.principalId; preference = nextPreference
       values.forEach(value => upsert(value, true))
       unreadCount = nextCount; cursor = result.data.cursor; pageCursor = result.data.pageCursor || null; hasMore = result.data.hasMore
+      aiReplyAvailable = result.data.aiReplyAvailable === true
       status = 'ready'; connection = 'idle'; reason = null; resetRequired = false; retries = 0; emit()
       checkContext(context)
       if (listeners.size) void connect(run)
@@ -208,6 +252,7 @@ export function createHttpNotificationsProvider(options = {}) {
       if (controller.signal.aborted) throw fail('NOTIFICATION_STREAM_ABORTED')
       for (;;) {
         const part = await Promise.race([reader.read(), aborted])
+        if (stream !== controller || controller.signal.aborted || !current(run)) return
         if (part.done) throw fail('NOTIFICATION_STREAM_ENDED')
         try { pending += decoder.decode(part.value, { stream: true }) } catch { throw fail('NOTIFICATION_INVALID_FRAME') }
         if (pending.length > 262144) throw fail('NOTIFICATION_FRAME_TOO_LARGE')
@@ -219,7 +264,7 @@ export function createHttpNotificationsProvider(options = {}) {
           if (!line) {
             if (event || data.length || id) receive({ event: event || 'message', id, data: data.join('\n') }, run)
             event = ''; id = ''; data = []; frameSize = 0
-            if (!current(run)) return
+            if (stream !== controller || controller.signal.aborted || !current(run)) return
           } else if (line[0] !== ':') {
             frameSize += line.length
             if (frameSize > 262144) throw fail('NOTIFICATION_FRAME_TOO_LARGE')
@@ -240,8 +285,37 @@ export function createHttpNotificationsProvider(options = {}) {
   }
   async function connect(run) {
     if (!current(run) || !listeners.size || stream || !cursor) return
-    const controller = new AbortController(); stream = controller
+    const controller = new AbortController(); stream = controller; realtimeStream = false
+    const live = () => stream === controller && !controller.signal.aborted && current(run)
     connection = retries ? 'reconnecting' : 'connecting'; emit()
+    const unsubscribe = options.subscribeEvents?.(() => cursor, message => {
+      if (!live()) return
+      try {
+        if (message.type === 'NOTIFICATION_RESET') {
+          if (message.code === 'CURSOR_EXPIRED') {
+            receive({ event: 'reset-required', data: '{"code":"CURSOR_EXPIRED"}' }, run)
+            return
+          }
+          throw fail('NOTIFICATION_STREAM_LOST')
+        }
+        const frame = message.frame
+        connection = 'connected'; reason = null; retries = 0
+        receive({ event: frame.notification ? 'notification' : frame.preference ? 'preference' : 'checkpoint',
+          id: frame.cursor, data: JSON.stringify(frame) }, run)
+      } catch (error) {
+        controller.abort(); stream = null
+        if (error.code !== 'NOTIFICATION_STREAM_LOST') { clear('NOTIFICATION_INVALID_FRAME', 'error', true); return }
+        if (++retries > 5) { clear('NOTIFICATION_RECONNECT_EXHAUSTED', 'error', true); return }
+        connection = 'reconnecting'; reason = error.code; emit()
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; void connect(run) }, Math.min(8000, 500 * (2 ** (retries - 1))))
+      }
+    })
+    if (unsubscribe) {
+      realtimeStream = true
+      controller.signal.addEventListener('abort', unsubscribe, { once: true })
+      if (controller.signal.aborted) unsubscribe()
+      return
+    }
     try {
       let sourceGap = false
       const response = await deadline((async () => {
@@ -252,7 +326,7 @@ export function createHttpNotificationsProvider(options = {}) {
         }
         return value
       })(), controller)
-      if (!current(run)) return
+      if (!live()) return
       // 流开启前无法发送SSE控制帧；只将明确的权限来源缺口作同一失权处理。
       if (sourceGap) { clear('authorization-required', 'loading', true); void snapshot('authorization-required').catch(() => {}); return }
       if (response.status === 410) { clear('cursor-expired', 'loading', true); void snapshot('cursor-expired').catch(() => {}); return }
@@ -262,7 +336,7 @@ export function createHttpNotificationsProvider(options = {}) {
       connection = 'connected'; emit()
       await readStream(response, controller, run)
     } catch (error) {
-      if (!current(run)) return
+      if (stream !== controller || !current(run)) return
       if ([401, 403, 404].includes(error.status) || ['NOTIFICATION_IDENTITY_MISMATCH', 'NOTIFICATION_INVALID_FRAME', 'NOTIFICATION_INVALID_COUNT', 'NOTIFICATION_INVALID_CURSOR', 'NOTIFICATION_INVALID_ITEM', 'NOTIFICATION_INVALID_STREAM', 'NOTIFICATION_STREAM_UNAVAILABLE', 'NOTIFICATION_FRAME_TOO_LARGE'].includes(error.code) || error instanceof SyntaxError) {
         clear(error.code || 'NOTIFICATION_STREAM_REJECTED', 'error', true); return
       }
@@ -357,6 +431,11 @@ export function createHttpNotificationsProvider(options = {}) {
     getState() { if (!destroyed && !canView() && status !== 'denied') clear('authorization-required', 'denied', true); return state() },
     snapshot, list: () => snapshot(),
     reset: reason => { if (!destroyed) { if (reason !== 'authorization-required') invalidateOperations(reason); clear(reason, reason === 'authorization-required' ? 'denied' : 'idle', true) } },
+    useRealtime() {
+      if (!stream || realtimeStream || destroyed || !options.subscribeEvents) return
+      const previous = stream; stream = null
+      previous.abort(); void connect(generation)
+    },
     resume() { if (!destroyed && canView() && listeners.size && !['ready', 'loading'].includes(status)) void snapshot().catch(() => {}) },
     subscribe(listener) {
       if (typeof listener !== 'function') throw new TypeError('notifications: listener必须是函数')
@@ -377,12 +456,15 @@ export function createHttpNotificationsProvider(options = {}) {
         if (!current(run) || principalId !== expectedPrincipal) { checkContext(context); return state() }
         if (httpStatus === 410) { await snapshot('history-cursor-expired'); checkContext(context); return state() }
         if (httpStatus !== 200) throw fail([401, 403, 404].includes(httpStatus) ? 'NOTIFICATION_NOT_VISIBLE' : 'NOTIFICATION_HISTORY_FAILED', httpStatus)
-        validatePage(data).forEach(value => upsert(value, true))
+        const page = validatePage(data)
+        if (data.hasMore && data.pageCursor === requestedCursor) throw fail('NOTIFICATION_INVALID_CURSOR')
+        page.forEach(value => upsert(value, true))
         hasMore = data.hasMore; pageCursor = data.pageCursor || null
         return state()
       } catch (error) {
         checkContext(context)
-        if (current(run)) clear(error.code || 'NOTIFICATION_HISTORY_FAILED', 'error', true)
+        if (current(run) && [401, 403, 404].includes(error.status)) clear('authorization-required', 'denied', true)
+        else if (current(run) && error.code === 'NOTIFICATION_IDENTITY_MISMATCH') clear(error.code, 'error', true)
         throw error
       } finally { if (run === generation) { historyBusy = false; emit() } }
     },
@@ -399,6 +481,45 @@ export function createHttpNotificationsProvider(options = {}) {
       const record = [...operations.values()].find(value => value.principalId === principalId && ['pending', 'unknown'].includes(value.status))
       return record ? { operationId: record.operationId, status: 'unknown' } : null
     },
+    async requestAiReply({ threadId, replyId }) {
+      requireView()
+      if (!principalId || !aiReplyAvailable || !text(threadId) || !text(replyId)) throw fail('COMMENT_AI_UNAVAILABLE')
+      const context = contextGeneration, expectedPrincipal = principalId
+      const actionKey = JSON.stringify([principalId, threadId, replyId])
+      const operationId = aiOperations.get(actionKey) || newId()
+      aiOperations.set(actionKey, operationId)
+      const { data, status: httpStatus } = await json(`${documentUrl}/notification-ai-replies`, { operationId, threadId, replyId }, 32500)
+      checkContext(context)
+      requireView()
+      if (principalId !== expectedPrincipal) throw contextChanged()
+      if (httpStatus === 202 && data?.status === 'pending' && data.operationId === operationId) return false
+      if (httpStatus === 409) {
+        const expired = data?.status === 'expired' && data.operationId === operationId
+        if (expired || data?.code === 'PG_NOTIFICATION_CONFLICT') {
+          if (aiOperations.get(actionKey) === operationId) aiOperations.delete(actionKey)
+          throw fail(expired ? 'COMMENT_AI_EXPIRED' : 'COMMENT_AI_SOURCE_CHANGED', httpStatus)
+        }
+      }
+      if (httpStatus !== 200 || data?.status !== 'committed' || data.operationId !== operationId) throw fail('COMMENT_AI_UNAVAILABLE', httpStatus)
+      const record = item(data.notification)
+      if (record.type !== 'ai-reply' || record.threadId !== threadId || record.replyId !== replyId) throw fail('NOTIFICATION_INVALID_ITEM')
+      if (aiOperations.get(actionKey) === operationId) aiOperations.delete(actionKey)
+      return true
+    },
+    async openTarget(id) {
+      requireView()
+      if (!text(id)) throw fail('NOTIFICATION_TARGET_UNAVAILABLE')
+      const expectedPrincipal = principalId, context = contextGeneration
+      if (!expectedPrincipal || status !== 'ready') throw fail('NOTIFICATION_TARGET_UNAVAILABLE')
+      const { data, status: httpStatus } = await json(`${documentUrl}/notifications/${encodeURIComponent(id)}/target`)
+      checkContext(context)
+      requireView()
+      if (httpStatus !== 200 || principalId !== expectedPrincipal) throw fail('NOTIFICATION_TARGET_UNAVAILABLE')
+      const value = item(data)
+      if (value.notificationId !== id || !value.targetKind || ['expired', 'deleted', 'no-permission'].includes(value.status)) throw fail('NOTIFICATION_TARGET_UNAVAILABLE')
+      return { kind: value.targetKind, documentId: docId, threadId: value.threadId, replyId: value.replyId,
+        blockId: value.blockId, mentionId: value.mentionId, revisionId: value.revisionId }
+    },
     async openThread(id) {
       requireView()
       const run = generation, context = contextGeneration, expectedPrincipal = principalId
@@ -414,7 +535,7 @@ export function createHttpNotificationsProvider(options = {}) {
     },
     dispose() { if (destroyed) return; destroyed = true; clear('disposed', 'disposed'); listeners.clear() },
   }
-  for (const name of ['loadMore', 'markRead', 'setMuted', 'queryOperation', 'openThread']) {
+  for (const name of ['loadMore', 'markRead', 'setMuted', 'queryOperation', 'openThread', 'openTarget']) {
     const method = provider[name]
     provider[name] = (...args) => {
       const context = contextGeneration

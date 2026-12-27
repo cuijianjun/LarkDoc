@@ -18,10 +18,10 @@ function setDisabled(node, disabled) {
 
 export function createSearchPanel({ host, handlers = {} } = {}) {
   let root = null
-  let state = { open: false, isReplace: false, height: 186, style: {}, query: '', replacement: '', counterText: '0 / 0', readonly: false, hasMatches: false }
+  let state = { open: false, isReplace: false, height: 186, style: {}, query: '', replacement: '', counterText: '0 / 0', readonly: false, hasMatches: false, blockedCount: 0 }
   let drag = null
   let input = null
-  let composing = false
+  let composingInput = null
   let committedQuery = null
   let bar = null
 
@@ -36,8 +36,10 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
     if (!drag) return
     const left = drag.left + event.clientX - drag.x
     const top = drag.top + event.clientY - drag.y
+    const sidebar = root.closest('.lark-doc')?.querySelector('.lark-doc-comment-layer.is-desktop-sidebar')
+    const right = sidebar ? sidebar.getBoundingClientRect().left - 16 : window.innerWidth
     handlers.onPosition?.({
-      left: Math.min(Math.max(0, left), Math.max(0, window.innerWidth - PANEL_WIDTH)),
+      left: Math.min(Math.max(0, left), Math.max(0, right - (sidebar ? root.offsetWidth : PANEL_WIDTH))),
       top: Math.min(Math.max(0, top), Math.max(0, window.innerHeight - state.height)),
     })
   }
@@ -90,19 +92,18 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
     input.setAttribute('aria-label', '查找内容')
     input.placeholder = '在文档内查找'
     const queryChanged = event => {
-      if (composing || event.isComposing || committedQuery === input.value) return
+      if (composingInput === input || event.isComposing || committedQuery === input.value) return
       committedQuery = input.value
       handlers.onQuery?.(event)
     }
-    input.addEventListener('compositionstart', () => { composing = true })
-    input.addEventListener('compositionend', event => { composing = false; queryChanged(event) })
     input.addEventListener('input', queryChanged)
     input.addEventListener('keydown', event => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (composingInput || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Enter') { event.preventDefault(); handlers.onNext?.(event.shiftKey ? -1 : 1) }
     })
     const counter = document.createElement('span')
     counter.className = 'lark-doc-fr-counter'
+    counter.setAttribute('aria-live', 'polite')
     findInputWrap.append(input, counter)
     findField.append(findLabel, findInputWrap)
 
@@ -141,12 +142,20 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
     const close = buttonNode('lark-doc-fr-close', '关闭查找')
     close.addEventListener('click', () => handlers.onClose?.())
     close.appendChild(iconNode('close', 16))
-    pane.append(findField, replaceField, actions)
+    const status = document.createElement('div')
+    status.className = 'lark-doc-fr-status'
+    status.setAttribute('role', 'status')
+    pane.append(findField, replaceField, actions, status)
     root.append(bar, pane, close)
-    root.__ld = { findTab, replaceTab, ink, pane, findField, findLabel, findInputWrap, replaceField, input, replaceInput, counter, actions, replaceAll, replaceOne, previous, next }
+    root.__ld = { findTab, replaceTab, ink, pane, findField, findLabel, findInputWrap, replaceField, input, replaceInput, counter, actions, status, replaceAll, replaceOne, previous, next }
+    root.addEventListener('compositionstart', event => { composingInput = event.target })
+    root.addEventListener('compositionend', event => {
+      if (composingInput === event.target) composingInput = null
+      if (event.target === input) queryChanged(event)
+    })
     root.addEventListener('keydown', event => {
       event.stopPropagation()
-      if (event.isComposing || event.keyCode === 229) return
+      if (composingInput || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') { event.preventDefault(); handlers.onClose?.() }
       else if (!!event.metaKey !== !!event.ctrlKey && !event.altKey) {
         const key = event.key.toLowerCase()
@@ -159,22 +168,26 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
 
   function paint() {
     if (!root) build()
-    const focused = root.contains(document.activeElement) ? document.activeElement : null
+    const activeElement = root.getRootNode().activeElement
+    const focused = root.contains(activeElement) ? activeElement : null
     const refs = root.__ld
     root.classList.toggle('is-replace', state.isReplace)
     setAttr(refs.findTab, 'aria-selected', state.isReplace ? 'false' : 'true')
+    refs.replaceTab.hidden = state.findOnly === true
     setAttr(refs.replaceTab, 'aria-selected', state.isReplace ? 'true' : 'false')
     refs.findTab.classList.toggle('is-active', !state.isReplace)
     refs.replaceTab.classList.toggle('is-active', state.isReplace)
     applyStyle(root, { ...(state.style || {}), height: `${state.height}px` })
-    if (!composing) {
+    if (!state.open || (!state.isReplace && composingInput === refs.replaceInput)) composingInput = null
+    if (composingInput !== refs.input) {
       if (refs.input.value !== (state.query || '')) refs.input.value = state.query || ''
       committedQuery = refs.input.value
     }
-    if (refs.replaceInput.value !== (state.replacement || '')) refs.replaceInput.value = state.replacement || ''
+    if (composingInput !== refs.replaceInput && refs.replaceInput.value !== (state.replacement || '')) refs.replaceInput.value = state.replacement || ''
     setText(refs.counter, state.counterText)
-    setDisabled(refs.replaceAll, state.readonly || !state.hasMatches)
-    setDisabled(refs.replaceOne, state.readonly || !state.hasMatches)
+    setDisabled(refs.replaceAll, state.readonly || !state.hasMatches || state.allBlocked)
+    setDisabled(refs.replaceOne, state.readonly || !state.hasMatches || state.currentBlocked)
+    setText(refs.status, state.isReplace && state.blockedCount ? `文档标题有 ${state.blockedCount} 处不可替换` : '')
     setDisabled(refs.previous, !state.hasMatches)
     setDisabled(refs.next, !state.hasMatches)
     syncChildren(refs.actions, [
@@ -191,10 +204,11 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
       { node: refs.findField, on: true },
       { node: refs.replaceField, on: state.isReplace },
       { node: refs.actions, on: true },
+      { node: refs.status, on: true },
     ])
     if (state.open) {
       mountNode(host, root, true)
-      if (focused && (focused.disabled || focused !== document.activeElement)) (focused.isConnected && !focused.disabled ? focused : refs.input).focus()
+      if (focused && (focused.disabled || focused !== root.getRootNode().activeElement)) (focused.isConnected && !focused.disabled ? focused : refs.input).focus()
       if (!state.wasOpen) {
         refs.input.focus()
         const end = refs.input.value.length
@@ -214,6 +228,6 @@ export function createSearchPanel({ host, handlers = {} } = {}) {
       state = { ...state, ...patch, wasOpen }
       paint()
     },
-    destroy() { endDrag(); if (root) mountNode(host, root, false); root = null; input = null; bar = null },
+    destroy() { endDrag(); if (root) mountNode(host, root, false); root = null; input = null; composingInput = null; bar = null },
   }
 }

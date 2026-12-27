@@ -6,6 +6,7 @@ import postcss from 'postcss'
 import { inlineCssImports } from '../../rollup.config.mjs'
 import { createDeferredUi } from '../../src/features/element-ui'
 import { registerFeature } from '../../src/core/features/registry'
+import { createShareView } from '../../src/ui/shareView'
 
 import { createNativeOptionsHost } from '../../src/editor/nativeOptionsHost'
 import commandMenuMixin from '../../src/components/lark-doc/editor/commandMenuMixin'
@@ -73,16 +74,18 @@ describe('Element 首屏与冷 UI 样式边界', () => {
     const full = await packageStyles(), initial = await packageStyles(true)
     for (const name of ['lark-doc-command-menu', 'lark-doc-color-palette', 'lark-doc-share-popover',
       'lark-doc-permission-dialog', 'lark-doc-export-panel', 'lark-doc-bubble', 'lark-doc-table-tools',
-      'lark-doc-notify-popover', 'lark-doc-link-tools', 'lark-doc-version-layer']) {
+      'lark-doc-notify-popover', 'lark-doc-link-tools', 'lark-doc-version-layer', 'lark-doc-comment-composer']) {
       expect(hasClassRule(full, name), `${name} stays in the public stylesheet`).toBe(true)
       expect(hasClassRule(initial, name, true), `${name} must wait for its UI feature`).toBe(false)
     }
     for (const name of ['lark-doc-topbar', 'lark-doc-toolbar', 'lark-doc-notify-btn', 'lark-doc-editor-content',
       'lark-doc-share-layer', 'lark-doc-share-mask', 'lark-doc-share-entry', 'lark-doc-share-btn-filled', 'lark-doc-share-toast',
-      'lark-doc-comment', 'lark-doc-comment-composer', 'lark-doc-comment-launcher',
+      'lark-doc-comment', 'lark-doc-comment-launcher',
       'lark-doc-scroll-navigator', 'lark-doc-code', 'lark-doc-image-viewer-shell', 'lark-doc-reminder-chip']) {
       expect(hasClassRule(initial, name), `${name} must be styled before any optional UI loads`).toBe(true)
     }
+    const commentCss = postcss.parse(fs.readFileSync(projectFile('src/styles/comment-panel.css'), 'utf8'))
+    expect(hasClassRule(commentCss, 'lark-doc-comment-composer', true)).toBe(true)
     expect(initial.toString()).toContain('@media print')
     expect(initial.toString()).toContain('.lark-doc-print-root')
     expect(initial.toString()).toContain('.tableWrapper')
@@ -123,6 +126,18 @@ describe('Element 首屏与冷 UI 样式边界', () => {
 })
 
 describe('Element 延迟 UI 生命周期', () => {
+  it('mounts the cold collaborator dialog before focusing its search input', async () => {
+    const host = document.createElement('div'); document.body.append(host)
+    cleanups.push(registerFeature('ui.share', () => ({ createShareView })))
+    const view = createDeferredUi('createShareView', { host, mount: node => host.append(node) }, state => state.collaboratorAddOpen, undefined, 'ui.share')
+    cleanups.push(() => view.destroy())
+    view.update({ collaboratorAddOpen: true, shareCanManagePermission: true })
+    await vi.waitFor(() => {
+      const input = host.querySelector('.lark-doc-collab-add input')
+      expect(input).not.toBeNull()
+      expect(document.activeElement).toBe(input)
+    })
+  })
   it('cold bubble configuration stays synchronous and hide prevents late resurrection', async () => {
     const host = document.createElement('div'); document.body.append(host)
     let resolve

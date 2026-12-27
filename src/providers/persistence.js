@@ -1,6 +1,7 @@
 import { createWorkspace } from './workspace'
 import { runProviderTask } from './provider-task'
-import { IDB_UNAVAILABLE, createIndexedDbWorkspace, isIndexedDbAvailable } from '../core/storage/idb'
+import { DEFAULT_MAX_SNAPSHOTS, IDB_UNAVAILABLE, INVALID_RECORD_ERROR, READ_ERROR, isIndexedDbAvailable, isValidDocumentRecord } from '../core/storage/idbConfig'
+import { isValidDerivedSnapshot } from '../core/derive/snapshot'
 
 /**
  * 持久化 Provider 保持现有 Demo 的 load/save/snapshots/snapshot/restore 契约。
@@ -12,6 +13,24 @@ import { IDB_UNAVAILABLE, createIndexedDbWorkspace, isIndexedDbAvailable } from 
  * 把草稿落到任意后端。
  */
 export const PERSISTENCE_METHODS = ['load', 'save', 'snapshots', 'snapshot', 'restore']
+
+export function resolvePersistenceTarget({ storage, persistence, session, collab, mode, requireProvider } = {}) {
+  if (collab || mode === 'collaborative' || session?.mode === 'collaborative') return { kind: 'none' }
+  const provider = session?.getProvider?.('persistence') || persistence
+  if (provider) return { kind: 'provider', provider }
+  return { kind: storage === 'local' && !requireProvider ? 'local' : 'none' }
+}
+
+export function resolveLocalDraftScope({ session, tenantId, documentId, storageNamespace, user, explicitSession }) {
+  const stable = value => typeof value === 'string' && !!value.trim()
+  const id = explicitSession ? session?.documentId : documentId
+  const tenant = session?.tenantId ?? tenantId
+  const account = (explicitSession ? session?.user : user)?.id
+  if (!stable(id) || explicitSession && documentId && documentId !== id) return null
+  if (stable(tenant) && stable(account)) return JSON.stringify(['tenant', tenant, account, id])
+  if (!stable(storageNamespace) || stable(tenant) || session?._identityRequired) return null
+  return JSON.stringify(['local', storageNamespace, stable(account) ? account : null, id])
+}
 
 /** 校验草稿/快照适配器，同时保留旧工作区的同步和异步兼容性。 */
 export function createPersistenceProvider(provider) {
@@ -75,7 +94,9 @@ export function createPersistenceWorkspace(options = {}) {
     : undefined
   const indexedDb = options.indexedDb
   const storage = options.storage
+  const workspaceOptions = { maxSnapshots, scope: options.scope, schemaVersion: options.schemaVersion }
   const state = { kind: '', leg: null, degraded: false, reason: '' }
+  let generation = 0
 
   function degradeBecause(reason) {
     // 换腿之前先关掉旧腿：IndexedDB 腿可能已经连上了库（或在飞行途中即将连上），
@@ -84,11 +105,11 @@ export function createPersistenceWorkspace(options = {}) {
     if (state.leg && typeof state.leg.close === 'function') state.leg.close()
     if (storage && typeof storage.setItem === 'function') {
       state.kind = 'localstorage'
-      state.leg = createWorkspace(storage, { maxSnapshots })
+      state.leg = createWorkspace(storage, workspaceOptions)
       state.reason = `${reason}；已降级到 localStorage，容量约 5 MB，长文档可能写不进去`
     } else {
       state.kind = 'memory'
-      state.leg = createWorkspace(createMemoryStorage(), { maxSnapshots })
+      state.leg = createWorkspace(createMemoryStorage(), workspaceOptions)
       state.reason = `${reason}；也没有 localStorage，草稿只存在内存里，刷新即丢失`
     }
     state.degraded = true
@@ -96,41 +117,43 @@ export function createPersistenceWorkspace(options = {}) {
 
   if (isIndexedDbAvailable(indexedDb)) {
     state.kind = 'indexeddb'
-    state.leg = createIndexedDbWorkspace({ factory: indexedDb, maxSnapshots })
   } else {
     degradeBecause(indexedDb ? '提供的 IndexedDB 工厂不可用' : '当前环境没有 IndexedDB')
   }
 
   /** 只有 IndexedDB 腿可能是异步/可失败的；其余两腿保持同步语义。 */
-  function recover(error, method, args) {
-    if (!error || error.code !== IDB_UNAVAILABLE) throw error
+  function recover(error, method, args, current) {
+    if (current !== generation || error?.code !== IDB_UNAVAILABLE) throw error
     // 降级只做一次：`degradeBecause` 之后 `state.kind` 不再是 indexeddb，
     // 后续调用直接走新腿，不会反复重试打开。
-    degradeBecause(`IndexedDB 打不开（${error.message}）`)
+    if (state.kind === 'indexeddb') degradeBecause(`IndexedDB 打不开（${error.message}）`)
     return state.leg[method](...args)
+  }
+
+  async function callColdIndexedDb(method, args, current) {
+    if (method === 'save' || method === 'snapshot') {
+      // Capture the same fields the adapter reads synchronously on the warm path.
+      const { title, json, schemaVersion, html, derived, revisionId } = args[0] ?? {}
+      if (!isValidDocumentRecord({ title, json, updatedAt: Date.now() })) throw new Error(INVALID_RECORD_ERROR)
+      args = [{ title, json, schemaVersion, html, derived: isValidDerivedSnapshot(derived) ? derived : undefined, revisionId }]
+    }
+    const { createIndexedDbWorkspace } = await import('../core/storage/idb')
+    if (current !== generation) throw new Error(READ_ERROR)
+    if (!state.leg) state.leg = createIndexedDbWorkspace({ factory: indexedDb, ...workspaceOptions })
+    try { return await state.leg[method](...args) }
+    catch (error) { return recover(error, method, args, current) }
   }
 
   function call(method, args) {
     const key = args[0] && typeof args[0] === 'object' ? args[0].idempotencyKey : ''
     const invoke = () => {
       if (state.kind !== 'indexeddb') return state.leg[method](...args)
-      let pending
-      try {
-        pending = Promise.resolve(state.leg[method](...args))
-      } catch (error) {
-        return recover(error, method, args)
-      }
-      return pending.catch(error => recover(error, method, args))
+      const current = generation
+      if (!state.leg) return callColdIndexedDb(method, args, current)
+      return state.leg[method](...args).catch(error => recover(error, method, args, current))
     }
     if (key) return runProviderTask({ kind: `persistence.${method}`, idempotencyKey: key }, invoke)
-    if (state.kind !== 'indexeddb') return state.leg[method](...args)
-    let pending
-    try {
-      pending = Promise.resolve(state.leg[method](...args))
-    } catch (error) {
-      return recover(error, method, args)
-    }
-    return pending.catch(error => recover(error, method, args))
+    return invoke()
   }
 
   return {
@@ -138,13 +161,20 @@ export function createPersistenceWorkspace(options = {}) {
     get degraded() { return state.degraded },
     get reason() { return state.reason },
     get durable() { return state.kind !== 'memory' },
-    get maxSnapshots() { return state.leg.maxSnapshots },
+    get maxSnapshots() { return state.leg?.maxSnapshots ?? maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS },
     load: () => call('load', []),
+    async loadLegacy(source = 'active') {
+      const readFallback = () => storage ? createWorkspace(storage).loadLegacy() : null
+      if (source === 'localstorage') return readFallback()
+      if (source === 'active') return await call('loadLegacy', []) ?? readFallback()
+      throw new Error('旧草稿来源无效')
+    },
     save: value => call('save', [value]),
     snapshots: () => call('snapshots', []),
     snapshot: value => call('snapshot', [value]),
     restore: id => call('restore', [id]),
     close() {
+      generation++
       if (state.leg && typeof state.leg.close === 'function') state.leg.close()
     },
   }

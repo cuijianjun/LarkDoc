@@ -1,3 +1,5 @@
+import { IMAGE_ANNOTATION_STROKE } from '../../ui/palette'
+
 export async function renderImageCrop(blob, crop) {
   let bitmap, objectUrl
   try {
@@ -41,6 +43,23 @@ export async function downloadViewerImage(item, { root, signal, crop, current })
   anchor.click()
   anchor.remove()
   setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+export async function renderAnnotatedImage(image, rectangles) {
+  const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight))
+  const canvas = image.ownerDocument.createElement('canvas')
+  const width = canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  const height = canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('无法生成标记图片')
+  context.drawImage(image, 0, 0, width, height)
+  context.strokeStyle = IMAGE_ANNOTATION_STROKE
+  context.lineWidth = Math.max(2, Math.round(Math.max(width, height) / 300))
+  for (const { left, top, right, bottom } of rectangles) {
+    context.strokeRect(left * width, top * height, (right - left) * width, (bottom - top) * height)
+  }
+  const blob = await new Promise((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error('无法生成标记图片')), 'image/png'))
+  return new File([blob], '评论标记.png', { type: blob.type })
 }
 
 export async function prepareAIImageData(image, viewWindow, signal) {

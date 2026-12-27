@@ -5,7 +5,9 @@
  * tableToolsMixin（删表）与 blockMenuMixin（删除区块/剪切）复用。
  * 采用 mixin 而非子组件：工具条与颜色盘模板留在主 SFC，依赖 Vue 2 选项合并语义。
  */
-import { closeHistory } from '@tiptap/pm/history'
+import { TextSelection } from '@tiptap/pm/state'
+import { dispatchIsolatedHistory } from '../../../core/editorHistory'
+import { columnLayoutWritable } from '../../../core/nodeviews/columns'
 // 色板常量表（T0-04）：字面色只允许住在 palette.js，组件内一律引用常量。
 import {
   TEXT_COLOR_OPTIONS,
@@ -19,6 +21,7 @@ import { readContentTheme, subscribeContentTheme } from '../themeSignal'
 // 写入与随机操作只需字形/名字身份；中文标签及搜索由私有 UI presentation 提供。
 import { emojiIdentityItems as emojiItems, findEmojiIdentityByGlyph as findEmojiByGlyph } from '../../../core/emoji/identity'
 import { createCalloutPresentation } from './calloutPresentation'
+import { editorCommentRailEdge, MENU_MARGIN } from '../../../ui/menuLayout'
 
 // 随机与「恢复默认样式」回落到与 schema 一致的 `💡`（02 §654），不再散落字面量。
 import { CALLOUT_EMOJI_DEFAULT } from '../../../core/blocks/callout'
@@ -59,6 +62,7 @@ export default {
     // 色板是两套色整组替换，所以只存档位、具体色值由 computed 现算（T3-03）。
     contentTheme: readContentTheme(),
     colorPaletteOpen: '', colorPalettePosition: { top: 0, left: 0 }, colorPaletteRecent: readRecentColors(), textColorRecent: readColorList(RECENT_TEXT_COLORS_STORAGE_KEY),
+    lastTextBackground: '',
   } },
   computed: {
     // 色板随正文轨档位整组替换（06 §1.5.1：深纸上是独立一套去饱和暗色）。
@@ -76,7 +80,13 @@ export default {
     activeTextBackground() { return this.editor?.getAttributes('textStyle')?.backgroundColor || '' },
     colorPaletteStyle() {
       const width = this.colorPaletteIsText ? 280 : 232
-      return { top: `${Math.max(8, Math.min(window.innerHeight - 300, this.colorPalettePosition.top))}px`, left: `${Math.max(8, Math.min(window.innerWidth - width - 8, this.colorPalettePosition.left))}px` }
+      const { top, left, selection } = this.colorPalettePosition
+      const railEdge = selection ? editorCommentRailEdge(this.$refs.root) : undefined
+      const rightEdge = Math.min(window.innerWidth, railEdge ?? window.innerWidth)
+      const availableWidth = Math.max(0, rightEdge - 2 * MENU_MARGIN)
+      return { ...(railEdge != null && width > availableWidth ? { maxWidth: `${availableWidth}px`, overflowX: 'auto' } : {}),
+        top: `${Math.max(8, Math.min(window.innerHeight - 300, top))}px`,
+        left: `${Math.max(MENU_MARGIN, Math.min(rightEdge - width - MENU_MARGIN, left))}px` }
     },
     activeCalloutVisible() { return this.writable() && !!this.activeCalloutElement() },
     calloutToolsStyle() { return { top: `${this.calloutToolsPosition.top}px`, left: `${this.calloutToolsPosition.left}px` } },
@@ -157,9 +167,10 @@ export default {
         return
       }
       this._paletteHoverOpened = false
-      const rect = event?.currentTarget?.getBoundingClientRect?.()
+      const trigger = event?.currentTarget
+      const rect = trigger?.getBoundingClientRect?.()
       this.colorPaletteOpen = target
-      this.colorPalettePosition = { top: (rect?.bottom || 80) + 6, left: rect?.left || 16 }
+      this.colorPalettePosition = { top: (rect?.bottom || 80) + 6, left: rect?.left || 16, selection: !!trigger?.closest?.('.lark-doc-bubble') }
     },
     addRecentColor(value) {
       if (!value) return
@@ -180,12 +191,22 @@ export default {
       } else if (target === 'textBackground') {
         value ? this.run('setBackgroundColor', value) : this.run('unsetBackgroundColor')
         this.appliedTextStyle.backgroundColor = value || 'transparent'
+        if (value) this.lastTextBackground = value
       } else if (target === 'calloutColor') this.run('updateAttributes', 'callout', { color: value || null })
       else if (target === 'calloutBackground') this.run('updateAttributes', 'callout', { backgroundColor: value || null })
       else if (target === 'calloutBorder') this.run('updateAttributes', 'callout', { borderColor: value || null })
-      if (this.colorPaletteIsText) this.addRecentTextColor(value)
+      if (target === 'textColor' || target === 'textBackground') this.addRecentTextColor(value)
       else this.addRecentColor(value)
       this.colorPaletteOpen = ''
+    },
+    toggleSelectionBackground() {
+      const { editor, lastTextBackground: color } = this
+      const selection = editor?.state.selection
+      if (!color || !this.writable() || !this.bubbleHighlightAllowed
+        || !(selection instanceof TextSelection) || selection.empty) return false
+      this.rememberSelection()
+      this.applyColorPalette(editor.isActive('textStyle', { backgroundColor: color }) ? '' : color, 'textBackground')
+      return true
     },
     resetColorPalette() { this.applyColorPalette('') },
     // 恢复默认色：同时清掉文字颜色与背景高亮（需求 13.4.4）。
@@ -205,6 +226,8 @@ export default {
       const index = $from.index(0)
       const previous = index > 0 ? $from.node(0).child(index - 1) : null
       if (!previous || !['table', 'columns'].includes(previous.type.name)) return false
+      // Consume Backspace before the editor can delete a disabled layout.
+      if (previous.type.name === 'columns' && !columnLayoutWritable(this.editor)) return true
       return this.deleteBlockRange({ from: $from.posAtIndex(index - 1, 0), to: $from.posAtIndex(index, 0), parentDepth: 0 })
     },
     resetCalloutStyle() { if (this.writable()) this.run('updateAttributes', 'callout', { backgroundColor: null, borderColor: null, color: null, emoji: CALLOUT_EMOJI_DEFAULT }) },
@@ -224,13 +247,13 @@ export default {
     deleteBlockRange(range) {
       if (!this.writable() || !range) return false
       const wasRootTail = (range.parentDepth || 0) === 0 && range.to >= this.editor.state.doc.content.size
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      const tr = this.editor.state.tr.delete(range.from, range.to)
+      const editor = this.editor
+      const tr = editor.state.tr.delete(range.from, range.to)
       if (!tr.doc.content.size || (wasRootTail && tr.doc.lastChild?.type.name !== 'paragraph')) {
         const paragraph = this.editor.schema.nodes.paragraph?.createAndFill()
         if (paragraph) tr.insert(tr.doc.content.size, paragraph)
       }
-      this.editor.view.dispatch(tr)
+      dispatchIsolatedHistory(editor, tr)
       this.$nextTick(() => this.focus())
       return true
     },

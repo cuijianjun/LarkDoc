@@ -15,13 +15,13 @@ import { cloneShareExcerpt } from './shareContent'
 
 // —— 几何：分享 popover（04 §4.1 ④-2 实测 batch60/61）——
 
-/** popover 外壳：480×331，**z 99，无遮罩**（00-README 行 ~119：分享不是 Dialog）。 */
+/** 桌面分享浮层外壳：480×329 内容区加 1px 边框。 */
 export const SHARE_POPOVER = Object.freeze({
-  width: 480,
+  width: 482,
   height: 331,
   zIndex: 99,
-  padding: '2px 0 0',
-  /** 内层容器 480×329（外壳 331 减去顶部 2px padding）。 */
+  padding: '0',
+  /** 内层容器 480×329。 */
   innerHeight: 329,
   /** 标题栏 480×45，pad `13px 16px 8px`。 */
   headerHeight: 45,
@@ -116,7 +116,7 @@ export const CAPABILITY_UI = Object.freeze({
 export const GRAY_STYLE = Object.freeze({ color: 'var(--ld-share-text-disabled)', cursor: 'not-allowed', pointerEvents: 'auto' })
 
 /** 分享入口的两种形态。 */
-export const SHARE_ENTRY_MODES = Object.freeze({ manage: 'manage', readonlyLink: 'readonly-link' })
+export const SHARE_ENTRY_MODES = Object.freeze({ manage: 'manage', editor: 'editor', readonlyLink: 'readonly-link' })
 
 // —— 权限项（04 §4.1.1 ④ 文案口径，可直接照抄）——
 
@@ -214,7 +214,7 @@ export const SHARE_CLIPBOARD_SEPARATOR = '   '
 
 /**
  * 只读链接降级路径的复制内容。🔴 自定：B24 只说「只复制链接」，未采文案，
- * 这里不给前缀（带密码的那条才有「飞书链接：」前缀，见 `buildShareClipboardText`）。
+ * 普通分享返回裸链接，带密码时再加入可读标签。
  */
 export function buildShareLinkText(link) {
   return String(link == null ? '' : link)
@@ -233,7 +233,7 @@ export function buildShareClipboardText(link, password) {
   const text = buildShareLinkText(link)
   const pwd = String(password == null ? '' : password)
   if (!pwd) return text
-  return `飞书链接：${text}${SHARE_CLIPBOARD_SEPARATOR}密码：${pwd}`
+  return `文档链接：${text}${SHARE_CLIPBOARD_SEPARATOR}密码：${pwd}`
 }
 
 // —— capability 读取 ——
@@ -285,12 +285,13 @@ export function capabilityUiStates(session) {
 
 /** 分享入口形态：`canManagePermission` 为真 → 完整分享；否则降级为「分享只读链接」。 */
 export function shareEntryMode(session) {
-  return readCapability(session, 'canManagePermission') ? SHARE_ENTRY_MODES.manage : SHARE_ENTRY_MODES.readonlyLink
+  if (readCapability(session, 'canManagePermission')) return SHARE_ENTRY_MODES.manage
+  return readCapability(session, 'canEdit') ? SHARE_ENTRY_MODES.editor : SHARE_ENTRY_MODES.readonlyLink
 }
 
 /** 入口文案（B24 末行）：降级时按钮文字本身就变了，不是加一个小字说明。 */
 export function shareEntryLabel(session) {
-  return shareEntryMode(session) === SHARE_ENTRY_MODES.manage ? '分享' : '分享只读链接'
+  return shareEntryMode(session) === SHARE_ENTRY_MODES.readonlyLink ? '分享只读链接' : '分享'
 }
 
 // —— 密码校验（04 §4.1.1 ⑤-6 / ⑤-8）——
@@ -395,7 +396,11 @@ export function randomPassword(random = Math.random) {
 export const SHARE_KEEP_OPEN_SELECTORS = Object.freeze([
   '.lark-doc-share-popover',
   '.lark-doc-share-entry',
+  '.lark-doc-mobile-members',
   '.lark-doc-permission-layer',
+  '.lark-doc-collab-manage',
+  '.lark-doc-collab-add',
+  '.lark-doc-share-qr-layer',
   '.lark-doc-share-toast',
 ])
 

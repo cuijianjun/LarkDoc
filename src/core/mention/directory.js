@@ -26,6 +26,16 @@ function clampText(value, limit) {
   return String(value).replace(CONTROL_RE, ' ').trim().slice(0, limit)
 }
 
+// 候选列表专用字段，不写入正文中的提及节点。
+export function mentionPageDetails(source) {
+  const { docType, updatedAt } = source
+  const time = typeof updatedAt === 'string' && /^\d{4}-\d\d-\d\d/.test(updatedAt) ? Date.parse(updatedAt) : updatedAt
+  return {
+    ...(['sheet', 'bitable', 'file'].includes(docType) ? { docType } : {}),
+    ...(Number.isFinite(time) && time > 0 && time <= 8640000000000000 ? { updatedAt: time } : {}),
+  }
+}
+
 /**
  * 规范化一条候选。
  *
@@ -38,10 +48,12 @@ export function normalizeMentionEntry(entry, fallbackKind) {
   return {
     kind,
     id: clampText(source.id || source.openId || source.token, 256),
-    name: clampText(source.name || source.title, 64),
+    name: clampText(source.name || source.title, kind === 'page' ? 255 : 64),
     department: clampText(source.department || source.desc, 64),
     keywords: clampText(source.keywords, 200).toLocaleLowerCase(),
     avatar: typeof source.avatar === 'string' ? source.avatar : '',
+    ...(kind === 'page' ? mentionPageDetails(source) : {}),
+    ...(source.external === true ? { external: true } : {}),
   }
 }
 

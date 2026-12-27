@@ -8,8 +8,10 @@ import { searchMentionDirectory } from '../../../core/mention/directory'
 import { NodeSelection } from '@tiptap/pm/state'
 import { BLOCK_ID_PATTERN } from '../../../core/documentOperations'
 import { createNetworkPolicy } from '../../../core/policy/network'
-import { cloneShareExcerpt } from './shareContent'
-import { shareExcerpt, selectionShareKind, selectionShareBlock, shareNetworkKey, emptyInvitation } from './shareModel'
+import { cloneShareExcerpt, SHARE_POLICY_SWITCHES } from './shareContent'
+import { shareExcerpt, selectionShareKind, selectionShareBlock, shareNetworkKey, emptyInvitation, unresolvedInvitation } from './shareModel'
+
+const loadShareTools = () => import(/* webpackChunkName: "share-links" */ '../../../providers/share-links')
 
 export const shareLinkMethods = {
     remoteShareScope() {
@@ -17,11 +19,12 @@ export const shareLinkMethods = {
       const actor = user?.id, documentId = session?.documentId, identity = session?._privateIdentityGeneration
       const identityGeneration = session?._identityGeneration, authorization = session?._authorizationGeneration
       const generation = this._shareLinkGeneration
-      const owner = () => !this._shareReadsDisposed && !this._isDestroyed && !this._isBeingDestroyed && !session?._destroyed &&
+      const displayOwner = () => !this._shareReadsDisposed && !this._isDestroyed && !this._isBeingDestroyed && !session?._destroyed &&
         session === this.session && provider === session?.getProvider?.('authorization') && user === session?.user && actor === session?.user?.id &&
         documentId === session?.documentId && identity === session?._privateIdentityGeneration && identityGeneration === session?._identityGeneration &&
-        authorization === session?._authorizationGeneration && generation === this._shareLinkGeneration
-      return { provider, session, owner, current: () => owner() && provider?.isRemote === true && typeof provider.shareLink === 'function' &&
+        authorization === session?._authorizationGeneration
+      const owner = () => displayOwner() && generation === this._shareLinkGeneration
+      return { provider, session, owner, displayOwner, current: () => owner() && provider?.isRemote === true && typeof provider.shareLink === 'function' &&
         (this.sharePopoverOpen || this.permissionDialogOpen) && this.shareCan('canView') && this.shareCan('canManagePermission') }
     },
     resetShareLink() {
@@ -41,8 +44,9 @@ export const shareLinkMethods = {
         }
         return null
       }
+      this._shareScopeHint = null
       try {
-        const module = await import(/* webpackChunkName: "share-links" */ '../../../providers/share-links')
+        const module = await loadShareTools()
         if (!scope.current()) return null
         return await module.remoteShareLinkAction(this, action, input)
       } catch {
@@ -51,14 +55,52 @@ export const shareLinkMethods = {
       }
     },
     loadShareLink() { return this.shareLinkAction('load') },
+    loadSharePolicy() { return this.sharePolicyAction('load') },
+    setPermissionValue(id, value) {
+      if (typeof value !== 'string' && (typeof value !== 'boolean' || !Object.prototype.hasOwnProperty.call(SHARE_POLICY_SWITCHES, id))) return false
+      return this.sharePolicyAction('set', id, value)
+    },
+    writeSharePolicy() { return this.sharePolicyAction('query') },
+    async sharePolicyAction(action, id, value) {
+      const current = this.shareReadCurrent('policy-module')
+      try {
+        const { remoteSharePolicy } = await loadShareTools()
+        return current() && remoteSharePolicy(this, action, id, value)
+      } catch {
+        if (current()) this.sharePolicy = { ...this.sharePolicy, status: 'failed', error: '权限设置暂不可用，请重试。' }
+        return false
+      }
+    },
     queryShareLink() { return this.shareLinkAction('load') },
+    async showShareQrCode(type = 'qrcode') {
+      if (!this.sharePopoverOpen || !this.shareCan('canManagePermission') || !['wechat', 'qrcode'].includes(type)) return false
+      const { owner } = this.remoteShareScope(), request = this._shareQrRequest = {}
+      const current = () => this._shareQrRequest === request && owner() && this.sharePopoverOpen && this.shareCan('canView') && this.shareCan('canManagePermission')
+      if (!current()) return false
+      const route = { type, title: type === 'wechat' ? '分享到微信' : '扫码分享' }
+      this.shareQr = route
+      try {
+        const { remoteShareQr } = await loadShareTools()
+        if (current() && await remoteShareQr(this, type, current, () => import(/* webpackChunkName: "share-qrcode" */ '../../../utils/shareQrCode'))) return true
+      } catch {
+        // A rejected request keeps the current page available for retry.
+      }
+      if (current()) this.shareQr = { ...route, error: '二维码暂未生成，请重试。' }
+      return false
+    },
     setShareLinkAudience(value) {
-      if (!['collaborators', 'public'].includes(value) || !this.shareLinkWritable) return null
+      if (!['collaborators', 'public', 'tenant', 'partner'].includes(value) || !this.shareLinkWritable ||
+          value === 'tenant' && this.shareLinkState.organizationBypass !== 'available' ||
+          value === 'partner' && this.shareLinkState.associatedOrganizations !== true) return null
       return this.shareLinkAction('audience', value)
     },
     clearShareReads({ keepInvitation = false } = {}) {
       clearTimeout(this._shareDirectoryTimer)
-      this._shareReadTokens = keepInvitation ? { invitation: this._shareReadTokens?.invitation } : {}
+      const previous = this._shareReadTokens
+      this._shareReadTokens = {
+        ...(keepInvitation ? { invitation: previous?.invitation } : {}),
+        ...(this.sharePolicy?.operationId ? { policy: previous?.policy } : {}),
+      }
       this.shareMembers = { status: 'idle', items: [], authzVersion: '' }
       this.shareDirectory = { status: 'idle', items: [], error: '' }
       this.shareInviteQuery = ''
@@ -74,6 +116,7 @@ export const shareLinkMethods = {
         if (this.session === session && next.every((value, index) => value === context[index])) return
         context = next
         this.closeImageShareDialog()
+        this.sharePolicy = { status: 'idle', snapshot: null, operationId: '', error: '' }
         this.resetShareLink()
         this.closePermissionDialog()
         this.clearShareReads()
@@ -84,8 +127,16 @@ export const shareLinkMethods = {
       const stops = ['identity', 'provider-changed', 'comments-reset'].map(name => session?.on?.(name, invalidate)).filter(Boolean)
       const capabilityStop = session?.on?.('capabilities', () => {
         this.resetShareLink()
-        if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) { this.closeSharePopover(); this.closePermissionDialog() }
-        else if (this.sharePopoverOpen || this.permissionDialogOpen) void this.loadShareLink()
+        if (!this.shareCan('canView') || !this.shareCan('canManagePermission') && (!this.shareLimitedMode || !this.shareCan('canEdit'))) this.closeSharePopover()
+        else if (!this.shareCan('canManagePermission')) {
+          this.closePermissionDialog()
+          this.closeCollaboratorManage()
+          this.closeShareQrCode()
+          this.clearShareReads({ keepInvitation: unresolvedInvitation(this.shareInvitation) })
+        } else if (this.sharePopoverOpen || this.permissionDialogOpen) {
+          this.shareLimitedMode = false
+          void this.loadShareLink()
+        }
       })
       if (typeof capabilityStop === 'function') stops.push(capabilityStop)
       this._shareReadsOff = () => stops.forEach(stop => stop())
@@ -95,26 +146,24 @@ export const shareLinkMethods = {
       const token = {}; this._shareReadTokens ||= {}; this._shareReadTokens[kind] = token
       return () => !this._shareReadsDisposed && this._shareReadTokens[kind] === token && session === this.session && !session?._destroyed && documentId === session?.documentId && actor === session?.user?.id && generation === session?._privateIdentityGeneration && provider === session?.getProvider?.('authorization') && (!requirePermission || this.shareCan('canView') && this.shareCan('canManagePermission'))
     },
-    async loadShareMembers() {
-      if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) return
-      const current = this.shareReadCurrent('members')
-      this.shareMembers = { status: 'loading', items: [], authzVersion: '' }
-      try {
-        if (typeof this.session?.getProvider?.('authorization')?.listMembers !== 'function') throw new Error('协作者服务尚未接入')
-        const result = await this.session.listMembers()
-        if (current()) this.shareMembers = { status: 'ready', items: result.members, authzVersion: result.authzVersion }
-      } catch (error) { if (current()) this.shareMembers = { status: 'failed', items: [], authzVersion: '', error: error.message === '协作者服务尚未接入' ? error.message : '无法加载协作者，请重试。' } }
-    },
-    async searchShareDirectory() {
+    loadShareMembers() { return this.readShareDirectory('members') },
+    searchShareDirectory() {
       const query = this.shareInviteQuery.trim()
-      if (!query || !this.shareCan('canView') || !this.shareCan('canManagePermission')) return
-      const current = this.shareReadCurrent('directory')
-      this.shareDirectory = { status: 'loading', items: [], error: '' }
+      if (query) return this.readShareDirectory('directory', query)
+    },
+    async readShareDirectory(kind, query, parent) {
+      const current = this.shareReadCurrent(kind)
+      if (!current()) return
+      const key = kind === 'members' ? 'shareMembers' : 'shareDirectory'
+      this[key] = { status: 'loading', items: [], authzVersion: '', error: '' }
       try {
-        if (typeof this.session?.getProvider?.('authorization')?.resolveMentions !== 'function') throw new Error('协作者搜索服务尚未接入')
-        const result = await this.session.resolveMentions({ query, kinds: ['user'] })
-        if (current() && query === this.shareInviteQuery.trim()) this.shareDirectory = { status: result.status === 'resolved' ? 'ready' : 'blocked', items: result.status === 'resolved' ? result.candidates : [], error: result.status === 'resolved' ? '' : '协作者目录暂不可用。' }
-      } catch (error) { if (current()) this.shareDirectory = { status: 'failed', items: [], error: error.message === '协作者搜索服务尚未接入' ? error.message : '搜索失败，请重试。' } }
+        const { remoteShareDirectory } = await loadShareTools()
+        if (!current()) return
+        const result = await remoteShareDirectory(this.session, kind, query, parent, this.collaboratorManageOpen)
+        if (current()) this[key] = result
+      } catch (error) {
+        if (current()) this[key] = { status: 'failed', items: [], authzVersion: '', error: error.shareMessage || '协作者服务暂不可用，请重试。' }
+      }
     },
     selectionShareAllowed() { return !this._selectionShareDisposed && this.shareCan('canView') && this.shareCan('canExport') },
     selectionShareTargetValid(target = this._selectionShareTarget, doc = this.editor?.state.doc) {

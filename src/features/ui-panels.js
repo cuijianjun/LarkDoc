@@ -7,9 +7,18 @@
 import '../styles/panel-tools.css'
 import '../components/lark-doc/template-library.css'
 import { runHttpStream } from '../components/lark-doc/ai/http'
+import { loadCommentImage } from '../components/lark-doc/editor/commentImages'
+import { activateNotification, locateNotificationTarget } from '../components/lark-doc/editor/notificationActions'
+import { registerFeature } from '../core/features/registry'
 import { registerUiApi } from './ui-registry'
 import { uiPanelFactories } from './ui-panels-factories'
+import { renderDocumentRecords } from '../ui/documentInformationRecords'
 
 export const uiApi = registerUiApi('ui.panels', uiPanelFactories)
 
 registerUiApi('ui.aiHttp', { runHttpStream })
+
+registerUiApi('ui.documentRecords', { renderDocumentRecords })
+
+registerFeature('editor.commentImages', () => ({ loadCommentImage }))
+registerFeature('editor.notificationActions', () => ({ activateNotification, locateNotificationTarget }))

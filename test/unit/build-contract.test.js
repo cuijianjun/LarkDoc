@@ -12,8 +12,47 @@ import { rollup } from 'rollup'
 import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { JSDOM } from 'jsdom'
+import JSZip from 'jszip'
 import sourceCommentsMixin from '../../src/components/lark-doc/editor/commentsMixin'
 import { createCommentInteraction as sourceCommentInteraction } from '../../src/components/lark-doc/editor/commentInteraction'
+
+it('keeps cold document controls synchronous and guards template loading, retry and navigation', async () => {
+  const plugin = getRollupConfig('elementRuntime').plugins.find(p => p?.name === 'lark-doc-optional-actions')
+  // Public workspace methods are callable synchronously on the ready instance.
+  const workspace = path.resolve('src/workspace/workspaceAIRunMethods.js')
+  expect(plugin.transform(fs.readFileSync(workspace, 'utf8'), workspace)).toBeNull()
+  const cold = {
+    isvMixin: ['startCatalogue', 'startIsvButton', 'fitIsvPanelStyle'],
+    calloutColorMixin: ['toggleCalloutEmoji'],
+    linkToolsUiMixin: ['editHoveredLink'],
+    commentsMixin: ['reloadCommentHistory'],
+    blockMenuMixin: ['onBlockMenuEnter', 'onBlockMenuLeave', 'onBlockMenuFocusIn', 'onBlockMenuFocusOut'],
+  }
+  for (const [file, names] of Object.entries(cold)) {
+    const id = path.resolve('src/components/lark-doc/editor', file + '.js')
+    const result = plugin.transform(fs.readFileSync(id, 'utf8'), id)
+    for (const name of names) expect(result).toContain(name + '(')
+  }
+  const loadFeature = vi.fn(), useDocumentTemplate = vi.fn(() => true)
+  const api = { toolbarUiMixin: () => ({ useDocumentTemplate }) }
+  const source = plugin.load('\0lark-doc-optional-actions')
+  const bind = runInNewContext(source.slice(source.indexOf('function bind')) + ';bind', { readFeature: () => null, loadFeature })
+  const ctrl = {
+    session: { documentId: 'original' }, showDocumentToast: vi.fn(),
+    ...bind('toolbarUiMixin', 'useDocumentTemplate', () => []),
+  }
+  loadFeature.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(api)
+  expect(await ctrl.useDocumentTemplate()).toBe(false)
+  expect(ctrl.showDocumentToast).toHaveBeenCalledTimes(1)
+  const stale = ctrl.useDocumentTemplate()
+  ctrl.session.documentId = 'new'
+  expect(await stale).toBe(false)
+  expect(useDocumentTemplate).not.toHaveBeenCalled()
+  expect(await ctrl.useDocumentTemplate('intent')).toBe(true)
+  expect(useDocumentTemplate).toHaveBeenCalledWith('intent')
+  expect(ctrl.useDocumentTemplate('again')).toBe(true)
+  expect(loadFeature).toHaveBeenCalledTimes(3)
+})
 
 const requireHere = createRequire(import.meta.url)
 const pmNames = ['state', 'model', 'view', 'transform', 'commands', 'keymap', 'inputrules', 'schema-list', 'history', 'gapcursor', 'dropcursor', 'tables', 'changeset']
@@ -52,11 +91,16 @@ it('assembles the CI smoke host with the complete Element loader dependency file
 })
 
 it('clean Element build includes its eager runtime and every local optional script', () => {
-  // uiPanels / uiOverlays / export / uiExtra / background 只有 UMD 形态（按需加载，
+  // uiPanels / uiOverlays / uiSearch 等只有 UMD 形态（按需加载，
   // 非 Element 宿主各自有自己的入口），跟随 element / elementRuntime 一起构建，
   // 但不进 esm 特性清单。清单本身就在 elementPackNames 里，避免两处各写一遍走偏。
   const features = elementPackNames.map(name => `feature:${name}:umd`)
-  expect(features).toHaveLength(12)
+  expect(features).toHaveLength(23)
+  expect(features).toEqual(expect.arrayContaining([
+    'feature:uiActions:umd', 'feature:uiSearch:umd', 'feature:uiComments:umd', 'feature:mediaViewer:umd',
+    'feature:mediaBlocks:umd', 'feature:interactiveBlocks:umd', 'feature:embeddedBlocks:umd',
+    'feature:codeBlocks:umd', 'feature:uiTopbarMenus:umd', 'feature:uiReminder:umd',
+  ]))
   expect(targetsFor('element')).toEqual(['element', 'elementRuntime', 'elementPolyfills', ...features])
   expect(targetsFor('elementRuntime')).toEqual(['elementRuntime', 'elementPolyfills', ...features])
   for (const target of ['features', 'all']) expect(targetsFor(target)).toEqual(expect.arrayContaining(features))
@@ -66,8 +110,15 @@ it('clean Element build includes its eager runtime and every local optional scri
 it('splits the Element UI feature into disjoint factory tables', async () => {
   const { uiCoreFactories } = await import('../../src/features/ui-core-factories')
   const { uiPanelFactories } = await import('../../src/features/ui-panels-factories')
+  const { uiHistoryFactories } = await import('../../src/features/ui-history-factories')
   const { uiOverlayFactories } = await import('../../src/features/ui-overlays-factories')
-  const factories = [uiCoreFactories, uiPanelFactories, uiOverlayFactories].flatMap(Object.keys)
+  const { uiReferenceFactories } = await import('../../src/features/ui-reference-factories')
+  const factories = [
+    ...[uiCoreFactories, uiPanelFactories, uiHistoryFactories, uiOverlayFactories, uiReferenceFactories].flatMap(Object.keys),
+    'createCommentPanel',
+    'createReminder', 'createReminderModel',
+    'createTopBarMenus', 'createTopBarVersion', 'createTopBarTranslation', 'readReferenceMoreModel', 'topbarMoreComputed',
+  ]
   // 重叠就是同一个工厂被打进两个包：谁先到谁生效，另一份纯属白下。
   expect(new Set(factories).size).toBe(factories.length)
   expect(typeof uiOverlayFactories.createShareInteraction).toBe('function')
@@ -77,13 +128,28 @@ it('splits the Element UI feature into disjoint factory tables', async () => {
   const alias = getRollupConfig('element').plugins.find(plugin => plugin.name === 'lark-doc-package-alias')
   const editorDir = path.resolve(__dirname, '../../src/components/lark-doc/editor')
   const generated = (source, importer) => alias.load(alias.resolveId(source, path.join(editorDir, importer)))
-  expect(generated('../../../ui/panels', 'panelsUiMixin.js')).toContain('"ui.panels"')
+  expect(generated('../../../ui/panels', 'panelsUiMixin.js')).toContain('"ui.comments"')
+  expect(generated('../../../ui/panels', 'panelsUiMixin.js')).toContain('"ui.history"')
   const translationImporter = path.join(editorDir, 'bubbleMenuMixin.js')
   expect(alias.transform('const module = await import("../../../ui/dialogs")', translationImporter).code).toContain("__larkDocLoadDocumentFeature('ui.panels')")
+  expect(alias.transform('const module = await import("../../../ui/dialogs")', path.join(editorDir, 'versioningMixin.js')).code).toContain("__larkDocLoadDocumentFeature('ui.history')")
   const standardAlias = getRollupConfig('esm').plugins.find(plugin => plugin.name === 'lark-doc-package-alias')
   expect(standardAlias.resolveId('../../../ui/dialogs', translationImporter)).toBeNull()
+  for (const file of ['mentionMixin.js', 'topbarMoreMixin.js']) {
+    const importer = path.join(editorDir, file)
+    expect(standardAlias.resolveId('../../../ui/dialogs', importer)).toBeNull()
+    expect(alias.transform('await import("../../../ui/dialogs")', importer)?.code).toContain("__larkDocLoadDocumentFeature('ui.topbarMenus')")
+  }
+  const menus = await import('../../src/features/ui-topbar-menus')
+  expect(menus.uiApi.createPrintOptionsDialog).toBeTypeOf('function')
+  expect(menus.uiApi.createChatCard).toBeTypeOf('function')
   expect(uiPanelFactories.createSelectionTranslationDialog).toBeTypeOf('function')
   expect(generated('../../../ui/overlays', 'overlaysUiMixin.js')).toContain('"ui.overlays"')
+  expect(generated('../../../ui/reminder', 'reminderUiMixin.js')).toContain('"ui.reminder"')
+  const topBarImporter = path.resolve(editorDir, '../../../ui/topBar.js')
+  for (const source of ['./topBarMenus', './topBarVersion', './topBarTranslation']) {
+    expect(alias.load(alias.resolveId(source, topBarImporter))).toContain('"ui.topbarMenus"')
+  }
   expect(generated('../../../ui/commandMenu', 'commandMenuUiMixin.js')).not.toContain('ui.panels')
   expect(generated('../../../ui/bubbleBar', 'bubbleMenuMixin.js')).not.toContain('ui.panels')
 })
@@ -101,6 +167,44 @@ it('optional browser collaboration bundles installed peers while sharing the pub
   expect(targetsFor('collabBrowser')).toEqual(['pm', 'collabBrowser'])
   expect(targetsFor('all')).toContain('collabBrowser')
   expect(getRollupConfig('collab').external('yjs')).toBe(true)
+})
+
+it.each(['collabAnchors', 'collabAnchorsCjs'])('%s 只带评论锚点 codec，且 peer 全部外置', async target => {
+  const { output, ...input } = getRollupConfig(target)
+  expect(input.input).toMatch(/src\/collab\/anchors-entry\.js$/)
+  expect(input.external('yjs')).toBe(true)
+  expect(input.external('@tiptap/y-tiptap')).toBe(true)
+  const bundle = await rollup(input)
+  try {
+    const entry = (await bundle.generate({ ...output, plugins: [] })).output.find(chunk => chunk.isEntry)
+    // 子入口只承诺这两个 codec：主入口省下的字节不能在这里被重新打包一遍。
+    expect([...entry.exports].sort()).toEqual(['createEditorCommentAnchorCodec', 'createYjsAnchorCodec'])
+    expect([...entry.imports].sort()).toEqual(expect.arrayContaining(['@tiptap/y-tiptap', 'yjs']))
+  } finally { await bundle.close() }
+  expect(pkg.exports['./collab/anchors'].import).toBe('./dist/lark-doc-collab-anchors.esm.js')
+  expect(pkg.exports['./collab/anchors'].require).toBe('./dist/lark-doc-collab-anchors.common.js')
+})
+
+it('评论锚点 codec 只走按需子入口，主入口不再导出', () => {
+  const read = file => fs.readFileSync(path.resolve(__dirname, `../../src/collab/${file}`), 'utf8')
+  expect(read('index.js')).toContain("export { createCommentAnchors } from './anchors'")
+  expect(read('index.js')).not.toMatch(/createYjsAnchorCodec|createEditorCommentAnchorCodec/)
+  // 浏览器便利档（示例 element-demo 直接用）不分包，两个 codec 在那里补齐。
+  expect(read('browser.js')).toMatch(/createYjsAnchorCodec, createEditorCommentAnchorCodec/)
+})
+
+it.each(['collab', 'collabCjs'])('keeps the durable protocol implementation off the %s initial graph', async target => {
+  const { output, ...input } = getRollupConfig(target)
+  const bundle = await rollup(input)
+  try {
+    const { output: chunks } = await bundle.generate({ ...output, plugins: [] })
+    const entry = chunks.find(chunk => chunk.isEntry)
+    const lazy = chunks.find(chunk => entry.dynamicImports.includes(chunk.fileName))
+    expect(entry.imports).toContain('yjs')
+    expect(entry.imports.some(dependency => chunks.some(chunk => chunk.fileName === dependency))).toBe(false)
+    expect(Object.keys(lazy.modules)).toContain('\0lark-doc-collab-protocol-lazy')
+    expect(lazy.imports).not.toContain(entry.fileName)
+  } finally { await bundle.close() }
 })
 
 it('bundles browser collaboration peers after external ESM and CJS builds reuse their Rollup cache', async () => {
@@ -215,6 +319,21 @@ describe('公开产物与轻量包边界', () => {
     expect(aliasFor('feature:markdown:umd').resolveId('marked')).toBeNull()
   })
 
+  it('154 Element 提及邀请与历史回退不打入完整界面，普通入口保留动态导入', () => {
+    const source = '../../../features/ui'
+    const editor = path.resolve(__dirname, '../../src/components/lark-doc/editor')
+    for (const target of ['elementRuntime', 'element', 'esm', 'lite', 'cjs']) {
+      const alias = getRollupConfig(target).plugins.find(plugin => plugin.name === 'lark-doc-package-alias')
+      const fallback = alias.resolveId(source, path.join(editor, 'mentionMixin.js'))
+      if (target.startsWith('element')) {
+        expect(fallback).toBeTruthy()
+        expect(fallback).toBe(alias.resolveId(source, path.join(editor, 'blockMenuMixin.js')))
+        expect(alias.transform("const load = () => import('../../../features/ui')", path.join(editor, 'versioningMixin.js')).code)
+          .toContain("__larkDocLoadDocumentFeature('ui.history')")
+      } else expect(fallback).toBeNull()
+    }
+  })
+
   it('编辑器低频 UI 在标准与 Element 入口延迟，目录保留同步且不拉入重面板', () => {
     const importer = path.resolve(__dirname, '../../src/components/lark-doc/editor/commandMenuUiMixin.js')
     const aliasFor = target => getRollupConfig(target).plugins.find(plugin => plugin.name === 'lark-doc-package-alias')
@@ -265,6 +384,13 @@ describe('公开产物与轻量包边界', () => {
         const { output } = await bundle.generate({ ...config.output, plugins: [] })
         const file = target === 'esm' ? 'lark-doc.css' : 'lark-doc-element.css'
         const css = String(output.find(item => item.type === 'asset' && item.fileName === file).source)
+        // 引用确认框可由菜单独立打开，不能依赖评论包加载。
+        expect(hasSelector(css, '.lark-doc .ld-ref-modal-backdrop')).toBe(true)
+        expect(hasSelector(css, '.lark-doc .ld-ref-graph')).toBe(true)
+        // 关闭评论且尚未打开侧栏时，普通页头也能打开个人菜单、问答和只读申请。
+        for (const selector of ['.lark-doc-account-menu', '.lark-doc .lark-doc-document-chat', '.lark-doc-edit-request']) {
+          expect(hasSelector(css, selector), `${target} ${selector}`).toBe(true)
+        }
         for (const selector of [versionLayer, slideStage, templateLibrary]) {
           expect(hasSelector(css, selector), selector).toBe(target === 'esm')
         }
@@ -277,16 +403,25 @@ describe('公开产物与轻量包边界', () => {
       // 面板样式改成同目录独立表：脚本求值不再写 <style>，样式由 element 通道注入 <link>。
       expect(styles).toHaveLength(0)
       const css = output.find(item => item.type === 'asset' && item.fileName === 'lark-doc-element.ui.css')
-      expect(hasSelector(String(css.source), versionLayer)).toBe(true)
+      expect(hasSelector(String(css.source), versionLayer)).toBe(false)
       expect(hasSelector(String(css.source), templateLibrary)).toBe(false)
+      expect(hasSelector(String(css.source), '.lark-doc .lark-doc-heading-number-menu')).toBe(true)
     } finally { await bundle.close() }
     const panelConfig = getRollupConfig('feature:uiPanels:umd'), panelBundle = await rollup(panelConfig)
     try {
       const { output } = await panelBundle.generate({ ...panelConfig.output, plugins: [] })
       const css = String(output.find(item => item.type === 'asset' && item.fileName === 'lark-doc-element.panels.css').source)
-      expect(hasSelector(css, slideStage)).toBe(true)
+      expect(hasSelector(css, slideStage)).toBe(false)
       expect(hasSelector(css, templateLibrary)).toBe(true)
     } finally { await panelBundle.close() }
+    const overlaysConfig = getRollupConfig('feature:uiOverlays:umd'), overlaysBundle = await rollup(overlaysConfig)
+    try {
+      const { output } = await overlaysBundle.generate({ ...overlaysConfig.output, plugins: [] })
+      const css = String(output.find(item => item.type === 'asset' && item.fileName === 'lark-doc-element.overlays.css').source)
+      for (const selector of [slideStage, '.lark-doc .lark-doc-image-share-layer', '.lark-doc .lark-doc-import-confirm']) {
+        expect(hasSelector(css, selector), selector).toBe(true)
+      }
+    } finally { await overlaysBundle.close() }
   }, 15000)
 
   it('标准入口真实构建图保留同步目录，重面板只存在于动态闭包', async () => {
@@ -330,22 +465,39 @@ describe('公开产物与轻量包边界', () => {
     const versioningPresentation = alias.resolveId('./versioningPresentation', path.join(root, 'src/components/lark-doc/editor/versioningMixin.js'))
     const source = `import ${JSON.stringify(path.join(root, 'src/features/element.js'))};export {createDeferredUi} from ${JSON.stringify(path.join(root, 'src/features/element-ui.js'))};export {default as commandMenuUiMixin} from ${JSON.stringify(path.join(root, 'src/components/lark-doc/editor/commandMenuUiMixin.js'))};export {createCommentPanel} from ${JSON.stringify(panels)};export {createBubbleBar} from ${JSON.stringify(bubble)};export {createPanelPresentation} from ${JSON.stringify(presentation)};export {createTablePresentation} from ${JSON.stringify(tablePresentation)};export {createCommentInteraction} from ${JSON.stringify(commentInteraction)};export {createCalloutPresentation} from ${JSON.stringify(calloutPresentation)};export {createVersioningPresentation} from ${JSON.stringify(versioningPresentation)};export {createNativeOptionsHost} from ${JSON.stringify(path.join(root, 'src/editor/nativeOptionsHost.js'))};export {createWorkspace} from ${JSON.stringify(path.join(root, 'src/ui/workspace.js'))}`
     const bundle = await rollup({ ...config, input, plugins: [{ name: 'element-ui-fixture', resolveId: id => [input, panels, bubble, presentation, tablePresentation, commentInteraction, calloutPresentation, versioningPresentation].includes(id) ? id : null, load: id => id === input ? source : null }, ...config.plugins] })
-    // 面板包按触发时机拆成两支：交互包（ui）与面板包（uiPanels）。这里两个都打，
-    // 才能验证「各自去重、各自失败重试、样式表只下一次」以及跨包合并后的挂载。
+    // 使用真实制品验证脚本与样式去重、独立重试，以及按需工厂的跨包挂载。
+    const actionsFeature = await rollup(getRollupConfig('feature:uiActions:umd'))
     const coreFeature = await rollup(getRollupConfig('feature:ui:umd'))
     const panelsFeature = await rollup(getRollupConfig('feature:uiPanels:umd'))
+    const historyFeature = await rollup(getRollupConfig('feature:uiHistory:umd'))
+    const commentsFeature = await rollup(getRollupConfig('feature:uiComments:umd'))
     const commentHandles = []
     const presentationHosts = []
     const workspaces = []
     let bubbleHandle
+    let versionToast
     try {
-      const main = await bundle.generate(config.output)
-      const coreBuilt = await coreFeature.generate(getRollupConfig('feature:ui:umd').output)
-      const panelsBuilt = await panelsFeature.generate(getRollupConfig('feature:uiPanels:umd').output)
+      // 独立产物只在内存生成。失败时也等待所有任务结束，避免 finally 提前关闭运行中的包。
+      const builds = await Promise.allSettled([
+        bundle.generate(config.output),
+        actionsFeature.generate(getRollupConfig('feature:uiActions:umd').output),
+        coreFeature.generate(getRollupConfig('feature:ui:umd').output),
+        panelsFeature.generate(getRollupConfig('feature:uiPanels:umd').output),
+        historyFeature.generate(getRollupConfig('feature:uiHistory:umd').output),
+        commentsFeature.generate(getRollupConfig('feature:uiComments:umd').output),
+      ])
+      const [main, actionsBuilt, coreBuilt, panelsBuilt, historyBuilt, commentsBuilt] = builds.map(result => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+      expect(String(commentsBuilt.output.find(item => item.fileName === 'lark-doc-element.comments.css')?.source)).toContain('.lark-doc-comment-layer')
+      const historyCss = historyBuilt.output.find(item => item.type === 'asset' && item.fileName === 'lark-doc-element.history.css')
+      expect(String(historyCss?.source)).toContain('.lark-doc .lark-doc-version-layer')
+      expect(String(historyCss?.source)).not.toContain('.lark-doc .lark-doc-slide-stage')
       const coreCode = coreBuilt.output.find(item => item.type === 'chunk').code
       const panelsCode = panelsBuilt.output.find(item => item.type === 'chunk').code
-      // 两支都必须是纯 UI 代码：编辑器内核（tiptap / prosemirror）一份都不能混进来。
-      for (const built of [coreBuilt, panelsBuilt]) {
+      // 三支都必须是纯 UI 代码：编辑器内核（tiptap / prosemirror）一份都不能混进来。
+      for (const built of [actionsBuilt, coreBuilt, panelsBuilt, commentsBuilt, historyBuilt]) {
         expect(Object.keys(built.output[0].modules).some(id => /node_modules\/(?:@tiptap|prosemirror-)/.test(id))).toBe(false)
       }
       // 两支 UI 包的基础模块已换成转发 shim（rollup.config.mjs 的 sharedHostModules），
@@ -467,6 +619,9 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       // Each visibility flag must work independently; one instance cannot hide
       // a missing predicate branch by loading the shared feature for the other.
       footer.ui.update({ ...initialCommentState, launcher: { visible: false } })
+      const referenceOnly = makeComments()
+      referenceOnly.ui.update({ ...hiddenState, reference: { available: true, visible: true,
+        provider: () => ({ getReferences: async () => ({ forward: [{ title: '独立引用' }] }) }) } })
       const launcher = makeComments({ onToggleSidebar })
       launcher.ui.update({ ...initialCommentState, documentInline: false })
       commentContext.commentIdentityGeneration = 2
@@ -478,10 +633,15 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       expect(lateHandlers).not.toHaveBeenCalled()
       lateOwner.setCommentDocumentDraft = vi.fn()
       await settle()
+      expect(scripts.map(node => node.src)).toEqual(['https://assets.test/vendor/lark-doc-element.umd.min.uiActions.js'])
+      runInContext(actionsBuilt.output.find(item => item.type === 'chunk').code, context)
+      scripts.shift().onload()
+      await settle()
       expect(scripts).toHaveLength(0)
       const panelStyles = document.querySelector('link[data-lark-doc-feature="lark-doc-element.panels.css"]')
+      const commentStyles = document.querySelector('link[data-lark-doc-feature="lark-doc-element.comments.css"]')
       expect([...document.querySelectorAll('link[data-lark-doc-feature]')].map(node => node.href))
-        .toEqual(['https://assets.test/vendor/lark-doc-element.panels.css', 'https://assets.test/vendor/lark-doc-element.ui.css'])
+        .toEqual(['panels', 'comments', 'ui'].map(name => `https://assets.test/vendor/lark-doc-element.${name}.css`))
       panelStyles.dispatchEvent(new dom.window.Event('load'))
       await settle()
       expect(scripts).toHaveLength(0)
@@ -511,7 +671,7 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
         'https://assets.test/vendor/lark-doc-element.umd.min.ui.js',
       ])
       // 多实例共享同一组脚本，样式表也必须只注入一次。
-      expect(document.querySelectorAll('link[data-lark-doc-feature]')).toHaveLength(2)
+      expect(document.querySelectorAll('link[data-lark-doc-feature]')).toHaveLength(3)
       scripts[0].onerror()
       await settle()
       expect(hosts.every(host => host.querySelector('[role="alert"]'))).toBe(true)
@@ -520,6 +680,9 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       expect(menuHost.querySelector('[role="alert"]')).toBeNull()
       currentWorkspace.panelHost.querySelector('[role="alert"]').click()
       hosts.forEach(host => host.querySelector('[role="alert"]').click())
+      const retryReference = referenceOnly.root.querySelector('[role="alert"]')
+      expect(retryReference?.textContent).toContain('点击重试')
+      retryReference.click()
       footer.ui.update(currentCommentState)
       latePanel.update(currentCommentState)
       launcher.ui.update({ ...currentCommentState, documentInline: false, launcher: { visible: true } })
@@ -538,6 +701,14 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       scripts[1].onload()
       scripts[2].onload()
       await settle()
+      expect(scripts).toHaveLength(3)
+      commentStyles.dispatchEvent(new dom.window.Event('load'))
+      await settle()
+      expect(scripts[3]?.src).toBe('https://assets.test/vendor/lark-doc-element.umd.min.uiComments.js')
+      runInContext(commentsBuilt.output.find(item => item.type === 'chunk').code, context)
+      scripts[3].onload()
+      await settle()
+      expect(referenceOnly.inlineHost.querySelector('.ld-ref-item')?.textContent).toContain('独立引用')
       expect(lateHandlers).toHaveBeenCalledOnce()
       const lateDraft = lateInlineHost.querySelector('textarea[aria-label="全文评论"]')
       lateDraft.value = '当前宿主输入'
@@ -547,10 +718,33 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       // invalidates the cold computed cache before painting its full projection.
       expect(versioningRuntime.host.versionGroups).toEqual([])
       versioningRuntime.host.panelPresentationRevision++
+      expect(versioningRuntime.host.versionGroups).toEqual([])
+      expect(document.querySelector('link[data-lark-doc-feature="lark-doc-element.history.css"]')).toBeNull()
+      const toastHost = document.createElement('div'); document.body.appendChild(toastHost)
+      versionToast = dom.window.LarkDoc.createDeferredUi('createVersionToast', { host: toastHost, handlers: {} },
+        state => !!state.notice, undefined, 'ui.history')
+      versionToast.update({ notice: '版本已保存' })
+      await settle()
+      expect(scripts).toHaveLength(4)
+      const historyStyles = document.querySelector('link[data-lark-doc-feature="lark-doc-element.history.css"]')
+      expect(historyStyles?.previousElementSibling).toBe(commentStyles)
+      expect(historyStyles?.nextElementSibling?.dataset.larkDocFeature).toBe('lark-doc-element.ui.css')
+      historyStyles.dispatchEvent(new dom.window.Event('load'))
+      await settle()
+      expect(scripts[4]?.src).toBe('https://assets.test/vendor/lark-doc-element.umd.min.uiHistory.js')
+      runInContext(historyBuilt.output.find(item => item.type === 'chunk').code, context)
+      scripts[4].onload()
+      await settle()
+      expect(toastHost.textContent).toContain('版本已保存')
+      versioningRuntime.host.panelPresentationRevision++
       expect(versioningRuntime.host.versionGroups).toEqual([{ key: 'current' }])
       versioningRuntime.host.versionList = [{ id: 'new-current' }]
       expect(versioningRuntime.host.versionGroups).toEqual([{ key: 'new-current' }])
       expect(versioning.methods.versionActorLabel.call({}, { author: '当前作者' })).toBe('当前作者')
+      const authorContext = { session: { user: { id: 'alice', name: 'Alice' } } }
+      expect(versioning.methods.versionActorLabel.call(authorContext, { author: 'alice' })).toBe('Alice')
+      expect(versioning.methods.versionActorLabel.call(authorContext, { author: 'bob' })).toBe('bob')
+      expect(versioning.methods.versionActorLabel.call(authorContext, {})).toBe('未知作者')
       expect(versioning.methods.versionTimelineClass.call({ versionSelectedId: 'current' }, { id: 'current' })).toEqual({ selected: true })
       expect(typeof versioning.methods.mountVersionDocumentPreview.call({}, previewElement, {})).toBe('function')
       expect(previewElement.textContent).toContain('无法预览此版本')
@@ -617,9 +811,9 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       ui[1].update({ open: true, query: '重开' })
       expect(hosts[1].querySelector('input').value).toBe('重开')
       // 失败重试只补一次脚本，后续复用不再下载。
-      expect(scripts).toHaveLength(3)
+      expect(scripts).toHaveLength(5)
       ui[1].destroy()
-    } finally { workspaces.forEach(handle => handle.destroy()); presentationHosts.forEach(runtime => runtime.destroy()); commentHandles.forEach(handle => handle.destroy()); bubbleHandle?.destroy(); await bundle.close(); await coreFeature.close(); await panelsFeature.close(); dom.window.close() }
+    } finally { workspaces.forEach(handle => handle.destroy()); presentationHosts.forEach(runtime => runtime.destroy()); commentHandles.forEach(handle => handle.destroy()); bubbleHandle?.destroy(); versionToast?.destroy(); await bundle.close(); await actionsFeature.close(); await coreFeature.close(); await panelsFeature.close(); await commentsFeature.close(); await historyFeature.close(); dom.window.close() }
   }, 30000)
 
   it('workspace action controls stay synchronous while inactive panels stay outside the initial graph', () => {
@@ -732,10 +926,19 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
     expect(id).toBe('\0lark-doc-versioning-presentation')
     const shape = versioningPresentationShape()
     expect(shape.computed).toEqual(['versionRestoreConfirmText', 'versionGroups', 'versionPreviewPageRecord', 'versionPreviewTopBar', 'versionChangeCursor', 'versionSelectedDiff', 'versionCurrentProjection'])
-    expect(shape.methods).toEqual(['loadVersions', 'selectVersion', 'loadVersionChanges', 'openNamedVersion', 'mountVersionDocumentPreview', 'versionItemName', 'versionItemDesc', 'versionKindLabel', 'versionActorLabel', 'versionTimelineClass', 'versionTimelineItem', 'enterVersionPreview', 'selectVersionPreview', 'mountVersionPreviewPage', 'unmountVersionPreviewPage', 'toggleVersionIndicator', 'closeVersionIndicator', 'versionPreviewLink', 'copyVersionPreviewLink', 'exitVersionPreview', 'toggleVersionShowChanges', 'stepVersionChange', 'stepVersion', 'versionPrev', 'versionNext', 'requestVersionRestore', 'confirmVersionRestore', 'restoreSelectedVersion', 'openVersionTrash', 'loadDeletedVersions', 'restoreDeletedVersion', 'purgeDeletedVersion', 'updateVersionTrash'])
+    expect(shape.methods).toEqual([
+      'loadVersions', 'selectVersion', 'loadVersionChanges', 'openNamedVersion', 'mountVersionDocumentPreview',
+      'mountVersionOutline', 'toggleVersionOutline', 'versionItemName', 'versionItemDesc', 'versionKindLabel',
+      'versionActorLabel', 'versionTimelineClass', 'versionTimelineItem', 'enterVersionPreview', 'selectVersionPreview',
+      'mountVersionPreviewPage', 'unmountVersionPreviewPage', 'toggleVersionIndicator', 'closeVersionIndicator',
+      'versionPreviewLink', 'updateVersionLocation', 'copyVersionPreviewLink', 'exitVersionPreview',
+      'toggleVersionShowChanges', 'stepVersionChange', 'stepVersion', 'versionPrev', 'versionNext',
+      'requestVersionRestore', 'confirmVersionRestore', 'restoreSelectedVersion', 'openVersionTrash',
+      'loadDeletedVersions', 'restoreDeletedVersion', 'purgeDeletedVersion', 'updateVersionTrash',
+    ])
     const code = alias.load(id)
     for (const hot of ['restoreVersion', 'queryRestoreVersion']) expect(code).not.toContain(hot)
-    expect(code).toContain('loadFeature("ui.panels")')
+    expect(code).toContain('loadFeature("ui.history")')
     expect(code).not.toMatch(/import\(|TextSelection|new Editor/)
     expect(getRollupConfig('feature:ui').plugins.find(plugin => plugin.name === 'lark-doc-package-alias').resolveId('./versioningPresentation', importer)).toBeNull()
   })
@@ -752,6 +955,42 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       const dependencies = { versionCapabilityGate: () => ({ allowed: true }) }
       const actions = context.VersionFixture.createVersioningPresentation(dependencies).methods
       for (const name of ['versionNext', 'confirmVersionRestore', 'purgeDeletedVersion']) expect(() => actions[name].call({})).toThrow('版本界面尚未加载')
+      const coldPresentation = context.VersionFixture.createVersioningPresentation(dependencies)
+      const cold = coldPresentation.methods
+      const showDocumentToast = vi.fn()
+      let scope = 'current'
+      const coldHost = { versionProvider: {}, versionCanSave: true, showDocumentToast,
+        versionOperationScope: () => scope,
+        versionOperationMatches: context => context.provider === coldHost.versionProvider && context.scope === scope }
+      expect(coldPresentation.computed.versionPreviewTopBar.call(coldHost)).toBe('')
+      const unavailable = vi.fn(() => Promise.reject(new Error('missing history UI')))
+      context.VersionFixture.registerFeature('ui', unavailable)
+      await expect(cold.enterVersionPreview.call(coldHost, '')).resolves.toBe(false)
+      expect(unavailable).not.toHaveBeenCalled()
+      await expect(cold.enterVersionPreview.call(coldHost, 'first')).resolves.toBe(false)
+      expect(showDocumentToast).toHaveBeenCalledWith('版本界面暂时无法加载，请重试', 'info')
+      let resolveUi
+      const enter = vi.fn(async () => true), open = vi.fn(async () => true)
+      const api = { createVersioningPresentation: () => ({ methods: { enterVersionPreview: enter, openNamedVersion: open } }) }
+      context.VersionFixture.registerFeature('ui', () => new Promise(resolve => { resolveUi = resolve }))
+      const pendingPreview = cold.enterVersionPreview.call(coldHost, 'first')
+      await Promise.resolve()
+      scope = 'other document'
+      resolveUi(api)
+      await expect(pendingPreview).resolves.toBe(false)
+      expect(enter).not.toHaveBeenCalled()
+      context.VersionFixture.registerFeature('ui', () => api)
+      await expect(cold.enterVersionPreview.call(coldHost, 'second')).resolves.toBe(true)
+      expect(enter).toHaveBeenCalledWith('second')
+      expect(coldHost.panelPresentationRevision).toBe(1)
+      const readyPreview = cold.enterVersionPreview.call(coldHost, 'third')
+      expect(readyPreview).toBe(enter.mock.results.at(-1).value)
+      await expect(readyPreview).resolves.toBe(true)
+      expect(coldHost.panelPresentationRevision).toBe(1)
+      const coldSave = context.VersionFixture.createVersioningPresentation(dependencies).methods
+      const dialogFactory = () => null, actionCurrent = () => true
+      await expect(coldSave.openNamedVersion.call(coldHost, dialogFactory, null, actionCurrent)).resolves.toBe(true)
+      expect(open).toHaveBeenCalledWith(dialogFactory, null, actionCurrent)
       const { createVersioningPresentation } = await import('../../src/components/lark-doc/editor/versioningPresentation')
       const implementation = createVersioningPresentation(dependencies), original = Promise.resolve('original result')
       implementation.methods.restoreSelectedVersion = vi.fn(() => original)
@@ -798,16 +1037,20 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       runInNewContext(output[0].code, context)
       const deps = { INVITE_SCOPES: { read: ['view'] }, emptyInvitation: () => ({ status: 'idle' }), unresolvedInvitation: () => false, safeUrl: () => true }
       const actions = context.ShareFixture.createShareInteraction(deps).methods
-      expect(Object.keys(actions)).toEqual(['selectShareInviteCandidate', 'setShareInviteRole', 'cancelShareInvitation', 'submitShareInvitation', 'queryShareInvitation', 'finishShareInvitation', 'toggleImageShareRecipient', 'setImageShareMessage', 'submitSelectionShare', 'submitImageShare'])
+      expect(Object.keys(actions)).toEqual([
+        'selectShareInviteCandidate', 'prepareShareMemberChange', 'setShareInviteRole', 'setShareInviteOption',
+        'cancelShareInvitation', 'submitShareInvitation', 'queryShareInvitation', 'finishShareInvitation',
+        'toggleImageShareRecipient', 'setImageShareMessage', 'submitSelectionShare', 'submitImageShare',
+      ])
       expect(() => actions.setImageShareMessage.call({}, 'cold')).toThrow('分享界面尚未加载')
-      runInNewContext(fs.readFileSync(path.join(root, 'src/components/lark-doc/editor/shareInteraction.js'), 'utf8').replace('export function', 'function') + ';globalThis.shareFactory=createShareInteraction;', context)
-      const withdraw = context.ShareFixture.registerFeature('ui.ready', () => ({ createShareInteraction: context.shareFactory }))
+      const { createShareInteraction } = await import('../../src/components/lark-doc/editor/shareInteraction')
+      const withdraw = context.ShareFixture.registerFeature('ui.ready', () => ({ createShareInteraction }))
       const current = () => true
       let acknowledge
       const requestShare = vi.fn(() => new Promise(resolve => { acknowledge = resolve }))
       const source = { originType: 'share', sourceGrantKey: 'source-one', sourceRevision: '1', scopes: ['view'] }
       const host = { ...actions, shareCan: () => true, _shareInviteCurrent: current,
-        shareInvitation: { status: 'confirm', role: 'read', operationId: 'original-operation', sourceGrantKey: 'source-one', candidate: { principalId: 'person-one' } },
+        shareInvitation: { status: 'confirm', role: 'read', operationId: 'original-operation', sourceGrantKey: 'source-one', candidate: { principalId: 'person-one', kind: 'user' } },
         session: { requestShare }, loadShareMembers: vi.fn(async () => { host.shareMembers = { items: [{ principalId: 'person-one', sources: [source] }] } }),
         imageShare: { sending: false, message: '', results: [{ id: 'person-one', kind: 'user' }], recipients: [] } }
       expect(host.toggleImageShareRecipient('person-one', 'user')).toBeUndefined()
@@ -876,20 +1119,38 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       const { output } = await bundle.generate({ format: 'iife', name: 'BlockFixture' }), context = {}
       runInNewContext(output[0].code, context)
       const dependencies = {}, actions = context.BlockFixture.createBlockInteraction(dependencies).methods
-      expect(Object.keys(actions)).toEqual(['blockTypeAction', 'blockAction', 'tableHandleAction', 'copyBlockLink', 'blockAlignAction', 'blockColorAction', 'openBlockInsertMenu'])
-      expect(() => actions.blockAlignAction.call({}, 'center')).toThrow('块菜单界面尚未加载')
-      runInNewContext(fs.readFileSync(path.join(root, 'src/components/lark-doc/editor/blockInteraction.js'), 'utf8').replace('export function', 'function') + ';globalThis.blockFactory=createBlockInteraction;', context)
-      const implementation = context.blockFactory(dependencies), original = Promise.resolve('original result'), receiver = {}
+      expect(Object.keys(actions)).toEqual([
+        'openHoveredBlockComment', 'blockTypeAction', 'moveCurrentBlock', 'blockAction', 'openBlockAssetPicker',
+        'prepareAssetPickerBlock', 'placeParagraphBelow', 'tableHandleAction', 'copyBlockLink', 'blockAlignAction',
+        'blockColorAction', 'openBlockInsertMenu', 'blockInsertCurrent',
+      ])
+      for (const action of Object.values(actions)) expect(() => action.call({})).toThrow('块菜单界面尚未加载')
+      const { createBlockInteraction } = await import('../../src/components/lark-doc/editor/blockInteraction')
+      const implementation = createBlockInteraction(dependencies), original = Promise.resolve('original result'), receiver = {}
       implementation.methods.copyBlockLink = function (...args) { expect(this).toBe(receiver); expect(args).toEqual(['range']); return original }
+      implementation.methods.moveCurrentBlock = vi.fn(() => true)
       const factory = vi.fn(value => { expect(value).toBe(dependencies); return implementation })
       const withdraw = context.BlockFixture.registerFeature('ui.ready', () => ({ createBlockInteraction: factory }))
       const target = { pos: 4, node: {} }, applyBlockAttribute = vi.fn()
       const host = { writable: () => true, featureEnabled: () => true, handleActionRange: () => 'range', closeBlockMenu: vi.fn(), blockTextblockTarget: () => target, applyBlockAttribute }
+      const commentRange = { from: 5, to: 10 }, setTextSelection = vi.fn(), openSelectionComment = vi.fn(() => true)
+      const commentHost = { commentEntryAvailable: false, editor: { commands: { setTextSelection } }, handleRange: 'range',
+        blockTypeTextRange: vi.fn(() => commentRange), openSelectionComment }
+      expect(actions.openHoveredBlockComment.call(commentHost)).toBe(false)
+      expect(setTextSelection).not.toHaveBeenCalled()
+      expect(openSelectionComment).not.toHaveBeenCalled()
+      commentHost.commentEntryAvailable = true
+      expect(actions.openHoveredBlockComment.call(commentHost)).toBe(true)
+      expect(commentHost.blockTypeTextRange).toHaveBeenCalledExactlyOnceWith('range')
+      expect(setTextSelection).toHaveBeenCalledExactlyOnceWith(commentRange)
+      expect(openSelectionComment).toHaveBeenCalledOnce()
       expect(actions.blockAlignAction.call(host, 'center')).toBeUndefined()
       expect(applyBlockAttribute).toHaveBeenCalledWith(target, 'textAlign', 'center')
       expect(actions.copyBlockLink.call(receiver, 'range')).toBe(original)
       withdraw()
       expect(actions.copyBlockLink.call(receiver, 'range')).toBe(original)
+      expect(actions.moveCurrentBlock.call(receiver, 'up')).toBe(true)
+      expect(implementation.methods.moveCurrentBlock).toHaveBeenCalledExactlyOnceWith('up')
       expect(factory).toHaveBeenCalledTimes(1)
     } finally { await bundle.close() }
   })
@@ -1086,8 +1347,20 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
         static createObjectURL(blob) { blobs.push(blob); return 'blob:export-test' }
         static revokeObjectURL() {}
       }
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgAB48oJ+gAAAABJRU5ErkJggg=='
+      const imageSource = `data:image/png;base64,${png}`
       const sandbox = {
         URL: HostURL, Blob, Uint8Array, setTimeout, clearTimeout, setImmediate,
+        fetch: (url, options) => {
+          expect(url).toBe(imageSource)
+          expect(options.credentials).toBe('omit')
+          return fetch(url, options)
+        },
+        FileReader: class {
+          readAsArrayBuffer(blob) {
+            blob.arrayBuffer().then(result => this.onload({ target: { result } }), error => this.onerror(error))
+          }
+        },
         document: {
           currentScript: { src: 'https://assets.test/vendor/lark-doc-element.umd.min.js' },
           createElement: tag => ({ click() { clicks.push(this.download) }, remove() {}, tag }),
@@ -1098,7 +1371,7 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       runInNewContext(chunk.code, sandbox)
       const doc = { type: 'doc', content: [
         { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '标题' }] },
-        { type: 'paragraph', content: [{ type: 'text', text: '正文', marks: [{ type: 'bold' }] }, { type: 'image', attrs: { src: 'data:image/png;base64,AA==', alt: '图' } }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '正文', marks: [{ type: 'bold' }] }, { type: 'image', attrs: { src: imageSource, alt: '图' } }] },
       ] }
       const first = sandbox.LarkDoc.exportMarkdown(doc, { fileName: '周报', scope: 'all' })
       const second = sandbox.LarkDoc.exportMarkdown(doc, { fileName: '文本', scope: 'textOnly' })
@@ -1107,12 +1380,21 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
       expect(all.markdown).toContain('**正文**')
       expect(all.markdown).toContain('![图]')
       expect(text.markdown).not.toContain('![图]')
-      expect(clicks).toEqual(['周报.md', '文本.md'])
-      expect(scripts.map(node => node.src)).toEqual(['https://assets.test/vendor/lark-doc-element.umd.min.markdown.js'])
+      expect(all.fileName).toBe('周报.zip')
+      const archive = await JSZip.loadAsync(await all.blob.arrayBuffer())
+      const markdown = await archive.file('周报.md').async('string')
+      const asset = markdown.match(/!\[图\]\(\.\/([^\s)]+)\)/)
+      expect(asset).not.toBeNull()
+      expect(await archive.file(decodeURIComponent(asset[1])).async('base64')).toBe(png)
+      expect(clicks.slice().sort()).toEqual(['周报.zip', '文本.md'].sort())
+      expect(scripts.map(node => new URL(node.src).pathname.split('/').pop()).sort()).toEqual([
+        'lark-doc-element.umd.min.markdown.js', 'lark-doc-element.umd.min.office.js',
+      ])
       const word = await sandbox.LarkDoc.exportDocx({ type: 'doc', content: doc.content.slice(0, 1) }, { fileName: '周报', images: {} })
       expect(word.blob.size).toBeGreaterThan(100)
       expect(new Uint8Array(await word.blob.arrayBuffer()).slice(0, 2)).toEqual(new Uint8Array([80, 75]))
-      expect(clicks).toEqual(['周报.md', '文本.md', '周报.docx'])
+      expect(clicks).toHaveLength(3)
+      expect(clicks.at(-1)).toBe('周报.docx')
       expect(scripts).toHaveLength(2)
       expect(blobs).toHaveLength(3)
     } finally { await bundle.close() }
@@ -1126,7 +1408,7 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
     expect(getRollupConfig('element').external('@tiptap/pm/state')).toBe(false)
     expect(getRollupConfig('pm').external('@tiptap/pm/state')).toBe(false)
     expect(getRollupConfig('esm').output.paths('@tiptap/pm/state')).toBe('./pm/state.js')
-    for (const target of ['cjs', 'fullCjs', 'legacy', 'collabCjs', 'collab']) {
+    for (const target of ['cjs', 'fullCjs', 'legacy', 'collabCjs', 'collab', 'collabAnchorsCjs', 'collabAnchors']) {
       expect(getRollupConfig(target).output.paths('@tiptap/pm/state')).toBe('@tiptap/pm/state')
       expect(getRollupConfig(target).output.paths('prosemirror-view')).toBe('@tiptap/pm/view')
     }
@@ -1154,7 +1436,7 @@ publishSharedModules({${sharedExports.map(([, name], index) => `${JSON.stringify
     for (const target of ['esm', 'core', 'all', 'full', 'lite', 'elementEsm', 'vue2', 'legacyEsm', 'adapters', 'features']) {
       expect(targetsFor(target)[0]).toBe('pm')
     }
-    expect(targetsFor('collab,collabCjs')).toEqual(['collab', 'collabCjs'])
+    expect(targetsFor('collab,collabCjs')).toEqual(['collab', 'collabCjs', 'collabAnchors', 'collabAnchorsCjs'])
     expect(targetsFor('esm,cjs')).toEqual(['pm', 'mermaidEsm', 'esm', 'mermaidCjs', 'cjs'])
     expect(targetsFor('cjs')).toEqual(['mermaidCjs', 'cjs'])
     expect(targetsFor('all')).toContain('elementRuntime')
@@ -1614,7 +1896,10 @@ describe('classic segmented document feature boundary', () => {
       await retry
       const api = await context.FixtureElementLoader.loadFeature('document.segmented')
       const shareLinks = await context.FixtureElementLoader.loadFeature('document.shareLinks')
-      expect(Object.keys(shareLinks).sort()).toEqual(['createShareLinkAccessPort', 'createShareLinkPort', 'remoteShareLinkAction', 'shareLinkUrl'].sort())
+      expect(Object.keys(shareLinks).sort()).toEqual([
+        'createShareLinkAccessPort', 'createShareLinkPort', 'normalizeShareCandidates', 'remoteShareDirectory',
+        'remoteShareLinkAction', 'remoteSharePolicy', 'remoteShareQr', 'shareLinkUrl', 'validateShareMembers',
+      ])
       expect(shareLinks.then).toBeUndefined()
       const shareAccess = await context.FixtureElementLoader.loadFeature('document.shareLinkAccess')
       expect(Object.keys(shareAccess)).toEqual(['createHttpShareLinkAccessProvider'])
@@ -1701,7 +1986,7 @@ describe('classic segmented document feature boundary', () => {
     const groups = fs.readFileSync(path.join(root, 'src/features/element.js'), 'utf8')
     // 名字必须真在 element.js 的 groups 里。改写成一个没人注册的名字，点下去拿到的是
     // 「特性包未注册」而不是回落到内核那份实现 —— 构建期看不出来，只能在这里卡住。
-    const registered = new Set([...groups.matchAll(/'([\w.]+)'/g)].map(match => match[1]))
+    const registered = new Set([...groups.matchAll(/'([\w.-]+)'/g)].map(match => match[1]))
     expect(LAZY_PACKAGE_CALLERS.size).toBeGreaterThan(0)
     for (const [caller, requests] of LAZY_PACKAGE_CALLERS) {
       expect(fs.existsSync(caller), caller).toBe(true)
@@ -1725,6 +2010,30 @@ describe('classic segmented document feature boundary', () => {
     for (const target of ['esm', 'cjs', 'lite', 'elementEsm']) {
       for (const request of ['./markdown.js', './docx.js']) expect(alias(target).resolveId(request, index), target).toBeNull()
     }
+  })
+
+  it('loads the classic Element comment attachment implementation from the panels package', () => {
+    const root = path.resolve(__dirname, '../..')
+    const alias = target => getRollupConfig(target).plugins.find(item => item.name === 'lark-doc-package-alias')
+    const caller = path.join(root, 'src/components/lark-doc/editor/commentsThreadMethods.js')
+    const request = 'import(/* webpackChunkName: "editor-comment-images" */ "./commentImages")'
+    expect(alias('elementRuntime').transform(request, caller).code).toContain("__larkDocLoadDocumentFeature('editor.commentImages')")
+    expect(alias('esm').transform(request, caller)).toBeNull()
+    const standalone = fs.readFileSync(path.join(root, 'src/web-component/standalone.js'), 'utf8')
+    expect(standalone).not.toContain('commentImages')
+  })
+
+  it('loads one classic Element image viewer on demand from each supported preview surface', () => {
+    const root = path.resolve(__dirname, '../..')
+    const alias = target => getRollupConfig(target).plugins.find(item => item.name === 'lark-doc-package-alias')
+    const loader = path.join(root, 'src/core/nodeviews/load-image-viewer.js')
+    const source = fs.readFileSync(loader, 'utf8')
+    for (const target of ['elementRuntime', 'feature:uiPanels:umd', 'feature:uiComments:umd', 'feature:uiOverlays:umd']) {
+      expect(alias(target).transform(source, loader).code, target).toContain("__larkDocLoadDocumentFeature('media.imageViewer')")
+    }
+    expect(alias('esm').transform(source, loader)).toBeNull()
+    expect(FEATURE_TARGETS).toContain('feature:mediaViewer:umd')
+    expect(fs.readFileSync(path.join(root, 'src/web-component/standalone.js'), 'utf8')).not.toContain('image-viewer')
   })
 
   it('routes the deferred uiExtra pack through the shared host modules instead of repacking them', () => {

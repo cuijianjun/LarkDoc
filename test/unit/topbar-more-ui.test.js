@@ -8,28 +8,200 @@
  * 抄错一项（漏 `查看已存版本`、或多抄 5 项离屏菜单）在 UI 上**只会少/多一行**，
  * 没有任何报错 —— 只有在这里写成不变量才拦得住。
  */
-import { describe, expect, it } from 'vitest'
-import { referenceDocumentMenuItems, runReferenceDocumentMenuAction } from '../../src/components/lark-doc/editor/documentMenuView'
+import { describe, expect, it, vi } from 'vitest'
+import { referenceDocumentMenuChildren, referenceDocumentMenuItems } from '../../src/components/lark-doc/editor/documentMenuView'
+import { runReferenceDocumentMenuAction } from '../../src/components/lark-doc/editor/documentMenuActions'
 import { ICONS } from '../../src/ui/icons'
-import topbarMoreMixin, {
-  TOPBAR_MORE_CAPABILITY,
-  TOPBAR_MORE_DIVIDER_AFTER,
-  TOPBAR_MORE_ITEMS,
-  TOPBAR_MORE_PREVIEW_DIVIDER_AFTER,
-  TOPBAR_MORE_PREVIEW_ITEMS,
-  TOPBAR_MORE_READONLY_DISABLED,
-  TOPBAR_MORE_SUBPANELS,
-  TOPBAR_MORE_WIDTH_LINES,
-  TOPBAR_MORE_WIDTH_PANEL,
-  TOPBAR_MORE_WIDTH_TIP,
-  topbarMoreHasArrow,
-  topbarMoreMenuStyle,
-  topbarMoreRows,
-  topbarMoreSubmenuStyle,
-} from '../../src/components/lark-doc/editor/topbarMoreMixin'
+import { TOPBAR_MENU_ICONS } from '../../src/ui/topBarMenus'
+import toolbarUiMixin from '../../src/components/lark-doc/editor/toolbarUiMixin'
+import topbarMoreMixin, { TOPBAR_MORE_CAPABILITY, TOPBAR_MORE_WIDTH_TIP, topbarMoreHasArrow, topbarMoreMenuStyle, topbarMoreSubmenuStyle } from '../../src/components/lark-doc/editor/topbarMoreMixin'
+import { TOPBAR_MORE_DIVIDER_AFTER, TOPBAR_MORE_ITEMS, TOPBAR_MORE_PREVIEW_DIVIDER_AFTER, TOPBAR_MORE_PREVIEW_ITEMS, TOPBAR_MORE_READONLY_DISABLED, TOPBAR_MORE_SUBPANELS, TOPBAR_MORE_WIDTH_LINES, TOPBAR_MORE_WIDTH_PANEL, topbarMoreRows } from '../../src/components/lark-doc/editor/topbarMoreModel'
 
 const ids = TOPBAR_MORE_ITEMS.map((item) => item.id)
 const idAt = (id) => ids.indexOf(id)
+
+describe('UI-02 compact desktop document menu', () => {
+  const groups = [
+    ['width', 'presentation'], ['follow', 'search'],
+    ['shortcut', 'move', 'pin', 'favorite'], ['template', 'duplicate', 'import', 'download', 'translate'], ['print'],
+    ['save-version'], ['permissions'], ['widgets', 'information', 'mentions', 'history', 'history-comments'], ['more', 'delete'],
+  ]
+  const desktop = extra => ({ compactHeader: true, $el: { ownerDocument: { defaultView: { innerWidth: 1536 } }, getAttribute: () => null },
+    larkDocConfig: { limits: { maxLength: 0 }, importExport: { exportFormats: [] } }, maxLengthOptions: [{ value: 0, label: '不限' }],
+    session: { can: () => true }, writable: () => true, featureEnabled: () => true, toolbarEnabled: () => true,
+    versionProvider: {}, versionCanManageTrash: true, topbarNamedVersions: [], ...extra })
+
+  it.each([false, true])('matches the full group order and keeps a single reachable trash entry (named=%s)', named => {
+    const version = { id: 'named', label: '实际版本' }
+    const ed = desktop({ topbarNamedVersions: named ? [version] : [] })
+    const expected = groups.map(group => group[0] === 'save-version' && named ? [...group, 'saved-versions'] : group)
+    const rows = topbarMoreMixin.computed.topbarMoreRows.call({ ...ed, topbarMoreItems: referenceDocumentMenuItems(ed) })
+    expect(rows.map(row => row.kind === 'divider' ? '|' : row.item.id)).toEqual(expected.flatMap((group, index) =>
+      index ? ['|', ...group] : group))
+    const more = referenceDocumentMenuChildren(ed, 'more')
+    expect(more.some(item => item.id === 'version-trash')).toBe(!named)
+    expect(more.map(item => item.id)).toEqual(expect.arrayContaining(['page-settings', 'theme', 'length-limit']))
+    if (named) expect(referenceDocumentMenuChildren(ed, 'saved-versions').map(item => item.id)).toEqual(['saved-versions', 'version-trash'])
+  })
+  it('scopes the separate menu list to the open epoch and keeps only active named records from the provider', async () => {
+    let resolve
+    const list = () => new Promise(done => { resolve = done })
+    const history = [{ id: 'existing-history', kind: 'auto' }]
+    const ed = desktop({ versionProvider: { list }, versionList: history, topbarSavedVersions: [],
+      topbarMoreOpen: true, _referenceMoreEpoch: 1, versionOperationScope: () => 'current',
+      versionOperationMatches: () => true, $nextTick: () => {} })
+    const refresh = () => topbarMoreMixin.methods.refreshDesktopSavedVersionsMenu.call(ed)
+    const first = refresh()
+    ed._referenceMoreEpoch++
+    resolve([{ id: 'old', kind: 'manual', label: '已离开菜单' }]); await first
+    expect(ed.topbarSavedVersions).toEqual([])
+    const second = refresh()
+    resolve([{ id: 'auto', kind: 'auto', label: '自动' }, { id: 'unnamed', kind: 'manual', label: ' ' },
+      { id: 'named', kind: 'manual', label: '实际版本' }]); await second
+    expect(ed.topbarSavedVersions).toEqual([{ id: 'named', label: '实际版本' }])
+    expect(ed.versionList).toBe(history)
+  })
+
+  it.each([['pin', 'pinned', 'canPin', '从“置顶”移除'], ['favorite', 'favorite', 'canFavorite', '取消收藏']])(
+    'uses the current reader’s %s projection and confirms the result without a host handler',
+    async (kind, field, capability, removalLabel) => {
+      let snapshot = { status: 'active', preferenceRevision: '4', [field]: false, capabilities: { [capability]: true } }
+      const port = {
+        getState: () => snapshot, getPending: () => [],
+        execute: vi.fn(async () => ({ status: 'committed', revision: '5', kind })),
+        load: vi.fn(async () => (snapshot = { ...snapshot, preferenceRevision: '5', [field]: true })),
+      }
+      const owner = desktop({ session: { can: flag => flag === 'canView', getProvider: () => port }, showDocumentToast: vi.fn() })
+      const row = () => referenceDocumentMenuItems(owner).find(item => item.id === kind)
+      expect(row()).toMatchObject({ enabled: true, affordance: 'none', checked: false })
+      expect(await runReferenceDocumentMenuAction(owner, kind, row().preferenceIntent)).toBe(true)
+      expect(port.execute).toHaveBeenCalledWith({ kind, value: true, expectedRevision: '4', operationId: expect.any(String) })
+      expect(port.load).toHaveBeenCalledOnce()
+      expect(row()).toMatchObject({ checked: true, label: removalLabel })
+      expect(owner.showDocumentToast).toHaveBeenCalledOnce()
+      expect(owner.showDocumentToast).toHaveBeenCalledWith(kind === 'pin' ? '已置顶' : '已收藏')
+    },
+  )
+  it('confirms pin removal with 已取消置顶', async () => {
+    let snapshot = { status: 'active', preferenceRevision: '7', pinned: true, capabilities: { canPin: true } }
+    const port = {
+      getState: () => snapshot, getPending: () => [],
+      execute: vi.fn(async () => ({ status: 'committed', revision: '8', kind: 'pin' })),
+      load: vi.fn(async () => (snapshot = { ...snapshot, preferenceRevision: '8', pinned: false })),
+    }
+    const owner = desktop({ session: { can: flag => flag === 'canView', getProvider: () => port }, showDocumentToast: vi.fn() })
+    const row = () => referenceDocumentMenuItems(owner).find(item => item.id === 'pin')
+    expect(row()).toMatchObject({ enabled: true, checked: true, label: '从“置顶”移除' })
+    expect(await runReferenceDocumentMenuAction(owner, 'pin', row().preferenceIntent)).toBe(true)
+    expect(owner.showDocumentToast).toHaveBeenCalledExactlyOnceWith('已取消置顶')
+  })
+  it('queries the original unconfirmed preference and reloads after a stale revision without resubmitting', async () => {
+    const state = { status: 'active', preferenceRevision: '6', pinned: true, favorite: false, capabilities: { canPin: true, canFavorite: true } }
+    let pending = [{ operationId: 'original-pin', kind: 'pin' }]
+    const port = { getState: () => state, getPending: () => pending,
+      execute: vi.fn(async () => { throw Object.assign(new Error(), { code: 'PG_BUSINESS_CONFLICT' }) }),
+      query: vi.fn(async () => { pending = []; return { status: 'committed', revision: '6', kind: 'pin' } }),
+      load: vi.fn(async () => state) }
+    const owner = desktop({ session: { can: () => true, getProvider: () => port }, showDocumentToast: vi.fn() })
+    const row = id => referenceDocumentMenuItems(owner).find(item => item.id === id)
+    expect(row('pin')).toMatchObject({ enabled: true, label: '查询上次置顶操作' })
+    const originalIntent = row('pin').preferenceIntent
+    expect(row('favorite').enabled).toBe(false)
+    expect(await runReferenceDocumentMenuAction(owner, 'pin', originalIntent)).toBe(true)
+    expect(port.query).toHaveBeenCalledWith('original-pin')
+    expect(await runReferenceDocumentMenuAction(owner, 'pin', originalIntent)).toBe(false)
+    expect(port.execute).not.toHaveBeenCalled()
+    expect(await runReferenceDocumentMenuAction(owner, 'favorite', row('favorite').preferenceIntent)).toBe(false)
+    expect(port.execute).toHaveBeenCalledOnce()
+    expect(port.load).toHaveBeenCalledTimes(2)
+    expect(owner.showDocumentToast).toHaveBeenLastCalledWith('个人偏好已更新，请核对后再操作。', 'info')
+  })
+  it('discards a preference button from an earlier account or document at the same revision', async () => {
+    const state = { status: 'active', preferenceRevision: '0', pinned: false, capabilities: { canPin: true } }
+    const port = { getState: () => state, getPending: () => [], execute: vi.fn() }
+    const session = { documentId: 'a', user: { id: 'alice' }, can: () => true, getProvider: () => port }
+    const owner = desktop({ session })
+    const intent = referenceDocumentMenuItems(owner).find(item => item.id === 'pin').preferenceIntent
+    session.user = { id: 'bob' }
+    expect(await runReferenceDocumentMenuAction(owner, 'pin', intent)).toBe(false)
+    session.user = { id: 'alice' }
+    session.documentId = 'b'
+    expect(await runReferenceDocumentMenuAction(owner, 'pin', intent)).toBe(false)
+    expect(await runReferenceDocumentMenuAction(owner, 'pin')).toBe(false)
+    expect(port.execute).not.toHaveBeenCalled()
+  })
+})
+
+describe('document template creation recovery', () => {
+  it('creates a template copy in the writable Java personal root', async () => {
+    const state = { status: 'active', isTemplate: true, capabilities: { canDuplicate: true }, title: '模板',
+      revision: '1', ownerId: 'alice', epoch: '1', contentRevision: '2' }
+    const provider = {
+      getPending: () => [], getState: () => state, load: vi.fn(async () => state),
+      folders: vi.fn(async () => [
+        { id: 'shared-root', kind: 'shared', canWrite: true, parentId: null },
+        { id: 'private-root', kind: 'personal', canWrite: true, parentId: null },
+      ]),
+      execute: vi.fn(async action => ({ ...action, status: 'committed', newDocId: 'created' })),
+      getDocumentUrl: () => 'https://example.test/lark-doc?docId=created',
+    }
+    const source = JSON.stringify(['source', 'alice', 1])
+    const session = { documentId: 'source', user: { id: 'alice' }, _privateIdentityGeneration: 1,
+      _authorizationGeneration: 2, getProvider: () => provider, can: () => true }
+    const host = { session, topbarMoreBusy: false,
+      $el: { ownerDocument: { defaultView: { location: new URL('https://example.test/lark-doc?docId=source') } } } }
+    expect(await toolbarUiMixin.methods.useDocumentTemplate.call(host, { provider, source, authorization: 2, enabled: true })).toBe(true)
+    expect(provider.execute).toHaveBeenCalledWith(expect.objectContaining({ kind: 'duplicate', folderId: 'private-root' }))
+  })
+
+  it('never turns a retired query intent into a new document', async () => {
+    const provider = { getPending: () => [], load: vi.fn(), execute: vi.fn() }
+    const session = { documentId: 'source', user: { id: 'alice' }, _privateIdentityGeneration: 1,
+      _authorizationGeneration: 2, getProvider: () => provider, can: () => true }
+    const source = JSON.stringify(['source', 'alice', 1])
+    const host = { session, topbarMoreBusy: false }
+    const intent = { provider, source, authorization: 2, enabled: true, retry: true, operationId: 'original' }
+    expect(await toolbarUiMixin.methods.useDocumentTemplate.call(host, intent)).toBe(false)
+    expect(provider.load).not.toHaveBeenCalled()
+    expect(provider.execute).not.toHaveBeenCalled()
+  })
+
+  it('uses the restored template query without an in-memory toolbar operation', async () => {
+    const operationId = 'restored-copy'
+    const provider = {
+      getPendingTemplate: () => operationId, getPending: () => [{ operationId, kind: 'duplicate' }],
+      query: vi.fn(async () => ({ status: 'committed', operationId, kind: 'duplicate', newDocId: 'original-copy' })),
+      execute: vi.fn(), executeTemplate: vi.fn(), getDocumentUrl: id => `https://example.test/lark-doc?docId=${id}`,
+    }
+    const session = { documentId: 'source', user: { id: 'alice' }, _privateIdentityGeneration: 1,
+      _authorizationGeneration: 2, getProvider: () => provider, can: () => true }
+    const source = JSON.stringify(['source', 'alice', 1])
+    const host = { session, topbarMoreBusy: false,
+      $el: { ownerDocument: { defaultView: { location: new URL('https://example.test/lark-doc?docId=source') } } } }
+    const intent = { provider, source, authorization: 2, enabled: true, retry: true, operationId }
+    expect(await toolbarUiMixin.methods.useDocumentTemplate.call(host, intent)).toBe(true)
+    expect(provider.query).toHaveBeenCalledWith(operationId)
+    expect(provider.execute).not.toHaveBeenCalled()
+    expect(provider.executeTemplate).not.toHaveBeenCalled()
+    expect(host._templateUse).toMatchObject({ newDocId: 'original-copy', url: 'https://example.test/lark-doc?docId=original-copy' })
+  })
+
+  it('resolves the same confirmed document under refreshed authorization', async () => {
+    const provider = { getPending: () => [], getDocumentUrl: vi.fn(id => `https://example.test/lark-doc?docId=${id}`),
+      load: vi.fn(), execute: vi.fn() }
+    const session = { documentId: 'source', user: { id: 'alice' }, _privateIdentityGeneration: 1,
+      _authorizationGeneration: 2, getProvider: () => provider, can: () => true }
+    const source = JSON.stringify(['source', 'alice', 1])
+    const host = { session, topbarMoreBusy: false, _templateUse: { provider, source, authorization: 1, newDocId: 'confirmed' },
+      $el: { ownerDocument: { defaultView: { location: new URL('https://example.test/lark-doc?docId=source') } } } }
+    const intent = { provider, source, authorization: 2, enabled: true, retryOpen: true, newDocId: 'confirmed' }
+    expect(await toolbarUiMixin.methods.useDocumentTemplate.call(host, intent)).toBe(true)
+    expect(provider.getDocumentUrl).toHaveBeenCalledWith('confirmed')
+    expect(provider.load).not.toHaveBeenCalled()
+    expect(provider.execute).not.toHaveBeenCalled()
+    expect(host._templateUse).toMatchObject({ authorization: 2, newDocId: 'confirmed', url: 'https://example.test/lark-doc?docId=confirmed' })
+  })
+})
 
 describe('phone document information routing', () => {
   function phoneOwner(extra = {}) {
@@ -93,7 +265,7 @@ function hostCtx(extra = {}) {
     setWidthMode: record('setWidthMode'),
     openExportDialog: record('openExportDialog'),
     openVersionPanel: record('openVersionPanel'),
-    toggleSharePopover: record('toggleSharePopover'),
+    openCollaboratorManage: record('openCollaboratorManage'),
     openPermissionDialog: record('openPermissionDialog'),
     printDocument: record('printDocument'),
     ...extra,
@@ -117,10 +289,11 @@ describe('顶栏更多 · 清单结构（飞书 2× 截图逐行）', () => {
       'doc-permission', 'widgets', 'doc-info', 'mentioned', 'history', 'history-comments', 'more', 'delete'])
   })
 
-  it('每项都带 icon，且图标名在 icons.js 里真实存在（拼错只会渲染空 span，不报错）', () => {
+  it('每项菜单图标都有 SVG', () => {
+    const icons = { ...ICONS, ...TOPBAR_MENU_ICONS }
     for (const item of TOPBAR_MORE_ITEMS) {
       expect(item.icon).toMatch(/^menu-/)
-      expect(Object.keys(ICONS)).toContain(item.icon)
+      expect(icons[item.icon]).toContain('<svg')
     }
     expect(new Set(TOPBAR_MORE_ITEMS.map((item) => item.icon)).size).toBe(23)
   })
@@ -240,9 +413,9 @@ describe('顶栏更多 · 启用态表', () => {
     for (const id of Object.keys(TOPBAR_MORE_CAPABILITY)) expect(ids).toContain(id)
   })
 
-  it('「更多」子面板里的两个 switch 项被认出来（只翻本地态，不关菜单）', () => {
+  it('「更多」子面板里的三个 switch 项被认出来（引用列表走显示确认闭环）', () => {
     const switches = TOPBAR_MORE_SUBPANELS.more.filter((entry) => entry.kind === 'switch')
-    expect(switches.map((entry) => entry.id)).toEqual(['show-author', 'offline'])
+    expect(switches.map((entry) => entry.id)).toEqual(['references', 'show-author', 'offline'])
   })
 })
 
@@ -266,10 +439,11 @@ describe('顶栏更多 · 定位纯函数', () => {
     expect(style.top).toBe(700 - 200 - 4)
   })
 
-  it('上下都放不下时不翻（翻了会露出视口顶部之外，宁可让下方裁切）', () => {
+  it('上下都放不下时在较宽裕一侧限制高度，给列表留滚动空间', () => {
     const anchor = { left: 100, top: 100, right: 120, bottom: 120 }
     const style = topbarMoreMenuStyle(anchor, { width: 175, height: 700 }, { width: 1440, height: 800 })
     expect(style.top).toBe(124)
+    expect(style.maxHeight).toBe(668)
   })
 
   it('缺锚点 / 缺尺寸时返回原点，不抛', () => {
@@ -325,7 +499,7 @@ describe('顶栏更多 · 定位纯函数', () => {
     expect(style.top).toBe(57)
   })
 
-  it('页宽浮层 left-start 在窄视口也贴左（不是翻左，是恒定贴左）', () => {
+  it('页宽浮层左侧不足时改贴右侧，保留两边可操作区域', () => {
     const style = topbarMoreSubmenuStyle(
       { left: 100, top: 49, right: 260 },
       { top: 120, height: 30 },
@@ -333,7 +507,14 @@ describe('顶栏更多 · 定位纯函数', () => {
       { width: 1440, height: 900 },
       'left-start',
     )
-    expect(style.left).toBe(Math.max(8, 100 - 242 + 1))
+    expect(style.left).toBe(260)
+  })
+
+  it('二级菜单两侧都放不下时仍保留视口边距', () => {
+    const style = topbarMoreSubmenuStyle({ left: 90, right: 270 }, { top: 75 }, { width: 240, height: 212 }, { width: 360, height: 240 })
+    expect(style.left).toBeGreaterThanOrEqual(8)
+    expect(style.left + 240).toBeLessThanOrEqual(352)
+    expect(style.top + 212).toBeLessThanOrEqual(232)
   })
 
   it('页宽浮层 left-start 贴底时同样被上提并夹住 8px', () => {
@@ -434,7 +615,7 @@ describe('顶栏更多 · action 分发（哪些真接了线，一眼数得清�
   it('逐个打到对应宿主方法，且先关菜单', () => {
     const cases = [
       ['slides', ['toggleSlides']],
-      ['find', ['openSearch', 'find']],
+      ['find', ['openSearch', 'replace']],
       ['width.full', ['setWidthMode', 'full']],
       ['width.standard', ['setWidthMode', 'standard']],
       ['width.wide', ['setWidthMode', 'wide']],
@@ -453,10 +634,17 @@ describe('顶栏更多 · action 分发（哪些真接了线，一眼数得清�
     }
   })
 
-  it('permission.manage 走分享 popover，且宿主没实现时不炸', () => {
+  it('已存版本的查找入口打开只读查找页签', () => {
+    const ctx = hostCtx({ topbarMoreOpen: true, versionPreviewPageId: 'v3' })
+    ctx.runTopbarMoreAction('find', {})
+    expect(ctx.calls).toContainEqual(['openSearch', 'find'])
+    expect(ctx.topbarMoreOpen).toBe(false)
+  })
+
+  it('permission.manage 直接打开协作者管理，且兼容未实现入口的宿主', () => {
     const ctx = hostCtx({ topbarMoreOpen: true })
     ctx.runTopbarMoreAction('permission.manage', {})
-    expect(ctx.calls).toContainEqual(['toggleSharePopover', null])
+    expect(ctx.calls).toContainEqual(['openCollaboratorManage'])
 
     const bare = mixinCtx({ topbarMoreOpen: true })
     bare.runTopbarMoreAction('permission.manage', {})
@@ -509,7 +697,7 @@ describe('顶栏更多 · 版本预览态是一张 9 项独立名单（2026-11-2
   })
 
   it('图标：重命名用新增的 menu-rename；在段落前显示作者没有图标；其余与编辑态同源', () => {
-    expect(ICONS['menu-rename']).toContain('<svg')
+    expect(TOPBAR_MENU_ICONS['menu-rename']).toContain('<svg')
     expect(TOPBAR_MORE_PREVIEW_ITEMS.find((item) => item.id === 'show-author').icon).toBeUndefined()
     for (const item of TOPBAR_MORE_PREVIEW_ITEMS) {
       const source = TOPBAR_MORE_ITEMS.find((entry) => entry.id === item.id)
@@ -522,8 +710,11 @@ describe('顶栏更多 · 版本预览态是一张 9 项独立名单（2026-11-2
       .toEqual(['width', 'download-as', 'translate'])
   })
 
-  it('只读下也全部可用（真身这 9 项没有置灰的），且不把编辑态那 23 项带出来', () => {
-    const ctx = mixinCtx({ versionPreviewPageId: 'v3', effectiveReadonly: true, shareCan: () => false })
+  it('快照本身只读，有相应权限和服务时九项全部可用', () => {
+    const ctx = mixinCtx({ versionPreviewPageId: 'v3', effectiveReadonly: true, versionPageReady: true,
+      versionPageCanRename: true, versionPageCanDelete: true, featureEnabled: () => true,
+      versionProvider: { getParagraphAuthors() {} }, canPrintVersion: () => true,
+      canExportSavedVersion: () => true, canTranslateVersion: () => true })
     const items = topbarMoreMixin.computed.topbarMoreItems.call(ctx)
     expect(items.map((item) => item.id)).toEqual(previewIds())
     expect(items.every((item) => item.enabled)).toBe(true)
@@ -531,7 +722,8 @@ describe('顶栏更多 · 版本预览态是一张 9 项独立名单（2026-11-2
   })
 
   it('行表按预览态的两条分隔线切组', () => {
-    const ctx = mixinCtx({ versionPreviewPageId: 'v3' })
+    const ctx = mixinCtx({ versionPreviewPageId: 'v3', canExportSavedVersion: () => false,
+      canTranslateVersion: () => false, canPrintVersion: () => false })
     // computed 之间不自动串联（这里没有 Vue 实例），手动把上一步结果喂进去。
     ctx.topbarMoreItems = topbarMoreMixin.computed.topbarMoreItems.call(ctx)
     const rows = topbarMoreMixin.computed.topbarMoreRows.call(ctx)

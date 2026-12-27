@@ -175,6 +175,7 @@ export class EditorController {
     if (normalizedImport) next = normalizeImportedBlockAttributes(next)
     if (next.eq(this.editor.storage?.larkDoc?.pagedView?.logicalDocument(this.editor.state.doc) || this.editor.state.doc)) {
       this.setImportReport(report)
+      options.onUnchanged?.()
       return false
     }
     if (this.onBeforeContentReplace) this.onBeforeContentReplace()
@@ -183,7 +184,11 @@ export class EditorController {
     // The detached model already has canonical attributes. Skip the plugin's
     // extra pass, while the import itself remains one normal history step.
     if (normalizedImport) tr.setMeta(DEFER_BLOCK_ID_META, true)
-    this.editor.view.dispatch(setTransactionMetadata(tr, { origin: options.origin || TRANSACTION_ORIGINS.HOST }))
+    if (options.initialize) tr.setMeta('addToHistory', false)
+    this.editor.view.dispatch(setTransactionMetadata(tr, {
+      origin: options.initialize ? TRANSACTION_ORIGINS.SYSTEM : options.origin || TRANSACTION_ORIGINS.HOST,
+      operation: options.initialize ? 'initialize' : null,
+    }))
     if (this.editor.state.doc === before) throw new Error('当前编辑器拒绝替换正文')
     if (this.editor.commands && typeof this.editor.commands.resetLarkDocFolds === 'function') this.editor.commands.resetLarkDocFolds()
     if (!normalizedImport) {

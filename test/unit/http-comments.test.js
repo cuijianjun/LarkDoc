@@ -2,10 +2,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import { createHttpAssetProvider } from '../../src/providers/upload'
+
+it('video renditions use the admitted asset route and never consume response URLs', async () => {
+  const assetId = 'asset-video', path = '/scope/editor/v1/tenants/tenant/documents/doc/assets/asset-video'
+  const request = vi.fn(async () => ({ status: 200, json: async () => ({ assetId, tiers: ['360p', '480p'], url: 'https://other.invalid/file' }) }))
+  const assets = createHttpAssetProvider({ tenantId: 'tenant', docId: 'doc', baseUrl: '/scope', request,
+    getCapabilities: () => ({ canView: true, canEdit: true }), csrfToken: () => 'csrf' })
+  await expect(assets.prepareVideo({ assetId })).resolves.toEqual({ url: `${path}/content`, videoSources: {
+    '360p': `${path}/content?rendition=360p`, '480p': `${path}/content?rendition=480p`,
+  } })
+  expect(request.mock.calls[0]).toMatchObject([`${path}/renditions`, { method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': 'csrf' } }])
+  await expect(assets.resolveVideo(assetId)).resolves.toMatchObject({ url: `${path}/content` })
+  expect(request.mock.calls[1]).toMatchObject([`${path}/renditions`, { method: 'GET', credentials: 'include' }])
+  expect(request.mock.calls[1][1].headers).not.toHaveProperty('X-CSRF-Token')
+})
 import { createHttpCommentsProvider } from '../../src/providers/comments'
 import { createHttpIdentityProvider } from '../../src/providers/identity'
 import { createDocumentSession } from '../../src/session/DocumentSession'
 import { bindThreads } from '../../src/core/comments/binding'
+import { COMMENT_REACTION_IDS } from '../../src/core/comments/reaction-ids'
+import { loadReactionCatalog } from '../../src/core/comments/reactionCatalog'
 import commentsMixin from '../../src/components/lark-doc/editor/commentsMixin'
 import { createCommentInteraction } from '../../src/components/lark-doc/editor/commentInteraction'
 import { commentPanelComputed, commentPanelMethods } from '../../src/components/lark-doc/editor/commentPanelView'
@@ -28,6 +44,72 @@ function provider(request, extra = {}) {
   return createHttpCommentsProvider({ tenantId: 'tenant1', docId: 'doc1', csrfToken: () => 'csrf', request,
     getCapabilities: () => FLAGS, getState: () => ({ status: 'ready', epoch: '9007199254740993', lastSeq: '7', pending: [], canWrite: false }), ...extra })
 }
+
+it('keeps a newer write receipt in the revision cache over a delayed list response', async () => {
+  const base = thread()
+  base.replies[0].capabilities.canReact = true
+  base.replies[0].reactions = []
+  const updated = thread({ ...base, threadRevision: '2', replies: [{ ...base.replies[0], reactions: [{ emoji: 'thumbsup_v2', count: '1', reactedByMe: true }] }] })
+  const versions = []
+  let unblock
+  const delayed = new Promise(resolve => { unblock = resolve })
+  let reads = 0
+  const port = provider(vi.fn(async (_url, init) => {
+    if (init.method === 'GET') return reads++ ? delayed : response(200, [base])
+    const operation = JSON.parse(init.body)
+    versions.push(operation.expectedRevision)
+    return operation.kind === 'reaction'
+      ? committed(operation.operationId, updated, '2')
+      : committed(operation.operationId, { ...updated, resolved: true, threadRevision: '3' }, '3')
+  }))
+  try {
+    await port.list()
+    const stale = port.list()
+    await port.react({ threadId: base.id, replyId: base.replies[0].id, emoji: 'thumbsup_v2', active: true })
+    unblock(response(200, [base]))
+    await stale
+    await port.resolve(base.id)
+    expect(versions).toEqual(['1', '2'])
+  } finally { unblock(response(200, [])); port.dispose() }
+})
+
+it('archived thread deletion requires server and local manage capability, and recovers by original key', async () => {
+  const flags = { ...FLAGS, canManagePermission: false, canEdit: true }
+  const archived = thread({ resolved: true })
+  archived.capabilities.canDeleteThread = true
+  const operationId = 'delete-history'
+  const receipt = { status: 'committed', operationId, requestHash: HASH, committedRevision: '2', deletedThreadId: archived.id, replayed: true }
+  const request = vi.fn(async (url, init) => {
+    if (init.method === 'POST') throw new Error('connection lost after commit')
+    return response(200, url.includes('commandType=comment') ? receipt : archived)
+  })
+  const port = provider(request, { getCapabilities: () => flags })
+  const input = { threadId: archived.id, operationId, expectedRevision: '1' }
+  try {
+    await expect(port.deleteThread(input)).rejects.toMatchObject({ code: 'COMMENT_FORBIDDEN', submitted: false })
+    flags.canManagePermission = true
+    await expect(port.deleteThread(input)).rejects.toMatchObject({ status: 'unknown', operationId })
+    expect(request.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+    expect(JSON.parse(request.mock.calls.find(([, init]) => init.method === 'POST')[1].body)).toEqual({
+      kind: 'delete-thread', operationId, expectedRevision: '1',
+    })
+    receipt.deletedThreadId = 'another-thread'
+    await expect(port.queryOperation(operationId)).rejects.toMatchObject({ status: 'unknown' })
+    receipt.deletedThreadId = archived.id
+    await expect(port.queryOperation(operationId)).resolves.toBe(true)
+    expect(request.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+  } finally { port.dispose() }
+})
+
+it('provides the same editor anchor in the summary and the full comment', async () => {
+  const raw = thread({ scope: 'selection', anchor, rawAnchor: anchor, blockId: anchor.blockId, anchorStatus: 'attached', sourceEpoch: '1', sourceSeq: '1' })
+  const port = provider(vi.fn(async () => response(200, [raw])), { deferDetails: true })
+  const [summary] = await port.listSummary()
+  const [full] = await port.list()
+  expect(summary.anchor).toEqual(full.anchor)
+  expect(summary.anchor.from).toEqual(Uint8Array.of(1))
+  expect(summary.anchor.to).toEqual(Uint8Array.of(2))
+})
 function ctx(extra = {}) {
   const vm = { ...commentsMixin.data(), ...commentsMixin.methods, commentAuthor: { id: 'alice', name: 'Alice' },
     $set: (object, key, value) => { object[key] = value }, $nextTick: () => {}, ...extra }
@@ -831,6 +913,36 @@ describe('US5关注与受控链接端口（E1，未执行真实账号/PG验收�
     expect(request).not.toHaveBeenCalled()
   })
 
+  it('同文档哈希切换走评论校验，异文档交给宿主，离开后丢弃迟到结果', async () => {
+    const location = new URL('https://app.example/lark-doc')
+    const fragment = '#larkComment=1&tenantId=tenant1&docId=doc1&threadId=thread%3A1'
+    const pending = []
+    const remote = { isRemote: true, openLink: vi.fn(() => new Promise(resolve => pending.push(resolve))) }
+    const context = ctx({ editor: {}, activateComment: vi.fn(), loadComments: vi.fn(),
+      session: { documentId: 'doc1', can: cap => cap === 'canView', getProvider: () => remote } })
+    vi.stubGlobal('window', { location })
+    try {
+      location.hash = fragment.replace('doc1', 'doc2')
+      context.onCommentLocationChange()
+      expect(remote.openLink).not.toHaveBeenCalled()
+      location.hash = fragment
+      context.onCommentLocationChange()
+      expect(remote.openLink).toHaveBeenCalledWith(location.href)
+      location.hash = ''
+      context.onCommentLocationChange()
+      location.hash = fragment
+      context.onCommentLocationChange()
+      expect(remote.openLink).toHaveBeenCalledTimes(2)
+      pending[0]({ target: target(), thread: thread() })
+      await Promise.resolve()
+      expect(context.loadComments).not.toHaveBeenCalled()
+      expect(context.activateComment).not.toHaveBeenCalled()
+      location.hash = ''
+      context.onCommentLocationChange()
+      pending[1]({ target: target(), thread: thread() })
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('orphaned链接只点亮侧栏、不按重用block跳转；readonly可操作follow菜单', async () => {
     const remote = { isRemote: true, openLink: async () => ({ target: target({ anchorStatus: 'orphaned' }), thread: thread() }) }
     const context = ctx({ session: { can: capability => capability === 'canView', getProvider: () => remote },
@@ -843,6 +955,30 @@ describe('US5关注与受控链接端口（E1，未执行真实账号/PG验收�
     context.commentFollowPreferences['thread:1'] = preference()
     expect(context.commentFollowAllowed('thread:1')).toBe(true)
     expect(context.commentAllowed('reply', 'thread:1')).toBe(false)
+  })
+
+  it('locates an authorized whole-document comment when an overlapping read retires its list request', async () => {
+    const record = { id: 'thread:1', scope: 'document', resolved: true }
+    const remote = { isRemote: true, openLink: async () => ({ target: { threadId: record.id, scope: 'document' }, thread: record }) }
+    let finish
+    const session = { can: cap => cap === 'canView', getProvider: () => remote, _authorizationGeneration: 1 }
+    const context = ctx({ session, compactHeader: true, commentThreads: [], activateComment: vi.fn(),
+      openCommentHistory: () => false,
+      loadComments: vi.fn(() => new Promise(resolve => { finish = resolve })) })
+    const opening = context.openCommentLink('https://app.example/doc1#larkComment=1')
+    await vi.waitFor(() => expect(context.loadComments).toHaveBeenCalledTimes(1))
+    context.commentLoadGeneration++
+    finish([])
+    await vi.waitFor(() => expect(context.loadComments).toHaveBeenCalledTimes(2))
+    finish([record])
+    await expect(opening).resolves.toBeTruthy()
+    expect(context.commentLinkTarget).toEqual({ id: record.id, history: false, includeResolved: true })
+    const stale = context.openCommentLink('https://app.example/doc1#larkComment=1')
+    await vi.waitFor(() => expect(context.loadComments).toHaveBeenCalledTimes(3))
+    session._authorizationGeneration++
+    finish([])
+    await expect(stale).resolves.toBeNull()
+    expect(context.activateComment).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1549,26 +1685,30 @@ describe('HTTP comments private context reset', () => {
 
 
 describe('comment reaction desired state', () => {
-  const reactionThread = (revision = '1', mine = false) => {
+  it('keeps the HTTP reaction IDs in sync with the lazy picker catalog', async () => {
+    const catalog = await loadReactionCatalog()
+    expect(COMMENT_REACTION_IDS).toEqual(catalog.items.map(({ id }) => id).sort())
+  })
+  const reactionThread = (revision = '1', mine = false, emoji = '👍') => {
     const value = thread({ threadRevision: revision })
-    Object.assign(value.replies[0], { reactions: mine ? [{ emoji: '👍', count: '1', reactedByMe: true }] : [],
+    Object.assign(value.replies[0], { reactions: mine ? [{ emoji, count: '1', reactedByMe: true }] : [],
       capabilities: { canEdit: true, canDelete: true, canReact: true } })
     return value
   }
-  it('uses canonical emoji and desired state; unknown ACK only queries the original key', async () => {
+  it.each([['👍️', '👍'], ['smile', 'smile']])('uses canonical reaction %s and queries the original key after an unknown ACK', async (selected, emoji) => {
     let posts = 0
     const request = vi.fn(async (url, init) => {
       if (init.method === 'POST') { posts++; throw new Error('lost ACK') }
-      return url.includes('/operations/') ? committed('react-1', reactionThread('2', true), '2') : response(200, reactionThread())
+      return url.includes('/operations/') ? committed('react-1', reactionThread('2', true, emoji), '2') : response(200, reactionThread())
     })
     const port = provider(request)
     await port.getThread('thread:1')
-    const input = { operationId: 'react-1', threadId: 'thread:1', replyId: 'reply:1', emoji: '👍️', active: true }
+    const input = { operationId: 'react-1', threadId: 'thread:1', replyId: 'reply:1', emoji: selected, active: true }
     await expect(port.react(input)).rejects.toMatchObject({ status: 'unknown', operationId: 'react-1' })
-    const value = await port.react({ ...input, emoji: '👍' })
-    expect(value.replies[0].reactions).toEqual([{ emoji: '👍', count: '1', reactedByMe: true }])
+    const value = await port.react({ ...input, emoji })
+    expect(value.replies[0].reactions).toEqual([{ emoji, count: '1', reactedByMe: true }])
     expect(posts).toBe(1)
-    expect(JSON.parse(request.mock.calls.find(([, init]) => init.method === 'POST')[1].body)).toMatchObject({ kind: 'reaction', emoji: '👍', active: true })
+    expect(JSON.parse(request.mock.calls.find(([, init]) => init.method === 'POST')[1].body)).toMatchObject({ kind: 'reaction', emoji, active: true })
     expect(value.replies[0].capabilities.canReact).toBe(true)
   })
   it('does not trust mutated capabilities or allow unknown glyphs before IO', async () => {
@@ -1579,12 +1719,13 @@ describe('comment reaction desired state', () => {
     await expect(port.react({ threadId: 'thread:1', replyId: 'reply:1', emoji: 'arbitrary', active: true })).rejects.toMatchObject({ code: 'COMMENT_INVALID_REACTION' })
     expect(request).toHaveBeenCalledTimes(1)
   })
-  it.each(['zero', 'duplicate', 'tombstone', 'missing-capability'])('rejects malformed reaction projection: %s', async kind => {
+  it.each(['zero', 'duplicate', 'tombstone', 'missing-capability', 'unknown-id'])('rejects malformed reaction projection: %s', async kind => {
     const value = reactionThread('1', true), reply = value.replies[0]
     if (kind === 'zero') reply.reactions[0].count = '0'
     if (kind === 'duplicate') reply.reactions.push({ ...reply.reactions[0] })
     if (kind === 'tombstone') { reply.tombstone = true; reply.content = '' }
     if (kind === 'missing-capability') delete reply.capabilities.canReact
+    if (kind === 'unknown-id') reply.reactions[0].emoji = 'arbitrary'
     await expect(provider(async () => response(200, value)).getThread('thread:1')).rejects.toMatchObject({ code: 'COMMENT_INVALID_RESPONSE' })
   })
 })
@@ -1642,6 +1783,64 @@ it('loadComments retains reactions through real bindThreads normalization', asyn
 
 describe('comment images DTO and private byte lifecycle', () => {
   const asset = { assetId: 'asset-image-1', fileName: 'comment.png', mimeType: 'image/png', sizeBytes: '3', checksum: HASH }
+  it('retries the original private asset operation and submits only a verified id', async () => {
+    const port = provider(vi.fn())
+    const upload = vi.fn().mockRejectedValueOnce(new Error('result unknown')).mockResolvedValueOnce({
+      status: 'committed', persisted: true, ready: true, objectVerified: true, assetId: asset.assetId, asset,
+    })
+    const assets = { uploadCommentImage: upload, getContent: vi.fn() }
+    const run = vi.fn(async () => null)
+    const vm = ctx({ commentProvider: () => port, commentCan: () => true, commentDocumentCanSubmit: () => true,
+      session: { getProvider: () => assets, uploadCommentImage: upload }, runCommentWrite: run })
+    expect(vm.commentCanUploadImage('document')).toBe(true)
+    const file = { name: asset.fileName, size: 3, type: asset.mimeType }
+    await vm.uploadCommentImageFiles('document', { target: { files: [file], value: '' } })
+    const draft = vm.commentDraftImages('document')[0]
+    expect(draft.status).toBe('error')
+    expect(await vm.createDocumentComment('do not send early')).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    expect(await vm.retryCommentAttachment('document', draft.id)).toBe(true)
+    expect(upload.mock.calls[1][0]).toMatchObject({
+      operationId: upload.mock.calls[0][0].operationId, beginOperationId: upload.mock.calls[0][0].beginOperationId,
+    })
+    await vm.createDocumentComment('')
+    expect(run.mock.calls[0][1]).toMatchObject({ content: '', assetIds: [asset.assetId] })
+    expect(run.mock.calls[0][1]).not.toHaveProperty('attachments')
+  })
+  it('loads stored private bytes on visibility and closes the preview when access to the thread ends', async () => {
+    const raw = thread(); raw.replies[0].attachments = [asset]
+    const port = provider(vi.fn()), get = vi.fn(async () => { throw new Error('fixture bytes unavailable') })
+    const vm = ctx({ commentThreads: [raw], session: { getAssetContent: get }, commentProvider: () => port, commentCan: () => true })
+    const key = vm.commentImageKey(raw, raw.replies[0], asset), destroy = vi.fn()
+    vm.syncCommentImages()
+    expect(vm._commentImageEntries.size).toBe(0)
+    vm.syncCommentImages(key)
+    await vi.waitFor(() => expect(get).toHaveBeenCalledOnce())
+    expect(get.mock.calls[0][0].comment).toEqual({ threadId: raw.id, replyId: raw.replies[0].id, replyRevision: '1' })
+    vm._commentAttachmentViewer = { destroy }; vm._commentAttachmentViewerKeys = [key]
+    vm.commentThreads = []
+    vm.syncCommentImages()
+    expect(vm._commentImageEntries.size).toBe(0)
+    expect(destroy).toHaveBeenCalledWith(false)
+  })
+  it('aborts a private upload when the reply thread becomes unavailable', async () => {
+    const raw = thread(), port = provider(vi.fn())
+    let signal
+    const upload = vi.fn(input => {
+      signal = input.signal
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    const assets = { uploadCommentImage: upload, getContent: vi.fn() }
+    const vm = ctx({ commentThreads: [raw], commentProvider: () => port, commentCan: () => true,
+      session: { getProvider: () => assets, uploadCommentImage: upload } })
+    const uploading = vm.uploadCommentImageFiles(raw.id, { target: { files: [{ name: asset.fileName, size: 3, type: asset.mimeType }] } })
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce())
+    vm.commentThreads = []
+    vm.syncCommentImages()
+    expect(signal.aborted).toBe(true)
+    await uploading
+    expect(vm.commentDraftImages(raw.id)[0]).toMatchObject({ status: 'error' })
+  })
   it('sends an image-only comment and retains verified metadata through loadComments/bindThreads', async () => {
     const raw = thread(); raw.replies[0].content = ''; raw.replies[0].attachments = [asset]
     const request = vi.fn(async (url, init) => init.method === 'POST' ? committed('image-create', raw) : response(200, [raw]))

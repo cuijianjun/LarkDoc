@@ -2,10 +2,12 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createOverlays } from '../../src/ui/overlays'
+import { createHelpDrawer } from '../../src/ui/dialogs'
 import { createNotifications, formatNotifyTime, NOTIFY_ACTIONS } from '../../src/ui/notifications'
 import { createCommentPanel as createPlainCommentPanel, createVersionPanel } from '../../src/ui/panels'
 import { NOTIFY_BRAND_BLUE, NOTIFY_CARD, NOTIFY_TEAL } from '../../src/ui/palette'
 import overlaysUiMixin from '../../src/components/lark-doc/editor/overlaysUiMixin'
+import dialogsUiMixin from '../../src/components/lark-doc/editor/dialogsUiMixin'
 import panelsUiMixin from '../../src/components/lark-doc/editor/panelsUiMixin'
 import commentsMixin from '../../src/components/lark-doc/editor/commentsMixin'
 import notifyMixin from '../../src/components/lark-doc/editor/notifyMixin'
@@ -39,6 +41,73 @@ afterEach(() => {
   document.body.textContent = ''
   vi.restoreAllMocks()
 })
+
+it('docks shortcut help below the live header without making the document modal', () => {
+  const host = hostNode(), header = document.createElement('div'), onClose = vi.fn()
+  header.className = 'lark-doc-topbar'
+  host.appendChild(header)
+  let bottom = 82
+  header.getBoundingClientRect = () => ({ left: 24, right: 800, width: 776, bottom })
+  const ui = createHelpDrawer({ host, getHeader: () => header, handlers: { onClose } })
+  cleanups.push(() => ui.destroy())
+
+  ui.update({ open: true, docked: true })
+  expect(ui.el.classList.contains('is-docked')).toBe(true)
+  expect(ui.el.style.top).toBe('82px')
+  expect(ui.el.style.right).toBe(`${window.innerWidth - 800}px`)
+  expect(ui.el.querySelector('[role="dialog"]').hasAttribute('aria-modal')).toBe(false)
+  ui.el.click()
+  expect(onClose).not.toHaveBeenCalled()
+  bottom = 48
+  window.dispatchEvent(new Event('resize'))
+  expect(ui.el.style.top).toBe('48px')
+  ui.el.querySelector('button').click()
+  expect(onClose).toHaveBeenCalledOnce()
+
+  ui.update({ open: true, docked: false })
+  expect(ui.el.style.top).toBe('')
+  expect(ui.el.style.right).toBe('')
+  expect(ui.el.querySelector('[role="dialog"]').getAttribute('aria-modal')).toBe('true')
+  ui.el.click()
+  expect(onClose).toHaveBeenCalledTimes(2)
+})
+
+it('uses the rendered header and preserves newer focus while shortcut help loads in a shadow root', async () => {
+  const shadow = hostNode().attachShadow({ mode: 'open' })
+  const root = shadow.appendChild(document.createElement('div'))
+  const header = root.appendChild(document.createElement('header'))
+  header.getBoundingClientRect = () => ({ bottom: 78, left: 0, right: window.innerWidth, width: window.innerWidth })
+  const editor = root.appendChild(document.createElement('button'))
+  const share = header.appendChild(document.createElement('button'))
+  const dialogs = root.appendChild(document.createElement('div'))
+  const runtime = createNativeOptionsHost({
+    options: { mixins: [dialogsUiMixin], methods: { isActive: () => false, focus: () => editor.focus() } },
+    state: { compactHeader: true, helpOpen: false, tablePickerHover: { rows: 3, cols: 3 } },
+    refs: { root, dialogHost: dialogs },
+  })
+  const vm = runtime.host
+  cleanups.push(() => { vm.destroyDialogs(); runtime.destroy() })
+  vm._topBarUi = { el: header }
+  vm.mountDialogs()
+  editor.focus()
+  vm.helpOpen = true
+  runtime.flush()
+  share.focus()
+  await vi.waitFor(() => expect(dialogs.querySelector('.is-docked')?.style.top).toBe('78px'))
+  expect(shadow.activeElement).toBe(share)
+  const close = dialogs.querySelector('button')
+  vm.compactHeader = false
+  runtime.flush()
+  expect(dialogs.querySelector('[role="dialog"]').getAttribute('aria-modal')).toBe('true')
+  expect(shadow.activeElement).toBe(close)
+  vm.compactHeader = true
+  runtime.flush()
+  close.click()
+  runtime.flush()
+  expect(dialogs.querySelector('.is-docked')).toBeNull()
+  expect(shadow.activeElement).toBe(editor)
+})
+
 function runtimeFor(session) {
   const host = hostNode()
   const runtime = createNativeOptionsHost({
@@ -75,6 +144,350 @@ describe('authoritative share link manager overlay', () => {
     runtime.host.sharePopoverOpen = true
     return { ...runtime, provider }
   }
+  it('只在桌面分享主面板首次显示后，为所属浮层保留窄滚动槽标记', () => {
+    const host = hostNode()
+    const ui = createOverlays({ host })
+    cleanups.push(() => ui.destroy())
+    const marked = () => host.classList.contains('has-opened-desktop-share')
+    ui.update({ sharePopoverOpen: false })
+    expect(marked()).toBe(false)
+    ui.update({ sharePopoverOpen: true, permissionDialogOpen: true })
+    expect(marked()).toBe(false)
+    ui.update({ sharePopoverOpen: true, permissionDialogOpen: false })
+    expect(marked()).toBe(true)
+    ui.update({ sharePopoverOpen: false })
+    expect(marked()).toBe(true)
+    ui.destroy()
+    expect(marked()).toBe(false)
+  })
+  it('138 关闭分享后仅保留范围摘要，权限或身份变化后不复用', async () => {
+    const { default: toolbar } = await import('../../src/components/lark-doc/editor/toolbarUiMixin')
+    const { host: vm } = managerRuntime()
+    await settleLinks(vm)
+    await vm.loadShareLink()
+    await vm.setShareLinkAudience('collaborators')
+    await settleLinks(vm)
+    const ed = Object.create(vm)
+    Object.assign(ed, { compactHeader: true, larkDocConfig: { layout: {} }, modesConfig: {} })
+    vm.$refs.root = { dataset: { themePreset: 'feishu' } }
+    const hint = () => toolbar.methods.buildTopBarState.call(ed).membersHint
+    expect(hint()).toBe('')
+    vm.closeSharePopover()
+    await settleLinks(vm)
+    expect(vm.shareLinkState).toBeNull()
+    expect(vm.secureLinkPassword).toBe('')
+    expect(hint()).toBe('分享设置：仅协作者可访问')
+    vm.session._authorizationGeneration = 2
+    expect(hint()).toBe('查看链接范围与访问权限')
+    vm.sharePopoverOpen = true
+    await vm.loadShareLink()
+    vm.closeSharePopover()
+    expect(hint()).toBe('分享设置：仅协作者可访问')
+    vm.session.user = { id: 'another' }
+    expect(hint()).toBe('查看链接范围与访问权限')
+  })
+  it('桌面分享区分链接关闭状态，Escape 从悬浮打开的链接菜单一次关闭分享', async () => {
+    const { host: vm, container, provider } = managerRuntime()
+    await settleLinks(vm)
+    const share = container.querySelector('.lark-doc-share-popover')
+    const input = share.querySelector('input[aria-label="邀请协作者"]')
+    const scope = share.querySelector('.lark-doc-share-scope-select .lark-doc-select-label')
+    const description = share.querySelector('.lark-doc-share-scope-text')
+    const permission = share.querySelector('.lark-doc-share-perm-select')
+    await vm.loadShareLink()
+    expect(permission.hidden).toBe(false)
+    await vm.setShareLinkAudience('collaborators')
+    await settleLinks(vm)
+    expect(scope.textContent).toBe('未开启')
+    expect(description.textContent).toBe('仅协作者可访问')
+    expect(permission.hidden).toBe(true)
+    input.focus()
+    const scopeTrigger = share.querySelector('.lark-doc-share-scope-select .lark-doc-select-trigger')
+    scopeTrigger.dispatchEvent(new Event('mouseenter'))
+    expect(scopeTrigger.parentElement.classList.contains('lark-doc-select-open')).toBe(true)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await settleLinks(vm)
+    expect(scopeTrigger.parentElement.classList.contains('lark-doc-select-open')).toBe(false)
+    expect(share.isConnected).toBe(false)
+    expect(provider.shareLink.mock.calls.filter(([method]) => method === 'request')).toHaveLength(1)
+  })
+  it('分享问号可打开帮助，并保留各入口对应的原版 SVG', async () => {
+    const { host: vm, container } = managerRuntime()
+    await settleLinks(vm)
+    const share = container.querySelector('.lark-doc-share-popover')
+    const help = share.querySelector('a[aria-label="分享文档帮助"]')
+    expect(help?.href).toContain('https://www.feishu.cn/hc/zh-CN/articles/360049067490')
+    expect(help.target).toBe('_blank')
+    expect(help.rel).toContain('noopener')
+    const controls = [help, share.querySelector('.lark-doc-share-perm-btn'),
+      share.querySelector('.lark-doc-share-org-entry'), ...share.querySelectorAll('.lark-doc-share-copy-row button')]
+    expect(controls.map(control => control.querySelector('svg')?.dataset.icon)).toEqual([
+      'MaybeOutlined', 'SettingOutlined', 'AddOutlined', 'GlobalLinkOutlined', 'WechatColorful', 'QrOutlined', 'LinkLockOutlined',
+    ])
+  })
+  it('分享加号打开协作者选择并允许在浮层内交互，关闭后返回分享', async () => {
+    const { host: vm, container } = managerRuntime()
+    await settleLinks(vm)
+    const plus = container.querySelector('.lark-doc-share-invite [aria-label="添加协作者"]')
+    plus.click()
+    await settleLinks(vm)
+    const dialog = container.querySelector('.lark-doc-collab-add')
+    expect(dialog).not.toBeNull()
+    expect(container.querySelector('.lark-doc-collab-manage')).toBeNull()
+    const search = dialog.querySelector('input')
+    vm.onSharePointerDown({ target: search })
+    expect(vm.collaboratorAddOpen).toBe(true)
+    dialog.querySelector('[aria-label="返回"]').click()
+    await settleLinks(vm)
+    expect(container.querySelector('.lark-doc-share-popover')).not.toBeNull()
+    expect(container.querySelector('.lark-doc-collab-add')).toBeNull()
+  })
+  it('069 外部联系人先确认再发送，逐人权限一次提交，默认关闭子页', async () => {
+    const { host: vm, provider, container } = managerRuntime()
+    provider.shareInviteOptions = { notify: true, includeSubpages: true, batch: true, individualRoles: true }
+    provider.listMembers = vi.fn()
+    vm.session.listMembers = vi.fn(async () => ({ authzVersion: '1', members: [] }))
+    vm.session.requestShare = vi.fn(async () => ({ status: 'committed' }))
+    vm.openCollaboratorAdd()
+    await vm.selectShareInviteCandidate([{ principalId: 'aa', displayName: '甲', kind: 'user', isExternal: true },
+      { principalId: 'bb', displayName: '乙', kind: 'user' }])
+    await settleLinks(vm)
+    expect(container.textContent).toContain('注意：所选协作者中有外部用户。')
+    const rows = container.querySelectorAll('.lark-doc-collab-add select')
+    expect([...rows].filter(row => !row.parentElement.hidden).map(row => row.value)).toEqual(['read', 'read'])
+    vm.setShareInviteRole('edit', 'bb')
+    expect(vm.session.requestShare).not.toHaveBeenCalled()
+    await vm.submitShareInvitation()
+    expect(vm.session.requestShare).toHaveBeenCalledTimes(1)
+    expect(vm.session.requestShare.mock.calls[0][0]).toMatchObject({
+      items: [{ subject: 'aa', role: 'read' }, { subject: 'bb', role: 'edit' }], invitation: { includeSubpages: false, notify: true },
+    })
+    expect(vm.shareInvitation.verified).toBe(false)
+  })
+  it('宿主可提供群组目录，写入按原来源编号提交并回读', async () => {
+    const { host: vm, provider } = managerRuntime()
+    const candidate = { principalId: 'qa-group', displayName: '样例项目群', kind: 'group', memberCount: 3 }
+    provider.shareSubjectKinds = ['group']
+    provider.shareInviteOptions = { notify: true, includeSubpages: true }
+    provider.searchShareCandidates = vi.fn(async () => ({ status: 'resolved', candidates: [candidate] }))
+    vm.session.searchShareCandidates = provider.searchShareCandidates
+    provider.listMembers = vi.fn()
+    let source
+    vm.session.listMembers = vi.fn(async () => ({ authzVersion: source?.sourceRevision || '0', members: source ? [{
+      ...candidate, scopes: source.scopes, sources: [source],
+    }] : [] }))
+    vm.session.requestShare = vi.fn(async command => {
+      source = { ...command, revoked: command.revoked === true, sourceGap: false }
+      return { status: 'committed', ...(command.invitation ? { invitation: { includeSubpages: true, notification: 'skipped' } } : {}) }
+    })
+    vm.setShareInviteQuery('样例')
+    await vm.searchShareDirectory()
+    expect(vm.shareDirectory.items).toEqual([candidate])
+    vm.openCollaboratorAdd()
+    vm.setShareInviteOption('includeSubpages', true)
+    vm.setShareInviteOption('note', '临时邀请说明')
+    vm.setShareInviteOption('notify', false)
+    await vm.selectShareInviteCandidate('qa-group')
+    vm.setShareInviteRole('edit')
+    expect(await vm.submitShareInvitation()).toBe(true)
+    expect(vm.session.requestShare.mock.calls[0][0]).toMatchObject({ subject: 'qa-group', subjectKind: 'group', sourceRevision: '1',
+      invitation: { notify: false, includeSubpages: true, note: '' } })
+    expect(vm.shareInvitation.verified).toBe(true)
+    vm.closeCollaboratorAdd()
+    source = { ...source, sourceRevision: '9007199254740999' }
+    vm.openCollaboratorManage()
+    await settleLinks(vm)
+    expect(vm.prepareShareMemberChange('qa-group')).toBe(true)
+    expect(await vm.submitShareInvitation(true)).toBe(true)
+    expect(vm.session.requestShare.mock.calls[1][0]).toMatchObject({ subjectKind: 'group', sourceRevision: '9007199254741000', revoked: true, scopes: [] })
+    expect(vm.session.requestShare.mock.calls[1][0]).not.toHaveProperty('invitation')
+    expect(vm.shareInvitation.verified).toBe(true)
+  })
+  it('分享加号被拒后从管理协作者进入仍显示添加表单', async () => {
+    const { host: vm, container, provider } = managerRuntime()
+    provider.shareInviteOptions = { browse: true }
+    vm.shareInvitation = { ...vm.shareInvitation, changeMember: true, status: 'unknown' }
+    await settleLinks(vm)
+    container.querySelector('.lark-doc-share-org-entry').click()
+    await settleLinks(vm)
+    expect(container.querySelector('.lark-doc-collab-add')).toBeNull()
+
+    vm.shareInvitation = { ...vm.shareInvitation, changeMember: false, status: 'idle' }
+    vm.openCollaboratorManage()
+    await vi.waitFor(() => expect(container.querySelector('.lark-doc-collab-add-btn')).not.toBeNull())
+    container.querySelector('.lark-doc-collab-add-btn').click()
+    await settleLinks(vm)
+    const add = container.querySelector('.lark-doc-collab-add')
+    expect(add.getAttribute('aria-label')).toBe('添加协作者')
+    expect(add.querySelector('.lark-doc-collab-picker').hidden).toBe(true)
+  })
+  it('选人首屏保留联系人，可进入仅浏览的部门并返回', async () => {
+    const { host: vm, container, provider } = managerRuntime()
+    const bob = { principalId: 'bob', displayName: '陈舟', kind: 'user' }
+    const product = { principalId: 'product', displayName: '产品组', kind: 'department', browseOnly: true }
+    provider.shareInviteOptions = { browse: true, organizationRoot: 'organization' }
+    vm.session.searchShareCandidates = provider.searchShareCandidates = vi.fn(async ({ parent }) => ({
+      status: 'resolved', candidates: parent === 'organization' ? [product] : [bob],
+    }))
+    await settleLinks(vm)
+    container.querySelector('.lark-doc-share-invite [aria-label="添加协作者"]').click()
+    await settleLinks(vm)
+    const picker = container.querySelector('.lark-doc-collab-picker')
+    const click = label => Array.from(picker.querySelectorAll('button')).find(node => (node.getAttribute('aria-label') || node.textContent) === label).click()
+    await vi.waitFor(() => expect(picker.textContent).toContain('陈舟'))
+    click('组织架构')
+    await vi.waitFor(() => expect(vm.shareDirectory.items).toEqual([product]))
+    expect(await vm.selectShareInviteCandidate('product')).toBe(false)
+    expect(picker.querySelector('button[aria-label="查看 产品组 的下级"]')).not.toBeNull()
+    click('查看 产品组 的下级')
+    await vi.waitFor(() => expect(picker.textContent).toContain('陈舟'))
+    click('返回上级')
+    await vi.waitFor(() => expect(picker.textContent).toContain('产品组'))
+    click('返回上级')
+    await vi.waitFor(() => expect(picker.textContent).toContain('陈舟'))
+    expect(picker.textContent).not.toContain('产品组')
+    expect(provider.searchShareCandidates.mock.calls.map(([input]) => input.parent)).toEqual([
+      null, 'organization', 'product', 'organization', null,
+    ])
+  })
+  it('组织目录拒绝跨类型同 ID 和缺少类型的成员结果', async () => {
+    const { host: vm, provider } = managerRuntime()
+    const candidate = { principalId: 'shared-id', displayName: '样例对象' }
+    provider.shareSubjectKinds = ['group']
+    provider.searchShareCandidates = vi.fn(async () => ({ status: 'resolved', candidates: [
+      { ...candidate, kind: 'user' }, { ...candidate, kind: 'group' },
+    ] }))
+    vm.session.searchShareCandidates = provider.searchShareCandidates
+    provider.listMembers = vi.fn()
+    vm.session.listMembers = vi.fn(async () => ({ authzVersion: '1', members: [candidate] }))
+    vm.setShareInviteQuery('样例')
+    await vm.searchShareDirectory()
+    expect(vm.shareDirectory).toMatchObject({ status: 'failed', items: [] })
+    await vm.loadShareMembers()
+    expect(vm.shareMembers).toMatchObject({ status: 'failed', items: [] })
+  })
+  it('二维码采用服务端链接，不把调试用户名或密码放入二维码', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn() })
+    const { host: vm } = managerRuntime()
+    await vm.loadShareLink()
+    await vm.showShareQrCode('qrcode')
+    expect(vm.shareQr.url).toMatch(/shareLink=sl_/)
+    expect(new URL(vm.shareQr.url).search).toBe('')
+  })
+  it('微信面板替换分享内容，确认后才公开阅读，返回渠道按钮', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn() })
+    const { host: vm, provider, container } = managerRuntime()
+    await vm.loadShareLink()
+    await vm.setShareLinkAudience('collaborators')
+    await vm.setShareLinkPerm('可编辑')
+    await vm.showShareQrCode('wechat'); await settleLinks(vm)
+    const popover = container.querySelector('.lark-doc-share-popover')
+    const panel = popover.querySelector('.lark-doc-share-qr-dialog')
+    const find = label => [...panel.querySelectorAll('button')].find(button => button.textContent === label)
+    expect(popover.getAttribute('aria-label')).toBe('分享到微信')
+    expect(popover.querySelector('.lark-doc-share-popover-inner').hidden).toBe(true)
+    const writes = () => provider.shareLink.mock.calls.filter(([action]) => action === 'request')
+    const before = writes().length
+    find('点击开启').click()
+    find('取消').click()
+    expect(writes()).toHaveLength(before)
+    find('点击开启').click()
+    find('开启').click()
+    await vi.waitFor(() => expect(vm.shareQr.url).toContain('shareLink='))
+    expect(writes().at(-1)[1].changes).toEqual({ audience: 'public', permission: 'read' })
+    const canvas = panel.querySelector('canvas')
+    expect(canvas.hidden).toBe(false)
+    vm.resetShareLink()
+    await settleLinks(vm)
+    expect(canvas.hidden).toBe(true)
+    expect(canvas.width).toBe(0)
+    panel.querySelector('.lark-doc-share-qr-back').click()
+    await settleLinks(vm)
+    expect(panel.isConnected).toBe(false)
+    expect(document.activeElement).toBe(popover.querySelector('[data-share-channel="wechat"]'))
+  })
+  it('从仅协作者开启密码时把公开权限限制为阅读', async () => {
+    const { host: vm, provider } = managerRuntime()
+    await vm.loadShareLink()
+    await vm.setShareLinkAudience('collaborators')
+    await vm.setShareLinkPerm('可编辑')
+    await vm.handleSharePasswordSetting()
+    await vm.confirmSecureLink()
+    const write = provider.shareLink.mock.calls.filter(([action]) => action === 'request').at(-1)
+    expect(write[1].changes).toMatchObject({ audience: 'public', permission: 'read', enabled: true })
+  })
+  it('从更多进入管理协作者时对齐分享锚点，返回分享，点外部关闭', async () => {
+    const { host: vm, container, provider } = managerRuntime()
+    vm.closeSharePopover()
+    const anchors = document.createElement('div')
+    anchors.innerHTML = '<button class="lark-doc-share-entry"></button><button class="lark-doc-mobile-members"></button>'
+    container.append(anchors)
+    const trigger = container.querySelector('.lark-doc-mobile-members')
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ left: 580, right: 660, top: 16, bottom: 48, width: 80 })
+    vm.$refs.root = container
+    vm.openCollaboratorManage()
+    await settleLinks(vm)
+    expect(vm.sharePopoverOpen).toBe(false)
+    expect(vm.sharePopoverPos).toEqual({ top: 52, right: window.innerWidth - 660 })
+    const dialog = container.querySelector('.lark-doc-collab-manage')
+    expect(dialog).not.toBeNull()
+    vm.onSharePointerDown({ target: dialog })
+    expect(vm.collaboratorManageOpen).toBe(true)
+    const back = dialog.querySelector('.lark-doc-collab-back')
+    const focusOnEntry = document.activeElement
+    back.click()
+    await vi.waitFor(() => expect(container.querySelector('.lark-doc-share-popover .lark-doc-share-avatars')).not.toBeNull())
+    const avatars = container.querySelector('.lark-doc-share-popover .lark-doc-share-avatars')
+    expect(focusOnEntry).toBe(back)
+    expect(document.activeElement).toBe(avatars)
+    expect(vm.sharePopoverPos).toEqual({ top: 52, right: window.innerWidth - 660 })
+    await vi.waitFor(() => expect(vm.shareLinkState?.revision).toBe('7'))
+    const calls = provider.shareLink.mock.calls.map(([action]) => action)
+    expect(calls.filter(action => action === 'get')).toHaveLength(1)
+    expect(calls).not.toContain('request')
+    avatars.click()
+    await settleLinks(vm)
+    container.querySelector('.lark-doc-collab-back').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settleLinks(vm)
+    expect(document.activeElement).toBe(avatars)
+    expect(provider.shareLink.mock.calls.map(([action]) => action)).toEqual(calls)
+    const scope = container.querySelector('[role="combobox"][aria-label="链接范围"]')
+    scope.click()
+    expect(scope.getAttribute('aria-expanded')).toBe('true')
+    scope.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await settleLinks(vm)
+    expect(scope.getAttribute('aria-expanded')).toBe('false')
+    expect(vm.sharePopoverOpen).toBe(false)
+    vm.openCollaboratorManage()
+    await settleLinks(vm)
+    vm.onSharePointerDown({ target: document.body })
+    expect(vm.collaboratorManageOpen).toBe(false)
+    expect(vm.sharePopoverOpen).toBe(false)
+    vm.openCollaboratorManage()
+    vm.session.can = key => key === 'canView' || key === 'canEdit'
+    vm.backFromCollaboratorManage()
+    expect(vm.collaboratorManageOpen).toBe(false)
+    expect(vm.sharePopoverOpen).toBe(false)
+  })
+  it('关闭分享使还未载入的二维码请求失效', async () => {
+    const { host: vm } = managerRuntime()
+    vi.spyOn(vm, 'shareDocumentLink').mockReturnValue('https://host.example/doc')
+    const pending = vm.showShareQrCode()
+    vm.closeSharePopover()
+    expect(await pending).toBe(false)
+    expect(vm.shareQr).toBeNull()
+  })
+  it('从仅协作者状态点击启用密码，取消前不扩大链接访问范围', async () => {
+    const { host: vm, provider, container } = managerRuntime()
+    await vm.loadShareLink(); await vm.setShareLinkAudience('collaborators'); await settleLinks(vm)
+    provider.shareLink.mockClear()
+    await vm.handleSharePasswordSetting(); await settleLinks(vm)
+    expect(vm.secureLinkConfirmOpen).toBe(true)
+    expect(container.querySelector('.lark-doc-share-confirm').textContent).toContain('启用后，互联网上获得链接和密码的人')
+    vm.cancelSecureLinkConfirm()
+    expect(vm.shareLinkState.audience).toBe('collaborators')
+    expect(provider.shareLink.mock.calls.some(([action]) => action === 'request')).toBe(false)
+  })
   it('loads then applies scope/read-edit from native controls without simulating unavailable organization settings', async () => {
     const { host: vm, provider, container } = managerRuntime()
     await vm.loadShareLink(); await settleLinks(vm)
@@ -90,30 +503,79 @@ describe('authoritative share link manager overlay', () => {
     pick(permission, '可编辑'); await settleLinks(vm)
     expect(provider.shareLink).toHaveBeenCalledWith('request', { expectedRevision: '7', changes: { permission: 'edit' } })
     expect(vm.shareLinkState.permission).toBe('edit')
-    pick(scope, '仅协作者'); await settleLinks(vm)
+    pick(scope, '未开启'); await settleLinks(vm)
     expect(provider.shareLink).toHaveBeenCalledWith('request', { expectedRevision: '8', changes: { audience: 'collaborators', enabled: false } })
     expect(vm.shareLinkState.audience).toBe('collaborators')
     vm.openPermissionDialog(); await settleLinks(vm)
-    // 组织权限服务未接入：下拉放开为「mock 本地组织」——能点开三档菜单、选中只写本地值。
     const copySelect = container.querySelector('[aria-label="谁可以复制内容"]')
-    expect(copySelect.disabled).toBe(false)
-    const callsBeforeCopy = provider.shareLink.mock.calls.length
-    copySelect.click()
-    const copyOption = [...container.querySelectorAll('.lark-doc-select-list [role="option"]')]
-      .find(node => node.textContent.includes('可编辑的用户'))
-    copyOption.click(); await settleLinks(vm)
-    expect(vm.permissionValues.copy).toBe('可编辑的用户')
-    expect(provider.shareLink).toHaveBeenCalledTimes(callsBeforeCopy)
+    expect(copySelect.disabled).toBe(true)
+    expect(container.querySelector('[aria-label="允许内容被分享到组织外"]').disabled).toBe(true)
     vm.toggleAdvancedSettings(); await settleLinks(vm)
-    expect(container.querySelectorAll('.lark-doc-permission-switch')[1].disabled).toBe(true)
+    expect(container.querySelector('[aria-label="文档所有者上级申请访问时自动通过"]').disabled).toBe(true)
     const calls = provider.shareLink.mock.calls.length
     vm.setPermissionValue('ownerLeaderAutoPass', true)
     expect(provider.shareLink).toHaveBeenCalledTimes(calls)
   })
+  it('权限设置按服务器提供的选项写入，结果未知后查询原操作', async () => {
+    const { host: vm, provider, container } = managerRuntime()
+    const current = { settingsRevision: '7', canManage: true, supported: { copy: ['readers', 'editors'] }, values: { copy: 'readers' } }
+    provider.getSharingSettings = vi.fn(async () => current)
+    provider.requestSharingSettings = vi.fn(async () => { throw Error('timeout') })
+    provider.querySharingSettingsOperation = vi.fn(async () => ({ ...current, settingsRevision: '8', values: { copy: 'editors' } }))
+    vm.openPermissionDialog(); await settleLinks(vm)
+    const trigger = container.querySelector('[aria-label="谁可以复制内容"]')
+    trigger.click()
+    const options = Array.from(container.querySelectorAll('.lark-doc-select-list [role="option"]:not([hidden])'))
+    expect(options.map(option => option.textContent)).toEqual(['可阅读的用户', '可编辑的用户'])
+    options[1].click(); await settleLinks(vm)
+    const request = provider.requestSharingSettings.mock.calls[0][0]
+    expect(request).toMatchObject({ expectedRevision: '7', changes: { copy: 'editors' } })
+    expect(trigger.textContent).toContain('可阅读的用户')
+    const retry = [...container.querySelectorAll('.lark-doc-permission-dialog button')].find(node => node.textContent === '查询原操作')
+    retry.click(); await settleLinks(vm)
+    expect(provider.querySharingSettingsOperation).toHaveBeenCalledWith(request.operationId)
+    expect(trigger.textContent).toContain('可编辑的用户')
+    expect(provider.requestSharingSettings).toHaveBeenCalledOnce()
+  })
+  it('组织策略开关等宿主回执后显示新值', async () => {
+    const { host: vm, provider, container } = managerRuntime()
+    const id = 'allowExternalSharing'
+    const state = { settingsRevision: '7', canManage: true, supported: { [id]: [true, false] }, values: { [id]: true } }
+    let finish
+    provider.getSharingSettings = vi.fn(async () => state)
+    provider.requestSharingSettings = vi.fn(() => new Promise(resolve => { finish = resolve }))
+    vm.openPermissionDialog(); await settleLinks(vm)
+    const toggle = container.querySelector('[aria-label="允许内容被分享到组织外"]')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    toggle.click(); await settleLinks(vm)
+    expect(toggle.disabled).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(provider.requestSharingSettings).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: '7', changes: { [id]: false } }))
+    finish({ ...state, settingsRevision: '8', values: { [id]: false } })
+    await settleLinks(vm)
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+  })
+  it('编辑者可打开精简分享，管理操作不会发请求', async () => {
+    const { host: vm, provider, container } = managerRuntime()
+    vm.closeSharePopover()
+    vm.session.can = key => key === 'canView' || key === 'canEdit'
+    vm.toggleSharePopover()
+    await settleLinks(vm)
+    const share = container.querySelector('.lark-doc-share-popover')
+    expect(share.classList.contains('is-limited')).toBe(true)
+    expect(share.querySelector('.lark-doc-share-header-actions').hidden).toBe(true)
+    expect(share.querySelector('.lark-doc-share-copy-link').textContent).toBe('复制文档链接')
+    vm.openPermissionDialog()
+    vm.openCollaboratorManage()
+    expect(vm.permissionDialogOpen).toBe(false)
+    expect(vm.collaboratorManageOpen).toBe(false)
+    expect(provider.shareLink).not.toHaveBeenCalled()
+  })
   it('enables password through confirmation and saves a changed password only after authoritative acknowledgement', async () => {
     const { host: vm, provider, container } = managerRuntime()
     await vm.loadShareLink(); vm.openPermissionDialog(); await settleLinks(vm)
-    container.querySelector('[aria-label="启用加密链接"]').click(); await settleLinks(vm)
+    container.querySelector('.lark-doc-secure-link-desc').click(); await settleLinks(vm)
     expect(vm.secureLinkConfirmOpen).toBe(true); expect(vm.secureLinkEnabled).toBe(false)
     const calls = provider.shareLink.mock.calls.filter(([method]) => method === 'request').length
     const confirm = container.querySelector('.lark-doc-share-confirm .lark-doc-share-btn-filled'); confirm.click(); await settleLinks(vm)
@@ -150,17 +612,24 @@ describe('authoritative share link manager overlay', () => {
     expect(provider.shareLink.mock.calls.filter(([method]) => method === 'request')).toHaveLength(1)
     expect(vm.shareLinkState.permission).toBe('edit')
   })
-  it('toggles the authoritative public audience to collaborators and back through two distinct CAS acknowledgements', async () => {
+  it('组织对外分享策略未配置时，权限面板不会改写公开链接', async () => {
     const { host: vm, provider, container } = managerRuntime()
     await vm.loadShareLink(); vm.openPermissionDialog(); await settleLinks(vm)
-    const toggle = container.querySelector('[aria-label="允许内容被分享到组织外"]')
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
-    toggle.click(); await settleLinks(vm)
-    expect(provider.shareLink).toHaveBeenCalledWith('request', { expectedRevision: '7', changes: { audience: 'collaborators', enabled: false } })
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-    toggle.click(); await settleLinks(vm)
-    expect(provider.shareLink).toHaveBeenCalledWith('request', { expectedRevision: '8', changes: { audience: 'public' } })
-    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    for (const [label, reason] of [
+      ['允许内容被分享到组织外', '宿主未提供对外分享设置。'],
+      ['仅“可管理权限”可以将内容分享到组织外', '宿主未提供对外分享设置。'],
+      ['仅组织内的用户可以查看、添加、移除协作者', '宿主未提供此组织内限制设置。'],
+    ]) {
+      const toggle = container.querySelector(`[aria-label="${label}"]`)
+      expect(toggle.disabled).toBe(true)
+      expect(toggle.getAttribute('aria-description')).toBe(reason)
+      expect(toggle.hasAttribute('aria-checked')).toBe(false)
+      toggle.click()
+    }
+    await settleLinks(vm)
+    expect(vm.setPermissionValue('shareOutsideOrg', false)).toBe(false)
+    expect(provider.shareLink.mock.calls.some(([method]) => method === 'request')).toBe(false)
+    expect(vm.shareLinkState.audience).toBe('public')
   })
   it('rejects a retired audience switch after only the permission child closes while its share popover remains open', async () => {
     const { host: vm, provider, container } = managerRuntime()
@@ -404,17 +873,84 @@ describe('原生浮层迁移契约', () => {
     host.querySelector('.lark-doc-share-mobile-confirm .lark-doc-share-mobile-retry').click(); expect(query).toHaveBeenCalledOnce()
   })
 
-  it('mobile permission Escape closes the child before editor focus and restores the settings entry', () => {
+  it.each([393, 1280])('permission controls keep focus in the dialog and restore the settings entry at %dpx', viewport => {
     const width = window.innerWidth
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewport })
     const host = hostNode(), body = document.createElement('button'); host.append(body)
-    host.addEventListener('keydown', event => { if (event.key === 'Escape') body.focus() })
-    const state = { sharePopoverOpen: true, shareCanManagePermission: true }
-    const ui = createOverlays({ host, handlers: { onOpenPermissionDialog: () => ui.update({ ...state, permissionDialogOpen: true }), onClosePermissionDialog: () => ui.update({ ...state, permissionDialogOpen: false }) } })
+    host.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.isComposing) body.focus() })
+    const state = { sharePopoverOpen: true, shareCanManagePermission: true, sharePolicy: {
+      status: 'ready', snapshot: { canManage: true, values: { visitorAvatar: 'readers' }, supported: { visitorAvatar: ['readers', 'editors'] } },
+    } }
+    let advancedOpen = false
+    const ui = createOverlays({ host, handlers: {
+      onOpenPermissionDialog: () => ui.update({ ...state, permissionDialogOpen: true }),
+      onClosePermissionDialog: () => {
+        advancedOpen = false
+        ui.update({ ...state, permissionDialogOpen: false, permissionAdvancedOpen: false })
+      },
+      onToggleAdvancedSettings: () => {
+        advancedOpen = !advancedOpen
+        ui.update({ ...state, permissionDialogOpen: true, permissionAdvancedOpen: advancedOpen })
+      },
+    } })
     cleanups.push(() => { ui.destroy(); Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }) })
     ui.update(state)
     const trigger = host.querySelector('.lark-doc-share-perm-btn'); trigger.focus(); trigger.click()
-    const close = host.querySelector('.lark-doc-permission-dialog [aria-label="关闭"]')
+    const dialog = host.querySelector('.lark-doc-permission-dialog')
+    const close = dialog.querySelector('[aria-label="关闭"]')
+    const advanced = dialog.querySelector('button.lark-doc-permission-collapse-head')
+    const help = dialog.querySelector('a[aria-label="权限帮助（新标签页）"]')
+    expect(document.activeElement).toBe(close)
+    expect(help.href).toContain('https://www.feishu.cn/hc/zh-CN/articles/360025093793')
+    expect(help.target).toBe('_blank')
+    expect([...dialog.querySelectorAll('button')].some(node => node.textContent === '邀请协作者')).toBe(false)
+    help.focus()
+    help.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(advanced)
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(advanced.getAttribute('aria-expanded')).toBe('false')
+    advanced.focus(); advanced.click()
+    expect(advanced.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(advanced)
+    advanced.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))
+    expect(dialog.isConnected).toBe(true)
+    expect(document.activeElement).toBe(advanced)
+    const visitor = dialog.querySelector('[aria-label="谁可以查看访问者头像和点赞者头像"]')
+    visitor.focus()
+    visitor.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(document.activeElement.getAttribute('role')).toBe('option')
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    expect(visitor.getAttribute('aria-expanded')).toBe('false')
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    visitor.click()
+    expect(visitor.getAttribute('aria-expanded')).toBe('true')
+    visitor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(visitor.getAttribute('aria-expanded')).toBe('false')
+    expect(dialog.isConnected).toBe(viewport <= 760)
+    if (viewport > 760) {
+      expect(document.activeElement).toBe(trigger)
+      trigger.click(); advanced.click()
+      visitor.focus()
+      visitor.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      expect(document.activeElement.getAttribute('role')).toBe('option')
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(dialog.isConnected).toBe(false)
+      expect(document.activeElement).toBe(trigger)
+      trigger.click(); advanced.click()
+    }
+    visitor.click()
+    advanced.click()
+    expect(dialog.querySelector('[role="listbox"]')).toBeNull()
+    advanced.click()
+    visitor.click()
+    close.click()
+    expect(visitor.getAttribute('aria-expanded')).toBe('false')
+    trigger.click()
+    expect(dialog.querySelector('[role="listbox"]')).toBeNull()
+    advanced.click()
+    visitor.focus()
+    ui.update({ sharePolicy: { ...state.sharePolicy, status: 'saving' } })
+    expect(visitor.disabled).toBe(true)
     expect(document.activeElement).toBe(close)
     close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     expect(host.querySelector('.lark-doc-permission-dialog')).toBeNull()
@@ -429,6 +965,7 @@ describe('原生浮层迁移契约', () => {
     const ed = { ...shareMixin.data(), ...shareMixin.methods, session, shareCan: () => true }
     const pending = ed.loadShareMembers()
     expect(ed.shareMembers.status).toBe('loading')
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     session.user = { id: 'bob' }; session._privateIdentityGeneration++
     ed.clearShareReads()
     finish({ authzVersion: '7', members: [{ principalId: 'private-alice', scopes: [] }] }); await pending
@@ -509,10 +1046,12 @@ describe('原生浮层迁移契约', () => {
   })
   it('手机分享入口使用顶部文档卡，桌面仍右对齐并清除移动定位', () => {
     const width = window.innerWidth, height = window.innerHeight
-    const vm = { shareEntryMode: 'manage', sharePopoverOpen: false, shareCan: () => false, loadShareLink: vi.fn() }
+    const vm = { shareEntryMode: 'manage', sharePopoverOpen: false, shareCan: () => false, loadShareLink: vi.fn(), loadShareMembers: vi.fn(),
+      positionSharePopover: shareMixin.methods.positionSharePopover }
     shareMixin.methods.toggleSharePopover.call(vm)
     expect(vm.sharePopoverOpen).toBe(false)
     expect(vm.loadShareLink).not.toHaveBeenCalled()
+    expect(vm.loadShareMembers).not.toHaveBeenCalled()
     vm.shareCan = () => true
     try {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 393 })
@@ -525,6 +1064,7 @@ describe('原生浮层迁移契约', () => {
       vm.sharePopoverOpen = false
       shareMixin.methods.toggleSharePopover.call(vm, { currentTarget: { getBoundingClientRect: () => ({ left: 996, right: 1076, top: 16, bottom: 48, width: 80 }) } })
       expect(shareMixin.methods.sharePopoverStyle.call(vm)).toEqual({ left: '', bottom: '', top: '52px', right: '364px' })
+      expect(vm.loadShareMembers).toHaveBeenCalledTimes(2)
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
@@ -629,6 +1169,50 @@ describe('原生浮层迁移契约', () => {
     ui.update({ translationRecovery: { pending: false, canQuery: false } })
     expect(ui.el.querySelector('[aria-label="查询翻译结果"]')).toBeNull()
   })
+  it('通知退场立即退出交互，快速重开或失去授权时取消旧动效', () => {
+    const motionQuery = { matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('matchMedia', () => motionQuery)
+    const originalInert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert')
+    Object.defineProperty(HTMLElement.prototype, 'inert', { configurable: true, writable: true, value: false })
+    const mount = document.body.appendChild(document.createElement('div'))
+    const ui = createNotifications({ host: mount })
+    const frames = []
+    ui.el.animate = vi.fn(() => {
+      const animation = { cancel: vi.fn() }
+      frames.push(animation)
+      return animation
+    })
+    const state = { open: true, style: { top: 50, left: 60 }, items: [{ id: 'n', title: '当前通知' }] }
+    try {
+      ui.update(state)
+      expect(ui.el.animate).toHaveBeenLastCalledWith(
+        [{ transform: 'scale(0.7)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }],
+        expect.objectContaining({ duration: 200, easing: 'cubic-bezier(.34,.69,.1,1)' }),
+      )
+      ui.update({ open: false, animateClose: true })
+      expect(ui.el.inert).toBe(true)
+      expect(ui.el.getAttribute('aria-hidden')).toBe('true')
+      expect(ui.el.isConnected).toBe(true)
+      ui.update(state)
+      frames[1].onfinish()
+      expect(frames[1].cancel).toHaveBeenCalledOnce()
+      expect(ui.el.isConnected).toBe(true)
+      expect(ui.el.inert).toBe(false)
+      ui.update({ open: false })
+      expect(ui.el.isConnected).toBe(false)
+      expect(frames[2].cancel).toHaveBeenCalledOnce()
+      motionQuery.matches = false
+      ui.update(state)
+      ui.update({ open: false, animateClose: true })
+      expect(frames).toHaveLength(3)
+      expect(ui.el.isConnected).toBe(false)
+    } finally {
+      ui.destroy(); mount.remove(); vi.unstubAllGlobals()
+      if (originalInert) Object.defineProperty(HTMLElement.prototype, 'inert', originalInert)
+      else delete HTMLElement.prototype.inert
+    }
+  })
+
   it('通知空态、加载、失败和列表互斥，文本不作为 HTML 执行', () => {
     const host = hostNode()
     const ui = createNotifications({ host })
@@ -640,12 +1224,8 @@ describe('原生浮层迁移契约', () => {
     expect(ui.el.querySelector('.lark-doc-notify-loading-nested > .lark-doc-notify-loading-container > .lark-doc-notify-content')).not.toBeNull()
     expect(ui.el.querySelector('.lark-doc-notify-header-desc').textContent).toBe('当前文档通知')
     expect(ui.el.querySelector('.lark-doc-notify-mute-text').textContent).toBe('关闭通知')
-    // 飞书真身（截图 970×1264）：铃铛紧贴标题右侧（16×16，ink 102.5..112），
-    // 右侧「关闭通知」「全部已读」都是纯文字，不带图标。
-    expect(ui.el.querySelector('.lark-doc-notify-header-desc .lark-doc-icon')).toBeNull()
-    expect(ui.el.querySelector('.lark-doc-notify-status .lark-doc-icon').style.width).toBe('16px')
-    expect(ui.el.querySelector('.lark-doc-notify-mute .lark-doc-icon')).toBeNull()
-    // 「全部已读」禁用态在源码里只渲染 span.disable-text，不带图标。
+    expect(ui.el.querySelector('.lark-doc-notify-status')).toBeNull()
+    expect(ui.el.querySelector('.lark-doc-notify-mute .lark-doc-icon').style.width).toBe('16px')
     expect(ui.el.querySelector('.lark-doc-notify-readall .lark-doc-icon')).toBeNull()
     expect(ui.el.querySelector('.lark-doc-notify-empty-img svg').getAttribute('width')).toBe('120')
     // 空态插图是多色图标资源，取色统一由 palette.js 供给（12 T0-05 禁止组件里写字面色），
@@ -684,7 +1264,7 @@ describe('原生浮层迁移契约', () => {
     expect(formatNotifyTime(now - 8 * 60 * 1000, now)).toBe('8 分钟前')
     expect(formatNotifyTime(new Date(2026, 10, 22, 9, 5).getTime(), now)).toBe('09:05')
     expect(formatNotifyTime(new Date(2026, 10, 21, 20, 41).getTime(), now)).toBe('昨天 20:41')
-    expect(formatNotifyTime(new Date(2026, 8, 3, 10, 0).getTime(), now)).toBe('9月3日')
+    expect(formatNotifyTime(new Date(2026, 8, 3, 10, 0).getTime(), now)).toBe('9月3日 10:00')
     expect(formatNotifyTime(new Date(2025, 11, 31, 10, 0).getTime(), now)).toBe('2025年12月31日')
     expect(formatNotifyTime(null, now)).toBe('')
     // 源码 notice_type 的主干类型都要有确定文案，缺一个就会掉回「文档有新动态」。
@@ -704,9 +1284,9 @@ describe('原生浮层迁移契约', () => {
     ui.update(state)
     const mute = ui.el.querySelector('.lark-doc-notify-mute')
     const readAll = ui.el.querySelector('.lark-doc-notify-readall')
-    // 标题后的静音态铃铛：开=三段路径（钟身 + 裙边 + 铃舌），关=四段（多一道斜杠）。
-    const statusPaths = () => ui.el.querySelectorAll('.lark-doc-notify-status svg path').length
-    expect(statusPaths()).toBe(3)
+    const mutePaths = () => mute.querySelectorAll('svg path').length
+    expect(mutePaths()).toBe(4)
+    expect(readAll.querySelector('svg')).not.toBeNull()
     const event = new MouseEvent('mousedown', { cancelable: true })
     mute.dispatchEvent(event)
     readAll.dispatchEvent(new MouseEvent('mousedown'))
@@ -728,6 +1308,7 @@ describe('原生浮层迁移契约', () => {
       expect(ui.el.getAttribute('aria-busy')).toBe('true')
       expect(mute.disabled).toBe(true)
       expect(readAll.disabled).toBe(true)
+      expect(readAll.querySelector('svg')).toBeNull()
       mute.dispatchEvent(new MouseEvent('mousedown'))
       readAll.dispatchEvent(new MouseEvent('mousedown'))
       mute.click(); readAll.click()
@@ -737,7 +1318,7 @@ describe('原生浮层迁移契约', () => {
     ui.update({ ...state, muteLabel: '开启通知' })
     expect(ui.el.getAttribute('aria-busy')).toBe('false')
     expect(mute.textContent).toBe('开启通知')
-    expect(statusPaths()).toBe(4)
+    expect(mutePaths()).toBe(3)
     expect(mute.disabled).toBe(false)
     expect(readAll.classList.contains('is-disabled')).toBe(false)
   })
@@ -774,7 +1355,7 @@ describe('原生浮层迁移契约', () => {
     expect(quoted.querySelector('.lark-doc-notify-item-card')).toBeNull()
     expect(quoted.querySelector('.lark-doc-notify-item-quote').textContent).toBe('权限已变更')
     // 每种类型都有确定文案，不落回「文档有新动态」。
-    const kinds = [['mention', '在文档中提及了你'], ['reply', '回复了你的评论'], ['whole-comment', '发表了全文评论'], ['share', '分享文档给你']]
+    const kinds = [['mention', '在文档中提及了你'], ['reply', '添加了一条评论回复'], ['whole-comment', '发表了全文评论'], ['share', '分享文档给你']]
     for (const [type, text] of kinds) {
       ui.update({ ...state, items: [{ id: type, type, actor: '王五', readAt: 1 }] })
       expect(host.querySelector('.lark-doc-notify-item-title').textContent).toBe(`王五 ${text}`)
@@ -785,6 +1366,111 @@ describe('原生浮层迁移契约', () => {
     expect(host.querySelector('.lark-doc-notify-item-card-text').textContent).toBe('正文')
   })
 
+  it('通知表情徽标按需渲染目录图标并保留字形、计数和当前焦点', async () => {
+    const host = hostNode(), ui = createNotifications({ host, handlers: { onOpenItem: vi.fn() } })
+    cleanups.push(() => ui.destroy())
+    ui.update({ open: true, style: { left: 0, top: 0 }, items: [{
+      id: 'reaction', type: 'reaction', actor: '张三', reactions: [
+        { glyph: 'smile', count: 3 }, { glyph: '👏', count: 2 }, { glyph: 'arbitrary', count: 4 },
+      ],
+    }] })
+    const button = host.querySelector('.lark-doc-notify-item-action')
+    button.focus()
+    const badges = button.querySelectorAll('.lark-doc-notify-item-reaction')
+    expect(badges).toHaveLength(2)
+    await vi.waitFor(() => {
+      const icon = badges[0].querySelector('[role="img"][aria-label="微笑"]')
+      expect(icon?.style.height).toBe('18px')
+      expect(icon.style.backgroundPosition).not.toBe('')
+      expect(ui.el.style.getPropertyValue('--ld-comment-reaction-sprite').startsWith('url(')).toBe(true)
+    })
+    expect(badges[0].textContent.trim()).toBe('3')
+    expect(badges[1].textContent).toBe('👏 2')
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('单条评论回复分别显示引用、回复正文和时间', () => {
+    const host = hostNode(), ui = createNotifications({ host })
+    cleanups.push(() => ui.destroy())
+    ui.update({ open: true, style: { left: 0, top: 0 }, items: [{
+      id: 'reply', type: 'reply', actor: '测试人员', quote: '原段落', body: '回复正文', createdAt: Date.now(), read: true,
+    }] })
+    const row = host.querySelector('.lark-doc-notify-item.is-flat-reply')
+    expect(row.querySelector('.lark-doc-notify-item-title').textContent).toBe('测试人员 添加了一条评论回复')
+    expect(row.querySelector('.lark-doc-notify-item-quote').textContent).toBe('原段落')
+    expect(row.querySelector('.lark-doc-notify-item-reply').textContent).toBe('回复正文')
+    expect(row.querySelector('.lark-doc-notify-item-time').textContent).toBe('刚刚')
+    expect(row.querySelector('.lark-doc-notify-item-card')).toBeNull()
+  })
+
+  it('已解决通知区分原评论作者与处理人，缺作者不猜测，保留自定义文案', () => {
+    const host = hostNode()
+    const ui = createNotifications({ host, handlers: {} })
+    cleanups.push(() => ui.destroy())
+    const title = fields => {
+      ui.update({ open: true, style: {}, items: [{ id: 'notice', type: 'resolved',
+        actor: { id: 'operator', name: '处理人' }, quote: '段落', excerpt: '原评论', ...fields }] })
+      return host.querySelector('.lark-doc-notify-item-title').textContent
+    }
+    expect(title({ excerptAuthor: '作者' })).toBe('作者添加的评论已被解决')
+    expect(title({ excerptAuthor: 'operator' })).toBe('处理人添加的评论已被解决')
+    expect(title({})).toBe('该评论已被解决')
+    title({ restCount: 1 })
+    expect(host.querySelector('.lark-doc-notify-item-card-name').textContent).toBe('')
+    title({ restCount: 1, excerptAuthor: 'operator' })
+    expect(host.querySelector('.lark-doc-notify-item-card-name').textContent).toBe('处理人:')
+    expect(title({ action: '解决了评论' })).toBe('处理人 解决了评论')
+    expect(title({ title: '指定标题' })).toBe('指定标题')
+  })
+
+  it('单条选区评论解决通知独立显示引用和摘要，合并通知仍可打开历史', () => {
+    const host = hostNode(), onOpenItem = vi.fn()
+    const ui = createNotifications({ host, handlers: { onOpenItem } })
+    cleanups.push(() => ui.destroy())
+    const item = { id: 'resolved', type: 'resolved', targetKind: 'comment-history', actor: '编辑者',
+      quote: '原段落', excerpt: '原选区评论', createdAt: Date.now(), read: true }
+    const state = { open: true, style: { left: 0, top: 0 } }
+    ui.update({ ...state, items: [item] })
+    const row = host.querySelector('.lark-doc-notify-item')
+    const content = row.querySelector('.lark-doc-notify-item-content')
+    expect(content.querySelector(':scope > .lark-doc-notify-item-quote').textContent).toBe('原段落')
+    expect(content.querySelector(':scope > .lark-doc-notify-item-reply').textContent).toBe('原选区评论')
+    expect(row.querySelector('.lark-doc-notify-item-card')).toBeNull()
+    row.querySelector('.lark-doc-notify-item-action').click()
+    expect(onOpenItem).toHaveBeenLastCalledWith('resolved')
+
+    ui.update({ ...state, items: [{ ...item, restCount: 1 }] })
+    const grouped = host.querySelector('.lark-doc-notify-item')
+    expect(grouped.querySelector('.lark-doc-notify-item-card-text').textContent).toBe('原选区评论')
+    grouped.querySelector('.lark-doc-notify-item-rest-node').click()
+    expect(onOpenItem).toHaveBeenCalledTimes(2)
+  })
+
+  it('通知渲染表情汇总、建议摘要、AI 预览和可独立聚焦的历史入口', () => {
+    const host = hostNode(), onOpenItem = vi.fn(), onOpenHistory = vi.fn()
+    const ui = createNotifications({ host, handlers: { onOpenItem, onOpenHistory } })
+    cleanups.push(() => ui.destroy())
+    const items = [
+      { id: 'r', type: 'reaction', reactions: [{ glyph: '👍', count: 3 }, { glyph: '<i>bad</i>' }] },
+      { id: 's', type: 'suggestion-rejected', suggestionText: '旧句子', suggestionKind: 'delete' },
+      { id: 'a', type: 'ai-reply', body: '答复预览' },
+      { id: 'h', type: 'resolved', excerpt: '原评论', restCount: 2, targetKind: 'comment-history' },
+    ]
+    ui.update({ open: true, style: { left: 0, top: 0 }, items })
+    expect(host.querySelector('.lark-doc-notify-item-reactions').textContent).toBe('👍 3')
+    expect(host.querySelector('del.lark-doc-notify-item-suggestion').textContent).toBe('旧句子')
+    expect(host.querySelector('.lark-doc-notify-item-avatar.is-ai svg')).not.toBeNull()
+    expect(host.querySelector('.lark-doc-notify-item-reply').textContent).toBe('答复预览')
+    const history = host.querySelector('button.lark-doc-notify-item-rest-node')
+    expect(history.parentElement.classList.contains('lark-doc-notify-item')).toBe(true)
+    history.click()
+    expect(onOpenItem).toHaveBeenCalledExactlyOnceWith('h')
+    ui.update({ open: true, style: { left: 0, top: 0 }, items: [{ id: 'old', excerpt: '旧通知', restCount: 2, actionable: false }] })
+    expect(host.querySelector('.lark-doc-notify-item-action').disabled).toBe(true)
+    host.querySelector('.lark-doc-notify-item-rest-node').click()
+    expect(onOpenHistory).toHaveBeenCalledTimes(1)
+  })
+
   it('new notification popover owns focus while loading and exposes keyboard actions after loading', () => {
     const host = hostNode(), ui = createNotifications({ host }); cleanups.push(() => ui.destroy())
     const state = { open: true, loading: true, style: { left: 8, top: 48 }, items: [], allReadDisabled: true }
@@ -792,6 +1478,32 @@ describe('原生浮层迁移契约', () => {
     ui.update({ ...state, loading: false }); expect(document.activeElement).toBe(ui.el.querySelector('.lark-doc-notify-mute'))
     ui.update({ ...state, loading: false, writing: true }); expect(document.activeElement).toBe(ui.el)
     ui.update({ ...state, loading: false, writing: false }); expect(document.activeElement).toBe(ui.el.querySelector('.lark-doc-notify-mute'))
+  })
+
+  it('桌面鼠标打开通知时不抢焦点，进入通知后 Escape 仍回到触发按钮', async () => {
+    const runtime = runtimeFor(null), vm = runtime.host
+    const trigger = document.createElement('button')
+    trigger.className = 'lark-doc-notify-btn'
+    runtime.container.prepend(trigger)
+    vm.$refs.root = runtime.container
+    trigger.focus()
+    vm.toggleNotify({ currentTarget: trigger, detail: 1 })
+    await vm.$nextTick()
+    expect(vm.notifyOpen).toBe(true)
+    expect(document.activeElement).toBe(document.body)
+
+    vm.notifyLoading = true
+    await vm.$nextTick()
+    vm.notifyLoading = false
+    await vm.$nextTick()
+    expect(document.activeElement).toBe(document.body)
+
+    const mute = runtime.container.querySelector('.lark-doc-notify-mute')
+    mute.focus()
+    mute.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await vm.$nextTick()
+    expect(vm.notifyOpen).toBe(false)
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('通知行与历史分页提供原生按钮、忙碌闸门和可重试错误', () => {
@@ -816,6 +1528,36 @@ describe('原生浮层迁移契约', () => {
     expect(more.disabled).toBe(false)
     ui.update({ ...state, hasMore: false })
     expect(more.isConnected).toBe(false)
+  })
+
+  it('列表滚到尾部时自动续页，失败停止自动重试并保留原有行', () => {
+    const onLoadMore = vi.fn()
+    let observePageEnd
+    const disconnect = vi.fn()
+    const observe = vi.fn()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { observePageEnd = callback }
+      observe = observe
+      disconnect = disconnect
+    })
+    const ui = createNotifications({ host: hostNode(), handlers: { onLoadMore } })
+    try {
+      const state = { open: true, hasMore: true, style: { left: 0, top: 0 }, items: [{ id: 'newest', read: false }] }
+      ui.update(state)
+      expect(observe).toHaveBeenCalledWith(ui.el.querySelector('.lark-doc-notify-feed-end'))
+      expect(ui.el.querySelector('.lark-doc-notify-more')).toBeNull()
+      observePageEnd([{ isIntersecting: false }])
+      observePageEnd([{ isIntersecting: true }])
+      expect(onLoadMore).toHaveBeenCalledOnce()
+      ui.update({ ...state, historyLoading: true })
+      expect(disconnect).toHaveBeenCalled()
+      ui.update({ ...state, historyError: '历史读取失败' })
+      observePageEnd([{ isIntersecting: true }])
+      expect(onLoadMore).toHaveBeenCalledOnce()
+      expect(ui.el.querySelector('.lark-doc-notify-item')).not.toBeNull()
+      ui.el.querySelector('.lark-doc-notify-more').click()
+      expect(onLoadMore).toHaveBeenCalledTimes(2)
+    } finally { ui.destroy(); vi.unstubAllGlobals() }
   })
 
   it('宿主注入read布尔值时全部已读同步计数和可见状态', async () => {
@@ -997,6 +1739,20 @@ describe('原生浮层迁移契约', () => {
     expect(runtime.container.textContent).toContain('暂无通知')
   })
 
+  it('移动菜单收起后沿用打开通知时的触发位置', async () => {
+    const runtime = runtimeFor(null)
+    const vm = runtime.host
+    const trigger = runtime.container.appendChild(document.createElement('button'))
+    const initial = { left: 700, right: 730, top: 10, bottom: 40, width: 30, height: 30 }
+    const measure = vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(initial)
+    vm.toggleNotify({ currentTarget: trigger })
+    await vm.$nextTick()
+    vi.spyOn(vm._notificationsUi.el, 'getBoundingClientRect').mockReturnValue({ width: 402, height: 552 })
+    measure.mockReturnValue({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 })
+    vm.measureNotify()
+    expect(vm.notifyStyle).toMatchObject({ left: 328, top: 44 })
+  })
+
   it('无 canView 不打开通知，失权后隐藏权限敏感浮层', async () => {
     const session = createDocumentSession({ capabilities: { canView: false, canManagePermission: true } })
     const runtime = runtimeFor(session)
@@ -1079,17 +1835,48 @@ describe('原生浮层迁移契约', () => {
     }
   })
 
+  it('宿主未提供的组织策略保持空框禁用，并为每组提供准确的可见与无障碍说明', () => {
+    const ui = createOverlays({ host: hostNode() })
+    cleanups.push(() => ui.destroy())
+    ui.update({ sharePopoverOpen: true, permissionDialogOpen: true, shareCanManagePermission: true })
+
+    const cases = [
+      ['允许内容被分享到组织外', '宿主未提供对外分享设置。'],
+      ['仅“可管理权限”可以将内容分享到组织外', '宿主未提供对外分享设置。'],
+      ['仅组织内的用户可以查看、添加、移除协作者', '宿主未提供此组织内限制设置。'],
+    ]
+    for (const [label, reason] of cases) {
+      const toggle = ui.el.querySelector(`[aria-label="${label}"]`)
+      expect(toggle.disabled).toBe(true)
+      expect(toggle.textContent).toBe('')
+      expect(toggle.getAttribute('aria-description')).toBe(reason)
+      expect(toggle.title).toBe(reason)
+    }
+
+    ui.update({ permissionDialogOpen: true, shareCanManagePermission: true, sharePolicy: {
+      status: 'ready', snapshot: { canManage: true, values: { allowExternalSharing: true },
+        supported: { allowExternalSharing: [false, true] } },
+    } })
+    const external = ui.el.querySelector('[aria-label="允许内容被分享到组织外"]')
+    const managers = ui.el.querySelector('[aria-label="仅“可管理权限”可以将内容分享到组织外"]')
+    expect(external.disabled).toBe(false)
+    expect(external.getAttribute('aria-checked')).toBe('true')
+    expect(managers.disabled).toBe(true)
+    expect(managers.getAttribute('aria-description')).toBe('宿主未提供仅管理者对外分享设置。')
+  })
+
   it('版本回收站完整渲染并派发动作，busy 时阻止重复操作', () => {
     const handlers = { onOpenTrash: vi.fn(), onCloseTrash: vi.fn(), onRestoreDeleted: vi.fn(), onPurgeDeleted: vi.fn() }
     const ui = createVersionPanel({ host: hostNode(), handlers })
     cleanups.push(() => ui.destroy())
-    const trash = { open: true, canManage: true, busy: false, items: [{ id: 'v1', name: '10月27日', label: '版本' }] }
+    const trash = { open: true, canManage: true, busy: false, items: [{ id: 'v1', name: '10月27日', label: '版本', deletedBy: 'bob' }] }
     ui.update({ open: true, trash })
     // 飞书历史记录头部只有「历史记录 + 圆圈问号」：面板内既没有回收站按钮，也没有
     // chevronDown。回收站入口在「已存版本」子菜单末尾（documentMenuView.js:195 直连
     // `openVersionTrash()`），因此面板这一层不再派发 onOpenTrash。
     expect(ui.el.querySelector('.lark-doc-version-trash-toggle')).toBeNull()
     expect(ui.el.querySelector('.lark-doc-version-right-icon')).toBeNull()
+    expect(ui.el.querySelector('.lark-doc-version-trash-list').textContent).toContain('删除者 bob')
     const actions = ui.el.querySelectorAll('.lark-doc-version-trash-list button')
     actions[0].click()
     actions[1].click()
@@ -1291,12 +2078,27 @@ describe('原生浮层迁移契约', () => {
     expect(onAdd).toHaveBeenCalledOnce()
   })
 
+  it('桌面分享输入框展示真实目录候选并进入现有确认流程', () => {
+    const host = hostNode()
+    const onOpenCollaboratorAdd = vi.fn(), onSelectShareInviteCandidate = vi.fn()
+    const ui = createOverlays({ host, handlers: { onOpenCollaboratorAdd, onSelectShareInviteCandidate } })
+    cleanups.push(() => ui.destroy())
+    ui.update({ sharePopoverOpen: true, shareCanManagePermission: true, shareInviteQuery: '张',
+      shareDirectory: { status: 'ready', items: [{ principalId: 'zhang', displayName: '张三' }] } })
+    const candidate = host.querySelector('.lark-doc-share-invite-suggestions button')
+    expect(candidate.textContent).toBe('张三')
+    candidate.click()
+    expect(onOpenCollaboratorAdd).toHaveBeenCalledOnce()
+    expect(onSelectShareInviteCandidate).toHaveBeenCalledExactlyOnceWith('zhang')
+  })
+
   it('添加协作者弹窗渲染表单并锁定未选人时的发送按钮', () => {
     const host = hostNode()
-    const onSelect = vi.fn(), onSend = vi.fn(), onNote = vi.fn()
-    const ui = createOverlays({ host, handlers: { onSelectShareInviteCandidate: onSelect, onSubmitShareInvitation: onSend, onSetCollaboratorNote: onNote } })
+    const onSelect = vi.fn(), onSend = vi.fn(), onQuery = vi.fn(), onNote = vi.fn(), onRole = vi.fn()
+    const ui = createOverlays({ host, handlers: { onSelectShareInviteCandidate: onSelect, onSubmitShareInvitation: onSend, onQueryShareInvitation: onQuery, onSetCollaboratorNote: onNote, onSetShareInviteRole: onRole } })
     cleanups.push(() => ui.destroy())
-    ui.update({ collaboratorAddOpen: true, shareDirectory: { status: 'ready', items: [{ principalId: 'bob', displayName: 'Bob' }] } })
+    ui.update({ collaboratorAddOpen: true, shareInviteOptions: { notify: true },
+      shareDirectory: { status: 'ready', items: [{ principalId: 'bob', displayName: 'Bob' }] } })
     const dialog = host.querySelector('.lark-doc-collab-add')
     expect(dialog).not.toBeNull()
     expect(dialog.querySelector('[aria-label="搜索用户、群组、部门、用户组或智能体"]')).not.toBeNull()
@@ -1304,15 +2106,28 @@ describe('原生浮层迁移契约', () => {
     const send = dialog.querySelector('.lark-doc-collab-btn-filled')
     expect(send.textContent).toBe('发送')
     expect(send.disabled).toBe(true)
+    ui.update({ shareInvitation: { status: 'idle', options: { notify: false } } })
+    expect(send.textContent).toBe('完成')
+    expect(dialog.querySelector('[aria-label="邀请备注"]').hidden).toBe(true)
     dialog.querySelector('.lark-doc-collab-candidate').click()
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('bob')
     ui.update({ shareInvitation: { candidate: { principalId: 'bob' }, status: 'confirm' } })
     expect(host.querySelector('.lark-doc-collab-add .lark-doc-collab-btn-filled').disabled).toBe(false)
+    const role = dialog.querySelector('select')
+    role.value = 'edit'; role.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(onRole).toHaveBeenCalledWith('edit')
     host.querySelector('.lark-doc-collab-add .lark-doc-collab-btn-filled').click()
     expect(onSend).toHaveBeenCalledOnce()
+    ui.update({ shareInvitation: { candidate: { principalId: 'bob' }, status: 'unknown', operationId: 'original', error: '邀请结果尚未确认' } })
+    expect(send.disabled).toBe(true)
+    expect(dialog.querySelector('[role="status"]').textContent).toBe('邀请结果尚未确认')
+    const query = [...dialog.querySelectorAll('button')].find(node => node.textContent === '查询原邀请操作')
+    expect(query.hidden).toBe(false)
+    query.click()
+    expect(onQuery).toHaveBeenCalledOnce()
     const note = dialog.querySelector('textarea')
-    note.value = 'hello'; note.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(onNote).toHaveBeenCalledWith('hello')
+    expect(note.disabled).toBe(true)
+    expect(onNote).not.toHaveBeenCalled()
   })
 
 })

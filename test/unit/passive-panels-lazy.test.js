@@ -291,6 +291,27 @@ describe('RevisionPanel 原生渲染边界', () => {
 })
 
 describe('ColorPalette 原生渲染边界', () => {
+  it('flips a selection palette above its trigger without changing the toolbar palette', async () => {
+    const host = mountPalette()
+    const trigger = document.createElement('button')
+    trigger.className = 'lark-doc-color'
+    trigger.getBoundingClientRect = () => ({ top: 680, bottom: 704, left: 140, right: 184 })
+    host.vm.$el.appendChild(trigger)
+    host.vm._bubbleUi = { el: host.vm.$el }
+    host.open('textBackground')
+    host.vm.colorPalettePosition = { top: 710, left: 140, selection: true }
+    await host.ready()
+    const panel = host.vm.$el.querySelector('.lark-doc-color-palette')
+    panel.getBoundingClientRect = () => ({ width: 256, height: 262 })
+    host.vm.refreshColorPalette()
+    expect(panel.style.top).toBe('412px')
+
+    host.open('textColor', 100, 120)
+    await tick()
+    expect(panel.style.top).toBe('126px')
+    expect(panel.style.maxHeight).toBe('')
+  })
+
   it('关闭时不挂载，首次挂载使用最新目标与定位且不抢焦点', async () => {
     const host = mountPalette()
     const input = document.createElement('input')
@@ -444,6 +465,31 @@ describe('CalloutTools 按选区原生挂载边界', () => {
       expect(control.dispatchEvent(down)).toBe(false)
       expect(down.defaultPrevented).toBe(true)
     }
+  })
+
+  it('028 飞书高亮块四键、样式展开和表情，普通引用不触发', async () => {
+    const host = mountCallout()
+    host.vm.$refs.root.dataset.themePreset = 'feishu'
+    host.select()
+    await host.ready()
+    const tools = host.vm.$el.querySelector('.lark-doc-callout-tools')
+    const buttons = () => [...tools.querySelectorAll(':scope > button')].map(b => b.getAttribute('aria-label'))
+    expect(buttons()).toEqual(['高亮块样式', '复制链接', '引用', '评论'])
+    expect(tools.querySelector('[aria-label="引用"]').disabled).toBe(true)
+    const style = tools.firstElementChild
+    style.click()
+    expect(style.getAttribute('aria-expanded')).toBe('true')
+    expect(tools.querySelectorAll('input[type=color]')).toHaveLength(3)
+    expect(tools.querySelector('.lark-doc-callout-emoji-picker')).toBeNull()
+    tools.querySelector('[aria-label="更换高亮块图标"]').click()
+    await host.ready()
+    expect(tools.querySelector('[role=menuitem][title]')).toBeTruthy()
+    host.vm.closeCalloutEmoji()
+    await host.ready()
+    style.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+    expect(buttons()).toHaveLength(4)
+    host.vm.editor.state.selection.$from.node = () => ({ type: { name: 'blockquote' } })
+    expect(host.vm.activeCalloutElement()).toBeNull()
   })
 
   it('非高亮块选区不挂载，首次挂载沿用父级定位且不抢焦点', async () => {

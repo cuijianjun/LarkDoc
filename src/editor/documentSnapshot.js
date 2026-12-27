@@ -216,7 +216,7 @@ export function createDocumentStatsReader() {
       const item = stats.headings[index]
       maxHeadingLevel = Math.max(maxHeadingLevel, item.level)
       const label = numbers.get(item.pos)
-      if (!item.hidden) outline.push({ pos: item.pos, level: item.level, text: label ? `${label} ${item.text || '无标题'}` : item.text })
+      if (!item.hidden && item.text.trim()) outline.push({ pos: item.pos, level: item.level, text: label ? `${label} ${item.text}` : item.text })
       if (index % 128 === 0) yield
     }
     return { characters: stats.characters, outline, maxHeadingLevel, first: stats.first, last: stats.last }

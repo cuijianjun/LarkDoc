@@ -22,12 +22,14 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { asyncBlockDomAttributes, validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createBookmarkNodeView } from '../nodeviews/bookmark'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import { appPreviewOf } from '../embed/app-preview'
 import {
   BOOKMARK_LIMITS, BOOKMARK_VARIANT, RECORD_ID_PATTERN,
   normalizeBookmark, readBookmark, readBookmarkUrl, renderBookmarkCard,
 } from '../embed/bookmark'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/bookmark'), 'createBookmarkNodeView', 'div')
 
 /**
  * 判定层与块定义同源：契约常量、读路径、markup 全在 `core/embed/bookmark.js`，
@@ -162,13 +164,14 @@ const Bookmark = Node.create({
        * `input` 可直接吃 `resolveEmbed()` 的出口（`{ kind: 'bookmark', attrs: { src } }`），
        * 所以「粘贴一个没有 preset 的链接」只有一条代码路径（`normalizeBookmark` 认 `src`）。
        */
-      setBookmark: (input) => ({ state, commands }) => {
+      setBookmark: (input, position) => ({ state, commands }) => {
         const bookmark = normalizeBookmark(input)
         if (!bookmark) return false
         // `insertContent` 遇到非法属性只打 warning 然后照常返回 true，
         // 所以先 create 一遍探路（webEmbed / cardEmbed 同口径）。
         try { state.schema.nodes[this.name].create(bookmark) } catch (_) { return false }
-        return commands.insertContent({ type: this.name, attrs: bookmark })
+        const content = { type: this.name, attrs: bookmark }
+        return position == null ? commands.insertContent(content) : commands.insertContentAt(position, content)
       },
 
       /**
@@ -260,7 +263,7 @@ const Bookmark = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('bookmark') || createBookmarkNodeView },
+  addNodeView() { return getNodeView('bookmark') || renderNodeView },
 })
 
 export { Bookmark }

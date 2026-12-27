@@ -114,6 +114,17 @@ const options = {
     menuOpen() { this.refreshToolbar() },
     isvPanelOpen() { this.refreshToolbar() },
     outlineOpen() { this.syncOutlineReopen() },
+    outlineEnabled(enabled) {
+      this._versionPageOutline?.update({ open: enabled })
+      if (this.versionPreviewPageId) this.refreshTopBar()
+    },
+    outlineAvailable(available) {
+      if (!available && window.innerWidth <= 760) this.outlineOpen = false
+      this.syncOutlineReopen()
+      this.refreshPanels()
+      this.refreshToolbar()
+      this.refreshTopBar()
+    },
     isNarrowViewport() { this.syncViewportClasses() },
     viewportOrientation() { this.syncViewportClasses() },
     session() {
@@ -222,25 +233,34 @@ const options = {
         onMenusReady: () => this.onTopbarMenusReady(topBar),
         handlers: {
           updateTitle: value => this.updateTitle(value),
+          commitTitle: value => { if (this.independentTitle && !this.effectiveReadonly && this.session?.can('canCreateVersion')) this.$emit('title-commit', value) },
+          titleMetadataRevision: () => this.session?.getProvider('documentBusiness')?.getState()?.revision,
+          useDocumentTemplate: intent => this.useDocumentTemplate(intent),
+          toggleTitlePin: (intent, event) => this.runReferenceMoreAction('pin', intent, event, true),
           setMode: id => this.setMode(id),
           openHome: () => this.onMobileHeaderAction('home'),
           openProfile: () => this.onMobileHeaderAction('profile'),
           openMembers: event => { if (this.shareCan('canView')) this.toggleSharePopover(event) },
           libraryScope: () => this.mobileLibraryScope(), libraryDirectory: () => this.mobileLibraryDirectory(),
-          openLibraryDocument: id => this.openMobileLibraryDocument(id), mobileHostAction: action => this.onMobileHeaderAction(action),
+          openLibraryDocument: (id, options) => this.openMobileLibraryDocument(id, options), mobileHostAction: action => this.onMobileHeaderAction(action),
           toggleOutline: () => { this.toggleOutlineOpen(); this.refreshTopBar() },
-          toggleNotify: event => this.toggleNotify(event),
+          toggleNotify: event => { this.closeOtherTopbarPopups('notify'); this.toggleNotify(event) },
           openSearch: () => { if (this.shareCan('canView') && this.toolbarEnabled('search')) this.openSearch('find') },
-          toggleCreateMenu: event => this.toggleCreateMenu(event),
-          toggleTopbarMore: event => this.toggleTopbarMore(event),
+          showPopupLoadError: (label, tone) => this.showDocumentToast?.(`暂时无法打开${label}，请重试。`, tone),
+          toggleCreateMenu: event => { this.closeOtherTopbarPopups('create'); this.toggleCreateMenu(event) },
+          toggleTopbarMore: event => { this.closeOtherTopbarPopups('more'); this.toggleTopbarMore(event) },
+          closeOtherTopbarPopups: kind => this.closeOtherTopbarPopups(kind),
           createMenuItem: item => this.onCreateMenuItem(item),
           closeCreateMenu: () => this.closeCreateMenu(),
           closeTopbarMore: () => this.closeTopbarMore(),
+          closeTopbarMoreSubmenu: () => this.closeTopbarMoreSubmenu(),
+          positionTopbarMoreSubmenu: () => this.measureTopbarMoreSubmenu(),
           topbarMoreItem: (item, event) => this.onTopbarMoreItem(item, event),
           hoverTopbarMoreItem: item => this.hoverTopbarMoreItem(item),
           topbarMoreSubmenuItem: (item, event) => this.onTopbarMoreSubmenuItem(item, event),
           // 已存版本预览态顶栏：版本指示下拉 / 回到源文档 / 复制版本链接。
-          toggleVersionIndicator: () => this.toggleVersionIndicator(),
+          toggleVersionIndicator: () => { this.closeOtherTopbarPopups('version'); this.toggleVersionIndicator() },
+          toggleVersionOutline: () => this.toggleVersionOutline(),
           closeVersionIndicator: () => this.closeVersionIndicator(),
           selectVersionPreview: id => this.selectVersionPreview(id),
           exitVersionPreview: () => this.exitVersionPreview(),
@@ -248,6 +268,16 @@ const options = {
         },
       })
       this.refreshTopBar()
+    },
+    closeOtherTopbarPopups(kind) {
+      if (kind !== 'mode') this._topBarUi?.closeModeMenu()
+      if (kind !== 'search') this._topBarUi?.closeWorkspaceSearch()
+      if (kind !== 'notify' && this.notifyOpen) this.closeNotify()
+      if (kind !== 'share' && this.sharePopoverOpen) this.closeSharePopover()
+      if (kind !== 'create' && this.createMenuOpen) this.closeCreateMenu()
+      if (kind !== 'more' && this.topbarMoreOpen) this.closeTopbarMore()
+      if (kind !== 'version' && this.versionIndicatorOpen) this.closeVersionIndicator()
+      if (this.commentHistoryOpen) this.closeCommentHistory()
     },
     ...nativeDocumentStateMethods,
     ...mobileEditorMethods,
@@ -262,6 +292,16 @@ const options = {
         this._headerAwareness = awareness
         awareness?.on('change', this.refreshTopBar)
       }
+      const business = this.session?.getProvider?.('documentBusiness')
+      if (this._headerBusiness !== business) {
+        this._stopHeaderBusiness?.()
+        this._headerBusiness = business
+        this._stopHeaderBusiness = business?.subscribe?.(() => {
+          if (this._headerBusiness !== business) return
+          this.topbarMoreRevision += 1
+          this.refreshTopBar()
+        })
+      }
       this.$refs.root.classList.toggle('lark-doc-compact-header', this.compactHeader)
       this._topBarUi.update({
         ...toolbarUiMixin.methods.buildTopBarState.call(this),
@@ -269,7 +309,7 @@ const options = {
         compactHeader: this.compactHeader,
         searchEnabled: this.shareCan('canView') && this.toolbarEnabled('search'),
         outlineOpen: this.outlineOpen,
-        outlineVisible: this.larkDocConfig.layout.outlineVisible,
+        outlineVisible: this.outlineAvailable,
         notifyOpen: this.notifyOpen,
         notifyUnreadCount: this.notifyCurrent(this.notificationContext()) ? this.notifyUnreadCount : 0,
         notifyDisabled: !this.notifyCurrent(this.notificationContext()),
@@ -277,6 +317,7 @@ const options = {
         createMenuStyle: this.createMenuStyle,
         createMenuRows: this.createMenuRows,
         topbarMoreOpen: this.topbarMoreOpen,
+        topbarMoreBusy: this.topbarMoreBusy,
         topbarMoreStyle: this.topbarMoreStyle,
         topbarMoreRows: this.topbarMoreRows,
         topbarMoreSubmenu: this.topbarMoreSubmenu,
@@ -306,7 +347,7 @@ const options = {
       const button = this._outlineReopen || this.$refs.root.querySelector('.lark-doc-outline-reopen')
       if (!button) return
       this._outlineReopen = button
-      if (this.outlineOpen || !this.featureEnabled('outline')) button.remove()
+      if (this.outlineOpen || !this.outlineAvailable) button.remove()
       else this.$refs.outlineHost.before(button)
     },
     getEditor() { return this.editor },
@@ -315,7 +356,7 @@ const options = {
     getText() { return this.editorController?.getText() || '' },
     focus() { this.editorController?.focus() },
     setContent(content, config) { return this.editorController?.setContent(content, config) },
-    updateTitle(value) { if (!this.effectiveReadonly) this.$emit('update:title', value) },
+    updateTitle(value) { if (!this.effectiveReadonly && (!this.independentTitle || this.session?.can('canCreateVersion'))) this.$emit('update:title', value) },
     rememberSelection(includeCursor = false) {
       if (!this.editor) return
       const { from, to } = this.editor.state.selection
@@ -387,7 +428,7 @@ const options = {
         },
       })
     },
-    async insertFileBlocks(files, pos) {
+    async insertFileBlocks(files, pos, block = null) {
       if (!this.writable() || !this.featureEnabled('files')) return
       const epoch = this._fileUploadEpoch || 0
       const session = this.session
@@ -395,6 +436,10 @@ const options = {
       const { createFileUploadTasks } = await import('../core/media/file-upload-tasks')
       if (epoch !== (this._fileUploadEpoch || 0) || !this.writable() || this.session !== session || session?._destroyed ||
         identity !== session?._identityGeneration || actor !== session?._privateIdentityGeneration || authorization !== session?._authorizationGeneration) return
+      if (block) {
+        if (!this.prepareAssetPickerBlock(block, 'file')) return
+        pos = this.editor.state.selection.from
+      }
       this._fileUploadTasks ||= createFileUploadTasks(this)
       return this._fileUploadTasks.insert(files, pos)
     },
@@ -430,8 +475,8 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
   }
   let capabilitiesOff = null
   let versionProviderOff = null
-  let session = null
-  let sessionContext = []
+  let appPreviewOff = null
+  let session = null, sessionContext = []
   let initialSessionBound = false
   const refreshSession = () => {
     host.$forceUpdate()
@@ -441,7 +486,9 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
     host.refreshToolbar()
     host.refreshOverlays()
     host.refreshPanels()
+    host.refreshBubbleBar()
     host.refreshRevisionPanels()
+    if (host._appLinkPreview) host.refreshLinkTools()
   }
   const bindSession = () => {
     const current = host.session
@@ -451,12 +498,20 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
     if (current !== session) {
       capabilitiesOff?.()
       versionProviderOff?.()
+      appPreviewOff?.()
       session = current
+      appPreviewOff = current?.on?.('app-preview-reset', () => {
+        if (host.session === current && host._appLinkPreview) host.closeLinkTools()
+      }) || null
       capabilitiesOff = current?.on?.('capabilities', () => {
         if (host.session === current && !host._isBeingDestroyed && !host._isDestroyed) refreshSession()
       }) || null
       versionProviderOff = current?.on?.('provider-changed', event => {
-        if (event?.name === 'versioning' && host.session === current && !host._isBeingDestroyed && !host._isDestroyed) refreshSession()
+        if (host.session !== current || host._isBeingDestroyed || host._isDestroyed) return
+        if (event?.name === 'versioning' || event?.name === 'authorization') refreshSession()
+        if (event?.name === 'documentBusiness') host.refreshTopBar()
+        if (event?.name === 'persistence') host.$forceUpdate()
+        if (event?.name === 'appPreview' && host._appLinkPreview) host.refreshLinkTools()
       }) || null
     }
     // Every UI domain has already rendered against the initialized session during
@@ -525,6 +580,7 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
       listen(shell.editorEl, 'cut', guardCopy, true)
       // 评论快捷键必须在捕获阶段读取 DOM 选区，早于 ProseMirror selectionchange。
       listen(shell.root, 'keydown', event => host.onCommentShortcut?.(event), true)
+      listen(shell.editorEl.ownerDocument, 'selectionchange', host.syncReadonlyCommentSelection)
       // 链接浮层先消费正文根节点的 Escape；不抢子输入、IME 或更高优先级面板。
       listen(shell.editorEl, 'keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229
@@ -542,11 +598,13 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
       listen(shell.paper, 'pointermove', host.onPaperPointerMove)
       listen(shell.paper, 'pointerdown', host.onReminderChipClick)
       listen(shell.editorEl, 'keydown', host.onEditorKeydown)
+      listen(shell.editorEl, 'keydown', host.activateBodyMention)
       listen(shell.editorEl, 'pointerdown', host.onColumnPointerDown)
       listen(shell.editorEl, 'pointerdown', host.onEditorPointerDown)
       listen(shell.editorEl, 'pointermove', host.onEditorPointerMove)
       listen(shell.editorEl, 'click', host.onEditorLinkTouchClick, true)
       listen(shell.editorEl, 'click', host.onEditorLinkClick)
+      listen(shell.editorEl, 'click', host.activateBodyMention)
       listen(shell.editorEl, 'dragover', event => { if (!host.onImageDragOver(event)) host.onBlockDragOver(event) })
       listen(shell.editorEl, 'dragleave', event => { if (!shell.editorEl.contains(event.relatedTarget) && !host.dragging) host.dropPosition = null })
       listen(shell.editorEl, 'drop', host.onBlockDrop)
@@ -561,17 +619,23 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
       listen(window, 'scroll', host.refreshLinkTools, true)
       listen(window, 'resize', host.onDocumentScroll)
       listen(window, 'resize', host.syncTableClip)
+      listen(window, 'resize', () => { if (host._appLinkPreview) host.refreshLinkTools() })
       listen(window, 'pointerup', host.onHandlePointerUp)
-      listen(document, 'pointerdown', event => {
-        host.onNotifyPointerDown(event)
-        if (host.linkDialog && !host._dialogsUi?.link.el?.contains(event.target)) host.linkDialog = false
-        host.onDocumentPointerDown(event)
-      }, true)
+      listen(document, 'pointerdown', host.onRootPointerDown, true)
       const owner = shell.root.getRootNode()
-      if (owner.mode === 'closed') listen(owner, 'pointerdown', host.onNotifyPointerDown, true)
+      if (owner.mode === 'closed') listen(owner, 'pointerdown', host.onClosedRootPointerDown, true)
       listen(window, 'pointermove', host.onDocumentPointerMove, true)
-      editor.commands.ensureLarkDocBlockIds?.()
-      editor.commands.normalizeLarkDocIndents?.()
+      // A read-only collaborative mount must not publish repairs to the shared document.
+      const collaborationCanWrite = host.collab?.canWrite
+      if (!host.collabOptions || host.writable() && (typeof collaborationCanWrite !== 'function' || collaborationCanWrite() === true)) {
+        const repair = () => {
+          editor.commands.ensureLarkDocBlockIds?.()
+          editor.commands.normalizeLarkDocIndents?.()
+        }
+        const runMountRepair = host.collab?.runMountRepair
+        if (typeof runMountRepair === 'function') runMountRepair(repair)
+        else repair()
+      }
       host.refreshDocumentState()
       host.restoreFolds()
       host.$nextTick(() => { host.updateTableBoundary(); host.refreshTableOverlays?.() })
@@ -595,6 +659,7 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
     },
     destroy() {
       host._headerAwareness?.off('change', host.refreshTopBar)
+      host._disposeBlockPicker?.()
       host.cancelFileUploads('destroy'); host._fileUploadTasks?.dispose()
       host._blockHandleAnchor = null
       resolveImageFile.cancelAll?.('destroy')
@@ -606,6 +671,8 @@ export function createNativeEditorHost({ shell, props, state, emit, onChange, re
       capabilitiesOff = null
       versionProviderOff?.()
       versionProviderOff = null
+      appPreviewOff?.()
+      appPreviewOff = null
       const window = shell.root.ownerDocument.defaultView
       window.removeEventListener('pointermove', host.onColumnPointerMove)
       window.removeEventListener('pointerup', host.onColumnPointerUp)

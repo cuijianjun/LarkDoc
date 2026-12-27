@@ -1,3 +1,5 @@
+import { verticalScrollRoot } from './dom'
+
 /** Phone document navigation. It observes the live scroll root; it never edits content. */
 export function createScrollNavigator({ host } = {}) {
   const doc = host.ownerDocument, win = doc.defaultView
@@ -8,13 +10,7 @@ export function createScrollNavigator({ host } = {}) {
   el.append(thumb, preview)
   let state = {}, destroyed = false, idle = null, drag = null, moved = false
   const eligible = () => !destroyed && state.enabled !== false && state.content?.isConnected && win.matchMedia?.('(max-width: 760px) and (pointer: coarse)').matches
-  function scrollRoot() {
-    if (state.scrollRoot) return state.scrollRoot
-    for (let node = state.content?.parentElement; node && node !== doc.body; node = node.parentElement) {
-      if (/(auto|scroll)/.test(win.getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight) return node
-    }
-    return doc.scrollingElement || doc.documentElement
-  }
+  const scrollRoot = () => state.scrollRoot || verticalScrollRoot(state.content)
   const bounds = () => ({ top: 96, range: Math.max(1, win.innerHeight - 240) })
   function stopDrag() {
     if (!drag) return

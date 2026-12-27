@@ -2,11 +2,20 @@
 import { describe, it, expect, vi } from 'vitest'
 import { createShareLinkPort, createShareLinkAccessPort, remoteShareLinkAction, shareLinkUrl } from '../../src/providers/share-links'
 import shareMixin, { isPasswordValid } from '../../src/components/lark-doc/editor/shareMixin'
+import { editableShareSource } from '../../src/components/lark-doc/editor/shareContent'
 const hash = 'sha256:' + 'a'.repeat(64), linkId = 'sl_' + 'b'.repeat(43), csrfToken = 'c'.repeat(43)
 const state = extra => ({ tenantId: 'tenant', docId: 'doc', revision: '1', audience: 'public', enabled: true, permission: 'read', linkId, password: 'Aa23!678', passwordAvailable: true, cryptoReady: true, canManage: true, organizationBypass: 'unavailable', ...extra })
 const ack = extra => ({ status: 'committed', operationId: 'original', requestHash: hash, committedRevision: '1', link: state(), replayed: false, ...extra })
 const error = (code, status) => Object.assign(Error(code), { code, status })
 const decimal = v => typeof v === 'string' && /^(0|[1-9][0-9]*)(?![\s\S])/.test(v), digest = v => typeof v === 'string' && /^sha256:[a-f0-9]{64}(?![\s\S])/.test(v)
+it('targets approval access even when the member also has an independent grant', () => {
+  const direct = { originType: 'direct', sourceGrantKey: 'external-grant', scopes: ['document.read'] }
+  const approvalRead = { originType: 'share', sourceGrantKey: 'access-request-' + 'a'.repeat(64), scopes: ['document.read'] }
+  const approvalEdit = { ...approvalRead, sourceGrantKey: 'access-request-' + 'b'.repeat(64), scopes: ['document.read', 'document.write'] }
+  expect(editableShareSource({ sources: [direct, approvalRead, approvalEdit] })).toBe(approvalEdit)
+  expect(editableShareSource({ sources: [direct, approvalRead, { ...approvalEdit, revoked: true }] })).toBe(approvalRead)
+  expect(editableShareSource({ sources: [direct, { ...approvalRead, sourceGap: true }] })).toBeUndefined()
+})
 describe('document feature share namespaces', () => {
   it('registers both original namespaces without constructing a default transport or issuing a request', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch'), request = vi.fn()
@@ -22,7 +31,7 @@ describe('document feature share namespaces', () => {
       ])
       expect(registeredLinks).toBe(links)
       expect(registeredAccess).toBe(access)
-      expect(Object.keys(registeredLinks).sort()).toEqual(['createShareLinkAccessPort', 'createShareLinkPort', 'remoteShareLinkAction', 'shareLinkUrl'])
+      expect(Object.keys(registeredLinks).sort()).toEqual(['createShareLinkAccessPort', 'createShareLinkPort', 'normalizeShareCandidates', 'remoteShareDirectory', 'remoteShareLinkAction', 'remoteSharePolicy', 'remoteShareQr', 'shareLinkUrl', 'validateShareMembers'])
       expect(Object.keys(registeredAccess)).toEqual(['createHttpShareLinkAccessProvider'])
       expect('then' in registeredLinks).toBe(false); expect('then' in registeredAccess).toBe(false)
       expect(readFetch).not.toHaveBeenCalled(); expect(request).not.toHaveBeenCalled()

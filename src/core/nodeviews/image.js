@@ -6,7 +6,8 @@
 import { safeUrl } from '../documentOperations'
 import { BLOCKED_IMAGE_PLACEHOLDER } from '../policy/network'
 import { FULL_IMAGE_CROP, dragImageCrop, imageCropGeometry, imageCropStyles, isImageCrop, normalizeImageCrop } from '../media/image-crop'
-import { createImageViewer } from './image-viewer'
+import { loadImageViewer } from './load-image-viewer'
+import { attachAtomDom } from './lazy-atom'
 import { IMAGE_MIME_ALLOWLIST } from '../media/image-insert'
 import { syncAsyncBlockDomState } from '../blocks/shared'
 import { iconNode } from '../../ui/icon'
@@ -67,7 +68,9 @@ function sameImage(left, right) {
   return left && right && ['blockId', 'src', 'attchId'].every(key => left.attrs[key] === right.attrs[key])
 }
 
-export function createImageNodeView(props) {
+const pendingPreviews = new WeakMap()
+
+export function createImageNodeView(props, target) {
   const { editor, node, view, getPos, extension } = props
   const resolveImageFile = extension && extension.options ? extension.options.resolveImageFile : null
   const imageOptions = () => extension?.options?.getOptions?.() || {}
@@ -96,7 +99,7 @@ export function createImageNodeView(props) {
   /* ---------- DOM 骨架 ----------
      figure[data-type=image] > frame(flex 对齐层) > shell(贴图宽) > img + 四角手柄
      与 renderHTML 的 figure>img+figcaption 双层契约保持一致（少了 shell 时样式照样命中）。 */
-  const dom = el('figure', 'lark-doc-image', { 'data-type': 'image', contenteditable: 'false' })
+  const dom = attachAtomDom(target, el('figure', 'lark-doc-image', { 'data-type': 'image', contenteditable: 'false' }))
   const frame = el('div', 'lark-doc-image-frame')
   const shell = el('div', 'lark-doc-image-shell')
   const viewport = el('div', 'lark-doc-image-viewport')
@@ -143,6 +146,7 @@ export function createImageNodeView(props) {
   captionInput.addEventListener('change', () => commitCaption())
   captionInput.addEventListener('blur', () => commitCaption())
   captionInput.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commitCaption() }
     else if (event.key === 'Escape') { event.stopPropagation(); exitCaptionEdit() }
   })
@@ -156,8 +160,18 @@ export function createImageNodeView(props) {
   dom.appendChild(replaceInput)
   dom.appendChild(errorLine)
 
-  /* ---------- 工具条：hover 挂载 / 离开卸载 ---------- */
+  /* ---------- 桌面飞书选中后显示工具条，其他模式沿用悬停 ---------- */
   const win = dom.ownerDocument.defaultView
+  const feishu = () => !!dom.closest('.lark-doc[data-theme-preset="feishu"]')
+  const selectionToolbar = () => win?.innerWidth > 760 && feishu()
+  let desktop = win?.innerWidth > 760
+  function syncBreakpoint() {
+    if (desktop === (win.innerWidth > 760)) return
+    desktop = win.innerWidth > 760
+    if (!cropOpen && (desktop ? selected : hovered)) mountToolbar()
+    else unmountToolbar()
+    syncDom()
+  }
   let toolbar = null
   let toolbarTips = null
   let toolbarPositionFrame = null
@@ -186,10 +200,15 @@ export function createImageNodeView(props) {
       ask.disabled = typeof imageOptions().onAction !== 'function'
     }
     TOOLBAR_ITEMS.forEach(item => {
-      mountButton(item)
+      mountButton(item.action === 'caption' && selectionToolbar() ? { ...item, label: '图片描述' } : item)
       if (item.action === 'crop') cropResetButton = mountButton({ action: 'reset', label: '重置图片', icon: 'undo' })
     })
     bar.appendChild(el('span', 'lark-doc-image-toolbar-divider', { 'aria-hidden': 'true' }))
+    if (selectionToolbar()) {
+      const convert = mountButton({ action: 'convert', label: '转换', icon: 'link-view-card' })
+      convert.disabled = !imageOptions().convert
+      if (convert.disabled) convert.title = '当前宿主未提供图片转换'
+    }
     TOOLBAR_ALIGN_ITEMS.forEach((item) => {
       mountButton({ ...item, label: item.label }, { 'data-role': `align-${item.value}`, 'data-align-value': item.value })
     })
@@ -203,7 +222,12 @@ export function createImageNodeView(props) {
   }
 
   function runToolbarAction(action) {
-    if (action === 'crop') openCrop()
+    if (action === 'convert') {
+      if (!destroyed && selected && editable && selectionToolbar() && !blockedImage(currentNode.attrs.src)) {
+        const pos = typeof getPos === 'function' ? getPos() : getPos?.pos
+        if (Number.isInteger(pos) && sameImage(editor.state.doc.nodeAt(pos), currentNode)) imageOptions().convert?.(pos, currentNode)
+      }
+    } else if (action === 'crop') openCrop()
     else if (action === 'reset') resetImage()
     else if (action === 'caption') { enterCaptionEdit() }
     else if (ALIGNMENTS.includes(action)) setAlign(action)
@@ -216,6 +240,7 @@ export function createImageNodeView(props) {
   }
 
   function mountToolbar() {
+    if (!selected && selectionToolbar()) return
     cancelHide()
     if (toolbar && toolbar.classList.contains('has-image-ai') !== (imageOptions().aiEnabled === true)) unmountToolbar()
     if (toolbar || !editable) return
@@ -281,6 +306,7 @@ export function createImageNodeView(props) {
 
   function scheduleHide() {
     cancelHide()
+    if (selected && selectionToolbar()) return
     hideTimer = setTimeout(() => { hideTimer = null; unmountToolbar() }, TOOLBAR_HIDE_DELAY)
   }
 
@@ -325,6 +351,15 @@ export function createImageNodeView(props) {
     else dom.removeAttribute('data-block-id')
     dom.classList.toggle('is-selected', selected)
     dom.classList.toggle('is-blocked', blocked)
+    const empty = !attrs.src && !attrs.originalSrc && !attrs.attchId && !attrs.originalAttchId && !attrs.asyncState
+    dom.classList.toggle('is-empty-image', empty)
+    blockedCard.setAttribute('role', empty ? 'group' : 'img')
+    blockedCard.setAttribute('aria-label', empty ? '空图片' : '外链图片已被离线策略拦截')
+    blockedTitle.hidden = blockedHint.hidden = empty
+    const replaceLabel = empty ? '添加图片' : '替换图片'
+    blockedReplace.setAttribute('aria-label', replaceLabel)
+    blockedReplace.title = replaceLabel
+    blockedReplace.textContent = empty ? '+' : replaceLabel
 
     img.classList.toggle('is-hidden', blocked)
     viewport.classList.toggle('is-hidden', blocked)
@@ -347,14 +382,21 @@ export function createImageNodeView(props) {
       img.removeAttribute('src')
     }
 
+    if (!destroyed && editable && (hovered || selected) && feishu()) {
+      desktop = win?.innerWidth > 760
+      win?.addEventListener('resize', syncBreakpoint)
+    } else win?.removeEventListener('resize', syncBreakpoint)
+    const showHandles = editable && !blocked && !cropOpen && (hovered || (selected && selectionToolbar()))
     RESIZE_CORNERS.forEach((corner) => {
-      handles[corner].classList.toggle('is-hidden', !editable || !hovered || blocked || cropOpen)
+      handles[corner].classList.toggle('is-hidden', !showHandles)
     })
 
     const caption = attrs.caption || ''
     captionText.textContent = caption
     captionText.classList.toggle('is-hidden', captionEditing || !caption)
-    captionInput.value = caption
+    captionInput.placeholder = selectionToolbar() ? '输入图片描述' : '添加图片说明'
+    captionInput.setAttribute('aria-label', selectionToolbar() ? '图片描述' : '图片说明')
+    if (!captionEditing) captionInput.value = caption
     captionInput.classList.toggle('is-hidden', !(editable && captionEditing))
     errorLine.textContent = error
     errorLine.classList.toggle('is-hidden', !error)
@@ -500,27 +542,44 @@ export function createImageNodeView(props) {
   }
 
   let viewerShell = null
+  let previewRequest = null
   function openPreview() {
     if (cropOpen || destroyed) return false
     if (blockedImage(currentNode.attrs.src)) { openReplace(); return false }
     closePreview()
-    const images = []
-    let index = 0
-    const currentPos = typeof getPos === 'function' ? getPos() : getPos?.pos
-    editor.state.doc.descendants((node, pos) => {
-      if (node.type.name !== 'image' || blockedImage(node.attrs.src)) return
-      if (pos === currentPos) index = images.length
-      images.push({ ...node.attrs, pos })
+    const { onComment, onDownload, isPreviewCurrent } = imageOptions()
+    const request = previewRequest = {}
+    pendingPreviews.set(editor, request)
+    const current = () => previewRequest === request && pendingPreviews.get(editor) === request && !destroyed && !cropOpen && dom.isConnected &&
+      (!onComment?.isViewerCurrent || onComment.isViewerCurrent()) && (!isPreviewCurrent || isPreviewCurrent())
+    void loadImageViewer().then(createImageViewer => {
+      if (!current() || blockedImage(currentNode.attrs.src)) return
+      const currentPos = typeof getPos === 'function' ? getPos() : getPos?.pos
+      if (!Number.isInteger(currentPos)) return
+      const images = []
+      let index = -1
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name !== 'image' || blockedImage(node.attrs.src)) return
+        if (pos === currentPos) index = images.length
+        images.push({ ...node.attrs, pos })
+      })
+      if (index < 0) return
+      // 挂到编辑器根，避开块容器 content-visibility 对 fixed 的限制。
+      const viewerHost = dom.closest('.lark-doc') || dom.ownerDocument.body
+      viewerShell = createImageViewer({ host: viewerHost, scrollOwner: dom.closest('.lark-doc-main'), images, index, canLoad: allowsImage, onComment, onDownload, onClose: () => { viewerShell = null } })
+      if (viewerShell && error === '图片预览暂时无法打开，请重试') { error = ''; syncDom() }
+    }).catch(() => {
+      if (current()) { error = '图片预览暂时无法打开，请重试'; syncDom() }
+    }).finally(() => {
+      if (previewRequest === request) previewRequest = null
+      if (pendingPreviews.get(editor) === request) pendingPreviews.delete(editor)
     })
-    // 全屏查看器必须挂在 `.lark-doc` 根下，不能挂在图片 figure 里：
-    // 块级容器可能带 content-visibility / contain（长文档分页、裁剪投影），
-    // 那会让 `position: fixed` 相对块而不是视口 → 看图时画面被推到底部、下半张看不到。
-    const viewerHost = dom.closest('.lark-doc') || dom.ownerDocument.body
-    viewerShell = createImageViewer({ host: viewerHost, scrollOwner: dom.closest('.lark-doc-main'), images, index, canLoad: allowsImage, onComment: imageOptions().onComment, onDownload: imageOptions().onDownload, onClose: () => { viewerShell = null } })
-    return Boolean(viewerShell)
+    return true
   }
 
   function closePreview() {
+    if (previewRequest && pendingPreviews.get(editor) === previewRequest) pendingPreviews.delete(editor)
+    previewRequest = null
     if (!viewerShell) return
     viewerShell.destroy()
     viewerShell = null
@@ -603,7 +662,7 @@ export function createImageNodeView(props) {
     window.removeEventListener('mousedown', onCropOutside, true)
     if (cropUi) { cropUi.mask.remove(); cropUi.region.remove(); cropUi = null }
     syncDom()
-    if (editable && !destroyed && dom.matches(':hover')) mountToolbar()
+    if (editable && !destroyed && (dom.matches(':hover') || (selected && selectionToolbar()))) mountToolbar()
     if (restoreFocus && !destroyed && editable && returnFocus?.isConnected && typeof returnFocus.focus === 'function') returnFocus.focus()
     returnFocus = null
   }
@@ -665,6 +724,16 @@ export function createImageNodeView(props) {
     return updateAttributes({ crop, naturalWidth, naturalHeight, width })
   }
 
+  let selectionRoot
+  function previewOnEnter(event) {
+    if (!selected || !selectionToolbar() || destroyed || cropOpen || captionEditing || event.target !== editor.view.dom ||
+      event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
+      event.ctrlKey || event.metaKey || event.defaultPrevented || blockedImage(currentNode.attrs.src)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    openPreview()
+  }
+
   /* ---------- Selecting an image then clicking it opens the viewer, also in read mode. ---------- */
   img.addEventListener('mousedown', event => { pointerSelection = event.button === 0 ? selected : null })
   img.addEventListener('click', (event) => {
@@ -723,9 +792,17 @@ export function createImageNodeView(props) {
       syncDom()
       return true
     },
-    selectNode() { selected = true; syncDom() },
+    selectNode() {
+      selected = true
+      selectionRoot = view?.dom || editor?.view?.dom
+      selectionRoot?.addEventListener('keydown', previewOnEnter, true)
+      syncDom()
+      if (!cropOpen && selectionToolbar()) mountToolbar()
+    },
     deselectNode() {
       selected = false
+      selectionRoot?.removeEventListener('keydown', previewOnEnter, true)
+      if (selectionToolbar()) unmountToolbar()
       if (captionEditing) commitCaption()
       syncDom()
     },
@@ -740,7 +817,9 @@ export function createImageNodeView(props) {
         editor.off('transaction', syncEditable)
         editor.off('update', syncEditable)
       }
+      selectionRoot?.removeEventListener('keydown', previewOnEnter, true)
       destroyed = true
+      win?.removeEventListener('resize', syncBreakpoint)
       img.removeEventListener('load', onImageLoad)
       cancelHide()
       stopResize(false)

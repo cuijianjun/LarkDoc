@@ -141,6 +141,14 @@ export function mountNode(host, node, on) {
   if (host && node.parentNode !== host) host.appendChild(node)
 }
 
+export function verticalScrollRoot(content) {
+  const doc = content.ownerDocument, win = doc.defaultView
+  for (let node = content.parentElement; node && node !== doc.body; node = node.parentElement) {
+    if (/(auto|scroll)/.test(win.getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight) return node
+  }
+  return doc.scrollingElement || doc.documentElement
+}
+
 const scrollLocks = new WeakMap()
 /** Overlapping native layers release only their own scroll lock. */
 export function lockPageScroll(node) {

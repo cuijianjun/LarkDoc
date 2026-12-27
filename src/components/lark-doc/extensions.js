@@ -26,6 +26,7 @@ import Typography from '@tiptap/extension-typography'
 import { safeUrl } from '../../core/documentOperations'
 import { createNetworkPolicy } from '../../core/policy/network'
 import { assertCollabRuntime } from '../../core/collabRuntime'
+import { closeEditorHistory } from '../../core/editorHistory'
 import { createUnfurlProvider, withUnfurlGate } from '../../core/embed/unfurl'
 import { wrapContainerAllowed } from '../../core/blocks/container-depth'
 import { imageUploadTasksExtension } from '../../core/media/image-upload-tasks'
@@ -42,6 +43,21 @@ import {
   FileBlock, WebEmbed, CardEmbed, Bookmark, LinkEmbed, CalendarEvent, Isv, Sheet, Poll, Bitable, ExternalBlock,
   Agenda, AgendaItem, AgendaTitle, AgendaContent,
 } from '../../registry/blocks'
+
+const LarkDocTaskItem = TaskItem.extend({
+  addNodeView() {
+    const createNodeView = this.parent()
+    return props => {
+      const nodeView = createNodeView(props)
+      const checkbox = nodeView.dom.querySelector('input[type="checkbox"]')
+      const closeHistory = () => { if (props.editor.isEditable) closeEditorHistory(props.editor) }
+      // Keep native pointer and keyboard toggles as separate undo steps.
+      checkbox.addEventListener('change', closeHistory, true)
+      checkbox.addEventListener('change', closeHistory)
+      return nodeView
+    }
+  },
+})
 
 const RuntimeFileHandler = FileHandler.extend({
   addStorage() { return { dropPoint: null } },
@@ -155,11 +171,11 @@ export function createLarkDocExtensions(options = {}) {
     // 排在业务块之前才能先看到远端 update。空数组时展开为「没有变化」。
     ...collabExtensions,
     LarkDocBlockquote,
-    LarkDocHeading, LarkDocOrderedList, codeExtension(options.config), imageExtension(options.resolveImageFile, options.getImageOptions, gated ? network.allows : null),
+    LarkDocHeading, LarkDocOrderedList, codeExtension(options.config, options.canCopy), imageExtension(options.resolveImageFile, options.getImageOptions, gated ? network.allows : null),
     // P2-04：文件 / 视频块紧跟在图片之后——两者是同层原子块，schema 顺序沿用
     // 「图片 → 文件」的落位直觉；关掉 features.files 只藏入口，节点仍在 schema 里，
     // 历史 JSON 照样解析（P0-04 约定）。
-    FileBlock.configure({ resolveFileUrl: options.resolveFileUrl || null, allowFileAction: options.allowFileAction || null, captureFileOwner: options.captureFileOwner || null }),
+    FileBlock.configure({ resolveFileUrl: options.resolveFileUrl || null, allowFileAction: options.allowFileAction || null, getVideoActions: options.getVideoActions, captureFileOwner: options.captureFileOwner || null }),
     // P3-01：内嵌网页紧跟文件块——同为「外部内容占位」的同层原子块。
     // `canEmbed` 是出网策略闸门（P3-06 接线）：offline / allowlist 下返回 false 的
     // src 连 iframe 都不造（`STATUS.BLOCKED`），有 poster 就只显示快照图。
@@ -242,7 +258,7 @@ export function createLarkDocExtensions(options = {}) {
     }),
     LarkDocDetails.configure({ persist: true }), DetailsSummary, DetailsContent,
     Callout, Columns.configure({ isEnabled: options.isColumnsEnabled || (() => enabled('columns')) }), Column, Formatting, LarkDocBlockId, LarkDocListItemNumber, Highlight.configure({ multicolor: true }),
-    TaskList, TaskItem.configure({ nested: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }),
+    TaskList, LarkDocTaskItem.configure({ nested: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }),
     // P4-02a：日期提醒紧跟提及之后 —— 同为「行内小物件」，但它是 **mark**（挂在文本上，
     // 文案即 chip 文字），不是 atom。位置放这里只为可读性：mark 注册在 schema.marks 里，
     // 顺序只影响 fixture 字节，不影响行为。

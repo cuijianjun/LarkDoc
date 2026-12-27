@@ -27,7 +27,7 @@ npm install lark-doc@0.14.6 --save-exact
 
 ## 跑起来之后
 
-- **保存正文**：监听 `onUpdate`，读取 `doc.getJSON()`；页面卸载时调用 `doc.destroy()`。示例显式使用 `storage: 'none'`，由应用保存内容；默认 `local` 使用浏览器草稿。
+- **保存正文**：监听 `onUpdate` 并读取 `doc.getJSON()`，或注册持久化 Provider。浏览器草稿默认关闭。单机使用 `storage: 'local'`、`storageNamespace` 和稳定的 `documentId` 开启。销毁实例前，按需等待 `doc.save()` 完成。
 - **图片上传**：未配置上传接口时本地转 base64。配置 `uploader.action` 和 `response` 后，SDK 先上传、等待地址、再插图；各环境页面都附有服务器配置与完整回调。
 - **帮助菜单**：`help: { enabled: false }` 关闭右下角问号；`items` 选择菜单，`onAction` 接入应用行为，见[帮助菜单配置](https://cuijianjun.github.io/LarkDoc/guide/configuration.html#help)。
 - **图表与公式**：工具栏、插入「＋」和斜杠菜单提供同一套六类型图表选择与图标；默认按需加载实现。需要全量或 lite 时再看[产物与按需加载](https://cuijianjun.github.io/LarkDoc/guide/build-artifacts.html)。

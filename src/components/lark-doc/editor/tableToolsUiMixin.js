@@ -27,16 +27,17 @@
  * `buildXxxState()` 都**先算显隐、不成立就直接返回 `{ open: false }`**：非表格态下
  * 每按一个键都会调到这里，别顺手去算 `tableHeaderState`（要遍历表格节点）。
  */
-import { CellSelection, selectedRect } from '@tiptap/pm/tables'
+import { CellSelection } from '@tiptap/pm/tables'
+import { hasExplicitTableLineBounds, selectedTableRect as selectedRect } from './tableLineMethods'
 import { TextSelection } from '@tiptap/pm/state'
+import { withIsolatedHistory } from '../../../core/editorHistory'
 
 import { createCellPlusTools } from '../../../ui/cellPlusTools'
 import { createTableTools, createTableBoundaryTools } from '../../../ui/tableTools'
-import { closeHistory } from '@tiptap/pm/history'
 import { isCommandEnabled } from '../larkDocConfig'
 import { createTablePresentation } from './tablePresentation'
 
-const tablePresentation = createTablePresentation({ CellSelection, TextSelection, selectedRect, closeHistory, isCommandEnabled })
+const tablePresentation = createTablePresentation({ CellSelection, isCommandEnabled, hasExplicitTableLineBounds, withIsolatedHistory })
 
 export default {
   watch: {
@@ -280,8 +281,11 @@ export default {
       ] : null
       if (selected.axis === 'column') {
         const cells = table.querySelector('tr')?.cells
-        const cell = cells?.[selected.index] || cells?.[0]
-        const cr = cell?.getBoundingClientRect()
+        const editor = this.editor, selection = editor?.state.selection
+        const anchoredCell = selection instanceof CellSelection && selectedRect(editor.state).lineAxis === 'column'
+          ? editor.view.nodeDOM(selection.$anchorCell.pos) : null
+        const cell = anchoredCell || cells?.[selected.index] || cells?.[0]
+        const cr = cell?.getBoundingClientRect?.()
         return {
           x: cr ? cr.left + cr.width / 2 : rect.left + rect.width / 2,
           y: selectorTop,
@@ -298,6 +302,7 @@ export default {
         y: rr ? rr.top + rr.height / 2 : rect.top + rect.height / 2,
         fallbackX: rect.left + 2,
         fallbackY: selectorTop,
+        ...(this.compactHeader && selected.index === 0 ? { firstRowTable: rect } : {}),
         placement: 'left',
         safeTop,
         ...(safeTop > fallbackSafeTop ? { fallbackSafeTop } : {}),

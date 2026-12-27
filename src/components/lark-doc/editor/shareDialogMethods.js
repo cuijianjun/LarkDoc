@@ -5,7 +5,8 @@
  * 从 `shareMixin.js` 原样搬出，方法体一行未改；以对象展开并入 `methods`。
  */
 
-import { SHARE_ENTRY_MODES, LINK_PERM_OPTIONS, SHARE_TOAST, SHARE_TOAST_TEXTS, buildShareLinkText, buildShareClipboardText, readCapability, capabilityUiState, isPasswordValid, SHARE_KEEP_OPEN_SELECTORS, unresolvedInvitation } from './shareModel'
+/* global globalThis */
+import { LINK_PERM_OPTIONS, SHARE_POPOVER, SHARE_TOAST, SHARE_TOAST_TEXTS, buildShareLinkText, buildShareClipboardText, readCapability, capabilityUiState, isPasswordValid, SHARE_KEEP_OPEN_SELECTORS, unresolvedInvitation } from './shareModel'
 
 export const shareDialogMethods = {
     // —— 权限读取（唯一入口，禁止在模板里直接读 session 字段）——
@@ -22,13 +23,11 @@ export const shareDialogMethods = {
     },
 
     // —— 一级 popover ——
-    /**
-     * 入口点击。降级形态（`canManagePermission:false`）**不开任何面板**，直接复制链接
-     * （B24 末行：「只复制链接，不弹权限面板」）。
-     */
+    /** 阅读者直接复制链接，编辑者可打开精简分享面板。 */
     toggleSharePopover(event) {
       if (!this.shareCan('canView')) return
-      if (this.shareEntryMode === SHARE_ENTRY_MODES.readonlyLink) {
+      const canManage = this.shareCan('canManagePermission')
+      if (!canManage && !this.shareCan('canEdit')) {
         this.copyShareLink()
         return
       }
@@ -36,19 +35,30 @@ export const shareDialogMethods = {
         this.closeSharePopover()
         return
       }
-      const rect = event && event.currentTarget && event.currentTarget.getBoundingClientRect
-        ? event.currentTarget.getBoundingClientRect()
-        : null
+      this.closeOtherTopbarPopups?.('share')
+      this.positionSharePopover(event?.currentTarget)
+      this.shareLimitedMode = !canManage
+      this.sharePopoverOpen = true
+      if (canManage) {
+        void this.loadShareLink()
+        void this.loadShareMembers()
+      }
+    },
+    positionSharePopover(anchor) {
+      if (!anchor) {
+        const anchors = this.$refs.root?.querySelectorAll('.lark-doc-mobile-members, .lark-doc-share-entry')
+        anchor = Array.from(anchors || []).find(node => node.getBoundingClientRect().width > 0)
+      }
+      const bounds = anchor?.getBoundingClientRect?.()
+      const rect = bounds?.width > 0 ? bounds : null
       // 实测 popover @(596,52)、按钮本体 @(996,16) 80×32 ⇒ 顶边 = 按钮底边 + 4，
       // 右缘与按钮右缘**对齐**（1076 = 996+80），故 `right` 直接用视口宽减按钮右缘。
       const viewportWidth = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 0
       this.sharePopoverAnchor = rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width } : null
       this.sharePopoverPos = {
         top: rect ? rect.bottom + 4 : 52,
-        right: rect ? Math.max(0, viewportWidth - rect.right) : 436,
+        right: rect ? Math.min(Math.max(8, viewportWidth - rect.right), Math.max(8, viewportWidth - SHARE_POPOVER.width - 8)) : 436,
       }
-      this.sharePopoverOpen = true
-      void this.loadShareLink()
     },
     sharePopoverStyle() {
       if (typeof window !== 'undefined' && window.innerWidth <= 760) {
@@ -59,20 +69,25 @@ export const shareDialogMethods = {
       return { left: '', bottom: '', top: `${this.sharePopoverPos.top}px`, right: `${this.sharePopoverPos.right}px` }
     },
     onShareViewportResize() {
-      if (this.sharePopoverOpen) this.refreshOverlays?.()
+      if (this.sharePopoverOpen || this.collaboratorManageOpen || this.collaboratorAddOpen) {
+        this.positionSharePopover()
+        this.refreshOverlays?.()
+      }
     },
     closeSharePopover() {
       this.sharePopoverOpen = false
+      this.shareLimitedMode = false
       this.resetShareLink()
       this.closePermissionDialog()
       this.closeCollaboratorManage()
+      this.closeShareQrCode()
       const keepInvitation = unresolvedInvitation(this.shareInvitation)
       // Reads may be discarded on dismissal; an unresolved write must retain its query guard.
       this.clearShareReads?.({ keepInvitation })
     },
     /** 点外部关闭。权限 Dialog 打开时**不收 popover**（04 §4.1.1 ①：两层叠加）。 */
     onSharePointerDown(event) {
-      if (!this.sharePopoverOpen) return
+      if (!this.sharePopoverOpen && !this.collaboratorManageOpen && !this.collaboratorAddOpen) return
       const target = event.target
       if (!target || typeof target.closest !== 'function') return
       for (let i = 0; i < SHARE_KEEP_OPEN_SELECTORS.length; i += 1) {
@@ -82,58 +97,66 @@ export const shareDialogMethods = {
     },
     /** Esc 逐层收（互斥链，一次只收一层）：改密 → 提示 → 权限 → 添加协作者 → 管理协作者 → popover。 */
     onShareWindowKeydown(event) {
-      if (!event || event.key !== 'Escape') return
+      if (!event || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
       if (this.passwordDialogOpen) this.closePasswordDialog()
       else if (this.secureLinkConfirmOpen) this.cancelSecureLinkConfirm()
+      else if (this.passwordSettingsOpen) this.closePasswordSettings()
       else if (this.permissionDialogOpen) this.closePermissionDialog()
       else if (this.collaboratorAddOpen) this.closeCollaboratorAdd()
-      else if (this.collaboratorManageOpen) this.closeCollaboratorManage()
+      else if (this.collaboratorManageOpen) this.backFromCollaboratorManage()
+      else if (this.shareQr) this.closeShareQrCode()
       else if (this.sharePopoverOpen) this.closeSharePopover()
     },
 
     // —— 协作者二级弹窗（04 §4.2.3）——
     openCollaboratorManage() {
       if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) return
+      if (!this.sharePopoverOpen) this.positionSharePopover()
       this.collaboratorManageOpen = true
       this.collaboratorAddOpen = false
       void this.loadShareMembers()
     },
+    backFromCollaboratorManage() {
+      if (!this.collaboratorManageOpen) return
+      this.closeCollaboratorManage()
+      if (this.sharePopoverOpen || !this.shareCan('canView') || !this.shareCan('canManagePermission')) return
+      this.sharePopoverOpen = true
+      void this.loadShareLink()
+      if (this.shareMembers.status !== 'ready') void this.loadShareMembers()
+    },
     closeCollaboratorManage() {
       this.collaboratorManageOpen = false
       this.collaboratorAddOpen = false
+      if (this.shareInvitation?.changeMember) this.cancelShareInvitation()
     },
     openCollaboratorAdd() {
-      if (!this.collaboratorManageOpen) this.collaboratorManageOpen = true
+      if (this.shareInvitation?.changeMember && unresolvedInvitation(this.shareInvitation)) return false
+      if (this.shareInvitation?.changeMember) this.cancelShareInvitation()
+      if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) return false
+      if (this.permissionDialogOpen) this.closePermissionDialog()
+      if (!this.sharePopoverOpen && !this.collaboratorManageOpen) this.positionSharePopover()
       this.collaboratorAddOpen = true
     },
     closeCollaboratorAdd() {
       this.collaboratorAddOpen = false
+      this.cancelShareInvitation()
     },
-    setCollaboratorSubpage(value) { this.collaboratorSubpage = !!value },
-    setCollaboratorNotify(value) { this.collaboratorNotify = !!value },
-    setCollaboratorNote(value) { this.collaboratorNote = String(value ?? '') },
 
     // —— 二级权限 Dialog ——
     openPermissionDialog() {
       // 降级形态连二级面板都没有，这里再挡一次（入口已经不弹 popover，防的是外部直调）。
       if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) return
       this.permissionDialogOpen = true
+      if (!this.sharePolicy.operationId) void this.loadSharePolicy()
       if (!this.shareLinkState && !this.shareLinkBusy) void this.loadShareLink()
     },
     closePermissionDialog() {
       this.permissionDialogOpen = false
       this.secureLinkConfirmOpen = false
+      this.passwordSettingsOpen = false
       this.passwordDialogOpen = false
       this.passwordDraft = ''
       if (!this.sharePopoverOpen) this.resetShareLink()
-    },
-    /**
-     * 权限项写值。「对外分享」是唯一接了后端的项（走链接受众）；其余项的组织权限
-     * 服务未接入，按「mock 本地组织」实现：只写 `permissionValues`，零请求。
-     */
-    setPermissionValue(id, value) {
-      if (id === 'shareOutsideOrg') return this.setShareLinkAudience(value ? 'public' : 'collaborators')
-      this.permissionValues = { ...this.permissionValues, [id]: value }
     },
     /** 邀请输入框。受控写法：模板 `:value` + `@input`，不引 v-model（本仓统一口径）。 */
     setShareInviteQuery(value) {
@@ -216,60 +239,82 @@ export const shareDialogMethods = {
       if (id === 'secure') return this.handleSharePasswordSetting()
       return false
     },
-    /** `handlePasswordSetting`：未开放互联网链接时先开链接，再进密码面板。 */
     async handleSharePasswordSetting() {
-      if (!this.shareCan('canView') || !this.shareCan('canManagePermission')) return false
-      if (this.shareLinkState?.audience !== 'public') {
-        const changed = await this.setShareLinkAudience('public')
-        if (!changed) return false
-      }
-      if (!this.shareLinkState?.passwordAvailable) this.openPasswordDialog()
-      else this.openPermissionDialog()
+      if (this.larkDocConfig?.shareMethodConfig?.passwordSharingEnabled === false || !this.shareLinkWritable || !this.shareLinkState?.cryptoReady) return false
+      this.passwordSettingsOpen = true
+      if (!this.shareLinkState.enabled) await this.toggleSecureLink()
       return true
     },
-    /** 面板二维码：动态加载本地编码器（不进首屏预算）；飞书服务端二维码未接入。 */
-    async showShareQrCode(type = 'qrcode') {
-      const url = this.shareDocumentLink()
-      if (!url) { this.showShareToast('warning', '当前没有可分享的文档链接'); return false }
-      try {
-        const module = await import(/* webpackChunkName: "share-qrcode" */ '../../../utils/shareQrCode')
-        const qr = module.encodeQrMatrix(url)
-        if (!qr) { this.showShareToast('warning', '链接过长，无法生成二维码'); return false }
-        const wechat = type === 'wechat'
-        this.shareQr = {
-          url, type, size: qr.size, modules: qr.modules,
-          title: wechat ? '分享到微信' : '扫码分享',
-          tip: this.shareLinkState?.audience === 'public' ? '' : '需开启“互联网上获得链接的人可阅读”',
-        }
-        return true
-      } catch { this.showShareToast('warning', '二维码生成失败，请重试。'); return false }
+    closePasswordSettings() {
+      this.passwordSettingsOpen = false
+      this.closePasswordDialog()
+      this.cancelSecureLinkConfirm()
     },
-    closeShareQrCode() { this.shareQr = null },
+    closeShareQrCode() { this._shareQrRequest = null; this.shareQr = null },
+    enableShareQrPublicRead() {
+      if (!this.shareQr || !this.shareLinkWritable || this.shareLinkState?.audience !== 'collaborators') return false
+      return this.shareLinkAction('save', { audience: 'public', permission: 'read' })
+    },
 
     // —— 复制 ——
     /** 复制链接 + 密码（⑤-4 两个入口行为完全等价：复制按钮 / 点密码值本体）。 */
     copyLinkAndPassword() {
-      return this.shareLinkAction('copy-password', buildShareClipboardText)
+      return this.copyManagedShareLink('copy-password')
     },
-    /** 降级路径：只复制链接，不带密码、不弹面板。 */
+    /** 协作者复制普通文档地址，管理者可以复制已配置的公开链接。 */
     copyShareLink() {
-      if (!this.sharePopoverOpen && !this.permissionDialogOpen) return this.copyReadonlyDocumentLink()
-      if (this.shareCan('canManagePermission')) return this.shareLinkAction('copy', (url, password) => password ? buildShareClipboardText(url, password) : buildShareLinkText(url))
+      if ((this.sharePopoverOpen || this.permissionDialogOpen) && this.shareCan('canManagePermission')) return this.copyManagedShareLink('copy')
       return this.copyReadonlyDocumentLink()
+    },
+    async copyManagedShareLink(action) {
+      const { current } = this.remoteShareScope()
+      if (!current()) return false
+      let withPassword = false
+      let access
+      try {
+        await this.writeShareClipboard(async () => {
+          const data = await this.shareLinkAction(action)
+          if (!current() || !data?.url) return null
+          withPassword = !!data.password
+          const audience = { public: '', tenant: '本组织内', partner: '本组织及关联组织内' }
+          access = Object.hasOwn(audience, data.audience)
+            ? `${audience[data.audience]}获得链接${withPassword ? '和密码' : ''}的人可${data.permission === 'edit' ? '编辑' : '阅读'}`
+            : '已有文档权限的人可访问'
+          return withPassword ? buildShareClipboardText(data.url, data.password) : buildShareLinkText(data.url)
+        }, current)
+        if (current()) this.showShareToast('success', `${withPassword ? '链接和密码已复制' : SHARE_TOAST_TEXTS.copiedLink}，${access}。`)
+        return true
+      } catch { if (current()) this.showShareToast('warning', this.shareLinkError || '链接未能复制，请重试。'); return false }
     },
     async copyReadonlyDocumentLink() {
       const scope = this.remoteShareScope(), provider = scope.provider
       const current = () => scope.owner() && this.shareCan('canView') && provider?.isRemote === true
       if (!current() || typeof this.session?.getShareLink !== 'function') { this.showShareToast('warning', '文档链接服务尚未接入，当前不可用。'); return false }
       try {
-        const url = await scope.session.getShareLink()
-        if (!current()) return false
-        const clipboard = this.shareClipboardWriter()
-        if (!clipboard?.writeText) throw new Error('clipboard unavailable')
-        await clipboard.writeText(buildShareLinkText(url))
+        await this.writeShareClipboard(async () => {
+          const url = await scope.session.getShareLink()
+          return current() ? buildShareLinkText(url) : null
+        }, current)
         if (current()) this.showShareToast('success', SHARE_TOAST_TEXTS.copiedLink)
         return true
       } catch { if (current()) this.showShareToast('warning', '链接未能复制，请重试。'); return false }
+    },
+    async writeShareClipboard(loadText, current) {
+      const clipboard = this.shareClipboardWriter()
+      // Safari requires write() to start while handling the user gesture.
+      const text = loadText()
+      if (typeof globalThis.ClipboardItem === 'function' && typeof clipboard?.write === 'function') {
+        const blob = text.then(value => {
+          if (!current() || typeof value !== 'string' || !value) throw new Error('share link unavailable')
+          return new Blob([value], { type: 'text/plain' })
+        })
+        blob.catch(() => {})
+        await clipboard.write([new globalThis.ClipboardItem({ 'text/plain': blob })])
+      } else {
+        const value = await text
+        if (!current() || !value || !clipboard?.writeText) throw new Error('clipboard unavailable')
+        await clipboard.writeText(value)
+      }
     },
     /** 文档链接：宿主赋值优先，缺省取当前地址。 */
     shareDocumentLink() {

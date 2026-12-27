@@ -1,8 +1,7 @@
 /**
  * 顶栏「通知」popover（requirements/04 §4.6.4，batch106 空态全采）。
  *
- * 尺寸：外壳 **402×555**、z **999**（比「更多/新建」的 1030 低一档，`04 §0.3`），
- * 外壳透明底 + padding `3px 0 0`，白底在内层 content。
+ * 紧凑桌面通知面板外壳 402×552，内部内容区 400×550。
  *
  * 头部四件套（都在一行，402 − 2×12 padding = 378 可用宽）：
  *   标题「当前文档通知」**14px/700 `#1F2329`**（84×17）+ 铃铛 **14×14** +
@@ -23,20 +22,26 @@ import { anchorPopoverStyle } from './popoverPosition'
 import { runProviderTask } from '../../../providers/provider-task'
 
 let notifyWriteId = 0
+const nextNotifyWriteId = () => ++notifyWriteId
 
-/** 外壳尺寸（实测 402×555）。 */
-export const NOTIFY_SIZE = Object.freeze({ width: 402, height: 555 })
+/** 面板首次渲染前的估计尺寸。 */
+export const NOTIFY_SIZE = Object.freeze({ width: 402, height: 552 })
 
 export const NOTIFY_TITLE = '当前文档通知'
+
+const visibleNotification = item => item?.type !== 'ai-reply' ||
+  !['expired', 'deleted', 'no-permission'].includes(item.status)
 
 export default {
   data() {
     return {
       notifyOpen: false,
+      notifyFocusOnOpen: true,
       notifyAnchor: null,
       notifyStyle: { left: 0, top: 0 },
       /** 宿主注入的通知列表（按 createdAt 倒序由宿主保证，这里不排序）。 */
       notifyItems: [],
+      notifyServerUnreadCount: null,
       /** 是否处于「已关闭通知」态（文案随之变「开启通知」）。 */
       notifyMuted: false,
       /** 加载中：保留双层 loading 容器，骨架屏由宿主决定要不要用。 */
@@ -50,11 +55,13 @@ export default {
       notifyOpeningId: '',
       notifyActionError: '',
       notifyPendingId: '',
+      notifyAiReplyAvailable: false,
     }
   },
   computed: {
     notifyContext() { return this.notificationContext() },
     notifyUnreadCount() {
+      if (Number.isSafeInteger(this.notifyServerUnreadCount)) return this.notifyServerUnreadCount
       const list = this.notifyItems || []
       let count = 0
       for (let i = 0; i < list.length; i += 1) {
@@ -83,7 +90,10 @@ export default {
       return this.bindNotifications()
     },
   },
-  mounted() { return this.bindNotifications() },
+  async mounted() {
+    await this.$nextTick?.()
+    if (!this._notifyBinding) return this.bindNotifications()
+  },
   beforeDestroy() {
     this._notifyDisposed = true
     this.releaseNotifications()
@@ -142,6 +152,7 @@ export default {
       }
     },
     releaseNotifications() {
+      this._commentAiRequest = null
       const context = this._notifyBinding
       this._notifyBinding = null
       this._notifyLoadToken = null
@@ -165,9 +176,11 @@ export default {
       // 首次无 Provider 挂载保留宿主注入；切换上下文后不展示上一文档或账号的通知。
       if (previous || context.provider || !context.canView || context.destroyed) {
         this.notifyItems = []
+        this.notifyServerUnreadCount = null
         this.notifyLoadError = ''
         this.notifyMuted = false
         this.notifyHasMore = false
+        this.notifyAiReplyAvailable = false
         this.notifyHistoryError = ''; this.notifyActionError = ''; this.notifyPendingId = ''
         this.closeNotify()
       }
@@ -206,8 +219,14 @@ export default {
     projectNotifySnapshot(result) {
       const items = Array.isArray(result) ? result : result && result.items
       if (!Array.isArray(items) || items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) throw new Error('通知列表格式无效')
-      this.notifyItems = items.map(item => ({ ...item, id: item.id || item.notificationId }))
+      this.notifyItems = items.filter(visibleNotification).map(item => ({ ...item, id: item.id || item.notificationId }))
+      this.notifyServerUnreadCount = this.notifyItems.length === items.length && Number.isSafeInteger(result?.unreadCount) && result.unreadCount >= 0 ? result.unreadCount : null
       this.notifyHasMore = result?.hasMore === true && typeof this.notificationContext().provider?.loadMore === 'function'
+      const aiAvailable = result?.aiReplyAvailable === true
+      if (aiAvailable !== this.notifyAiReplyAvailable) {
+        this.notifyAiReplyAvailable = aiAvailable
+        this.refreshPanels?.()
+      }
       this.notifyPendingId = this.notificationContext().provider?.getPendingOperation?.()?.operationId || ''
       if (typeof result?.preference?.muted === 'boolean') this.notifyMuted = result.preference.muted
       else if (typeof result?.muted === 'boolean') this.notifyMuted = result.muted
@@ -254,7 +273,7 @@ export default {
       this.notifyWriting = true
       const current = () => this._notifyWriteToken === token && this.notifyCurrent(context)
       const input = { documentId: context.documentId, user: context.user }
-      this.notifyTaskId = `notifications_write_${++notifyWriteId}`
+      this.notifyTaskId = `notifications_write_${nextNotifyWriteId()}`
       try {
         const result = await runProviderTask({ taskId: this.notifyTaskId, kind: `notifications.${method}` }, async () => {
           const structured = typeof context.provider.snapshot === 'function' && typeof context.provider.markRead === 'function'
@@ -330,12 +349,53 @@ export default {
     notifyItemAvailable(item) {
       const context = this.notificationContext(), provider = context.provider
       const unread = typeof item.read === 'boolean' ? !item.read : !item.readAt
-      return this.notifyCurrent(context) && ((!provider && unread) || (unread && typeof provider?.markRead === 'function') || (!!item.threadId && typeof provider?.openThread === 'function'))
+      return this.notifyCurrent(context) && ((!provider && unread) || (unread && typeof provider?.markRead === 'function') ||
+        (!!item.targetKind && item.targetKind !== 'report' && typeof provider?.openTarget === 'function') ||
+        (!!item.threadId && typeof provider?.openThread === 'function'))
+    },
+    canRequestCommentAiReply(threadId, replyId) {
+      const context = this.notificationContext()
+      const thread = this.commentThreads?.find(value => value.id === threadId && !value.tombstone && !value.resolved)
+      const reply = thread?.replies.find(value => value.id === replyId && !value.tombstone)
+      return this.notifyAiReplyAvailable && this.notifyCurrent(context) && this.commentCan('canComment') === true &&
+        typeof context.provider?.requestAiReply === 'function' && reply?.author?.id === context.userId && !!String(reply?.content || '').trim()
+    },
+    async requestCommentAiReply(threadId, replyId) {
+      if (this._commentAiRequest || !this.canRequestCommentAiReply(threadId, replyId)) return false
+      const context = this.notificationContext(), run = {}
+      this._commentAiRequest = run
+      const current = () => this._commentAiRequest === run && this.notifyCurrent(context)
+      try {
+        const confirmed = await this.confirmDialog({
+          title: '用 AI 生成回复',
+          body: '这条评论会发送给宿主配置的 AI 服务。生成结果仅在你的当前文档通知中显示。',
+          confirmText: '生成回复',
+        })
+        if (!confirmed || !current() || !this.canRequestCommentAiReply(threadId, replyId)) return false
+        this.showDocumentToast('AI 正在生成回复…')
+        const result = await context.provider.requestAiReply({ threadId, replyId })
+        if (!current()) return false
+        this.showDocumentToast(result ? 'AI 回复已加入当前文档通知' : '原请求尚未确认，请稍后查询')
+        return result
+      } catch (error) {
+        const message = {
+          COMMENT_AI_EXPIRED: '原请求已结束，可重新生成',
+          COMMENT_AI_SOURCE_CHANGED: '评论已更新，请重新生成',
+        }[error.code]
+        if (current()) this.showDocumentToast(message || 'AI 回复尚未确认，请稍后查询')
+        return false
+      } finally { if (this._commentAiRequest === run) this._commentAiRequest = null }
+    },
+    async openNotificationTarget(target, current) {
+      const { locateNotificationTarget } = await import('./notificationActions')
+      return current() && locateNotificationTarget.call(this, target, current)
     },
     async openNotification(id) {
       const context = this.notificationContext(), item = this.notifyItems.find(item => item.id === id)
       if (!item || !this.notifyItemAvailable(item) || this.notifyWriting || this.notifyLoading || this.notifyHistoryLoading || this.notifyOpeningId) return null
-      const token = {}; this._notifyOpenToken = token; this.notifyOpeningId = id; this.notifyActionError = ''
+      const reportResult = item.type === 'comment-report-result'
+      const typedTarget = !reportResult && !!item.targetKind && typeof context.provider?.openTarget === 'function'
+      const token = { typedTarget }; this._notifyOpenToken = token; this.notifyOpeningId = id; this.notifyActionError = ''
       const current = () => this._notifyOpenToken === token && this.notifyCurrent(context)
       try {
         const unread = typeof item.read === 'boolean' ? !item.read : !item.readAt
@@ -349,35 +409,10 @@ export default {
           else { this.notifyItems = this.notifyItems.map(value => value.id === id ? { ...value, read: true, readAt: Date.now() } : value); this.$emit('notify-read', { all: false, id }) }
         }
         if (!current()) return null
-        // 飞书 `messageClick` 的三条短路分支（307-19777）：评论已删 / 无权限 / 已解决时**不定位**，
-        // 只弹提示。已读回执照旧先发出去 —— 用户确实看过这条通知了。
-        const blocked = item.type === 'deleted' || item.status === 'deleted' ? '该条评论已被删除'
-          : item.type === 'no-permission' || item.status === 'no-permission' ? '你没有查看这条评论的权限'
-          : item.resolved === true || item.status === 'resolved' ? '该条评论已被解决' : ''
-        if (blocked) {
-          this.notifyActionError = blocked
-          return null
-        }
-        if (item.threadId && typeof context.provider?.openThread === 'function') {
-          const comments = this.commentProvider?.()
-          const result = await context.provider.openThread(id)
-          if (!current()) return null
-          if (result === false || result === null) throw new Error('NOTIFICATION_TARGET_UNAVAILABLE')
-          if (result?.target) {
-            if (result.target.threadId !== item.threadId || typeof this.loadComments !== 'function' || typeof this.activateComment !== 'function') throw new Error('NOTIFICATION_TARGET_UNAVAILABLE')
-            await this.loadComments()
-            if (!current() || comments !== this.commentProvider?.()) return null
-            const thread = this.commentThreads?.find(value => value.id === item.threadId && !value.tombstone)
-            if (!thread) throw new Error('NOTIFICATION_TARGET_UNAVAILABLE')
-            this.activateComment(thread.id)
-            if (thread.bound) this.scrollCommentIntoView?.(thread.blockId)
-            await this.$nextTick()
-            if (!current() || comments !== this.commentProvider?.()) return null
-            if (thread.scope === 'document') [...(this.$refs.root?.querySelectorAll('[data-comment-thread]') || [])].find(node => node.dataset.commentThread === thread.id)?.scrollIntoView?.({ block: 'nearest' })
-          }
-          this.closeNotify()
-        }
-        return true
+        if (reportResult) return item
+        const { activateNotification } = await import('./notificationActions')
+        if (!current()) return null
+        return await activateNotification.call(this, { id, item, context, typedTarget, current })
       } catch (_) {
         if (current()) this.notifyActionError = '无法打开此通知，请重新读取后重试。'
         return null
@@ -404,46 +439,61 @@ export default {
       } finally { if (this._notifyMoreToken === token) { this._notifyMoreToken = null; this.notifyHistoryLoading = false } }
     },
     toggleNotify(event) {
+      if (!this.notifyOpen && !this.notifyCurrent(this.notificationContext())) return
+      const el = event?.currentTarget
+      // 桌面铃铛的指针操作只展开浮层。键盘与移动菜单仍将焦点送入通知。
+      const desktopPointer = event?.detail > 0 && window.innerWidth > 760 && el?.classList?.contains('lark-doc-notify-btn')
+      if (desktopPointer && el.getRootNode().activeElement === el) el.blur()
       if (this.notifyOpen) {
         this.closeNotify()
         return
       }
-      if (!this.notifyCurrent(this.notificationContext())) return
-      const el = event && event.currentTarget
       const rect = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null
       if (!rect) return
+      const gap = window.innerWidth > 760 && el.closest?.('.lark-doc-topbar.is-compact-header') ? 7 : 4
       this.notifyAnchor = rect
       this._notifyTrigger = el
+      this._notifyClosingContext = null
       this._notifyOpenContext = this.notificationContext()
+      this.notifyFocusOnOpen = !desktopPointer
       this.notifyOpen = true
       this.notifyStyle = anchorPopoverStyle(rect, NOTIFY_SIZE, {
         width: window.innerWidth,
         height: window.innerHeight,
-      }, { align: 'right' })
+      }, { align: 'right', gap })
       this.$emit('notify-open')
       if (this.notifyContext.provider) this.loadNotifications()
       this.$nextTick(this.measureNotify)
     },
     closeNotify(restoreFocus = false) {
       const context = this._notifyOpenContext
+      this._notifyClosingContext = this.notifyOpen && context && this.notifyCurrent(context) ? context : null
       const root = this.$refs?.root
       const trigger = typeof window !== 'undefined' && window.innerWidth <= 760 ? root?.querySelector('.lark-doc-mobile-actions-toggle') : this._notifyTrigger
       this.notifyOpen = false
       this.notifyAnchor = null
       this._notifyTrigger = null; this._notifyOpenContext = null
+      if (this._notifyOpenToken?.typedTarget) { this._notifyOpenToken = null; this.notifyOpeningId = '' }
       if (restoreFocus && context && this.notifyCurrent(context) && trigger?.isConnected) trigger.focus({ preventScroll: true })
     },
     measureNotify() {
       const el = this._notificationsUi && this._notificationsUi.el
       if (!el || !this.notifyAnchor) return
-      this.notifyStyle = anchorPopoverStyle(this.notifyAnchor, el.getBoundingClientRect(), {
+      const trigger = this._notifyTrigger
+      const current = trigger?.isConnected ? trigger.getBoundingClientRect() : null
+      const anchor = current?.width > 0 && current?.height > 0 ? current : this.notifyAnchor
+      const gap = window.innerWidth > 760 && trigger?.closest?.('.lark-doc-topbar.is-compact-header') ? 7 : 4
+      // Layout size stays stable while the popover is scaling.
+      const size = el.offsetWidth ? { width: el.offsetWidth, height: el.offsetHeight } : el.getBoundingClientRect()
+      this.notifyStyle = anchorPopoverStyle(anchor, size, {
         width: window.innerWidth,
         height: window.innerHeight,
-      }, { align: 'right' })
+      }, { align: 'right', gap })
     },
     /** 宿主喂数据（不动开关，可在打开前后任意时刻调）。 */
     setNotifications(list) {
-      this.notifyItems = Array.isArray(list) ? list : []
+      this.notifyItems = Array.isArray(list) ? list.filter(visibleNotification) : []
+      this.notifyServerUnreadCount = null
     },
     /** 有 Provider 时持久化并回读；无 Provider 时保留本地兼容行为，不关面板。 */
     markAllNotifyRead() {

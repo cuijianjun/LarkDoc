@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDocumentInformationPanel } from '../../src/ui/documentInformation'
+import { createDocumentInformationPort } from '../../src/providers/document-information'
 import topbarMoreMixin from '../../src/components/lark-doc/editor/topbarMoreMixin'
 
 const mounted = [], originalMedia = window.matchMedia
@@ -35,8 +36,8 @@ describe('phone information read views', () => {
     click(root, 'visits')
     expect(root.textContent).not.toContain('暂无访问记录')
     expect(root.textContent).toContain('尚未配置文档信息服务')
-    root.querySelector('header button').click(); click(root, 'privacy')
-    expect([...root.querySelectorAll('input')].every(input => input.disabled && input.indeterminate)).toBe(true)
+    click(root, 'privacy')
+    expect([...root.querySelectorAll('[role="switch"]')].every(input => input.disabled && input.getAttribute('aria-label').includes('状态未知'))).toBe(true)
     root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(root.isConnected).toBe(false); expect(onClose).toHaveBeenCalledOnce(); expect(document.activeElement).toBe(origin)
     expect(document.body.style.overflow).toBe(originalOverflow)
@@ -55,21 +56,72 @@ describe('phone information read views', () => {
         category: input.category, supportedCategories: ['all', 'share', 'duplicate', 'download', 'settings'] })
     })
     const { root } = setup({ read }); await settled()
-    expect(root.textContent).toContain('所有者owner-from-provider')
+    expect(root.querySelector('.lark-doc-document-information-card dd').lastChild.textContent).toBe('owner-from-provider')
     expect(root.textContent).toContain('访问人数7'); expect(root.textContent).toContain('访问次数82')
     expect(root.textContent).toContain('点赞总数未知')
-    click(root, 'visits'); await settled()
-    expect(root.textContent).toContain('visitor-7'); expect(root.textContent).toContain('文档访问人数7')
-    root.querySelector('header button').click(); await settled(); click(root, 'operations'); await settled()
+    click(root, 'visits'); await vi.waitFor(() => expect(root.textContent).toContain('visitor-7'))
+    expect(root.textContent).toContain('文档访问人数：7')
+    click(root, 'operations'); await settled()
     expect(root.querySelectorAll('[role="tab"]')).toHaveLength(5)
     root.querySelector('[data-information-category="share"]').click(); await settled()
     expect(read).toHaveBeenLastCalledWith({ kind: 'operations', category: 'share' })
     expect(root.textContent).toContain('暂无操作记录')
     root.querySelector('[data-information-category="download"]').click(); await settled()
     expect(root.textContent).toContain('downloader-8'); expect(root.textContent).not.toContain('暂无操作记录')
-    root.querySelector('header button').click(); await settled(); click(root, 'privacy'); await settled()
-    expect([...root.querySelectorAll('input')].map(input => [input.checked, input.disabled, input.indeterminate])).toEqual([[false, true, false], [true, true, false]])
+    click(root, 'privacy'); await settled()
+    expect([...root.querySelectorAll('[role="switch"]')].map(input => [input.getAttribute('aria-checked'), input.disabled])).toEqual([['false', true], ['true', true]])
     expect(read.mock.calls.every(([input]) => typeof input === 'string' || input.kind === 'operations')).toBe(true)
+  })
+
+  it('uses the original privacy operation after an unknown response and reads the current settings', async () => {
+    let snapshot = { revision: '4', showVisitRecords: true, showVisitAvatars: true }, pending = null
+    const read = vi.fn(async () => snapshot)
+    const privacyPort = vi.fn(async method => {
+      if (method === 'operation') return pending
+      if (method === 'query') {
+        pending = null
+        snapshot = { revision: '6', showVisitRecords: false, showVisitAvatars: false }
+        return { status: 'committed', revision: '5', showVisitRecords: false, showVisitAvatars: true }
+      }
+      pending = { status: 'unknown', operationId: 'original' }
+      throw Object.assign(new Error('unknown'), { status: 'unknown' })
+    })
+    const { root } = setup({ read, privacyPort, initialView: 'privacy' }); await settled()
+    const toggle = () => root.querySelector('[data-privacy-key="showVisitRecords"]')
+    toggle().click(); await settled()
+    expect(privacyPort).toHaveBeenCalledWith('request', { kind: 'privacy', expectedRevision: '4', changes: { showVisitRecords: false } })
+    expect(toggle().disabled).toBe(true)
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    ;[...root.querySelectorAll('button')].find(item => item.textContent === '查询原操作').click()
+    await settled()
+    expect(privacyPort).toHaveBeenCalledWith('query', 'original')
+    expect(toggle().disabled).toBe(false)
+    expect([...root.querySelectorAll('[role="switch"]')].map(item => item.getAttribute('aria-checked'))).toEqual(['false', 'false'])
+    expect(privacyPort.mock.calls.filter(([method]) => method === 'request')).toHaveLength(1)
+  })
+
+  it.each([true, false])('replays privacy with the original parameters and clears pending state on terminal response (%s)', async committed => {
+    let writes = 0
+    const operationId = 'privacy-original'
+    const send = vi.fn(async (_path, body) => {
+      if (!body) return { status: 200, data: { status: 'unknown', code: 'OPERATION_UNKNOWN', operationId } }
+      if (++writes === 1) return { status: 404, data: { code: 'NOT_VISIBLE' } }
+      if (!committed) return { status: 409, data: { code: 'PG_BUSINESS_CONFLICT' } }
+      return { status: 200, data: { status: 'committed', operationId, requestHash: 'hash', replayed: false,
+        tenantId: 'tenant', principalId: 'alice', revision: '1', privacyGeneration: '1', showVisitRecords: false, showVisitAvatars: true } }
+    })
+    const port = createDocumentInformationPort({ tenantId: 'tenant', docId: 'doc', send, requireCapability() {},
+      operationId: () => operationId, error: (code, status) => Object.assign(new Error(code), { code, status }),
+      decimal: value => /^\d+$/.test(value), digest: value => value === 'hash', nextRevision: value => String(Number(value) + 1) })
+    await expect(port.request({ kind: 'privacy', expectedRevision: '0', changes: { showVisitRecords: false } })).rejects.toMatchObject({ status: 'unknown' })
+    expect(() => port.retry(operationId)).toThrow()
+    port.reset('authorization-required')
+    await expect(port.query(operationId)).rejects.toMatchObject({ status: 'unknown' })
+    expect(port.operation('privacy').retryable).toBe(true)
+    if (committed) await expect(port.retry(operationId)).resolves.toMatchObject({ status: 'committed', operationId })
+    else await expect(port.retry(operationId)).rejects.toMatchObject({ status: 'rejected', httpStatus: 409 })
+    expect(port.operation('privacy')).toBeNull()
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[0])
   })
 
   it('discards stale category responses and never labels unsupported filters as empty', async () => {

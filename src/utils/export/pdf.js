@@ -28,6 +28,7 @@ export const PRINT_CLASS = Object.freeze({
   root: 'lark-doc-print-root',
   /** body 上的全局打印态。 */
   body: 'lark-doc-printing',
+  ancestor: 'lark-doc-print-ancestor',
   /** 不在打印内容链上的节点（侧边栏、工具栏等）。 */
   hidden: 'lark-doc-print-hidden',
   /** 表格 / 代码块 / 图片：别被拦腰截断。 */
@@ -46,36 +47,24 @@ function resolveRoot(rootEl) {
   return document.querySelector(`.${PRINT_CLASS.root}`) || document.querySelector('.lark-doc-editor')
 }
 
-/** root 到 body 的祖先链。 */
-function ancestorsOf(root) {
-  const chain = []
-  let node = root
-  while (node && node.parentElement) {
-    node = node.parentElement
-    chain.push(node)
+/** Host controls can be siblings at any level between the editor and body. */
+function markPrintBranch(root) {
+  const hidden = [], ancestors = []
+  const body = root.ownerDocument.body
+  if (!body?.contains(root)) return { hidden, ancestors }
+  for (let branch = root; branch !== body; branch = branch.parentElement) {
+    const parent = branch.parentElement
+    if (!parent.classList.contains(PRINT_CLASS.ancestor)) {
+      parent.classList.add(PRINT_CLASS.ancestor)
+      ancestors.push(parent)
+    }
+    for (const sibling of parent.children) {
+      if (sibling === branch || sibling.classList.contains(PRINT_CLASS.hidden)) continue
+      sibling.classList.add(PRINT_CLASS.hidden)
+      hidden.push(sibling)
+    }
   }
-  return chain
-}
-
-/**
- * 把「不在打印内容链上」的 body 直接子节点藏起来。
- *
- * 为什么必须运行时标记：CSS 写不出「body 下所有元素，除了 root 的祖先链」这种选择器，
- * 而 root 在 DOM 里的深度不固定。这里只打标记，真正的隐藏交给 print.css。
- */
-function markOutsideNodes(root) {
-  const document = root.ownerDocument
-  if (!document?.body) return []
-  const chain = ancestorsOf(root)
-  const marked = []
-  const kids = document.body.children
-  for (let i = 0; i < kids.length; i += 1) {
-    const kid = kids[i]
-    if (kid === root || chain.indexOf(kid) !== -1) continue
-    kid.classList.add(PRINT_CLASS.hidden)
-    marked.push(kid)
-  }
-  return marked
+  return { hidden, ancestors }
 }
 
 /**
@@ -163,7 +152,7 @@ export function printDocument(rootEl, opts) {
   if (typeof options.shouldPrint === 'function' && options.shouldPrint() !== true) return { ok: false, reason: '导出条件已改变，请重新导出' }
 
   const appendix = commentsAppendix(root, options.comments)
-  const hidden = markOutsideNodes(root)
+  const { hidden, ancestors } = markPrintBranch(root)
   const breaks = markBreakPoints(root)
   const hasBody = typeof document !== 'undefined' && Boolean(document.body)
   root.classList.add(PRINT_CLASS.root)
@@ -185,6 +174,7 @@ export function printDocument(rootEl, opts) {
     appendix?.remove()
     if (hasBody) document.body.classList.remove(PRINT_CLASS.body)
     removeClasses(hidden, PRINT_CLASS.hidden)
+    removeClasses(ancestors, PRINT_CLASS.ancestor)
     removeClasses(breaks.keepInside, PRINT_CLASS.avoidBreak)
     removeClasses(breaks.keepNext, PRINT_CLASS.keepWithNext)
     if (options.title && hasBody) document.title = previousTitle

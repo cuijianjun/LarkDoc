@@ -8,6 +8,7 @@
 import { applyStyle, mountNode, syncChildren } from './dom'
 import { bindHoverTips } from './hoverTips'
 import { iconNode, setIcon } from './icon'
+import { editorChromeSafeTop } from './menuLayout'
 import { TABLE_ICONS } from './tableToolsIcons'
 import { TEXT_COLOR_OPTIONS, TEXT_BACKGROUND_ROWS, CALLOUT_COLOR_OPTIONS } from './palette'
 
@@ -21,7 +22,10 @@ function setVar(node, name, value) {
 
 /** 唯一浮窗定位：挂载后量尺寸，再按 anchor 与视口裁剪（真源 anchorRect + viewport clamp）。 */
 function placeFloatingToolbar(el, anchor) {
-  if (!anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) return
+  if (!anchor || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) {
+    el.classList.remove('is-docked-to-table')
+    return
+  }
   const win = el.ownerDocument.defaultView
   if (!win) return
   el.style.maxWidth = ''
@@ -30,17 +34,37 @@ function placeFloatingToolbar(el, anchor) {
   const vh = win.innerHeight || el.ownerDocument.documentElement.clientHeight || 0
   const gap = 12
   const pad = 8
-  const minTop = Math.max(pad, Number.isFinite(anchor.safeTop) ? anchor.safeTop : pad)
+  let minTop = Math.max(pad, Number.isFinite(anchor.safeTop) ? anchor.safeTop : pad)
+  const avoids = (Array.isArray(anchor.avoid) ? anchor.avoid : [anchor.avoid]).filter(Boolean)
   let left = anchor.placement === 'left' ? anchor.x - gap - rect.width : anchor.x - rect.width / 2
   let top = anchor.placement === 'left' ? anchor.y - rect.height / 2 : anchor.y - gap - rect.height
+  let docked = false
   // 左侧空间不足时放到表格上方，不能钳回去盖住行选择条并误触颜色菜单。
   if (anchor.placement === 'left' && left < pad) {
     left = anchor.fallbackX ?? anchor.x
-    top = (anchor.fallbackY ?? anchor.y) - gap - rect.height
+    const tableTop = anchor.fallbackY ?? anchor.y
+    top = tableTop - gap - rect.height
+    const table = anchor.firstRowTable
+    if (vw > 760 && table && el.classList.contains('is-header-row')) {
+      const root = el.closest('.lark-doc')
+      const compactRail = !!root?.querySelector(':scope > .lark-doc-topbar.is-compact-header')
+        && win.CSS?.supports?.('selector(:has(*))')
+      minTop = Math.max(minTop, editorChromeSafeTop(root))
+      // The 1px gap keeps the 24px buttons clear of the 10px column selectors.
+      const dockTop = table.top - rect.height - 1
+      docked = compactRail && rect.height === 42 && dockTop >= minTop && table.top <= vh - pad
+      if (docked) top = dockTop
+      else {
+        const railSize = compactRail ? 10 : 12
+        avoids.push(
+          { left: table.left, right: table.right, top: table.top - railSize, bottom: table.top },
+          { left: table.left - railSize, right: table.left, top: table.top, bottom: table.bottom },
+        )
+      }
+    }
   }
   if (vw) left = Math.max(pad, Math.min(vw - rect.width - pad, left))
   if (vh) top = Math.max(minTop, Math.min(vh - rect.height - pad, top))
-  const avoids = (Array.isArray(anchor.avoid) ? anchor.avoid : [anchor.avoid]).filter(Boolean)
   // 行、列选择条共同组成 L 形操作区。避开一条后不能再压住另一条。
   const clearTop = (x, size) => [top, ...avoids.map(avoid => avoid.top - gap - size.height), ...avoids.map(avoid => Math.max(minTop, avoid.bottom + gap))]
     .find(y => y >= minTop && (!vh || y + size.height <= vh - pad) && avoids.every(avoid => x >= avoid.right || x + size.width <= avoid.left || y >= avoid.bottom || y + size.height <= avoid.top))
@@ -65,11 +89,13 @@ function placeFloatingToolbar(el, anchor) {
     }
   }
   el.style.left = `${Math.round(left)}px`
-  el.style.top = `${Math.round(top)}px`
+  el.style.top = `${docked ? top : Math.round(top)}px`
+  el.classList.toggle('is-docked-to-table', !!docked)
 }
 
 const DIV = { divider: true }
 const FULL_DIV = { divider: true, full: true }
+const ROW_DIV = { divider: true, rowOnly: true }
 
 /** Source cell conversion menu, including the nested H4–H9 choices. */
 const TURN_INTO = [
@@ -109,35 +135,35 @@ const MORE_ITEMS = [
   { id: 'larkSearch', label: '文档内搜索', icon: 'search' },
 ]
 
-const TURN = { id: 'turninto', label: '转换为', icon: 'block-text', caret: true, menu: true }
-const ALIGN = { id: 'align', label: '对齐与缩进', icon: 'align-left', caret: true, menu: true }
+const TURN = { id: 'turninto', label: '转换为', icon: 'block-text', rowIcon: 'table-float-text', caret: true, menu: true }
+const ALIGN = { id: 'align', label: '对齐与缩进', icon: 'align-left', rowIcon: 'table-float-align', caret: true, menu: true }
 const MARKS = [
-  { id: 'bold', label: '加粗', icon: 'mark-bold', mark: 'bold' },
-  { id: 'strike', label: '删除线', icon: 'mark-strike', mark: 'strike' },
-  { id: 'italic', label: '斜体', icon: 'mark-italic', mark: 'italic' },
-  { id: 'underline', label: '下划线', icon: 'mark-underline', mark: 'underline' },
+  { id: 'bold', label: '加粗', icon: 'mark-bold', rowIcon: 'table-float-bold', mark: 'bold' },
+  { id: 'strike', label: '删除线', icon: 'mark-strike', rowIcon: 'table-float-strike', mark: 'strike' },
+  { id: 'italic', label: '斜体', icon: 'mark-italic', rowIcon: 'table-float-italic', mark: 'italic' },
+  { id: 'underline', label: '下划线', icon: 'mark-underline', rowIcon: 'table-float-underline', mark: 'underline' },
   { id: 'link', label: '插入链接', icon: 'link' },
-  { id: 'code', label: '行内代码', icon: 'inlineCode', mark: 'code' },
-  { id: 'highlight', label: '字体色 / 背景色', icon: 'mark-highlight', caret: true, menu: true },
+  { id: 'code', label: '行内代码', icon: 'inlineCode', rowIcon: 'table-float-code', mark: 'code' },
+  { id: 'highlight', label: '字体色 / 背景色', icon: 'mark-highlight', rowIcon: 'table-float-highlight', caret: true, menu: true },
 ]
 /** 飞书「标题行列」按钮：只对**整行 / 整列**选区（形态 D/H）出现 —— 多格拖选（形态 E）没有它。 */
 const CELL_LINE = [
-  { id: 'table-header', label: '标题行', icon: 'table-header-row' },
+  { id: 'table-header', label: '标题行', icon: 'table-header-row', rowIcon: 'table-float-header-row' },
 ]
 /** 飞书表格态共享两颗：合并 / 拆分、单元格背景 —— 整行列与多格拖选都有（形态 C/E/F/G）。 */
 const CELL_SHARED = [
-  { id: 'merge-cell', label: '合并单元格', icon: 'table-merge' },
-  { id: 'cell-bg', label: '单元格背景', icon: 'cell-background', menu: true },
+  { id: 'merge-cell', label: '合并单元格', icon: 'table-merge', rowIcon: 'table-float-merge' },
+  { id: 'cell-bg', label: '单元格背景', icon: 'cell-background', rowIcon: 'table-float-background', menu: true },
 ]
 /** Comments follow their provider capability; selection sharing has its own transport. */
 const TAIL = [
-  { id: 'more', label: '更多', icon: 'more', menu: true },
-  { id: 'share-link', label: '分享', icon: 'share-link' },
+  { id: 'more', label: '更多', icon: 'more', rowIcon: 'table-float-more', menu: true },
+  { id: 'share-link', label: '分享', icon: 'share-link', rowIcon: 'selection-share' },
   { id: 'comment', label: '添加评论', icon: 'mode-comment' },
 ]
-const REMOVE = { id: 'remove', label: '删除', icon: 'trash' }
+const REMOVE = { id: 'remove', label: '删除', icon: 'trash', rowIcon: 'table-float-remove' }
 const DISTRIBUTE = { id: 'distributeColumns', label: '均分所选列宽', icon: 'distribute-cols' }
-const AI = { id: 'ask-ai', label: '问问AI', icon: 'sparkle', text: true }
+const AI = { id: 'ask-ai', label: '问问AI', icon: 'sparkle', rowIcon: 'selection-ask-doubao', text: true }
 
 /**
  * 飞书 App 移动端「整列选中」浮层：锚定被点列头、白底圆角、四个纯文字按钮
@@ -173,8 +199,9 @@ function toolbarItems(kind, headerAxis, mobileColumnMenu) {
       ...MARKS.filter((item) => item.id !== 'link'), FULL_DIV, ...TAIL, REMOVE]
   }
   if (kind === 'line') {
-    return [...(headerAxis === null ? [] : CELL_LINE), ...CELL_SHARED, DIV, TURN, ALIGN, DIV,
-      ...MARKS.filter((item) => item.id !== 'link'), FULL_DIV, ...TAIL, REMOVE]
+    return [...(headerAxis === null ? [] : CELL_LINE), CELL_SHARED[0], ROW_DIV, CELL_SHARED[1],
+      DIV, TURN, ROW_DIV, ALIGN, DIV, ...MARKS.filter((item) => item.id !== 'link'),
+      FULL_DIV, ...TAIL, ROW_DIV, REMOVE]
   }
   if (kind === 'multi') {
     return [...CELL_SHARED, DIV, TURN, ALIGN, DIV,
@@ -372,7 +399,7 @@ export function createTableTools({ host, handlers = {} }) {
   const bar = document.createElement('div')
   bar.className = 'lark-doc-table-tools-bar'
   const buttons = new Map()
-  const sepPool = { normal: [], full: [] }
+  const sepPool = { normal: [], full: [], row: [] }
   let openMenuName = null
   let openMenuNode = null
   let hoverOpened = false
@@ -488,17 +515,28 @@ export function createTableTools({ host, handlers = {} }) {
     if (lastCellSelection === signature) return
     lastCellSelection = signature
     el.classList.toggle('is-mobile-column', !!mobileColumnMenu)
-    let normal = 0
-    let full = 0
+    const headerRow = kind === 'line' && headerAxis === 'row'
+    el.classList.toggle('is-header-row', headerRow)
+    if (kind !== 'line' || mobileColumnMenu) sepPool.row.forEach(separator => separator.remove())
+    const separators = { normal: 0, full: 0, row: 0 }
     const items = mobileColumnMenu ? toolbarItems(kind, headerAxis, true)
       : [...(aiVisible ? [AI, DIV] : []), ...toolbarItems(kind, headerAxis, false)]
     const spec = items.filter(item => (item.id !== 'comment' || commentVisible) && (item.id !== 'share-link' || shareVisible)).map((item) => {
-      if (!item.divider) return { node: buttons.get(item.id), on: true }
-      const pool = item.full ? sepPool.full : sepPool.normal
-      const index = item.full ? full++ : normal++
+      if (!item.divider) {
+        const button = buttons.get(item.id)
+        if (headerRow && item.rowIcon && !button.classList.contains('has-row-icon')) {
+          button.firstElementChild.after(iconNode(item.rowIcon, 24, 'lark-doc-table-tools-icon lark-doc-table-tools-row-icon', TABLE_ICONS))
+          button.classList.add('has-row-icon')
+        }
+        return { node: button, on: true }
+      }
+      const group = item.rowOnly ? 'row' : item.full ? 'full' : 'normal'
+      const pool = sepPool[group]
+      const index = separators[group]++
       if (!pool[index]) {
         const s = document.createElement('span')
         s.className = `lark-doc-table-tools-sep${item.full ? ' is-full' : ''}`
+        s.classList.toggle('is-row-divider', !!item.rowOnly)
         s.setAttribute('aria-hidden', 'true')
         pool[index] = s
       }

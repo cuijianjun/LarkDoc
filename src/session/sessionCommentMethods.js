@@ -33,7 +33,7 @@ export const commentMethods = {
         catch (error) { providerError = error; throw error }
       }, identityGeneration)
       if (scoped && !current()) throw invalidated(result)
-      if (current()) publish('comments', result)
+      if (method !== 'listSummary' && current()) publish('comments', result)
       if (scoped && !current()) throw invalidated(result)
       return result
     } catch (error) {
@@ -46,6 +46,8 @@ export const commentMethods = {
 
   listComments() { return this._commentAction('list', { documentId: this.documentId }, 'canView') },
 
+  listCommentSummary(fresh) { return this._commentAction('listSummary', { fresh }, 'canView') },
+
   getCommentThread(threadId) { return this._commentAction('getThread', threadId, 'canView') },
 
   createCommentThread(input) { return this._commentAction('createThread', input) },
@@ -57,6 +59,8 @@ export const commentMethods = {
   reactToComment(input) { return this._commentAction('react', input) },
 
   deleteCommentReply(input) { return this._commentAction('deleteReply', input) },
+
+  deleteCommentThread(input) { return this._commentAction('deleteThread', input, 'canManagePermission') },
 
   resolveComment(threadId) { return this._commentAction('resolve', threadId, 'canResolveComment') },
 

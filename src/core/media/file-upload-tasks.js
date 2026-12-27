@@ -191,9 +191,9 @@ export function createFileUploadTasks(host) {
         const bookmark = editor.state.selection.getBookmark()
         batch.inserting = true
         stopCapturing()
-        let chain = editor.chain().setTextSelection(batch.anchor)
-        for (const attrs of completed) chain = chain.setFileBlock(attrs)
-        chain.command(({ tr }) => { closeHistory(tr); tr.setSelection(bookmark.map(tr.mapping).resolve(tr.doc)); return true }).run()
+        const content = completed.map(attrs => ({ type: 'fileBlock', attrs }))
+        editor.chain().setTextSelection(batch.anchor).insertContent(content)
+          .command(({ tr }) => { closeHistory(tr); tr.setSelection(bookmark.map(tr.mapping).resolve(tr.doc)); return true }).run()
         stopCapturing()
         editor.view.dispatch(closeHistory(editor.state.tr).setMeta('addToHistory', false))
       } finally {

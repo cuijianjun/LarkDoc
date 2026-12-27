@@ -21,13 +21,18 @@ export function editorChromeSafeTop(root) {
   const win = root?.ownerDocument.defaultView
   if (!win) return MENU_MARGIN
   let bottom = MENU_MARGIN
-  root.querySelectorAll('.lark-doc-topbar, .lark-doc-toolbar').forEach(bar => {
+  root.querySelectorAll('.lark-doc-topbar, .lark-doc-toolbar:not(.is-mobile-accessory)').forEach(bar => {
     const style = win.getComputedStyle(bar)
     if (style.position !== 'sticky' && style.position !== 'fixed') return
     const rect = bar.getBoundingClientRect()
     if (rect.top <= (parseFloat(style.top) || 0) + 1 && rect.bottom > bottom) bottom = rect.bottom
   })
   return Math.round(bottom) + MENU_GAP
+}
+
+export function editorCommentRailEdge(root) {
+  const rail = root?.querySelector('.lark-doc-comment-layer.is-desktop-sidebar')
+  return rail?.getClientRects().length ? rail.getBoundingClientRect().left : undefined
 }
 
 /**
@@ -41,7 +46,7 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const triggerRect = trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : trigger
   const viewport = win.visualViewport
   const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0
-  const right = x + (viewport?.width || win.innerWidth) - MENU_MARGIN
+  const right = Math.min(x + (viewport?.width || win.innerWidth), options.rightBoundary ?? Infinity) - MENU_MARGIN
   const bottom = y + (viewport?.height || win.innerHeight) - MENU_MARGIN
   const safeTop = Math.min(Math.max(y + MENU_MARGIN, minTop), bottom)
   const maxWidth = Math.max(0, Math.min(options.maxWidth || Infinity, right - x - MENU_MARGIN))
@@ -56,7 +61,16 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const width = Math.min(box.width || parseFloat(computed.width) || Math.max(minWidth, 230), maxWidth)
   const height = Math.min(box.height || menu.offsetHeight, maxHeight)
   const gap = options.gap ?? MENU_GAP
-  const below = Math.max(0, bottom - triggerRect.bottom - gap), above = Math.max(0, triggerRect.top - safeTop - gap)
+  if (options.side === 'left') {
+    const leftStart = triggerRect.left - width - gap
+    const left = Math.max(x + MENU_MARGIN, Math.min(right - width, leftStart >= x + MENU_MARGIN ? leftStart : triggerRect.right + gap))
+    const top = Math.max(safeTop, Math.min(bottom - height, triggerRect.top))
+    const style = { left: `${left}px`, top: `${top}px`, right: 'auto', marginTop: '0px' }
+    Object.assign(menu.style, style)
+    return style
+  }
+  const belowGap = options.belowGap ?? gap
+  const below = Math.max(0, bottom - triggerRect.bottom - belowGap), above = Math.max(0, triggerRect.top - safeTop - gap)
   const placeAbove = below < height && above > below
   // 弹层高度不能超过所选方向的可用空间：否则 `top` 会被下界夹回 `safeTop`，弹层
   // 铺满整屏、反过来盖住自己的触发按钮（工具栏「更多」菜单比视口还高时就是这样，
@@ -70,7 +84,7 @@ export function placeMenu(menu, trigger, minTop = MENU_MARGIN, options = {}) {
   const fittedHeight = capped ? space : height
   const appliedMaxHeight = capped ? Math.min(maxHeight, space) : maxHeight
   if (capped) menu.style.maxHeight = `${appliedMaxHeight}px`
-  const naturalTop = placeAbove ? triggerRect.top - fittedHeight - gap : triggerRect.bottom + gap
+  const naturalTop = placeAbove ? triggerRect.top - fittedHeight - gap : triggerRect.bottom + belowGap
   const left = Math.max(x + MENU_MARGIN, Math.min(right - width, options.align === 'end' ? triggerRect.right - width : triggerRect.left))
   const top = Math.max(safeTop, Math.min(bottom - fittedHeight, naturalTop))
   const style = { left: `${left}px`, top: `${top}px`, right: 'auto', maxWidth: `${maxWidth}px`, maxHeight: `${appliedMaxHeight}px`, marginTop: '0px' }

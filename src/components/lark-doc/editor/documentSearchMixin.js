@@ -4,10 +4,10 @@ import { openCommentDocumentTarget } from './commentPanelView'
 export function captureDocumentSearchScope(ed) {
   const session = ed && ed.session, provider = session && session.getProvider('authorization')
   if (!ed || ed.nativeScopeValid === false || !session || !provider || typeof provider.searchDocuments !== 'function' || !session.can('canView')) return null
-  const documentId = session.documentId, principalId = session.user && session.user.id,
+  const documentId = session.documentId, tenantId = session.tenantId, principalId = session.user && session.user.id,
     identity = session._identityGeneration, privateIdentity = session._privateIdentityGeneration, authorization = session._authorizationGeneration
   return { session, provider, current: () => ed.nativeScopeValid !== false && !ed._isDestroyed && !ed._isBeingDestroyed && !session._destroyed && ed.session === session &&
-    session.documentId === documentId && (session.user && session.user.id) === principalId && identity === session._identityGeneration &&
+    session.documentId === documentId && session.tenantId === tenantId && (session.user && session.user.id) === principalId && identity === session._identityGeneration &&
     privateIdentity === session._privateIdentityGeneration && authorization === session._authorizationGeneration &&
     session.getProvider('authorization') === provider && session.can('canView') }
 }

@@ -36,6 +36,7 @@ const results = []
 let diagnosticPage, runningBrowser
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installedChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installedChrome)) return installedChrome
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -209,13 +210,18 @@ function buildContent() {
     if (!root) return { missing: true }
     const expected = vm.bubbleBarPosition(editor.state.selection)
     const rect = root.getBoundingClientRect()
+    const above = expected.above - rect.height - 8
+    const safeTop = vm.bubbleSafeTop()
+    const maxTop = Math.max(8, innerHeight - rect.height - 8)
+    const minTop = Math.min(safeTop, maxTop)
+    const expectedTop = Math.max(minTop, Math.min(above >= minTop ? above : expected.below + 8, maxTop))
     return {
       missing: false,
       visible: vm.bubbleVisible,
       shown: getComputedStyle(root).display !== 'none' && rect.width > 0,
       staleLeft: Math.round(rect.left - expected.left),
-      staleTop: Math.round(rect.top - expected.top),
-      posMatches: Math.round(vm.bubblePosition.left) === Math.round(expected.left) && Math.round(vm.bubblePosition.top) === Math.round(expected.top),
+      staleTop: Math.round(rect.top - expectedTop),
+      posMatches: Math.round(vm.bubblePosition.left) === Math.round(expected.left) && vm.bubblePosition.above === expected.above && vm.bubblePosition.below === expected.below,
     }
   })
   record('[抖动] 气泡条落在最新选区上（不是排队时的过期快照）',
@@ -987,7 +993,7 @@ function buildContent() {
     await window.__larkDoc.setContentAsync('<p>before</p><div data-type="callout" data-emoji="💡"><p>高亮浮层</p></div>' + '<p>filler</p>'.repeat(80) + `<p>${'background'.repeat(60000)}</p>`, { pagedView: true })
   })
   const pagedCallout = page.locator('.ProseMirror [data-type="callout"]').first()
-  await pagedCallout.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 70))
+  await pagedCallout.evaluate(node => node.scrollIntoView({ block: 'center' }))
   const textPoint = await page.waitForFunction(() => {
     const paragraph = document.querySelector('.ProseMirror [data-type="callout"] p')
     if (!paragraph?.firstChild) return null

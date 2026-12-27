@@ -97,13 +97,13 @@ let revisionSeq = 0
 /**
  * 生成一条修订 id。
  *
- * 带时间戳是为了「刷新后仍能区分两条不同来源的建议」，序号保证同一毫秒内不撞。
+ * 随机尾区分不同编辑器实例，序号区分同一实例里的连续建议。
  * 传入 `now` 只为测试可复现 —— 生产路径不传，用当前时刻。
  */
 export function createRevisionId(now) {
   const base = Number.isFinite(now) ? now : Date.now()
   revisionSeq += 1
-  return `rev-${base.toString(36)}-${revisionSeq}`
+  return `rev-${base.toString(36)}-${revisionSeq}-${Math.random().toString(36).slice(2)}`
 }
 
 /** 收口一份修订属性（写入前必过）：枚举越界落 `insert`，id / 作者为空则回落兜底。 */

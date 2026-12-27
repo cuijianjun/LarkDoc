@@ -17,6 +17,7 @@ import { createWorkspaceViewState } from '../core/workspace/workspace-view-state
 import { createNetworkPolicy } from '../networkPolicy'
 import { evaluateOutputPolicy } from '../core/policy/output'
 import { LARGE_DOCUMENT_SIZE } from '../editor/documentStats'
+import { getTransactionMetadata, TRANSACTION_ORIGINS } from '../core/transactionMetadata'
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -224,25 +225,35 @@ export function createDomRenderer() {
         return transaction.steps.length > 0 && transaction.steps.every(step =>
           typeof step.from === 'number' && typeof step.to === 'number' && step.from >= from && step.to <= to)
       }
-      const emit = (name, payload) => {
+      const emit = (name, payload, entry) => {
         if (destroyed) return
         if (name === 'workspace-import') return workspaceUi?.requestImport(payload)
+        if (name === 'workspace-import-format') return workspaceUi?.requestImportFormat(payload)
         if (name === 'workspace-export') return workspaceController?.exportDocument(payload)
         if (name === 'update:title') {
-          if (workspaceController?.setTitle(payload)) setFirstHeadingText(String(payload == null ? '' : payload))
+          if (workspaceController?.setTitle(payload) && !props.independentTitle) setFirstHeadingText(String(payload == null ? '' : payload))
         }
         if (name === 'mode-change') {
           if (payload.readonly) resolveImageFile.cancelAll('readonly')
           runtime.state.effectiveReadonly = payload.readonly
         }
         if (name === 'ai-request' && typeof on[name] !== 'function') {
-          if (payload?.action === 'image') workspaceController?.openImageAI(payload.image)
-          // 只有显式要「对话」的入口（块菜单「问问AI」、表格 AI）才开问答面板；
-          // 其余 —— 工具栏 AI、气泡、命令菜单、块菜单翻译 —— 都是**一次性生成**
-          // （续写/扩写/精简/翻译…），直接按动作进结果面板，别再让用户先对着
-          // 「今天有什么工作要处理？」重打一遍需求。
-          else if (payload?.action === 'chat') workspaceController?.openSelectionAI()
-          else workspaceController?.startAI(typeof payload === 'string' ? payload : payload?.action || 'rewrite')
+          const commentLayer = documentHost._panelsUi?.comment?.el
+          const drawerOpen = commentLayer?.isConnected && commentLayer.classList.contains('is-reference-drawer')
+          const resumeAssistant = drawerOpen && payload === 'chat' && state.aiOpen
+          if (entry === 'desktop-toolbar' && state.aiOpen) workspaceController?.closeAI()
+          else if (!resumeAssistant) {
+            if (payload === 'document-chat') {
+              if (shell.root.dataset.themePreset === 'feishu' && documentHost.contentCopyAllowed()) workspaceController?.openSelectionAI(true)
+            }
+            else if (payload?.action === 'image') workspaceController?.openImageAI(payload.image)
+            else if (payload?.action === 'chat') workspaceController?.openSelectionAI()
+            else if (payload === 'chat') {
+              workspaceController?.startAI('chat', { openOnly: true, explicitSubmit: entry === 'desktop-toolbar' })
+            }
+            else workspaceController?.startAI(typeof payload === 'string' ? payload : payload?.action || 'rewrite')
+          }
+          if (drawerOpen && state.aiOpen) documentHost.toggleCommentSidebar()
         }
         const result = typeof on[name] === 'function' ? on[name](payload) : undefined
         requestRender()
@@ -325,6 +336,7 @@ export function createDomRenderer() {
                 // A prepared selection must finish before hover cleanup can dispatch.
                 refreshBlockHandleVisibility()
                 documentHost.syncTableClip(nodes)
+                documentHost.updateCommentLayerBounds?.()
               },
               initialActive: editor.state.doc.content.size > LARGE_DOCUMENT_SIZE,
               getSelectionNodes: () => readProjectionSelection(editor.state.selection) })
@@ -407,6 +419,7 @@ export function createDomRenderer() {
         getTheme: () => shell.root._larkDocTheme?.getTheme?.() || null,
         setTheme: (theme, contentTheme, preset) => shell.root._larkDocTheme?.setTheme?.(theme, contentTheme, preset) || null,
         hydrateOutline: outline => documentHost.hydrateOutline(outline),
+        refreshOutline: () => documentHost.refreshDocumentState(null, false),
         bindAITransaction: handler => editor?.on('transaction', handler),
         unbindAITransaction: handler => editor?.off('transaction', handler),
         addBeforeUnload: handler => viewWindow.addEventListener('beforeunload', handler),
@@ -433,6 +446,8 @@ export function createDomRenderer() {
         closeHistory: () => { state.historyOpen = false; workspaceController.focus() },
         createSnapshot: () => workspaceController.createSnapshot(),
         restoreSnapshot: id => workspaceController.restoreSnapshot(id),
+        restoreLegacyDraft: () => workspaceController.restoreLocalDraft({ legacy: true }),
+        exportLegacyDraft: () => workspaceController.exportLegacyDraft(),
         closeAI: () => workspaceController.closeAI(),
         removeAIImage: () => workspaceController.removeAIImage(),
         removeAIReference: () => workspaceController.removeAIReference(),
@@ -440,9 +455,12 @@ export function createDomRenderer() {
         setAIAction: value => workspaceController.switchAIAction(value),
         setAILanguage: value => { state.aiLanguage = value },
         setAIPrompt: value => { state.aiPrompt = value },
-        isAIChatCurrent: epoch => !destroyed && state.aiOpen && state.aiChatEpoch === epoch
-          && workspaceController.aiChatScopeValid(state.aiSelectionChat ? workspaceController._aiChatScope : workspaceController._aiImageScope),
-        startAI: () => workspaceController.startAI(state.aiAction),
+        isAIChatCurrent: epoch => {
+          const scope = state.aiSelectionChat ? workspaceController._aiChatScope
+            : state.aiImageChat ? workspaceController._aiImageScope : workspaceController._aiOwnerScope
+          return !destroyed && state.aiOpen && state.aiChatEpoch === epoch && workspaceController.aiChatScopeValid(scope)
+        },
+        startAI: () => workspaceController.generateAIPreview(),
         stopAI: () => workspaceController.stopAI(),
         sendAIChat: () => workspaceController.sendAIChat(),
         copyAIPreview: () => workspaceController.copyAIPreview(),
@@ -467,8 +485,12 @@ export function createDomRenderer() {
       reopenOutline.className = 'lark-doc-outline-reopen'
       reopenOutline.setAttribute('aria-label', '展开目录')
       reopenOutline.setAttribute('data-tooltip', '展开目录')
-      reopenOutline.appendChild(iconNode('outline-expand', 20))
-      reopenOutline.addEventListener('click', () => { state.outlineOpen = true })
+      reopenOutline.appendChild(iconNode('outline-expand', 18))
+      reopenOutline.addEventListener('click', () => {
+        if (!documentHost.outlineAvailable) return
+        state.outlineOpen = true
+        documentHost.$nextTick(() => shell.outlineHost.querySelector('.lark-doc-outline-heading button')?.focus({ preventScroll: true }))
+      })
       shell.outlineHost.parentNode.insertBefore(reopenOutline, shell.outlineHost)
 
       const render = () => {
@@ -478,10 +500,16 @@ export function createDomRenderer() {
         workspaceController.checkInitialization?.()
         workspaceController.syncImageAI()
         const projected = createWorkspaceViewState(state, props)
+        const persistenceTarget = workspaceController.persistenceTarget()
+        if (state.historyOpen) workspaceController.checkSnapshotOwner()
+        const localDraftAvailable = projected.persistenceEnabled && persistenceTarget.kind === 'local' && Boolean(persistenceTarget.key)
         const templateItems = state.templateItems || []
         const query = String(state.templateQuery || '').trim().toLocaleLowerCase()
         workspaceUi.update({
           ...projected,
+          localDraftAvailable,
+          localSnapshotsAvailable: state.editorConfig.features.history !== false &&
+            (localDraftAvailable || projected.persistenceEnabled && persistenceTarget.kind === 'provider'),
           compactHeader: documentHost.compactHeader,
           commentHistoryAvailable: documentHost.commentCanViewHistory?.() === true,
           maxLength: state.editorConfig.limits.maxLength,
@@ -501,6 +529,7 @@ export function createDomRenderer() {
           snapshots: state.snapshots,
           aiOpen: state.aiOpen,
           aiImageChat: state.aiImageChat,
+          aiDocumentChat: !!state.aiDocumentChat,
           aiCanRetry: !!workspaceController._aiLastChat,
           aiImage: state.aiImage,
           aiImageAvailable: !!workspaceController.getAIAdapter()?.supportsImages,
@@ -543,7 +572,6 @@ export function createDomRenderer() {
         shell.modeToast.hidden = !state.modeToast
         errorText.textContent = state.error
         shell.error.hidden = !state.error
-        reopenOutline.hidden = state.outlineOpen || !documentHost.featureEnabled('outline')
         shell.dropLine.style.display = state.dropPosition === null ? 'none' : ''
         shell.root.classList.toggle('is-image-file-dragging', state.dropPosition !== null && !state.dragging)
         shell.dropLine.style.top = `${state.dropLineTop}px`
@@ -552,6 +580,8 @@ export function createDomRenderer() {
         scheduleLargeDocumentLayout()
         if (editor?.state.doc.content.size > LARGE_DOCUMENT_SIZE) documentHost._backgroundGate.touch()
         documentHost.scheduleDocumentState(transaction)
+        if (workspaceController.initializingContent) return
+        const remote = props.collab?.isRemoteTransaction?.(transaction) || getTransactionMetadata(transaction)?.origin === TRANSACTION_ORIGINS.REMOTE
         snapshotAbort?.abort()
         const attributesOnly = transaction?.getMeta && (transaction.getMeta('larkDocBlockIds') || transaction.getMeta('larkDocIndentNormalized'))
         // Attribute normalization can invalidate an in-flight user snapshot.
@@ -570,7 +600,7 @@ export function createDomRenderer() {
             const payload = { ...snapshot, html: applyMediaHtmlMode(snapshot.html, resolveMediaOptions(state.editorConfig)) }
             contentChangePending = false
             state.html = snapshot.html
-            workspaceController.queueSave()
+            if (!remote) workspaceController.queueSave()
             emit('update', payload)
             emit('change', payload)
           }
@@ -586,7 +616,30 @@ export function createDomRenderer() {
         state.pendingChangeTimer = delay > 0 ? setTimeout(publish, delay) : null
         if (!delay) publish()
       }
-      const initialContent = props.initialContent == null ? state.html : props.initialContent
+      function mediaAction(action) {
+        const session = documentHost.session, handler = documentHost.onDocumentAction
+        const identity = session?._privateIdentityGeneration, auth = session?._authorizationGeneration
+        const documentId = session?.documentId, actorId = session?.user?.id
+        const current = () => !destroyed && !!actorId && !!documentId && session === documentHost.session &&
+          !session._destroyed && session.documentId === documentId && session.user?.id === actorId &&
+          session._privateIdentityGeneration === identity && session._authorizationGeneration === auth &&
+          session.can('canView') && shell.root.dataset.themePreset === 'feishu' && handler === documentHost.onDocumentAction &&
+          typeof handler === 'function' && Array.isArray(handler.supportedActions) && handler.supportedActions.includes(action)
+        const allowed = () => current() && (action === 'convert-image'
+          ? documentHost.writable() && isCommandEnabled(state.editorConfig, 'image', 'images')
+          : documentHost.featureEnabled('files') && (action === 'video-comment' ? documentHost.commentAllowed('create')
+            : session.can('canCopy') && evaluateOutputPolicy(session.getProvider('security')?.policy, 'copy').allowed &&
+              (action !== 'video-ai' || documentHost.featureEnabled('ai'))))
+        if (!allowed()) return null
+        return async (pos, node) => {
+          if (!allowed() || documentHost.editor?.state.doc.nodeAt(pos) !== node) return
+          try {
+            if (await handler({ action, pos, documentId, actorId, blockId: node.attrs.blockId }) !== false) return
+          } catch { /* 只提示失败，不自动重发 */ }
+          if (current()) documentHost.showDocumentToast('操作未完成', 'info')
+        }
+      }
+      const initialContent = state.html
       element.appendChild(shell.root)
       try {
         const preparedInitial = !documentHost.collabOptions && typeof initialContent === 'string'
@@ -617,15 +670,21 @@ export function createDomRenderer() {
             getIsvOptions: () => ({ onButtonAction: props.onIsvButtonAction, onCatalogJump: props.onIsvCatalogJump }),
             getImageOptions: () => {
               const comments = documentHost.commentProvider()
+              const convert = mediaAction('convert-image')
               return { enabled: isCommandEnabled(state.editorConfig, 'image', 'images'), aiEnabled: state.editorConfig.features.ai !== false,
                 commentEnabled: !!comments && !comments.isRemote && documentHost.commentAllowed('create'),
+                convert,
                 onAction: documentHost.runImageAction, onComment: documentHost.imageCommentsHandler(), canLoad: src => createNetworkPolicy(state.editorConfig.network).allows(src) }
             },
-            captureFileOwner() {
+            getVideoActions: () => Object.fromEntries(['video-reference', 'video-comment', 'video-ai'].map(key => [key, mediaAction(key)])),
+            captureFileOwner(scope) {
               const session = documentHost.session, documentId = session?.documentId
               const identity = session?._identityGeneration, actor = session?._privateIdentityGeneration, authorization = session?._authorizationGeneration
+              const principal = session?.user?.id, provider = session?.getProvider?.('authorization')
               return () => !destroyed && documentHost.session === session && !session?._destroyed && session?.documentId === documentId &&
-                session?._identityGeneration === identity && session?._privateIdentityGeneration === actor && session?._authorizationGeneration === authorization
+                session?._privateIdentityGeneration === actor && (scope === 'asset'
+                  ? session?.user?.id === principal && session?.getProvider?.('authorization') === provider
+                  : session?._identityGeneration === identity && session?._authorizationGeneration === authorization)
             },
             allowFileAction(action, url) {
               const session = documentHost.session
@@ -633,6 +692,7 @@ export function createDomRenderer() {
                 (action !== 'delete' || isBlockActionEnabled(state.editorConfig, 'delete'))
               if (action === 'copy' && !isBlockActionEnabled(state.editorConfig, 'copyLink')) return false
               if (url && !createNetworkPolicy(state.editorConfig.network).allows(url)) return false
+              if (action === 'preview') return session?.can?.('canView') !== false
               const capability = action === 'copy' ? 'canCopy' : 'canExport'
               return session?.can?.(capability) !== false && evaluateOutputPolicy(session?.getProvider?.('security')?.policy, action).allowed
             },
@@ -658,7 +718,14 @@ export function createDomRenderer() {
           // the CSS fast path is enabled (or removed) at the same boundary.
           onUpdate: ({ transaction }) => {
             if (editor?.storage.larkDoc?.pagedImport) return
-            if (!syncingTitleHeading && !workspaceController?.isReadonly() && firstHeadingTextEdited(transaction)) {
+            if (transaction?.docChanged && !workspaceController.initializingContent && !transaction.getMeta('larkDocBlockIds') &&
+              !transaction.getMeta('larkDocIndentNormalized')) {
+              workspaceController.retireInitialization()
+              if (!props.collab?.isRemoteTransaction?.(transaction) && getTransactionMetadata(transaction)?.origin !== TRANSACTION_ORIGINS.REMOTE) {
+                workspaceController.markPersistenceDirty()
+              }
+            }
+            if (!workspaceController.initializingContent && !props.independentTitle && !syncingTitleHeading && !workspaceController?.isReadonly() && firstHeadingTextEdited(transaction)) {
               const after = firstVisibleHeading(editor.state.doc)
               const afterText = after ? headingOutlineText(after.node) : null
               if (afterText !== null && afterText !== state.title) workspaceController?.setTitle(afterText)
@@ -730,6 +797,7 @@ export function createDomRenderer() {
         getJSON: () => editorController.getJSON(),
         getText: () => editorController.getText(),
         getTitle: () => workspaceController.getTitle(),
+        getBaselineRevision: () => props.baselineRevision,
         setTitle: value => { const changed = workspaceController.setTitle(value); if (changed) emit('update', { title: state.title }); return changed },
         setContent: (content, options) => workspaceController.setContent(content, options),
         setContentAsync: (content, options) => workspaceController.setContentAsync(content, options),
@@ -743,6 +811,7 @@ export function createDomRenderer() {
       }
       ;['insertContent', 'insertText', 'undo', 'redo', 'save', 'getWorkspace', 'callWorkspace', 'record', 'onReady',
         'queueSave', 'flushOnLeave', 'saveNow', 'setAutoSave', 'getAutoSave', 'storageFailure', 'toggleHistory', 'createSnapshot', 'restoreSnapshot',
+        'readLocalDraft', 'restoreLocalDraft',
         'importDocument', 'exportDocument', 'mapAI', 'currentAIContext', 'resetAIPreview', 'startAI', 'sendAIChat',
         'regenerateAI', 'stopAI', 'closeAI', 'openImageAI', 'openSelectionAI', 'removeAIImage', 'removeAIReference', 'copyAIPreview', 'acceptAI', 'insertAIResult', 'acceptReviewIssue',
         'ignoreReviewIssue', 'applyAIProposal'].forEach(method => { instance[method] = (...args) => workspaceController[method](...args) })
@@ -759,7 +828,7 @@ export function createDomRenderer() {
       })
       return {
         instance, root: shell.root, editor, state, workspaceController, editorController, workspaceUi,
-        cancelPendingChange: () => { changeAbort?.abort(); changeGeneration += 1; clearTimeout(state.pendingChangeTimer) },
+        cancelPendingChange: () => { contentChangePending = false; changeAbort?.abort(); changeGeneration += 1; clearTimeout(state.pendingChangeTimer) },
         resolveImageFile, stageUi: documentHost._stageUi, topBarUi: documentHost._topBarUi, toolbarUi: documentHost._toolbarUi,
         helpFabUi: documentHost._helpFabUi, outlineUi: documentHost._panelsUi?.outline,
         editorUiRegistry, viewWindow, props, requestRender, nativeHost: runtime,
@@ -784,6 +853,17 @@ export function createDomRenderer() {
     },
     update(handle, props = {}) {
       if (!handle?.instance || handle.destroyed) return
+      const has = key => Object.prototype.hasOwnProperty.call(props, key)
+      const ownerChanged = ['session', 'documentId', 'tenantId', 'storageNamespace'].some(key => has(key) && props[key] !== handle.props[key]) ||
+        has('user') && props.user?.id !== handle.props.user?.id
+      const previousOwnSession = !handle.props.session
+      if (ownerChanged) {
+        handle.workspaceController.contentOwnerGeneration++
+        handle.cancelPendingChange()
+        handle.workspaceController.cancelScheduledSave()
+        handle.state.snapshots = []
+        handle.state.historyOpen = false
+      }
       if (['session', 'documentId', 'uploader', 'uploadFile'].some(key => Object.prototype.hasOwnProperty.call(props, key) && props[key] !== handle.props[key])) handle.nativeHost.host.cancelFileUploads('document-change')
       if (['session', 'documentId', 'uploader', 'uploadImage'].some(key => Object.prototype.hasOwnProperty.call(props, key) && props[key] !== handle.props[key])) {
         handle.resolveImageFile.cancelAll('document-change')
@@ -797,14 +877,18 @@ export function createDomRenderer() {
       }
       if (Object.prototype.hasOwnProperty.call(props, 'readonly')) handle.instance.setReadonly(props.readonly === true)
       if (Object.prototype.hasOwnProperty.call(props, 'initialTitle')) handle.instance.setTitle(props.initialTitle)
-      if (Object.prototype.hasOwnProperty.call(props, 'session')) {
+      if (typeof props.authoritativeTitle === 'string') handle.state.title = props.authoritativeTitle
+      if (has('session') || ownerChanged && !handle.props.session) {
         const previous = handle.nativeHost.host.session
         previous?.detachEditor?.(handle.editor)
         handle.workspaceController.initializeSession()
         handle.editorController.session = handle.workspaceController.getSession()
         handle.workspaceController.getSession()?.attachEditor?.(handle.editor, handle.workspaceController.host.getDocumentAccess?.())
+        if (previousOwnSession && previous !== handle.workspaceController.getSession()) void previous?.dispose?.()
       }
       handle.nativeHost.updateProps()
+      handle.workspaceController.checkInitialization()
+      if (!handle.workspaceController._scheduledSaveScope?.current()) handle.workspaceController.cancelScheduledSave()
       handle.requestRender()
     },
     destroy(handle) {

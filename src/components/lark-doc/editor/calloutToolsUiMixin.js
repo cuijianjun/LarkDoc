@@ -5,6 +5,41 @@
 import { createCalloutTools } from '../../../ui/calloutTools'
 import { loadFeature, readFeature } from '../../../core/features/registry'
 
+function calloutActions(host) {
+  const root = host.$refs?.root, editor = host.editor
+  if (root?.dataset?.themePreset !== 'feishu' || root.ownerDocument.defaultView.innerWidth <= 760) return null
+  const { $from } = editor.state.selection
+  let depth = $from.depth
+  while (depth && $from.node(depth).type.name !== 'callout') depth--
+  if (!depth) return null
+  const node = $from.node(depth), from = $from.before(depth), range = { from, to: from + node.nodeSize }
+  const session = host.session, handler = host.onDocumentAction
+  const documentId = session?.documentId, actorId = session?.user?.id
+  const identity = session?._privateIdentityGeneration, auth = session?._authorizationGeneration
+  const current = () => !host._isDestroyed && !host._isBeingDestroyed && host.nativeScopeValid !== false &&
+    host.editor === editor && !editor.isDestroyed && host.writable() && host.featureEnabled('callouts') &&
+    host.session === session && session?.documentId === documentId && session?.user?.id === actorId &&
+    session?._privateIdentityGeneration === identity && session?._authorizationGeneration === auth &&
+    host.activeCalloutElement() === editor.view.nodeDOM(from) && editor.state.doc.nodeAt(from) === node &&
+    root.dataset.themePreset === 'feishu' && root.ownerDocument.defaultView.innerWidth > 760 && host.shareCan('canView')
+  const copy = () => host.contentCopyAllowed?.() && host.isBlockActionEnabled('copyLink')
+  const reference = () => copy() && actorId && documentId && handler === host.onDocumentAction &&
+    typeof handler === 'function' && Array.isArray(handler.supportedActions) && handler.supportedActions.includes('callout-reference')
+  const comment = () => host.commentEntryAvailable && host.isBlockActionEnabled('comment') && node.textContent.trim()
+  return {
+    node,
+    copy: copy() ? () => current() && copy() && host.copyBlockLink(range) : null,
+    comment: comment() ? () => current() && comment() && host.openHoveredBlockComment(range) : null,
+    reference: reference() ? async () => {
+      if (!current() || !reference()) return
+      try {
+        if (await handler({ action: 'callout-reference', documentId, actorId, pos: from, blockId: node.attrs.blockId }) !== false) return
+      } catch { /* 失败不重发 */ }
+      if (current()) host.showDocumentToast('引用未完成', 'info')
+    } : null,
+  }
+}
+
 export default {
   watch: {
     calloutEmojiOpen() { this.refreshCalloutTools() },
@@ -22,6 +57,20 @@ export default {
       if (this._calloutToolsUi) return
       const host = this.$refs.calloutToolsHost
       if (!host) return
+      const root = this.$refs.root
+      this._calloutEmojiClick = event => {
+        const element = event.target
+        if (!element.matches?.('.ProseMirror div[data-type="callout"]') || root.dataset.themePreset !== 'feishu' ||
+            root.ownerDocument.defaultView.innerWidth <= 760 || !this.writable() || !this.featureEnabled('callouts')) return
+        // 行首表情由 ::before 绘制，仅在图标范围内打开选择器。
+        const rect = element.getBoundingClientRect(), style = getComputedStyle(element, '::before')
+        const x = event.clientX - rect.left - element.clientLeft - parseFloat(style.left)
+        const y = event.clientY - rect.top - element.clientTop - parseFloat(style.top)
+        if (!(x >= 0 && x <= parseFloat(style.width) && y >= 0 && y <= parseFloat(style.height))) return
+        if (this.activeCalloutElement() !== element) this.editor.commands.setTextSelection(this.editor.view.posAtDOM(element, 0) + 1)
+        if (this.activeCalloutElement() === element) this.toggleCalloutEmoji()
+      }
+      root?.addEventListener('click', this._calloutEmojiClick)
       let ui
       const onReady = () => {
         if (!ui || this._calloutToolsUi !== ui || this._isDestroyed || this._isBeingDestroyed) return
@@ -51,6 +100,7 @@ export default {
       if (!visible) return { visible: false, emojiOpen: false }
       return {
         visible: true,
+        actions: calloutActions(this),
         style: this.calloutToolsStyle,
         color: this.calloutColor('color'),
         backgroundColor: this.calloutColor('backgroundColor'),
@@ -86,6 +136,7 @@ export default {
     },
     destroyCalloutTools() {
       if (!this._calloutToolsUi) return
+      this.$refs.root?.removeEventListener('click', this._calloutEmojiClick)
       this._calloutToolsUi.destroy()
       this._calloutToolsUi = null
     },

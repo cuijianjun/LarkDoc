@@ -1,4 +1,46 @@
 /* global globalThis */
+import { nextRevision } from './revision'
+
+const hostRequests = new WeakSet()
+const hostHeader = /^x-(?!(?:larkdoc|forwarded|original|ssl|real-ip|client-cert|http-method|host)(?:-|$))[a-z0-9][a-z0-9-]{0,62}$/i
+
+/** 仅向宿主登记的 Node API 发请求，每次发送前读取当前 key。Cookie 模式交给浏览器带 HttpOnly Cookie。 */
+export function createHostCredentialRequest(options = {}) {
+  const { mode, headerName, readCredential, csrfHeaderName, readCsrf } = options
+  const request = options.request || globalThis.fetch?.bind(globalThis)
+  const origin = globalThis.location?.origin
+  if (typeof options.apiBaseUrl !== 'string' || !options.apiBaseUrl.trim()) throw new TypeError('HOST_REQUEST_CONFIGURATION')
+  const base = new URL(options.apiBaseUrl, origin)
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || typeof request !== 'function' ||
+    (mode === 'cookie' ? base.origin !== origin || typeof csrfHeaderName !== 'string' || !hostHeader.test(csrfHeaderName) || typeof readCsrf !== 'function' :
+      mode !== 'header' || typeof headerName !== 'string' || (!/^authorization$/i.test(headerName) && !hostHeader.test(headerName)) || typeof readCredential !== 'function')) {
+    throw new TypeError('HOST_REQUEST_CONFIGURATION')
+  }
+  const apiPath = base.pathname.replace(/\/+$/, '') + '/editor/v1/tenants/'
+  const withCredential = async (input, init = {}) => {
+    if (typeof input !== 'string' && !(input instanceof URL)) throw new TypeError('HOST_REQUEST_TARGET')
+    const url = new URL(input, origin || base.origin)
+    const method = (init.method || 'GET').toUpperCase()
+    if (url.origin !== base.origin || url.username || url.password || url.hash || !url.pathname.startsWith(apiPath) ||
+      /%2f|%5c|%2e|\\/i.test(url.pathname) || !['GET', 'POST'].includes(method)) throw new TypeError('HOST_REQUEST_TARGET')
+    const headers = new Headers(init.headers)
+    const credentialName = mode === 'header' ? headerName : csrfHeaderName
+    if (headers.has('cookie') || headers.has('authorization') || headers.has(credentialName)) throw new TypeError('HOST_REQUEST_HEADERS')
+    if (init.signal?.aborted) throw new Error('HOST_REQUEST_ABORTED')
+    if (mode === 'header' || method === 'POST') {
+      let value
+      try { value = await (mode === 'header' ? readCredential() : readCsrf()) }
+      catch { throw new Error('HOST_CREDENTIAL_REQUIRED') }
+      if (typeof value !== 'string' || !value.trim() || value.length > 4096 || /[^\x20-\x7e]|,/.test(value)) throw new Error('HOST_CREDENTIAL_REQUIRED')
+      headers.set(credentialName, value)
+    }
+    if (init.signal?.aborted) throw new Error('HOST_REQUEST_ABORTED')
+    return request(url.href, { ...init, method, headers, credentials: mode === 'cookie' ? 'same-origin' : 'omit', cache: 'no-store', redirect: 'error' })
+  }
+  hostRequests.add(withCredential)
+  return withCredential
+}
+
 /**
  * 权限是能力集合。服务端返回的能力是最终判断，编辑器只用它控制按钮和
  * 交互；这样即使 UI 被绕过，后端仍可拒绝写入、评论或恢复版本。
@@ -85,13 +127,6 @@ const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(v
 const copy = value => JSON.parse(JSON.stringify(value))
 const atLeast = (value, minimum) => value.length > minimum.length || (value.length === minimum.length && value >= minimum)
 const digest = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value)
-function nextRevision(value) {
-  const digits = value.split(''); let carry = 1
-  for (let index = digits.length - 1; index >= 0 && carry; index--) {
-    const next = Number(digits[index]) + carry; digits[index] = String(next % 10); carry = next > 9 ? 1 : 0
-  }
-  return `${carry ? '1' : ''}${digits.join('')}`
-}
 function operationId(prefix) {
   if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') throw authorizationError('AUTHORIZATION_RANDOM_UNAVAILABLE')
   return `${prefix}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')}`
@@ -109,13 +144,14 @@ export function createHttpAuthorizationProvider(options = {}) {
   const mentions = new Map(), shares = new Map(), retiredMentions = new Set(), retiredShares = new Set(), controllers = new Set()
   const recoverableShares = new Map(), shareLinkAccessPorts = new Set()
   let generation = 0, disposed = false
+  let bootstrap = options.bootstrapCollaboration === true, firstTicket = null
   let settingsPromise, settingsPort, informationPromise, informationPort, accessPromise, accessPort, shareLinkPromise, shareLinkPort
   const canRecoverOperation = id => typeof id === 'string' && (recoverableShares.has(id) || settingsPort?.canRecover(id) || informationPort?.canRecover?.(id) || shareLinkPort?.canRecover(id) || accessPort?.canRecover?.(id))
   const contextChanged = id => Object.assign(authorizationError('AUTHORIZATION_CONTEXT_CHANGED', 'unknown'), id ? { operationId: id } : {})
   function checkContext(epoch, id) { if (disposed || epoch !== generation) throw contextChanged(id) }
   function checkRecord(record, records) { if (disposed || records.get(record.operationId) !== record) throw contextChanged(record.operationId) }
   function reset(reason) {
-    generation++
+    generation++; firstTicket = null
     if (reason !== 'authorization-required') { shareLinkAccessPorts.forEach(port => port.dispose?.()); shareLinkAccessPorts.clear() }
     settingsPort?.reset(reason)
     informationPort?.reset(reason)
@@ -136,7 +172,7 @@ export function createHttpAuthorizationProvider(options = {}) {
     const headers = { Accept: 'application/json' }
     if (body) {
       headers['Content-Type'] = 'application/json'
-      headers['X-CSRF-Token'] = required(typeof options.csrfToken === 'function' ? options.csrfToken() : options.csrfToken, 'csrfToken')
+      if (!hostRequests.has(request)) headers['X-CSRF-Token'] = required(typeof options.csrfToken === 'function' ? options.csrfToken() : options.csrfToken, 'csrfToken')
       if (body.operationId) headers['Idempotency-Key'] = body.operationId
     }
     checkContext(epoch)
@@ -192,10 +228,10 @@ export function createHttpAuthorizationProvider(options = {}) {
 
   async function documentAccess(method, input) {
     const epoch = generation; checkContext(epoch)
-    if (!['list', 'request', 'query', 'operation'].includes(method)) throw authorizationError('DOCUMENT_ACCESS_INVALID')
+    if (!['list', 'request', 'query', 'retry', 'operation'].includes(method)) throw authorizationError('DOCUMENT_ACCESS_INVALID')
     if (!accessPromise) accessPromise = import(/* webpackChunkName: "document-access" */ './document-access').then(module =>
       (accessPort = module.createDocumentAccessPort({ tenantId, docId, send, tenantUrl, operationId, error: authorizationError,
-        contextChanged, decimal, digest, requireIdentity: () => { if (disposed) throw contextChanged() } })))
+        contextChanged, decimal, digest, nextRevision, requireIdentity: () => { if (disposed) throw contextChanged() } })))
     const port = await accessPromise; checkContext(epoch)
     return port[method](input)
   }
@@ -206,7 +242,7 @@ export function createHttpAuthorizationProvider(options = {}) {
       (informationPort = module.createDocumentInformationPort({ tenantId, docId, send, tenantUrl, requireCapability, operationId,
         error: authorizationError, contextChanged, decimal, digest, nextRevision })))
     const port = await informationPromise; checkContext(epoch)
-    if (!['read', 'request', 'query', 'operation', 'observeGeneration', 'observeInformationRevision'].includes(method)) throw authorizationError('DOCUMENT_INFORMATION_INVALID')
+    if (!['read', 'readPanel', 'request', 'query', 'retry', 'operation', 'observeGeneration', 'observeInformationRevision'].includes(method)) throw authorizationError('DOCUMENT_INFORMATION_INVALID')
     return port[method](input)
   }
 
@@ -305,6 +341,22 @@ export function createHttpAuthorizationProvider(options = {}) {
     checkRecord(record, shares)
     requireCapability('canManagePermission')
     try {
+      if (record.body.items) {
+        const path = 'share-batch-operations'
+        const { data, status } = querying ? await send(`${path}/${encodeURIComponent(record.operationId)}`, undefined, true) : await send(path, record.body, true)
+        checkRecord(record, shares)
+        if (!querying && status >= 400 && status < 500) throw authorizationError(data?.code || 'SHARE_REQUEST_REJECTED', status)
+        const items = record.body.items, revision = items.reduce(value => nextRevision(value), record.body.expectedRevision)
+        if (status !== 200 || data?.status !== 'committed' || data.operationId !== record.operationId || data.tenantId !== tenantId ||
+          data.docId !== docId || data.authzVersion !== revision || !digest(data.requestHash) || typeof data.replayed !== 'boolean' ||
+          record.requestHash && data.requestHash !== record.requestHash || !Array.isArray(data.items) || data.items.length !== items.length ||
+          items.some((item, index) => Object.keys(item).some(key => item[key] !== data.items[index]?.[key]))) {
+          throw authorizationError('SHARE_RESULT_UNKNOWN', status)
+        }
+        record.status = 'committed'; record.requestHash = data.requestHash
+        return { status: 'committed', operationId: data.operationId, tenantId, docId, authzVersion: revision,
+          requestHash: data.requestHash, items, replayed: data.replayed }
+      }
       const path = `operations/${encodeURIComponent(record.operationId)}?${new URLSearchParams({ commandType: 'permission', ...(record.requestHash ? { requestHash: record.requestHash } : {}) })}`
       const { data, status } = querying ? await send(path, undefined, true, tenantUrl) : await send('share-operations', record.body, true)
       checkRecord(record, shares)
@@ -327,12 +379,12 @@ export function createHttpAuthorizationProvider(options = {}) {
     isRemote: true,
     async listMembers() {
       requireCapability('canManagePermission')
-      const data = await send('members')
+      const data = await send(options.enterpriseShareBatch === true ? 'members?includeDepartments=1' : 'members')
       requireCapability('canManagePermission')
       const known = ['document.read', 'document.write', 'comment.write', 'comment.resolve', 'version.read', 'version.create', 'version.restore', 'document.export', 'grant.manage']
       const validScopes = value => Array.isArray(value) && value.length <= 9 && new Set(value).size === value.length && value.every(scope => known.includes(scope))
       const id = value => typeof value === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(value)
-      if (!data || data.tenantId !== tenantId || data.docId !== docId || !decimal(data.authzVersion) || !Array.isArray(data.members) || data.members.length > 200) throw authorizationError('MEMBERS_RESULT_INVALID')
+      if (!data || data.tenantId !== tenantId || data.docId !== docId || !decimal(data.authzVersion) || !Array.isArray(data.members) || data.members.length > (options.enterpriseShareBatch === true ? 400 : 200)) throw authorizationError('MEMBERS_RESULT_INVALID')
       const seen = new Set()
       const members = data.members.map(member => {
         if (!member || !id(member.principalId) || seen.has(member.principalId) || !validScopes(member.scopes) || !Array.isArray(member.sources)) throw authorizationError('MEMBERS_RESULT_INVALID')
@@ -345,12 +397,31 @@ export function createHttpAuthorizationProvider(options = {}) {
           keys.add(key)
           return { originType: source.originType, sourceGrantKey: source.sourceGrantKey, sourceRevision: source.sourceRevision, scopes: source.scopes.slice(), revoked: source.revoked, sourceGap: source.sourceGap }
         })
-        return { principalId: member.principalId, scopes: member.scopes.slice(), sources }
+        if (member.kind !== undefined && (options.enterpriseShareBatch !== true || member.kind !== 'department' ||
+          !/^dept-[a-f0-9]{64}$/.test(member.principalId) || typeof member.displayName !== 'string' || !member.displayName ||
+          member.displayName.length > 128)) throw authorizationError('MEMBERS_RESULT_INVALID')
+        return { principalId: member.principalId, scopes: member.scopes.slice(), sources,
+          ...(options.enterpriseShareBatch === true ? { kind: member.kind || 'user', ...(member.kind ? { displayName: member.displayName } : {}) } : {}) }
       })
       return { tenantId, docId, authzVersion: data.authzVersion, members }
     },
     async getCapabilities() {
-      const data = await send('capabilities')
+      let data
+      if (bootstrap) {
+        bootstrap = false
+        const epoch = generation
+        const ticket = await provider.issueCollaborationTicket({ requestedScopes: ['document.read', 'document.write'], includeCapabilities: true })
+        checkContext(epoch)
+        data = ticket.authorization
+        if (data) {
+          if (data.tenantId !== tenantId || data.docId !== docId || data.principalId !== ticket.principalId ||
+            data.epoch !== ticket.epoch || data.authzVersion !== ticket.authzVersion || data.sourceGap !== false) {
+            throw authorizationError('AUTHORIZATION_INVALID_TICKET', null)
+          }
+          firstTicket = ticket
+        }
+      }
+      if (!data) data = await send('capabilities')
       const scopes = capabilitiesFromScopes(data.scopes)
       const explicit = data.capabilities && typeof data.capabilities === 'object' ? data.capabilities : data
       const hasExplicit = data.capabilities !== undefined || Object.keys(DENIED_CAPABILITIES).some(key => Object.prototype.hasOwnProperty.call(data, key))
@@ -362,7 +433,12 @@ export function createHttpAuthorizationProvider(options = {}) {
       if (!Array.isArray(input.requestedScopes) || input.requestedScopes.some(scope => typeof scope !== 'string' || !scope)) throw new TypeError('authorization: requestedScopes 必须是字符串数组')
       if (input.protocolVersion !== undefined && input.protocolVersion !== 'editor-crdt-v1') throw new TypeError('authorization: protocolVersion 无效')
       const requestedScopes = input.requestedScopes.slice()
-      const data = await send('collaboration-tickets', { requestedScopes, protocolVersion: 'editor-crdt-v1' })
+      const prepared = firstTicket
+      firstTicket = null
+      if (prepared && !input.includeCapabilities && Date.parse(prepared.expiresAt) > Date.now() + 1000 &&
+        prepared.scopes.length === requestedScopes.length && requestedScopes.every(scope => prepared.scopes.includes(scope))) return prepared
+      const data = await send('collaboration-tickets', { requestedScopes, protocolVersion: 'editor-crdt-v1',
+        ...(input.includeCapabilities === true ? { includeCapabilities: true } : {}) })
       const knownScopes = ['document.read', 'document.write', 'comment.write', 'comment.resolve',
         'version.read', 'version.create', 'version.restore', 'document.export', 'grant.manage']
       if (typeof data.ticket !== 'string' || !data.ticket || data.tenantId !== tenantId || data.docId !== docId ||
@@ -378,16 +454,66 @@ export function createHttpAuthorizationProvider(options = {}) {
       const epoch = generation
       requireCapability('canView')
       if (typeof input.query !== 'string' || input.query.length > 128 || input.query.includes('\0')) throw authorizationError('DOCUMENT_SEARCH_QUERY_INVALID', 400)
-      const data = await send(`document-search?query=${encodeURIComponent(input.query)}`)
+      const content = input.content === true
+      const data = await send(`document-search?query=${encodeURIComponent(input.query)}${content ? '&scope=content' : ''}`)
       checkContext(epoch); requireCapability('canView')
-      if (data.tenantId !== tenantId || data.docId !== docId || !Array.isArray(data.items) || data.items.length > 20) throw authorizationError('DOCUMENT_SEARCH_INVALID_RESPONSE')
+      const invalid = () => { throw authorizationError('DOCUMENT_SEARCH_INVALID_RESPONSE') }
+      if (data.tenantId !== tenantId || data.docId !== docId || !Array.isArray(data.items) || data.items.length > 20 ||
+        data.partial !== undefined && (!content || data.partial !== true)) invalid()
       const seen = new Set(), items = data.items.map(item => {
         if (!item || item.kind !== 'page' || typeof item.docId !== 'string' || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(item.docId) || seen.has(item.docId) ||
-          typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 255 || item.displayName.includes('\0')) throw authorizationError('DOCUMENT_SEARCH_INVALID_RESPONSE')
+          typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 255 || item.displayName.includes('\0')) invalid()
         seen.add(item.docId)
-        return { kind: 'page', docId: item.docId, displayName: item.displayName }
+        const row = { kind: 'page', docId: item.docId, displayName: item.displayName }
+        if (item.snippet !== undefined) {
+          const { before, match, after } = item.snippet || {}
+          if (!content || typeof before !== 'string' || before.length > 41 || typeof match !== 'string' || !match || match.length > 128 ||
+            typeof after !== 'string' || after.length > 69 || (before + match + after).includes('\0')) invalid()
+          row.snippet = { before, match, after }
+        }
+        return row
       })
-      return { tenantId, docId, items }
+      return { tenantId, docId, items, ...(data.partial ? { partial: true } : {}) }
+    },
+    async documentReferences(target, { graph = false } = {}) {
+      const epoch = generation, docKey = /^[A-Za-z0-9._-]{1,128}(?![\s\S])/
+      requireCapability('canView')
+      const invalid = () => { throw authorizationError('DOCUMENT_REFERENCES_INVALID_RESPONSE') }
+      if (target !== undefined && (graph || typeof target !== 'string' || !docKey.test(target))) invalid()
+      const query = graph ? '?graph=1' : target === undefined ? '' : `?target=${encodeURIComponent(target)}`
+      const data = await send('document-references' + query)
+      checkContext(epoch); requireCapability('canView')
+      if (data.tenantId !== tenantId || data.docId !== docId) invalid()
+      if (target !== undefined) {
+        if (data.targetDocId !== target || typeof data.allowed !== 'boolean') invalid()
+        return data.allowed
+      }
+      const entries = (list, limit = 200) => {
+        if (!Array.isArray(list) || list.length > limit) invalid()
+        const seen = new Set()
+        return list.map(item => {
+          if (typeof item?.docId !== 'string' || !docKey.test(item.docId) || seen.has(item.docId) || item.docId === docId ||
+            typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 255 || /\p{Cc}/u.test(item.displayName)) invalid()
+          seen.add(item.docId)
+          return { docId: item.docId, title: item.displayName }
+        })
+      }
+      if (data.partial !== undefined && data.partial !== true) invalid()
+      const result = { backlinks: entries(data.backlinks), mentioned: entries(data.mentioned), partial: data.partial === true }
+      if (graph) {
+        const nodes = entries(data.graph?.nodes, 512), ids = new Set([docId, ...nodes.map(node => node.docId)])
+        if (!Array.isArray(data.graph.edges) || data.graph.edges.length > 1536) invalid()
+        const seen = new Set()
+        const edges = data.graph.edges.map(edge => {
+          if (!ids.has(edge?.from) || !ids.has(edge?.to) || edge.from === edge.to) invalid()
+          const key = edge.from + '/' + edge.to
+          if (seen.has(key)) invalid()
+          seen.add(key)
+          return { from: edge.from, to: edge.to }
+        })
+        result.graph = { nodes, edges }
+      }
+      return result
     },
     resolveMentions(input = {}) {
       requireCapability('canView')
@@ -411,10 +537,27 @@ export function createHttpAuthorizationProvider(options = {}) {
     getMentionOperation: id => mentions.has(id) ? copy(mentions.get(id)) : null,
     requestShare(input = {}) {
       requireCapability('canManagePermission')
+      if (input.subjectKind !== undefined && input.subjectKind !== 'user') {
+        throw authorizationError('SHARE_SUBJECT_KIND_UNSUPPORTED', 'rejected')
+      }
+      if (input.invitation !== undefined) throw authorizationError('SHARE_INVITATION_OPTIONS_UNSUPPORTED', 'rejected')
       const id = input.operationId === undefined ? operationId('share') : required(input.operationId, 'operationId')
       if (retiredShares.has(id)) throw contextChanged(id)
       if (recoverableShares.has(id)) throw authorizationError('SHARE_QUERY_REQUIRED', 409)
-      const body = shareBody(input, id), prior = shares.get(id)
+      let body
+      if (input.items !== undefined) {
+        if (options.enterpriseShareBatch !== true || !Array.isArray(input.items) || input.items.length < 1 || input.items.length > 20 ||
+          input.items.some(item => !item || !['user', 'department'].includes(item.kind) ||
+            item.kind === 'department' && !/^dept-[a-f0-9]{64}$/.test(item.subject)) ||
+          new Set(input.items.map(item => item.subject)).size !== input.items.length) throw authorizationError('SHARE_INPUT_INVALID', 400)
+        const items = input.items.map(item => {
+          const value = shareBody({ ...input, ...item }, id)
+          return Object.freeze({ subject: value.subject, kind: item.kind, sourceGrantKey: value.sourceGrantKey, sourceRevision: value.sourceRevision })
+        })
+        const value = shareBody({ ...input, ...items[0] }, id)
+        body = { operationId: id, expectedRevision: value.expectedRevision, scopes: value.scopes, items: Object.freeze(items), revoked: value.revoked }
+      } else body = shareBody(input, id)
+      const prior = shares.get(id)
       if (prior) {
         if (JSON.stringify(body) !== JSON.stringify(prior.body)) throw authorizationError('IDEMPOTENCY_MISMATCH', 409)
         return share(prior, true)
@@ -436,6 +579,7 @@ export function createHttpAuthorizationProvider(options = {}) {
     querySharingSettingsOperation: id => sharingSettings('query', id),
     getSharingSettingsOperation: id => sharingSettings('operation', id),
     documentInformation,
+    documentInformationPanel: true,
     documentAccess,
     shareLink,
     getScope: () => Object.freeze({ tenantId, docId }),
