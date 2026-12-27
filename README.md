@@ -38,11 +38,11 @@ GitHub Pages 托管静态页面，服务器上传需要填写你自己的接口�
 
 流程图、时序图、甘特图、饼图、状态图和类图都保存在正文中。编辑源码后可直接保存，无需先点「预览图表」。宿主用 `doc.getJSON()` 保存正文，下次将原对象传给 `content`。如果保存 HTML，请保留代码块的换行、缩进和转义字符。
 
-本次图表修复已包含在 Windows 内网包 `0.14.15-intranet.1` 中。公开 npm 版 `0.14.15` 尚未包含这次修复。
+本次图表修复已包含在 Windows 内网包 `0.14.15-intranet.3` 中。公开 npm 版 `0.14.15` 尚未包含这次修复。
 
 ## 配置导入和导出格式
 
-以下示例适用于当前仓库源码和 Windows 内网包 `0.14.15-intranet.1`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
+以下示例适用于当前仓库源码和 Windows 内网包 `0.14.15-intranet.3`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
 
 在 `new LarkDoc({ ... })` 中加入以下配置，可只允许导入 Word 和 Markdown，按顺序提供 PDF、Word 和 JSON 导出。
 
@@ -60,12 +60,18 @@ importExport: {
 在可联网的 macOS 或 Linux 上，先用 Node 22.13+ 在仓库根目录执行 `npm ci`。打包机还需 Python 3，以及供 SDK 构建的 Node 14.21.3（见 `.nvmrc`）和 npm 8.19.4。准备好后，用 Node 22.13+ 执行以下命令。
 
 ```bash
-npm run pack:intranet:windows
+npm run pack:intranet:windows -- --revision 3
 ```
 
-产物位于 `dist-intranet/windows-<当前版本>-intranet.1/`，包含一份共用 SDK、Vue 2 + Webpack 4 和 Vue 3 + Vite 的 Windows x64 ZIP、安装说明和 SHA256 清单。两个 ZIP 都带 Node、npm、锁定的依赖缓存和 demo。内网机器解压后按随包说明运行 `npm i` 和 `npm run dev`。已有项目还需备齐自身的依赖。
+产物位于 `dist-intranet/windows-<当前版本>-intranet.3/`，包含一份共用 SDK、Vue 2 + Webpack 4 和 Vue 3 + Vite 的 Windows x64 ZIP、安装说明和 SHA256 清单。两个 ZIP 都带 Node、npm、锁定的依赖缓存和 demo。内网机器解压后按随包说明运行 `npm i` 和 `npm run dev`。已有项目还需备齐自身的依赖和缓存。
 
-如果构建用 Node 14 装在其他位置，可提前设置 `LARK_DOC_NODE14` 为可执行文件路径，也可以追加 `-- --node14 /绝对路径/bin/node`。同一 SDK 版本需要发新版内网包时，用 `-- --revision 2` 递增内网修订号。输出目录已存在时会停止。
+Windows 已有项目首次安装或升级时，将新 tgz 复制到项目的 `vendor/`，保留原锁文件和依赖目录，在项目根目录使用 npm 6.14.18 执行以下命令。
+
+```bash
+npm i 'lark-doc@file:./vendor/lark-doc-0.14.15-intranet.3.tgz' --save-exact --offline --no-audit --no-fund
+```
+
+如果构建用 Node 14 装在其他位置，可提前设置 `LARK_DOC_NODE14` 为可执行文件路径，也可以追加 `-- --node14 /绝对路径/bin/node`。同一 SDK 版本需要发新版内网包时，用 `-- --revision 4` 递增内网修订号。输出目录已存在时会停止。
 
 ## 文档怎么查
 

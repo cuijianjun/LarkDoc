@@ -58,11 +58,17 @@ importExport: {
 
 ## 3. 接入已有宿主
 
-将 SDK 文件放入项目根目录的 `vendor/`，备齐宿主自身的依赖，然后从项目根目录执行以下命令。
+首次安装和旧版升级用同一条命令。先停止开发服务，保留项目的 `node_modules` 和 `package-lock.json`。将压缩包里的 `vendor/lark-doc-{{SDK_VERSION}}.tgz` 复制到项目根目录的 `vendor` 文件夹，不要解开 tgz。
+
+在项目根目录打开 Git Bash 或 PowerShell，确认 `npm -v` 为 6.14.18，然后执行以下命令。
 
 ```bash
 npm i 'lark-doc@file:./vendor/lark-doc-{{SDK_VERSION}}.tgz' --save-exact --offline --no-audit --no-fund
 ```
+
+执行 `node -p "require('./node_modules/lark-doc/package.json').version"`，应显示 `{{SDK_VERSION}}`。再按项目原来的方式构建、启动。提交项目时保留新 tgz、package.json 和锁文件。
+
+SDK 已预编译，无需单独安装编辑器依赖。宿主项目仍需备齐自己的依赖及离线缓存。如果提示 `ENOTCACHED`，先补齐报错中指定的包和版本。若出现 `EPERM` 或 `ENOENT`，保留日志和锁文件，检查旧目录是否被占用或缺失，不要清空离线缓存。
 
 Vue 2 + Webpack 4 使用下面的 Options API 组件。Vue 3 将样式导入改为 `import 'lark-doc/style.css'`。注册组件后用宿主原有的 `npm run dev` 启动。
 

@@ -193,11 +193,22 @@ const filename = `${manifest.name.replace(/^@/, '').replace('/', '-')}-${intrane
 const tarball = path.join(out, filename)
 run(process.execPath, ['scripts/intranet/pack-bundled-sdk.mjs', '--sdk', sdk, '--sdk-sha256', bundle.sdk.sha256, '--installed-sdk', root, '--modules-root', modules, '--archives-bundle', archivesDir, '--out', tarball, '--work', path.join(work, 'stage'), ...contract, '--larkdoc-webpack4-tools', modules, '--private-version', intranetVersion])
 const stage = path.join(work, 'stage', 'package')
-// SDK files themselves must still match the source snapshot; only bundled
-// dependency syntax and the staged package manifest may change.
+// Only explicitly audited private runtime rewrites may differ from the original SDK.
+const changes = json(path.join(work, 'stage', 'compatibility-changes.json')).changed
+const rewrites = new Map()
+for (const change of changes) {
+  const prior = rewrites.get(change.file)
+  if (prior && prior.sha256 !== change.originalSHA256) throw Error('Broken rewrite audit: ' + change.file)
+  rewrites.set(change.file, { ...change, originalSHA256: prior ? prior.originalSHA256 : change.originalSHA256 })
+}
 for (const { path: file } of packed.files) {
   if (file === 'package.json') continue
-  if (!fs.readFileSync(path.join(root, file)).equals(fs.readFileSync(path.join(stage, file)))) throw Error('SDK payload changed during packaging: ' + file)
+  const source = fs.readFileSync(path.join(root, file))
+  const output = fs.readFileSync(path.join(stage, file))
+  if (source.equals(output)) continue
+  const change = rewrites.get(file)
+  if (!/^dist\/lark-doc(?:(?:-[^/]+)?\.common|-collab\.esm)\.js$/.test(file) ||
+      change?.originalSHA256 !== digest(source, 'sha256') || change.sha256 !== digest(output, 'sha256')) throw Error('SDK payload changed during packaging: ' + file)
 }
 checkSource()
 const files = []

@@ -69,11 +69,17 @@ Vue 2 修改后按 `Ctrl+C` 停止，再执行 `npm run dev` 并刷新。Vue 3 �
 
 ## 3. 接到已有项目（可选）
 
-已有项目需自行备齐原项目的依赖。把包内的 `vendor/lark-doc-{{SDK_VERSION}}.tgz` 复制到项目根目录的 `vendor` 文件夹，用项目原有的 npm 在根目录运行以下命令。
+首次安装和旧版升级用同一条命令。先停止开发服务，保留项目的 `node_modules` 和 `package-lock.json`。将压缩包里的 `vendor/lark-doc-{{SDK_VERSION}}.tgz` 复制到项目根目录的 `vendor` 文件夹，不要解开 tgz。
+
+在项目根目录打开 Git Bash 或 PowerShell，确认 `npm -v` 为 6.14.18，然后执行以下命令。
 
 ```bash
 npm i 'lark-doc@file:./vendor/lark-doc-{{SDK_VERSION}}.tgz' --save-exact --offline --no-audit --no-fund
 ```
+
+执行 `node -p "require('./node_modules/lark-doc/package.json').version"`，应显示 `{{SDK_VERSION}}`。再按项目原来的方式构建、启动。提交项目时保留新 tgz、package.json 和锁文件。
+
+SDK 已预编译，无需单独安装编辑器依赖。宿主项目仍需备齐自己的依赖及离线缓存。如果提示 `ENOTCACHED`，先补齐报错中指定的包和版本。若出现 `EPERM` 或 `ENOENT`，保留日志和锁文件，检查旧目录是否被占用或缺失，不要清空离线缓存。
 
 将同版本示例的 `demo/src/App.vue` 复制为项目的 `src/components/LarkDocDemo.vue`。去掉示例页底部的全局样式，保留编辑器 CSS 导入和销毁代码。在目标页面导入该组件，Vue 2 还需在 `components` 中注册，然后在模板里放入 `<LarkDocDemo />`。按原项目方式启动。
 

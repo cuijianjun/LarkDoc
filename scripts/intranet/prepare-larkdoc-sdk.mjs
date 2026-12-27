@@ -41,27 +41,62 @@ if (sdkManifest.exports?.['./collab']) {
   }
   sdkManifest.files = [...new Set([...(sdkManifest.files || []), 'collab.js'])]
 }
-write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Assign private intranet version, npm support and publish tag')
-const binaryFiles = new Set()
-const modulesRoot = sdk + '/node_modules'
-function collectBinaries(modules) {
-  for (const entry of fs.readdirSync(modules, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) throw Error('Do not transform symlinked dependencies')
-    if (!entry.isDirectory()) continue
-    const root = path.join(modules, entry.name)
-    const packages = entry.name.startsWith('@') ? fs.readdirSync(root).map(name => path.join(root, name)) : [root]
-    for (const directory of packages) {
-      if (!fs.existsSync(path.join(directory, 'package.json'))) continue
-      const pkg = json(path.join(directory, 'package.json'))
-      const bins = typeof pkg.bin === 'string' ? [pkg.bin] : Object.values(pkg.bin || {})
-      bins.forEach(bin => binaryFiles.add(path.resolve(directory, bin)))
-      const nested = path.join(directory, 'node_modules')
-      if (fs.existsSync(nested)) collectBinaries(nested)
-    }
+// The ESM build already ships a shared ProseMirror graph. Give CommonJS the
+// same graph and resolve collaboration against it, never a second PM runtime.
+const dist = path.join(sdk, 'dist')
+const pm = new Map(Object.entries(sdkManifest.browser).map(([file, name]) => [name, path.resolve(sdk, file)]))
+const pmName = id => id.replace(/^@tiptap\/pm\//, 'prosemirror-')
+const commonPath = name => './pm/' + path.basename(pm.get(name), '.js') + '.common.js'
+const { rollup } = require(path.join(tools, 'rollup'))
+const { nodeResolve } = require(path.join(tools, '@rollup/plugin-node-resolve'))
+const commonjs = require(path.join(tools, '@rollup/plugin-commonjs'))
+const modulesRoot = path.join(sdk, 'node_modules')
+const collab = 'lark-doc-collab'
+const input = Object.fromEntries([...pm.values()].map(file => ['pm/' + path.basename(file, '.js'), file]))
+if (sdkManifest.exports?.['./collab']) input[collab] = path.join(dist, collab + '.esm.js')
+const build = await rollup({
+  input,
+  external: id => pm.has(pmName(id)),
+  plugins: [nodeResolve({ rootDir: sdk, preferBuiltins: false }), commonjs()],
+  onwarn(warning, warn) {
+    if (warning.code === 'UNRESOLVED_IMPORT') throw Error(warning.message)
+    if (warning.code !== 'CIRCULAR_DEPENDENCY') warn(warning)
+  },
+})
+for (const format of input[collab] ? ['es', 'cjs'] : ['cjs']) {
+  const { output } = await build.generate({
+    format, exports: 'named', entryFileNames: '[name].common.js',
+    paths: id => format === 'es' ? './pm/' + path.basename(pm.get(pmName(id))) : commonPath(pmName(id)),
+  })
+  for (const chunk of output) {
+    if (chunk.type !== 'chunk' || !chunk.isEntry || chunk.dynamicImports.length) throw Error('Unexpected runtime chunk: ' + chunk.fileName)
+    if (format === 'es' && chunk.name !== collab) continue
+    const name = format === 'es' ? collab + '.esm.js' : chunk.fileName
+    write(path.join(dist, name), chunk.code, 'Precompile private runtime')
   }
 }
-collectBinaries(modulesRoot)
+await build.close()
+for (const name of fs.readdirSync(dist).filter(name => name.endsWith('.common.js'))) {
+  const file = path.join(dist, name)
+  const code = fs.readFileSync(file, 'utf8')
+  write(file, code.replace(/require\(["'](prosemirror-[\w-]+)["']\)/g,
+    (_, id) => 'require("' + commonPath(id) + '")'), 'Use private ProseMirror runtime')
+}
 
+// Retain third-party notices when removing the staging-only dependency tree.
+const notices = []
+for (const file of fs.readdirSync(modulesRoot, { recursive: true }).sort()) {
+  if (file.endsWith('.node')) throw Error('Unsupported native dependency: ' + file)
+  if (!/^(license|licence|notice|copyright)(\..*)?$/i.test(path.basename(file))) continue
+  const full = path.join(modulesRoot, file)
+  if (fs.statSync(full).isFile()) notices.push(file + '\n' + fs.readFileSync(full, 'utf8'))
+}
+write(path.join(dist, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n'), 'Retain dependency notices')
+fs.rmSync(modulesRoot, { recursive: true })
+delete sdkManifest.browser
+delete sdkManifest.bundleDependencies
+delete sdkManifest.dependencies
+write(sdk + '/package.json', JSON.stringify(sdkManifest, null, 2) + '\n', 'Use precompiled private runtime')
 function syntaxCompatible(code) {
   acorn.parse(code.replace(/\bimport\s*\(/g, '__dynamicImport('), { ecmaVersion: 2018, sourceType: 'module', allowReturnOutsideFunction: true, allowHashBang: true })
 }
@@ -71,7 +106,7 @@ function transpile(directory) {
     const file = path.join(directory, entry.name)
     if (entry.isSymbolicLink()) throw Error('Do not transform symlinked dependencies')
     if (entry.isDirectory()) { transpile(file); continue }
-    if (!/\.(?:js|mjs|cjs)$/.test(entry.name) || binaryFiles.has(file)) continue
+    if (!entry.name.endsWith('.common.js') && !entry.name.startsWith('lark-doc-collab.')) continue
     const code = fs.readFileSync(file, 'utf8')
     try { syntaxCompatible(code); continue } catch (_) { /* 旧版 Webpack 不支持的语法由下方 Babel 转换。 */ }
     const transformed = babel.transformSync(code, {
@@ -91,7 +126,7 @@ function transpile(directory) {
     write(file, output, 'Syntax-only ES2018 compatibility; no polyfill or module rewriting')
   }
 }
-transpile(sdk + '/node_modules')
+transpile(dist)
 if (syntaxErrors.length) throw Error(JSON.stringify(syntaxErrors))
 fs.writeFileSync(auditFile, JSON.stringify({ sdk, changed, total: changed.length }, null, 2))
-console.log(JSON.stringify({ changed: changed.length, syntaxTransforms: changed.filter(c => c.reason.startsWith('Syntax')).length, preservedCommandLineEntries: binaryFiles.size }))
+console.log(JSON.stringify({ changed: changed.length, syntaxTransforms: changed.filter(c => c.reason.startsWith('Syntax')).length }))

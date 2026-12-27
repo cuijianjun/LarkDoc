@@ -170,7 +170,7 @@ async function stageDemo(variant, stage, sdk, sdkIntegrity) {
   manifest.dependencies['lark-doc'] = sdkSpec
   delete lock.packages
   lock.lockfileVersion = 1
-  lock.dependencies['lark-doc'] = { version: sdkSpec, integrity: sdkIntegrity, requires: sdk.dependencies }
+  lock.dependencies['lark-doc'] = { version: sdkSpec, integrity: sdkIntegrity }
   await writeJSON(path.join(demo, 'package.json'), manifest)
   await writeJSON(path.join(demo, 'package-lock.json'), lock)
   await fs.writeFile(path.join(demo, '.npmrc'), demoConfig)
@@ -228,7 +228,10 @@ try {
   assert.equal(sdk.version, version)
   assert.equal(sdk.packageManager, 'npm@' + npmVersion)
   assert.equal(sdk.engines.npm, '>=' + npmVersion)
-  assert.deepEqual([...sdk.bundleDependencies].sort(), Object.keys(sdk.dependencies).sort())
+  for (const field of ['dependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies']) {
+    assert(!sdk[field], 'Unexpected runtime dependency field: ' + field)
+  }
+  assert(!sdkReport.files.some(file => file.path.split('/').includes('node_modules')))
   const readme = (await fs.readFile(new URL('./README-Windows.md', import.meta.url), 'utf8'))
     .replaceAll('{{SDK_VERSION}}', version)
   const beginnerReadme = (await fs.readFile(new URL('./README-新手安装.md', import.meta.url), 'utf8'))
