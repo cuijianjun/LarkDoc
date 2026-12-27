@@ -69,6 +69,11 @@ const build = await rollup({
 for (const format of input[collab] ? ['es', 'cjs'] : ['cjs']) {
   const { output } = await build.generate({
     format, exports: 'named',
+    // lib0's browser build uses Web Crypto. Node 14 has randomFillSync but no
+    // global crypto. Keep this binding local and avoid a browser crypto shim.
+    intro: chunk => format === 'cjs' && chunk.moduleIds.some(id => id.endsWith('/lib0/webcrypto.js'))
+      ? "const crypto = globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function' ? globalThis.crypto : { getRandomValues: bytes => module.require.bind(module)('crypto').randomFillSync(bytes) };"
+      : '',
     entryFileNames: format === 'es' ? '[name].esm.js' : '[name].common.js',
     chunkFileNames: 'lark-doc-collab-private-[hash].' + (format === 'es' ? 'esm' : 'common') + '.js',
     paths: id => format === 'es' ? './pm/' + path.basename(pm.get(pmName(id))) : commonPath(pmName(id)),

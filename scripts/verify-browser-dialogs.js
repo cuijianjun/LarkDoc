@@ -137,6 +137,7 @@ const measureEmbedDialog = () => {
     inputValue: input ? input.value : null,
     focused: input ? document.activeElement === input : false,
     footerOrder: footer ? [...footer.querySelectorAll('button')].map((button) => button.className) : [],
+    footerLabels: footer ? [...footer.querySelectorAll('button')].map(button => button.textContent.trim()) : [],
     confirmText: confirm ? confirm.textContent.trim() : null,
     confirmBg: confirm ? getComputedStyle(confirm).backgroundColor : null,
     rejected: confirm ? confirm.classList.contains('is-rejected') : null,
@@ -597,11 +598,12 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
 
   record('[内嵌] 输入框 class/aria-label/placeholder 齐备且打开即聚焦',
     !!embed && embed.inputLabel === '内嵌网页链接' && embed.inputType === 'text'
-    && embed.placeholder === '粘贴网页链接' && embed.focused === true,
+    && embed.placeholder === 'https://www.figma.com/...' && embed.focused === true,
     embed ? `${embed.inputLabel} type=${embed.inputType} ph=${embed.placeholder} focused=${embed.focused}` : '')
 
-  record('[内嵌] 底部只显示确认按钮',
-    !!embed && embed.footerOrder.length === 1 && /embed-dialog-confirm/.test(embed.footerOrder[0]),
+  record('[内嵌] 按采集 04 §4.3 顺序显示如何获取链接、查看示例、确认',
+    !!embed && embed.footerLabels.join('|') === '如何获取链接|查看示例|确认' &&
+      ['help', 'sample', 'confirm'].every((action, i) => embed.footerOrder[i] === 'lark-doc-embed-dialog-' + action),
     embed ? embed.footerOrder.join(' → ') : '')
 
   record('[内嵌] 初始「确认」不带 is-rejected',

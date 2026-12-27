@@ -193,6 +193,22 @@ const filename = `${manifest.name.replace(/^@/, '').replace('/', '-')}-${intrane
 const tarball = path.join(out, filename)
 run(process.execPath, ['scripts/intranet/pack-bundled-sdk.mjs', '--sdk', sdk, '--sdk-sha256', bundle.sdk.sha256, '--installed-sdk', root, '--modules-root', modules, '--archives-bundle', archivesDir, '--out', tarball, '--work', path.join(work, 'stage'), ...contract, '--larkdoc-webpack4-tools', modules, '--private-version', intranetVersion])
 const stage = path.join(work, 'stage', 'package')
+if (contract.length && intranetVersion) {
+  const consumer = path.join(work, 'consumer')
+  const installed = path.join(consumer, 'node_modules', manifest.name)
+  fs.mkdirSync(installed, { recursive: true })
+  run('tar', ['-xzf', tarball, '-C', installed, '--strip-components', '1'])
+  run(node14, ['-e', `
+    const assert = require('assert')
+    assert.strictEqual(typeof require('lark-doc').LarkDoc, 'function')
+    const { Yjs } = require('lark-doc/collab')
+    const anchors = require('lark-doc/collab/anchors')
+    assert.strictEqual(typeof anchors.createYjsAnchorCodec, 'function')
+    assert.strictEqual(typeof anchors.createEditorCommentAnchorCodec, 'function')
+    const doc = new Yjs.Doc()
+    doc.destroy()
+  `], { cwd: consumer, env: { ...cleanEnv, NODE_PATH: '' } })
+}
 // Only explicitly audited private runtime rewrites may differ from the original SDK.
 const changes = json(path.join(work, 'stage', 'compatibility-changes.json')).changed
 const rewrites = new Map()
