@@ -23,6 +23,14 @@ const renderer = read('src/mount/domRenderer.js')
 const optionsOf = (collab) => collabMixin.computed.collabOptions.call({ collab })
 
 describe('P6a · 编辑器侧的协同通道', () => {
+  it('按需协同加载复用同一模块与其 Yjs 工厂', async () => {
+    const { loadCollaboration } = await import('../../src/loadCollaboration')
+    const [first, second] = await Promise.all([loadCollaboration(), loadCollaboration()])
+    expect(first).toBe(second)
+    const ydoc = new first.Yjs.Doc({ gc: false })
+    try { expect(first.createCollabExtensions({ ydoc })).toHaveLength(1) }
+    finally { ydoc.destroy() }
+  })
   it('没传 collab → null（单机路径与 P5 逐字节一致）', () => {
     expect(optionsOf(null)).toBeNull()
     expect(optionsOf(undefined)).toBeNull()
@@ -53,18 +61,42 @@ describe('P6a · 编辑器侧的协同通道', () => {
     expect(mixinsLine).toContain('collabMixin')
   })
 
-  it('主入口不导出协同实现', () => {
+  it('主入口不导出 collab（协同走 lark-doc/collab 子入口，不装协同的宿主不加字节）', () => {
     const entry = read('src/index.js')
     expect(entry).not.toContain("from './collab")
     expect(entry).not.toContain('createCollabExtensions')
   })
 
-  it('公开 SDK 已移除协同子入口和对应发布预算', () => {
+  /**
+   * 09 §3.6 的第四个入口（`dist/lark-doc-collab.umd.min.js`）**决定不发**，理由见
+   * `docs/guide/collab-server.md`：UMD 协同会自带一份 prosemirror/tiptap，与 element 产物
+   * 混用即两个实例（instanceof 失效、ySyncPluginKey 不同对象 → 连上了但不同步）。
+   * 这条断言就是那个决定的看门人 —— 有人回来把它加回 exports，先让这里红一次。
+   */
+  it('不发 UMD 协同产物（只发 ESM 子入口）', () => {
     const pkg = JSON.parse(read('package.json'))
-    expect(pkg.exports['./collab']).toBeUndefined()
+    expect(pkg.exports['./collab']).toBeTruthy()
     const paths = JSON.stringify(pkg.exports)
     expect(paths).not.toMatch(/collab[^"']*umd/i)
+    // size 预算只有一条（ESM），没有第二条给 UMD 的
     const collabBudgets = pkg['size-limit'].filter((item) => /collab/i.test(item.path))
-    expect(collabBudgets).toHaveLength(0)
+    expect(collabBudgets).toHaveLength(1)
+    expect(collabBudgets[0].path).toBe('dist/lark-doc-collab.esm.js')
+  })
+})
+
+
+describe('顶栏协作模式文案', () => {
+  it.each([
+    [null, null, false, '单人编辑'],
+    [null, null, true, '阅读中'],
+    [{}, null, false, '单人编辑'],
+    [{ extensions: [] }, null, true, '阅读中'],
+    [{ extensions: [{ name: 'collaboration' }] }, null, false, '协作编辑'],
+    [{ extensions: [{ name: 'collaboration' }] }, null, true, '协作阅读'],
+    [null, { mode: 'collaborative' }, false, '协作编辑'],
+    [null, { mode: 'collaborative' }, true, '协作阅读'],
+  ])('依据实际协作接入和只读模式显示，不猜测在线人数 (%s/%s/%s)', (collab, session, effectiveReadonly, expected) => {
+    expect(collabMixin.computed.collaborationLabel.call({ collabOptions: optionsOf(collab), session, effectiveReadonly })).toBe(expected)
   })
 })

@@ -1,103 +1,138 @@
-# lark-doc 开发与维护手册
+# LarkDoc 开发与维护手册
 
-根目录只维护两份文档：[README](./README.md) 面向使用者，本文汇总当前开发约束、交付流程和上线记录。具体模块规格与可运行示例仍在各自目录维护。
+本文针对合并后的 `master`。接入应用先看 [README](README.md)，维护具体交互时查[开发专题](dev/00-INDEX.md)。排查问题先记录 Git SHA、构建入口、运行时、浏览器、主题、权限和输入文档。`1.0.0` 标记合并前的 `2372e24`，与 `package.json` 中的 npm 版本分开管理。
 
-- [当前架构与维护约束](#architecture)
-- [本地开发与验证](#development)
-- [SDK 与内网交付](#distribution)
-- [发布流程与记录规则](#release-process)
-- [变更与上线记录](#release-history)
-- [文档维护与历史追溯](#documentation)
+## 1. 从干净检出开始
 
-<a id="architecture"></a>
+使用仓库的 `package-lock.json`。Node 22.13+ 负责安装、Vitest、Vite 示例和工具脚本。`.nvmrc` 指定 Node 14.21.3，库和 Webpack 示例要在此运行时验证。构建机使用 npm 8.19.4，VitePress 使用 Node 20。还需 Python 3、Git 和浏览器。安装前用 `node -v` 和 `npm -v` 核对当前环境。
 
-## 当前架构与维护约束
+```bash
+git clone --branch master https://github.com/cuijianjun/LarkDoc.git
+cd LarkDoc
+nvm use 22
+npm ci
+npm run check:quick
+nvm use 14.21.3
+NODE_OPTIONS=--max-old-space-size=8192 npm run build:all
+npm run size
+python3 -m http.server 8080 --bind 127.0.0.1
+```
 
-- 编辑器基于 Tiptap / ProseMirror，默认使用原生 DOM renderer。库使用 Rollup；宿主继续使用原有 Webpack/Vite 与框架版本。当前约束以源码、锁文件和检查命令为准。
-- `src/core/` 承担文档模型与块能力，`src/editor/`、`src/workspace/` 管理状态与交互，`src/ui/` 创建 DOM，`src/mount/` 维护 `mount/update/destroy/getInstance/getRoot` 五动作契约；框架适配器只转接生命周期和属性。
-- 共享容器中的 UI 只操作自己的子树；优先复用 `src/ui/dom.js`、`src/ui/panels.js` 等现有原语。增量更新保留焦点、选区和悬停链，事件透传保留原事件的 `currentTarget`，条件段的 DOM、role 和 aria 语义保持一致。
-- 正文版本不混入评论、Presence、权限或 AI 临时状态。默认编辑器不启用多人协同；服务端保存、鉴权和协同由宿主按需接入，见[业务保存与 Provider 接入](./docs/guide/view-integration.md)。
-- 修改已有功能前查看[回归防护索引](./dev/04-回归防护清单.md)。异常应保留真实原因；异步加载失败、取消、重试、晚到结果及销毁都需要相应验证，不以静默 fallback 代替根因修复。
+访问 [Element 演示](http://127.0.0.1:8080/examples/element-demo.html)。修改源码后需重新构建有关入口。不要并发写同一份 `dist`。构建中变更输入会使指纹失效，构建器会拒绝记录该结果。
 
-<a id="development"></a>
+## 2. 从用户操作找到代码
 
-## 本地开发与验证
+| 责任 | 入口 | 修改时同时检查 |
+| --- | --- | --- |
+| 对外 API | `src/index.js`、`src/LarkDoc.js` | 生命周期、配置覆盖、事件、销毁、`package.json#exports` |
+| 原生挂载 | `src/mount/domRenderer.js`、`src/editor/nativeEditorHost.js` | 工作区投影、宿主引用、监听器解绑、焦点与热更新 |
+| 框架接入 | `src/adapters/`、`src/web-component/`、`src/legacy-vue/` | props 更新、重复挂载、事件转发、Shadow DOM |
+| 文档结构 | `src/core/blocks/`、`src/core/documentValidation.js`、`src/core/documentSections.js` | JSON 校验、HTML 解析和输出、旧文档、稳定块 ID、列表与折叠 |
+| 编辑命令 | `src/core/commands/`、`src/components/lark-doc/editor/` | 斜杠、加号、快捷键、划词、块菜单、表格和移动触控共用的权限与撤销边界 |
+| 视图 | `src/ui/`、`src/components/lark-doc/lark-doc.css`、`src/styles/` | DOM 节点复用、浮层定位、暗色、窄屏、只读、输入法、键盘与减弱动态效果 |
+| 工作区 | `src/workspace/WorkspaceController.js`、同目录的业务方法 | 文件、草稿、模板、快照、打印、AI、异步请求归属和取消 |
+| 大文档与导入 | `src/editor/pagedDocumentSource.js`、`src/editor/pagedDocumentImportRuntime.js` | 确认前正文变化、只读切换、失败项重试、回滚与完整内容导出 |
+| 数据与协作 | `src/session/`、`src/providers/`、`src/collab/` | 文档和用户隔离、权限撤销、连接重建、评论锚点、未知写入的原编号 |
+| 交付 | `rollup.config.mjs`、`scripts/`、`.github/workflows/` | 多入口、动态依赖、浏览器语法、资源清单、压缩大小与示例 |
 
-**只想在应用里使用编辑器**：打开[统一示例中心](https://cuijianjun.github.io/LarkDoc/examples/)，选择一个环境。安装、引入、配置和可运行代码都在对应页面。
+界面状态从配置和会话投影到 DOM。组件适配层负责对接宿主，正文修改走编辑器事务。换文档、切换身份、权限变化和实例销毁后，未完成请求必须重新校验归属。遇到结果未知的写操作，先查询原请求，避免重发产生重复数据。
 
-**准备修改本仓库源码**：按[本地开发与验证](./docs/guide/development.md)依次完成安装、库构建、六环境预览和检查。完整操作集中在这一页。
+## 3. 功能开发与兼容约束
 
-| 目录 | 内容 |
+1. 在 `src/components/lark-doc/larkDocConfig.js` 查默认值、白名单与合并逻辑。入口可见性、命令可用性和服务端授权分别验证。隐藏顶栏时默认使用“更多”，独立“文档操作”通过 `layout.documentActions` 选择。
+2. 新增正文属性时同步声明 schema、校验和序列化。用 JSON 重载、HTML 往返、旧版本样本和非法属性验证。涉及标题与列表时检查两侧列表项、起始编号、任务勾选、续段和撤销。图表要覆盖编辑后不预览直接保存。
+3. 新增菜单时同时测试鼠标进入与移出、点击、Escape、Tab、滚动、视口边缘和中文输入法组合键。全屏或折叠重排要保留输入节点与焦点。旧内核替换节点用 `src/utils/replaceChildren.js`，避免修改宿主原型。
+4. 文件导入在确认后才锁定正文。读取期间核对编辑器、文档、权限和会话。导出需校验格式、输出策略和授权，打印失败也要清理打印样式并恢复折叠。翻译结果在复制授权被撤销时应失效。
+5. 需要服务端的能力使用 Provider 或宿主回调。开发样例与真实验收分别记录。业务接口的身份认证、存储、审计和幂等由后端执行。请勿将密钥、客户文档或机器路径写入公共示例。
+6. 依赖 ProseMirror 实例身份的代码须使用同一模块图。协作与锚点使用独立入口。新增动态入口要核对包导出、构建目标、懒加载白名单、离线打包和真实消费者。
+
+## 4. 验证顺序
+
+先写能复现问题的用例，再修复并运行受影响检查。跨入口、共享模型或发布变更执行完整矩阵。完整测试依赖已经构建的 CJS、Element、协同和插件产物。
+
+```bash
+nvm use 22
+npm run test:affected -- test/unit/workspace-controller.test.js
+npm run check:quick
+npm run check:code
+npm run check
+npm run verify:list
+```
+
+| 命令 | 核验内容 |
 | --- | --- |
-| `src/` | 编辑器、工作台、上传器和框架适配器 |
-| `docs/examples/` | 六个环境的说明页和真实最小应用源码 |
-| `docs/` | 使用手册与文档站 |
-| `dev/` | 修改各模块时需要遵守的开发约束 |
-| `test/`、`scripts/` | 测试、构建与发布工具 |
+| `check:quick` | 架构边界、已有契约的新鲜度、lint |
+| `check:code` | 文档及工作区、AI、架构、单元与构建契约 |
+| `check` | 部署依赖、代码、主题、lint、产物完整性、旧语法、体积和压缩文件 |
+| `verify:all` | 实际浏览器交互。启动下述宿主后执行 |
+| `npm run size` | 按 `package.json` 的预算计算构建图。区分首屏、共享依赖与延迟加载 |
 
-库兼容构建使用 Node 14.21.3；完整测试和 Vite 示例使用 Node 22.13.0+；文档站独立使用 Node 20。
-应用继续使用自己的工具链。具体命令与顺序见上面的开发页，不要直接用 Node 14 跑 Vitest 或 Vite 7。
+需要兼容宿主时，准备包含 Vue 2 演示源码的 `vue2-webpack-node14` 工程。验证宿主只读该工程。完成 `npm run check` 后，在相同 Node 22 环境核对指纹。脚本依赖匹配版本的 Vue 2 和模板编译器，可直接复用示例工程安装的依赖。另开终端执行浏览器检查，结束后停止服务。
 
-日常按[开发导航](./dev/00-INDEX.md)选择相关章节。发布规则见[发布说明](./dev/07-发布.md)，当前版本以 `package.json` 为准。
+```bash
+node scripts/demo-build-examples.mjs --install
+NODE_PATH="$PWD/docs/examples/apps/vue2-webpack4/node_modules" \
+  LARK_DOC_DEMO_HOST=/path/to/vue2-webpack-node14 PORT=8877 node scripts/verify-host.mjs --current
+# 另一个终端，指向装有 playwright-core 的 node_modules 及本机浏览器
+export NODE_PATH=/path/to/node_modules
+export PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome
+BASE_URL=http://127.0.0.1:8877/lark-doc npm run verify:all
+```
 
-线上文档面向 SDK 调用者。本地开发、[历史性能验收](./docs/guide/performance.md)与[文档站部署](./docs/guide/deployment-docs-site.md)只在仓库维护，不编译进线上页面或搜索索引；修改相关能力时仍需同步这些源文件。
-
-Windows 双宿主离线交付使用 [README 中的打包命令](./README.md#打包-windows-内网交付)。Vue 2 和 Vue 3 都可在内网解压后用 npm 安装。已有应用的 Vue、Webpack/Vite 和业务依赖由原项目准备。Linux 静态文档单独打包。
+查看[浏览器验证说明](docs/guide/browser-verification.md)。先确认页面加载的提交与当前源码一致，再分析断言。端口不可达、测试跳过、缺少外部凭据或未运行的真机检查均需独立记录。
 
 <a id="distribution"></a>
 
-## SDK 与内网交付
+## 5. SDK 与内网交付
 
-以下命令用于准备尚未交付的新候选，版本示例说明两类包的关系。已发布的 `0.14.6` 和已交付的 `0.14.6-intranet.1` 保留原文件及校验码；后续修复应使用新的未发布版本，不覆盖旧包。
+- [构建产物](docs/guide/build-artifacts.md)列出 ESM、CJS、Element、框架适配、协同和功能区块。仅调试一个入口可运行 `npm run build:esm`、`build:cjs`、`build:element` 或 `build:collab`。交付前恢复 `build:all`。
+- 普通 SDK 用 `npm pack` 打包，先用新工程安装生成的 tgz，确认样式、入口和资源可达。静态托管应保持完整目录结构，先上传区块和字体，再切换引用入口。
+- Windows 内网交付在联网的 macOS 或 Linux 上以 Node 22 运行 `npm run pack:intranet:windows -- --revision 4`。按版本选择未占用的修订号。用随包校验清单核对文件，分别在受支持的 Windows x64 宿主验证 Vue 2、Vue 3、离线启动、编辑、保存和重开。详见[迁移手册](docs/guide/intranet-migration.md)。
+- [协同服务](docs/guide/collab-server.md)单独部署。只交付编辑器或文档站不会自动开通上传、账号、存储、协作和 AI 服务。
 
-公开 SDK 使用仓库的 `pack:sdk`。先按[本地开发与验证](./docs/guide/development.md)安装固定开发依赖，将 `LARK_DOC_NODE14_DIR` 设为本机 Node 14.21.3 的 `bin` 目录，再用 Node 22+、Python 3 执行以下命令。
+## 6. 文档站构建与发布
 
-```bash
-npm run pack:sdk -- --out /tmp/larkdoc-sdk --work /tmp/larkdoc-sdk-work \
-  --node14 "$LARK_DOC_NODE14_DIR/node"
-```
-
-输出目录和工作目录必须在仓库外，使用新目录，不能覆盖已交付版本。默认生成公开版 `lark-doc-<当前版本>.tgz`，保留 external 依赖，由宿主安装并共享；`scripts/release.sh` 只发布经过验证的这份公开 tgz 为 `latest`。
-
-Windows 离线交付统一从仓库根目录执行以下命令。
+修改对外行为时同步更新 `docs/guide/`、`docs/blocks/` 和相关示例。示例应用位于 `docs/examples/apps/`。与 [Pages 工作流](.github/workflows/deploy-docs.yml) 一致的本地流程如下。
 
 ```bash
-npm run pack:intranet:windows
+nvm use 22
+npm ci
+node scripts/demo-build-examples.mjs --install
+nvm use 14.21.3
+NODE_OPTIONS=--max-old-space-size=8192 npm run build:all
+node scripts/demo-sync-vendor.mjs
+node scripts/demo-sync-vendor.mjs --check
+node scripts/demo-build-examples.mjs --webpack
+nvm use 22
+node scripts/demo-build-examples.mjs --vite
+node scripts/demo-build-examples.mjs --check
+nvm use 20
+npm ci --prefix docs
+npm --prefix docs run docs:build
 ```
 
-命令通过 `pack:sdk` 构建自包含 SDK，并按示例锁文件为 Vue 2 与 Vue 3 准备 Windows x64 的 Node、npm 和离线缓存。宿主 ZIP 带对应 demo、同一份 SDK、Git Bash 安装说明及 SHA256 清单。
+VitePress 输出到 `docs/.vitepress/dist/`。Pages 基路径为 `/LarkDoc/`，自托管可用 `DOCS_BASE` 设置子目录。推送命中工作流路径的 master 变更后，核对对应 SHA 的 CI 与 Pages 任务，访问[线上首页](https://cuijianjun.github.io/LarkDoc/)、配置页和示例，确认静态资源与动态区块均来自本次构建。详见[文档站部署](docs/guide/deployment-docs-site.md)。
 
-不要再次对完整内网 SDK 执行普通 `npm pack`：它可能裁掉仅通过 peer 引入的包。也不要直接在源码目录执行 `npm publish`；源码发布保护会阻止此操作。正式发布使用[发布脚本](./dev/07-发布.md)，发布的是经过验证的公开 tgz；内网包使用独立版本供离线交付或公司 npm 使用。
+## 7. 回退与历史
 
-验收时用最终 ZIP 从空目录解压，在断网的 Windows Git Bash 下用随包 npm 执行 `npm i`，再验证 `npm run dev` 和 `npm run build`。记录版本、锁文件、SHA256 和实际结果。
-
-文档服务器只需要静态站点与 Nginx。联网出包机使用 Node 20，并在库、示例和文档依赖准备完成后执行：
-
-```bash
-bash scripts/pack-docs.sh --base / --skip-install --out /tmp/larkdoc-docs
-```
-
-把生成目录中的 `site.tar.gz`、`nginx-docs.conf`、`INSTALL-内网.md` 和 `sha256.txt` 单独交给 Linux 运维；无需带前端 `node_modules`。按生成的安装说明调整域名、目录和端口，先校验新目录，再切换站点，保留旧版本方便回退。维护文档仍保留在仓库，调用者不关心的开发资料不进入线上导航或搜索。
-
-<a id="release-process"></a>
-
-## 发布流程与记录规则
-
-1. 每次开发或修复完成，在下方“未发布”增加一条用户可见变化，附对应提交和已完成的验证。内部重构、文档调整也应标明范围。
-2. 发布前汇总该次实际包含的提交，确认兼容性或迁移要求；按[发布说明](./dev/07-发布.md)完成相应验证和审查，再执行获得授权的推送、npm 发布或站点部署。
-3. 各渠道成功后，将相应条目归入“版本号｜日期”，分别记录 npm、内网交付、文档/Demo 的实际状态、源码提交/标签及验证结果。部分渠道未完成时保留明确状态，不将整次发布写成完成。
-4. 仅提交到本地 master 的改动继续留在“未发布”。SDK 版本、文档站和内网包可以独立交付；文档上线不要求重复发布 npm，内网包不作为公开 `latest`。
-
-单次记录包含：新增功能、问题修复、兼容/使用变化、提交与标签、实际发布渠道、验证范围与已知限制。没有变化的类别可以省略；历史耗时不充当新版本的性能验证。`package.json` 的版本号不代表本地 master 上的所有提交都已对外发布。
+先确认错误层级。文档站可重新部署上一个已验证的静态构建。应用依赖回退到已验证的 tgz 和锁文件。源码回退应通过可审查的还原提交，保留共享历史。需要对照合并前的 master 时执行 `git show 1.0.0`。回退 UI 前检查新属性、协同记录和迁移兼容性，防止旧版重写数据。
 
 <a id="release-history"></a>
 
 ## 变更与上线记录
 
-### 未发布
+### 本次 master 合并
 
-- **0.14.15 候选（2026-12-15）**。基于 `cd59b79`，窄屏「更多」增加文档操作分组，导入导出按配置排序，`pdf` 兼容 `print`，仅打印当前正文。功能演示随仓库构建。当前版本不提供 `lark-doc/collab` 子入口。Windows 包 `0.14.14-intranet.6` 已单独验收，公开 npm 状态以 registry 为准。
+- 版本基线为合并前的 `1.0.0`，开发线从 `355e02a` 接续。可用 `git diff --stat 1.0.0..master` 查看净变化，用 `git log --first-parent master` 核对合入顺序。
+- 编辑体验保留桌面和窄屏文档操作、帮助与模式入口开关、列表与标题互转、表格行列选择、图表源码和离线渲染。原有页面依赖独立文件按钮时，检查 `layout.documentActions`。
+- SDK 保留协同与锚点子路径。部署前分别核对标准包和内网包中的入口、共享依赖与动态分块。Web Component 需同时验证先注册再传参、先传参再加载运行时两种挂载顺序。
+- 先核对远端提交，再核对该提交的 Actions 和 Pages。npm 与 Windows 交付需另行记录版本、校验值及验收结果。下方历史记录按当时版本保留。
 
+### 历史开发记录（以对应提交为准）
+
+- **开发文档**。更新当前分支预览、Vue 3 示例、Docker 后端联调和提交前检查的入门步骤，补充按入口构建、按改动选择检查和产物验证。
+- **master合入说明（2026-11-15）**：下列v5–v23是master原工作区的历史测量；本轮合入dev后需重新验证，不能当作新集成结果。合并前dev路径说明另保留如下。
+- **大文档与图片交互增量（历史测量与当前路径分列）**：此前 30M 本地压测为 31,891,759 bytes、52,144 blocks、408 段、mount 7.79s、input 1.45s、程序化滚动 6 FPS、toolbar 1.23s、pageErrors 0；这是历史版本/CSS 的记录，不是当前 dev 的性能验收，固定 intrinsic CSS 曾退至 4 FPS 并已撤回。2026-11-15 T072 将 128 顶层块段模型/typed-array Worker 接回生产挂载、替换、刷新和销毁路径，补 abort/旧文档隔离；大文档默认 debounce 的 change 使用现有缓存合作快照，显式 changeDebounce:0 保持同步。根节点仍只保留段元数据，完整 ProseMirror DOM 与选区映射保留；这不是虚拟化，也不代表 60 FPS 已达标。当前路径的 2000 块 jsdom 无布局样本及不变块只序列化一次由 document-snapshot 测试记录；30M 真浏览器当前帧率仍待独立验收。
 - **2026-11-20 master 可见功能验收 · 0.14.12 候选**。窄屏「更多」保留四种对齐、选中反馈与关闭后焦点，高图滚出顶部后图片工具条仍可编辑。双吸顶栏按顶栏实测高度衔接。在 320、393、1440px 验证吸顶与图片操作。热更新保留宿主保存总闸，启用保存的实例可重开恢复正文。最终 Chrome 工具栏 60/60、宿主配置 11/11、分页 58/58、AI 11/11。全量 Vitest 110 文件，3,129 项通过、1 项跳过。离线、包契约、lint、架构和主题通过。Node 14 产物 25/25，指纹 `1ac085f4`。2,000 块性能门禁 7/7，冷就绪 1,474 ms、首个实际输入 850 ms、击键 P95 130 ms、滚动 60.3 FPS。证据及 AI 接入验证范围见 [Spec Kit 验收任务](./specs/008-master-visible-acceptance/tasks.md)。
 
 - **2026-11-19 插入菜单、分页块柄、链接失败恢复和 AI 接入**。斜杠默认高亮正文，静止指针不会覆盖默认高亮，支持鼠标和键盘切换。加号打开时不预选，键盘首次 ↓ 高亮一级标题。分页验收按可访问菜单名定位并校验标题的真实对齐结果。链接和内嵌对拒绝输入提供无障碍状态，正文与草稿可保留后重试。AI 支持仅接口地址或 `baseurl` 与 `api_key`，直连默认模型为 `gpt-4o-mini`。HTTP 失败不进入生成预览，错误遮蔽请求密钥，取消后的迟到响应不再读取。增量单测 687 项，Chrome 菜单 82/82、分页 58/58、链接与内嵌 74/74、AI 11/11。性能门禁 7/7，2,000 块首个实际输入 919.1 ms，P95 击键 125 ms。Node 14 产物 25/25（`18926066`）。详见 [Spec Kit 验收任务](./specs/008-master-visible-acceptance/tasks.md) 与 [AI 接入指南](./docs/blocks/ai.md)。

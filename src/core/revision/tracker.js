@@ -300,6 +300,7 @@ export const LarkDocRevisionTracker = Extension.create({
   addProseMirrorPlugins() {
     const storage = this.storage
     const editor = this.editor
+    const isRemoteTransaction = this.options.isRemoteTransaction
     // IME 组字期间记账：`compositionend` 后一次性补 mark（区间是新文档坐标）。
     let pending = []
     let compositionBound = false
@@ -364,7 +365,8 @@ export const LarkDocRevisionTracker = Extension.create({
           return selection.eq(newState.selection) ? null : newState.tr.setSelection(selection).setMeta(REVISION_SKIP_META, true).setMeta('addToHistory', false)
         }
         // 别人补的 / 自己补的 / 宿主显式跳过的，一律不碰。
-        const blocked = transactions.some((tr) => isHistoryTransaction(tr) || tr.getMeta(REVISION_TRACK_META)
+        const blocked = transactions.some((tr) => (typeof isRemoteTransaction === 'function' && isRemoteTransaction(tr))
+          || isHistoryTransaction(tr) || tr.getMeta(REVISION_TRACK_META)
           || tr.getMeta(PAGED_IMPORT_META)
           || getTransactionMetadata(tr)?.origin === TRANSACTION_ORIGINS.RESTORE
           || tr.getMeta(REVISION_SKIP_META)

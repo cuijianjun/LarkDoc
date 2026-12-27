@@ -9,7 +9,7 @@ const evidenceDir = process.env.LARK_DOC_EVIDENCE_DIR || '/tmp/lark-doc-v12e'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined })
   const page = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
   page.setDefaultTimeout(10000)
   const errors = []

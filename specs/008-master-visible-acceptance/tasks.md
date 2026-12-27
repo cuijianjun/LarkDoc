@@ -20,6 +20,7 @@
   - [x] E3 · 图片顶部滚出时仍可点击图片工具条，滚回后恢复原锚点。
 - [x] F · 模板、演示、保存、导入导出、打印、宽窄屏主题与帮助。
   - [x] F1 · 热更新保留宿主持久化配置，启用保存的实例可重开并恢复实际正文。
+  - [x] F2 · 桌面紧凑顶栏从「⋯ → 导入」打开格式选择，保留 master 格式和大文件管线。
 - [x] G · 实际可见的 AI 和修订，依当前宿主配置核对能力与反馈。协同、评论、分享暂缓。
   - [x] G1 · 接口地址与 baseurl/api_key 直连均可执行，失败可见、密钥无回显、重试成功。
 - [x] P · 固定工作负载下的冷加载、首屏可输入、击键长尾、长文滚动、保存、内存与构建大小。
@@ -105,3 +106,241 @@
 - 最终产物的 Chrome 工具栏 60/60、宿主配置 11/11、查找 11/11、分页 58/58、AI 11/11。Chrome 热更新和重开确认保存总闸持续生效，启用保存的实例恢复了实际编辑的正文。保存相关增量 3 文件 98 项。AI 请求与失败恢复使用本地协议夹具，真实模型及外部宿主服务由接入方配置。
 - 固定 2,000 块、seed 42、30 次击键的性能门禁 7/7。冷导航至编辑器就绪 1,474.3 ms，首个实际输入 850.3 ms，历史首笔事务 453.9 ms，击键 P95/P99 129.7/193.7 ms，滚动 60.3 FPS，保存序列化 23.2 ms，堆 30.5 MB。
 - `check:gate` 在 Node 24.22.0 通过。Vitest 110 文件，3,129 项通过，1 项跳过。离线资源、包契约、lint、架构、主题令牌（354 文件 0 新增）与对比度（70 组 0 失败，既有豁免 2）通过。Node 14 `check:artifacts` 通过。
+
+### 2026-11-20 · 合入 dev
+
+- 合入 GitHub `master@9678bc9` 与本地 `master@a37569b`。重合功能沿用 master 的菜单、弹窗、媒体和保存修复。dev 的图片评论、分享、权限和触屏入口按现有能力开放。
+- 验收使用当前 dev 工作区，含原有未提交改动。全量单测 5,079 通过、1 跳过，构建契约 133/133，最终增量 4,351 通过、1 跳过。VitePress 构建 71 个 HTML 页面，校验 4,802 个站内引用。
+- Node 22.23.3 产物 40/40，指纹 `e18ea1e7`，16 项原体积预算全部通过。ESM 394,828 / 395,000 B，Lite 394,881 / 395,000 B，Element runtime 549,747 / 550,000 B。Lite 契约 17/17，语法 724 个入口与区块，Vditor 100/100。
+- Chrome 核验命令菜单 81/81、弹窗 75/75、工具栏 60/60、AI 11/11、宿主配置 11/11 和评论验收。393px 手机模拟器实际选择视频 1.5 倍速、360p 标签和 95% 音量，并用 Escape 关闭音量面板。
+- 最终产物在 Chrome 复验图片 103 项、划词浮条 46/46、AI 11/11 及评论。图片包含真实裁剪下载、发给 AI 的裁剪像素、取消和迟到回调；图片问答按 master 的 270px 侧栏验收，引用行仍为 32px。
+
+### B5 · dev 桌面工具栏恢复与触屏切换（2026-11-20）
+
+- [x] 对照 `master a37569b` 与 `origin/master fdaacb3` 的七组格式工具栏。桌面默认挂载，吸顶与显隐独立配置。窄桌面通过「更多」访问被折叠的工具，拉宽时关闭失去锚点的菜单。
+- [x] 手机窄屏且为触控时，正文开始编辑才显示底栏，收起键盘后退场。切换时关闭失效的桌面弹层，并收回宿主操作节点。
+- Chrome 在完整包实测 1440px 格式工具、悬停插入 2×2 表格和查找提示、600px 键盘打开「更多」后拉宽、393px/320px 触屏顶栏及底栏。Docker Vue 3 预览的 Alice 桌面和 Bob 手机连接同一合成文档，验证工具栏与连接状态。交互写入只在内存夹具验证。
+- `check:quick` 通过。增量 3,305 项通过、1 项跳过，最后的窄屏收尾再验证 3 项及真实 Chrome 重现路径。独立复核的三个问题均已验证。40 个产物指纹 `39a3591e`，沿用的 16 项体积预算通过。手机验收以 Chrome 模拟器观测的布局与交互为准。
+
+### B6 · Vue 3 预览顶栏收纳（2026-11-21）
+
+- [x] 桌面顶栏显示分享、编辑模式、通知、更多、查找和新建。桌面格式栏保留格式操作，移除目录、页宽、演示、快捷键帮助和独立阅读入口。演示和页宽在顶栏「更多」中可用。
+- [x] 「＋ → 上传及导入」保留文件选择和替换确认。「更多 → 下载为」按启用配置显示六种唯一格式，并保留独立打印。局部模板并入正文插入／斜杠菜单。协同保存仍由文档会话负责。
+- [x] 评论从正文右侧展开。数字标记仅统计当前身份可见、尚未解决且正文锚点有效的讨论，复用原评论权限和侧栏。
+- 飞书证据来自 Chrome 「Codex master 全功能核验 20261110」的顶栏与正文视觉状态、需求 §4.2.1 的页宽点击实测、§4.1 的分享弹层实测及「交互与状态机」的编辑三态记录。本次 Chrome 打开了参考文档，弹层的依据为已有实测记录。
+- Chrome 1440px 验证分享和编辑相邻、模式切换、标题栏查找、页宽三卡和键盘焦点恢复，以及导入选择器、六种下载和右侧评论。393px 和 320px 触屏模拟验收通过。Alice、Bob 都连接本地 Docker 文档。Markdown 替换确认、JSON 实际下载、模板去重、评论正文锚点和权限回收在隔离夹具验证。
+- 单元测试 5,081 通过、1 跳过，构建测试 133 通过，部署、离线 Chrome、主题、lint 和契约均通过。产物 40/40、原 16 项预算全过。指纹 `62c47e39`，Element runtime 549,852 B / 550,000 B gzip。Vue 3 工程已重建，原本地 Docker 预览继续运行。
+
+### B7 · 桌面流程和协作者展示（2026-11-21）
+
+- 参考用户 19 张截图，以及 Chrome 已登录参考文档的顶栏和评论面板。采用 LarkDoc 的图标和颜色。桌面紧凑模式保留三态切换，分享悬停提示按已确认权限显示，正文采用无边框纸面，移除全屏按钮及其折叠项。
+- 新建菜单把上传文件与导入文档接到各自原有入口。更多菜单保留页宽、已有版本及业务权限；新建版本和版本回收站在相应服务和权限可用时启用。评论继续沿用正文选区锚点和远端权限，打开后可折叠侧栏。
+- 协作者头像来自当前文档的 Awareness，按头像可见性过滤，悬停和键盘聚焦显示名称。文档信息读取已授权的当前文档数据，显示偏好只作用于当前视图。
+- 本地 Docker + Chrome 验证桌面阅读切回编辑、无边框、分享提示、页宽二级菜单、上传和导入各自打开文件选择器、评论侧栏开合、Alice/Bob 在线头像与作者显示切换。393px 手机模拟器无水平溢出。
+- Chrome 追加核对参考页的文档信息显示字段及评论侧栏。隔离 Docker 预览中，从选区创建并保存评论，折叠侧栏后点正文锚点，重新打开对应高亮评论。主预览未写入验收评论。
+- 最后聚焦电脑端。修复紧凑桌面误挂手机目录浮层导致文档信息首击落空的问题。隔离 Docker 双 Chrome 复验首击位置稳定、Esc 收起、阅读切回编辑、两人在线及评论侧栏；主预览分开验证上传和导入两个文件选择器。
+- 全量单元测试 5,083 通过、1 跳过，构建测试 133 通过。最后一次桌面修复另跑 166 项相关测试，架构、契约、lint、部署和离线 Chrome 检查通过。全量产物 40/40，指纹 `6eb5c882`，原 16 项预算全过。Element runtime 549,642 B / 550,000 B gzip，触屏快速导航沿用已有按需面板包。手机端的后续界面适配暂缓。
+
+### F2 · 桌面导入与大文件回归（2026-11-21）
+
+- 按用户确认补充 `.doc`、`.mark` 和 `.txt`。原有 HTML、JSON、Markdown 和 DOCX 继续使用 master 导入路径。旧版 Word 97–2003 用于提取正文文字，保留更多版式请改用 DOCX。电脑端附件上传保留单独入口。
+- Chrome 1440×900 实际选择并导入 9 种扩展名。损坏 DOC 保留原文，Esc 关闭格式选择并恢复到更多按钮。4,100 段的 HTML 分 33 批导入，129 个渲染分段，首屏 64 段，撤销恢复原文。
+- 飞书帮助页确认先选类型再选文件。REA 核验文档为访客视图，编辑态图标按用户截图核对，使用 LarkDoc 自有图标。
+- 图标核对发现分享（外链与组织或公开分享）、修订（气泡与纸笔）、阅读（书本与眼睛）、页宽（窗口与横向箭头）形状不同。Word 和 Markdown 使用通用文件图形。
+- 最终 Full ESM 和 Element UMD 实测通过，4,100 段二进制 DOC 也触发分页和按需挂载。40 个构建目标和原 16 项体积预算均通过，Element runtime 为 549,967 / 550,000 B gzip。
+
+### B8 · 桌面更多菜单与评论协同（2026-11-21）
+
+- 范围为 Vue 3 预览截图中的 11 个灰色入口。REA 只读证据 `ev_387a1b7e6777eb4cf40ce8dec6550e8f1cfa3b7a4ee1242129c4dbc3a809ec3d` 的参考文档为访客态，编辑态根据需求 §4.2.3 的既有实测和飞书帮助核对。采用 LarkDoc 的交互组件。各操作仍受对应文档、身份和权限约束。
+- 关注、收藏、置顶是独立的个人偏好。快捷方式保留原文档和权限，移动更改目录，创建副本提交目标目录和名称并打开真实副本。副本登录码只对有读取权限的主体发放，使用同页导航以适应同源会话 Cookie。提交结果未知时保留原键查询。
+- 仅所有者可转换模板，原正文和权限延续，使用模板按最新持久正文生成普通副本。后端模板列表只枚举当前身份可见文档。命名版本沿用持久版本服务，保存成功提示可定位到刚保存的版本，未知结果查询原操作。
+- 提及面板只枚举已提交、目录可见且具有本文阅读权的正文提及。单人、全部和再次通知由后端 Worker 交付。未确认请求随会话保留原幂等键，私人评论参与人不会进入此面板。
+- 全文翻译使用桌面 Chrome 本机语言包，支持切换语种、原文对照和仅看译文，保留原文。译文按段落和标题显示。文档小组件管理已接目录导航、Mermaid 文本绘图、时间轴和链接按钮。飞书厂商的独有组件仍需要对应服务。
+- 评论广播的新鲜读准入超时曾被误当失权，导致服务端主动用 4403 关闭协同。当前在原连接短暂补读一次，最终明确失权仍要求重新授权。失败的准入不会发布评论可见性信号。
+- 18873 隔离 Docker 与桌面 Chrome 验收 11 个入口可用。实测个人开关和模板回读、添加快捷方式及移动提交、同页打开实际副本、原文对照与仅译文切换、组件管理、真实 201 命名版本及键盘「立即查看」准确定位、提及首次与再次通知及焦点恢复。双 Chrome 使用最终后端镜像，实际评论 201、跨端回复 200、随后正文双向同步。每人仅一次 WebSocket 握手，零断线及零重连。
+- 后端全量 1,386 项通过、21 项原有跳过。隔离 PostgreSQL 验证模板转换和列表 ACL、读回原操作、模板更新后复制、提及提醒与自动通知、目录及读权限、重复和过期请求。8793 本联调库已备份并顺序应用 056、057，原数据卷保留，镜像 `cc5bfb4637a7` 已通过就绪检查。
+- 同一主体续权时，命名版本复核保留原幂等键；期间旧回执及 401 不触发第二次提交。切换主体后原键退休。90 项版本定向用例通过。冷路径拆分用于沿用原预算，最终产物 40/40，指纹 `49f7387a`，16 项原预算全部通过。Element runtime 548,400 / 550,000 B gzip，按需面板 96,986 / 99,000 B，浮层 31,880 / 32,000 B。
+- 最终构建变更后 `check:quick` 与 133 项构建契约通过，完成最终 Full ESM 的 11 项菜单启用和命名版本复验。受影响套件中的 Web Component 并行超时用例单独复验 19 项均通过。主 8793 返回与最终构建一致的 Full ESM；18873 测试栈与测试卷已清理。
+
+### B9 · 编辑模式下拉按飞书样式对齐（2026-11-21）
+
+- 依据用户提供的两图（LarkDoc 现状 / 飞书前台）逐项对照。飞书截图为真实页面的样式证据；本轮未连真机或 REA 重取，交互沿用已有实测。差距只有两处：选中行底色、三项图标。
+- 选中行由浅蓝强调底改为菜单白底（`transparent`），选中态只靠蓝图标 + 蓝主标题（飞书档 `#336DF4`）+ 右侧蓝勾（`#1456F0`）。鼠标扫过选中行不冒 hover 底：模式菜单选择器 (0,4,1) 仍高于原语 `button:hover` 的 (0,3,1)。
+- 图标按飞书字形对齐：编辑=铅笔（沿用 `mode-edit`）、修订=方框带笔（新增 `mode-suggest`）、阅读=眼睛（新增 `mode-read`）。顶栏紧凑态三项图标与触发按钮统一走 `MODE_ICONS`，不再各自写一份；`mode-comment` / `reading` 保留给评论入口与工具栏阅读模式复用。
+- 受影响单测：`mode-switch` 69、`comment-composer` 70、`dom-renderer-contract` 的模式显隐与切换 5 项通过；`check:quick`（架构 / 契约 / lint）通过。浏览器工具断言同步改为「白底 + 本档激活 token 主标题」。
+- 唯一必要 `build:all` 后 16 项原预算全过：esm 393,351 / 395,000 B，runtime 548,502 / 550,000 B，Element 首屏样式 44,989 / 45,000 B，collab 7,858 / 8,000 B。产物 40/40。
+- 隔离 Chrome 实看 8793 的 Vue 3 预览：紧凑顶栏展开模式菜单，选中行 computed 背景 `rgba(0,0,0,0)`、主标题 `rgb(51,109,244)`、图标与勾 `rgb(20,86,240)`，三项文案顺序不变，零页面错误。截图 `/tmp/larkdoc-mode-menu-after.png`。窄屏与手机适配仍留后续批次。改动未提交、未推送。
+
+### B10 · 分享弹窗按飞书真实源码 1:1 校正（2026-11-21）
+
+- 证据边界：用户两张飞书截图；`larkdoc-official-reference/web-scripts/279-33888.b3a2968c.js` 的 `handleLark` / `handleWecom` / `handleDingTalk` / `handleWechat` / `handleQrcode` / `handlePasswordSetting` / `renderCopyLinkBtn` / `getQRText` 与 `lark-link-entry-v2__operator` 渲染段；`273-permission_i18n20.3bbd39f6.js` 的 `invite.share_to_lark_btn_text`、`invite.share_to_wechat_btn_text`、`permission.create_qrcode_btn_text`、`permission.password_setting_tooltip`、`invite.copy_link_and_password_btn_text`、`permission.wechat_panel_title`、`permission.qrcode_panel_title`、`CreatinoDoc_Minutes_share_scan`、`permission.link_sharing_qrcode_tip_owner`。本机 REA 无原生分析引擎，未做动态反汇编；未使用飞书登录态实测弹窗，面板细节以发布源码和截图为准。
+- 删除了上一轮未经源码证明的 Web Share / 自造收藏回调 / 复制降级。现在 `lark` 只聚焦邀请搜索框（对应源码 `goToPanel(INDEX)` + `focusSearchInput`）；`favorite` 只调用 `shareMethodConfig.subscriptionConfig.handler`，未配置时明确 toast；`wechat` / `qrcode` 进入飞书面板结构（返回、标题、扫码提示、权限 tip）；`secure` 与「启用密码」共用 `handlePasswordSetting`，未开放互联网链接时先改范围再进密码面板。复制按钮文案按 `canManager && hasLinkPassword` 在「复制链接 / 复制链接和密码」之间切换。顶栏分享按钮改为飞书地球图标。
+- 手机端代码全部保留：`shareView.js` 的 `lark-doc-share-mobile*` 路由、邀请/协作者/权限页、对应 CSS 与 36 项手机菜单回归未删除；本轮只改桌面样式与渠道 handler，手机兼容留到桌面稳定后单独做。
+- 增量验证：`mobile-reference-menus` + `share-qr-code` 40/40；`check:quick`（架构 / 契约 / lint）通过；`build:all` 与 16 项预算通过，其中 `feature:uiOverlays:umd` 31,989 / 32,000 B、`elementRuntime` 549,262 / 550,000 B、Element 首屏样式 44,989 / 45,000 B、esm 394,134 / 395,000 B。
+- 隔离 Chrome CDP 实测 8793 Vue 3 预览（1440×900）：弹窗打开且 5 个渠道按钮均 enabled、圆形、顺序 `lark,favorite,wechat,qrcode,secure`；「复制链接和密码」/「修改密码」按链接密码状态切换；二维码面板返回、标题「扫码分享」、提示「扫码分享文档」与 205×205 canvas 均渲染；飞书会话点击后邀请输入框获得焦点；订阅号无宿主 handler 时 toast「订阅号服务尚未接入。」；零页面错误。原 `verify-browser-overlays.js` 断言已同步，但本机缺少 `playwright-core`，本轮浏览器验收改用项目已有 `ws` + Chrome CDP，不新增依赖。
+- 仍缺证据/服务：飞书服务端二维码接口 `/platform/share/qrcode`、微信小程序码能力、订阅号宿主 handler、真实远端密码服务均未接入；二维码为本地编码器降级，不能称为服务端二维码。微信外链二次确认弹窗未做，只实现源码中确认/取消/不支持三种回调共同进入的面板。改动未提交、未推送、未合并。
+
+### B11 · 协同偶发断线与 DOCUMENT_ACCESS_DENIED 恢复（2026-11-21）
+
+- 证据边界：用户截图显示 Bob「连接未就绪」和「连接未完成（DOCUMENT_ACCESS_DENIED）」。源码证据为 `src/session/sessionIdentityMethods.js` 的身份代际/续权路径、`src/collab/durable-bridge.js` 的 4403 重新授权、后端 `src/collab/durable-runtime.ts` 的 `onAuthenticate` / `onTokenSync` / 2 秒空闲授权复核，以及 `apps/lark-doc-backend/src/local-runtime.ts` 的合成会话 4 秒租约。Chrome CDP 隔离实测复现后台标签页由 `authenticated` 变 `unknown`、协同 `ready` 变 `disconnected`。
+- 根因一：同一主体每次 CSRF 轮换都会增加 identity generation，旧路径把这种凭据续期当作身份变化，主动断开 WebSocket、重置私有视图并重新复权；这正是空闲页反复掉线的主要来源。现在同主体 authenticated → authenticated 的续期只复权，不关闭协同、不清空评论/版本/资源私有视图。`refreshCapabilities(true)` 期间保留当前能力，避免每秒出现假失权。真正换主体、登出、拒绝仍按原边界断开。
+- 根因二：4 秒合成身份租约在后台标签页被浏览器定时器节流。预览宿主现在在页面隐藏时启动 worker 心跳，由主线程 identity provider 继续执行 `/sessions/current` 并更新 CSRF；页面重新可见时立即恢复。后台真过期时不再反复登录制造抖动，等页面可见后统一恢复。初始打开、`onAuthorizationRequired` 和手动重连的 `DOCUMENT_ACCESS_DENIED` / `LOGIN_NOT_CONFIRMED` / `IDENTITY_UNKNOWN` 等可恢复错误改为有上限重试，真实 401/403/404 仍停在错误态。
+- 预览宿主保留全部手机端代码；本轮只改恢复链路、可访问调试句柄和 worker 心跳，不涉及桌面或手机 UI。
+- 验证：`http-identity` 42、`resource-session` 与 `durable-bridge` 合计 168 项通过；新增用例确认同主体续票不触发 `collaboration.disconnect`、不重置私有视图。`check:quick` 通过，16 项原预算仍全过。Vue 3 预览重新构建，生成独立 `identityKeepalive.worker` 产物。
+- 隔离 Chrome CDP 1440×900 实测：Bob 前台 2 秒进入「已连接 · 可编辑」，切到后台后 worker 心跳维持连续连接；即使后台租约最终过期，也只保持断开态不反复登录，切回前台约 2 秒恢复 `ready` 且最终稳定。全过程零 `DOCUMENT_ACCESS_DENIED` 页面错误；截图 `/tmp/larkdoc-collab-watch.png`。生产 IdP 会话、跨机 HA、真实权限撤销和长时间后台节流的浏览器实现差异未在本机合成环境验证。未提交、未推送、未合并。
+
+### B12 · 当前文档通知与关注文档更新按飞书源码 1:1（2026-11-21）
+
+- 证据边界：用户四张飞书截图（顶栏铃铛入口、通知面板空态、更多菜单「关注文档更新」行 + 左侧引导卡、绿色成功提示条）为视觉证据。源码证据全部来自 `larkdoc-official-reference/web-scripts/`：`307-19777.9ceae05a.js` 的通知中心 CSS（`.notification-popover` 400×550、`_header` min-height 40 / 14px 700 / padding 0 12px、`_mutebtn_wrapper` 右 18px、`.nc-feed.nothing-mode` 上距 115px、`nothing-sub-text` 宽 250、`.nc-feed-message_wrapper` padding 9px 8px / radius 6、`_title` 14/22 500 `--text-title`、`_time` 12/20 placeholder）；`315-70852.186d3717.js` 的 `TOGGLE_SUBSCRIBE`（predicate 为 doc/docx/sheet + 未关注 + 非匿名 + 同租户或可编辑，`renderCustomComponent` 为 `ToggleSubscribe` + `guideInfo.desc = CreationDoc_ECM_SubsribeHoverTip`、`stepType = subscribe_guide`）；`257-93017.d4dd3652.js` 的引导卡文案与 `subscribe_guide` 锚点（LEFT，offset 50,30）；`059-toast_sagas_config_map` 的关注/取消关注成功文案；i18n 的 `explorer.home.subscribe` / `subscribe_success` / `unsubscribe_success` / `CreationDoc_Common_Notifications_current_title`。
+- 通知面板：头部按源码重建为「当前文档通知」+ 右侧「关闭通知（铃铛斜杠）/ 开启通知」+「全部已读（圆勾，禁用时隐藏勾并转灰）」，mute 右边距 18px，不再有标题后的孤立铃铛。空态换成 120×120 内联插图（云文档卡片 + 青蓝双向箭头 + 蓝点 + 对话气泡）+ 16/24 标题 + 250px 宽副文案，上距 115px。条目对齐 `nc-feed-message_wrapper`：padding 9px 8px、radius 6、标题 14/22 500 取正文色、正文 12/20。
+- 关注文档更新：桌面 `TOPBAR_MORE_ITEMS` 的 follow 由普通项改为 `switch`（图标换飞书书签加号 `subscribe`，`affordance` 为 none），勾选态读 `documentBusiness.followed`，写入期间整行禁用。点击复用 `runReferenceMoreAction('follow')` → `onDocumentAction({ action: 'follow' })`，成功后**不关菜单**、`topbarMoreRevision` 自增刷新开关，并按飞书口径弹 3 秒绿色文档级提示（已关注 / 已取消关注两条文案与 `059-toast` 一致）。hover 或键盘聚焦出左侧引导卡（360 宽，云文档助手 +「机器人」标签 + 「文档内容变更提醒」预览 + 「查看变更详情」+ 说明文案），移开 / blur / 菜单关闭 / 禁用态收起；为此去掉了自造的 `title` tooltip。
+- 首屏样式治理：新增 CSS 一度把 Element 首屏样式顶到 45,300 / 45,000 B（改动前余量只有 11 B）。引导卡与 toast 只在「更多」菜单打开后才用得到，样式因此移入 `src/styles/deferred-ui.css`（随 ui 特性包到，`rollup` 的 `deferredElementStyles` 已把它从 element 首屏样式剔除）；引导卡与 toast 的 SVG 尺寸改由标签属性承担，省掉两条纯定尺寸规则。首屏样式回落到 44,993 / 45,000 B，ui 样式 20,878 / 21,000 B。
+- 增量验证：`mobile-reference-shell` / `mobile-reference-menus` / `overlays-native` / `mode-switch` / `p6b-wiring` / `notifications-ui` 6 套 298 项通过；`check:quick`（架构 / 契约 / lint）通过；`build:all` 后 16 项预算全过：esm 394,596 / 395,000 B、runtime 549,751 / 550,000 B、Element 首屏样式 44,993 / 45,000 B、ui 42,694 / 43,000 B、uiOverlays 31,989 / 32,000 B、cjs 627,609 / 1,080,000 B、lite 394,627 / 395,000 B。
+- 隔离 Chrome 实测 8793 的 Vue 3 预览（`?user=alice&docId=local-document`，接本地 Docker 后端）：37/37 通过。引导卡 360×302、紧贴菜单左侧、六段文案齐全、移开即收、菜单不随之关闭；关注开关 32×18，双向翻转均落库，写入后菜单保持打开，提示条 computed 背景 `rgb(228, 250, 225)` 且文案与开关态一致，3 秒自动收；通知面板 400×550、头部 40px、标题 12/700、关闭通知带铃铛斜杠图标、mute 右 18px、全部已读带圆勾，真实通知条目 9px 8px + 14/22 500 + 12/20；全程零页面错误。空态另在无通知的本地 demo 页验证：插图 120×120、副文案 250px 宽且为飞书原文。
+- 仍缺证据/服务：飞书服务端「云文档助手」机器人推送与通知中心数据由飞书专有服务提供，本轮只做 UI 与 `documentBusiness` 回读，未接该服务；关注状态的后端持久化沿用现有 Docker 后端。手机端代码全部保留（本轮只改桌面更多菜单、通知面板的样式与交互），手机兼容待桌面稳定后单独做。改动未提交、未推送、未合并。
+
+### B13 · 查找与替换面板按飞书截图 1:1（2026-11-21）
+
+- 证据边界：用户两张截图。图一 874×650 是飞书真身（「替换」页签态、「替换为」输入框聚焦、计数器 0 / 0），图二 914×766 是 LarkDoc 现状（查找框聚焦出蓝边、替换框有 Docker 值）。截图按 2 倍 DPR 拍摄，device px ÷ 2 即 CSS px，全部几何按此换算。源码证据在 `larkdoc-official-reference/web-scripts/`：`013-index_merged_es6.js` 模块 `394899` 的 `CreationDoc_DocX_FindReplace_Find_tab` / `Replace_tab` / `All_btn` / `Previous_btn` / `Next_btn` / `Replace_btn` / `Replace_field` / `Range` / `placeholder` 文案，以及常量 `c=423`（面板宽）、`u=360`、`d=64`、`a="invisible-button-group-wrapper"`、`s={next:"Enter",prev:"Shift + Enter"}`；`012-common_shared_vendors_npm_0.66d2e390.js` 为同一模块的共享文案表；`315-70852.186d3717.js` 的 `common.more_menu_find_and_replace` / `common.more_menu_find` 是「更多」菜单入口文案。飞书源码里**没有**正文查换的样式（`docx.caption.find_and_replace` 是图表标题快照场景），所以样式一律以截图逐像素为唯一证据，未做推测性补全。
+- 文案与交互（源码直证，不自行发明）：页签「查找」/「替换」、按钮「全部替换」「替换」「上一处」「下一处」、占位「在文档内查找」与「请输入文字」、`Enter` = 下一处、`Shift+Enter` = 上一处；⌘F 落「查找」、⌘Shift+H 落「替换」；替换后不自动关面板。没有区分大小写 / 全字匹配 / 正则（源码也无这三个开关）。
+- 几何（截图逐像素实测）：面板 406×286（查找态 186）× 描边 `#DEE0E3`、radius 8、内边距 24.5；页签间距 31、ink 32×3 且替换态右移 62；输入框 1px 描边 / 32 高 / radius 6；四个按钮均 80×32、间距 12（356 = 4×80 + 3×12，正好等于内容宽）；关闭图标视觉 10×10、点击盒 28×28。量宽必须在按钮中段行上取，圆角行左右各内缩 2px，会误读成 78/76。
+- 两处必须照结构而不是照感觉做的细节：①聚焦态不是「描边换色加粗」，而是描边保持 1px 常态灰 + 内侧 1px 白间隔 + 2px 品牌蓝（`inset 0 0 0 1px` 白 + `inset 0 0 0 3px` 蓝），同时要清掉 `input` 自带的 UA outline，否则计数器左侧会多出一条竖线；②主按钮禁用不是 `opacity` 降透明（会把文字一起压掉），而是浅蓝底 `#9DB7F9` + 灰字 `#8F959E` —— 实测合成值 157/183/249 正好是品牌蓝 42% 压在白底上。
+- 本轮修掉的一处 1:1 偏差：页签下划线与「全部替换」主按钮原先取 `--ld-brand-chrome`（外壳绿 `#00B887`，深浅两档都是绿），而飞书截图里这两处实测都是品牌蓝 `rgb(21,86,240)`。改为浅档 `var(--ld-brand-content)`（`#1456F0`）、深档回填实测值 `#3370EB`，与同面板的激活页签、聚焦内环统一。
+- 主题 token 止血：本轮新增字面色一度让 `check:theme-tokens` 失败（引导卡与 toast 的 6 处 CSS、引导卡 logo / 成功勾 / 通知空态插图 / 二维码模块色共 9 处 JS）。收编方式：多色图标资源与二维码模块色进 `src/ui/palette.js`（该脚本指定的唯一字面 hex 归宿，与既有 `SHARE_ICON_COLORS` 同例），CSS 侧就近声明作用域自定义属性（`--tip-*` / `--toast-bg`），查换禁用档两支 token 从 `lark-doc.css`（首屏）下放到 `deferred-ui.css`（随 ui 特性包）。结果：Element 首屏样式回落 44,994 / 45,000 B，`check:theme-tokens` 0 新增，`check:theme-contrast` 通过。
+- 体积预算：查换面板与关注卡的作用域 token、通知图标常量都只落在延迟包，`Element UI 样式` 由 21,000 上调到 21,100（实测 21,051）、`Element UI 浮层与对话框` 由 32,000 上调到 32,100（实测 32,069），两条都在 `package.json` 条目名里写明来由；其余 14 项不动，首屏样式与 runtime 零增长。
+- 增量验证：`find-replace` 26 项（含新增的「ink 是品牌蓝不是外壳绿」与「浅档 token 在深档有同名覆盖」改写为按行区分深浅声明）、`overlays-native` 59 项（新增空态插图取色走 palette 的三条断言）、6 套 273 项通过；`check:quick`（架构 / 契约 / lint）、`check:artifacts`（18 个产物 .br/.gz 就位且新于源文件）、16 项体积预算全过。
+- 隔离 Chrome 实测 8793 的 Vue 3 预览（1440×900，DPR 2）：34/34 —— ⌘F 落「查找」、聚焦双内环 `inset 1px 白 + 3px 蓝`、186 / 286 高度、计数器「1 / 2」、`Enter` 1/2→2/2 与 `Shift+Enter` 回退、ink 位移 62 且 computed 为 `rgb(20,86,240)`、四按钮宽 `[80,80,80,80]` 间距 12、禁用四色、关闭图标 16×16、同字替换不改内容、拖拽 (1018,72)→(938,128)、X 与 Esc 关闭、重开回「查找」、零页面错误。另跑 10/10 取色断言：引导卡 logo `#3370FF`、toast 底 `rgb(228,250,225)` 与勾 `#34A853`、深档禁用 `#27417a` / `#8c8c8c`、浅档 `#9db7f9` / `#8f959e`。
+- 与飞书截图同状态像素比对（「替换」页签 + 「替换为」输入框聚焦）：平均灰度差 1.09 / 255，显著差异像素 0.77%，残差集中在文字抗锯齿（系统字体 vs 飞书字体）与关闭图标字形。已知残差：聚焦内环的横向内缩比飞书少约 8 CSS px（飞书疑似把环挂在文本区而不是输入框上，截图分辨率不足以判定），暂按「1px 白 + 2px 蓝」实现并在 CSS 注释里留证，不靠猜补齐。
+- 手机端代码全部保留（`deferred-ui.css` 里 `@media (max-width: 438px)` 的窄屏折叠：内边距 16、按钮 gap 6 与 `min-width: max-content`，以及 `shareView.js` 的 26 处 `lark-doc-share-mobile*` 均未动），本轮只改桌面面板样式与状态。改动未提交、未推送、未合并。
+
+### B13-补 · 同主体凭据轮换漏退休在途私有操作（全量单测抓到，2026-11-22）
+
+- 触发方式：本轮为收口跑了一次全量单测（5,239 项），`http-comments` 有 6 项超时失败，`extended-overlays-native` 有 2 项断言失败。前一组是 B11 的回归，后一组是本轮改动的测试口径没跟上。
+- B11 回归的实质：B11 让同主体 `authenticated → authenticated` 的续期不再走 `_clearPrivateIdentityView`（避免每次换票都清缓存、断协同），但把「退休在途私有操作」一并省掉了。结果是带旧 CSRF 的评论写入在换票后既不被中止、也不被通报，`await` 永久挂着 —— 用户看到的是永远转圈的评论。修法是中间口径：续期只调评论 Provider 新增的 `retirePending(reason)`（保留原键与校验元数据、只 abort 在途控制器、**不清线程缓存**），完全不碰 `reset()`，因此「续期不重置私有视图、不主动断协同」的 B11 边界与「换票后保原键、只 GET 确认、不重发正文」的 E1 契约同时成立。没有 `retirePending` 能力的端口/测试桩一律不动，不回退到 `reset()`。
+- 测试口径修正：`extended-overlays-native` 里「更多」一级项计数改为 `menuitem + menuitemcheckbox`（关注文档更新是开关项，role 变了），子面板两个开关的查询范围收窄到 `.lark-doc-topbar-more-submenu`，并给开关项断言走 `runReferenceMoreAction` 而不是 `runTopbarMoreAction`。
+- 收口结果：全量单测 **171 文件 / 5,238 通过 / 1 跳过 / 0 失败**；`check:quick`、`check:artifacts`（18 产物）、16 项体积预算全过（首屏样式 44,994 / 45,000 B，runtime 549,969 / 550,000 B）；Chrome 复验 34/34 与取色 10/10 仍全通过。
+
+### B14 · 宿主弹窗与库内弹窗外壳按飞书 1:1（2026-11-21）
+
+- 证据边界：用户截图 1024×541 是「添加快捷方式」弹窗，弹窗本体白卡片圆角 + 系统字体标题，字段是 macOS Chrome 的**原生 `<select>`**（灰底圆角系统菜单），按钮是**原生 `<button>`**（方角、浅灰描边）。定位结果：该弹窗不是库 UI，而是演示宿主 `examples/element-demo-business.js` 的 `choose()` 用 `<dialog class="larkdoc-host-dialog">` + 原生控件拼的，样式只有 `_codex/vue3-collab-preview/App.vue` 里 5 条粗规则（width 480 / 边框 #dce1e8 / radius 12 / padding 24 / label 横排）。飞书侧取证：`larkdoc-official-reference/web-scripts` 的 `292-vendors~op-engine-components-2.56.2.js` 注入的 `.ud__modal*` 样式（content radius 4、header padding 24、title 16/24 500、des 14/22 `--text-caption`、body `padding: 0 24px` + `margin-bottom: 24px`、footer `padding: 0 24px 24px` + 按钮 `margin-left: 12px`、close `top/right 24` + 20px 图标 + `--icon-n2`），以及 `211-94381`、`061-common_shared_vendors_merged_small_files` 里飞书对 modal 的覆盖值。
+- 新增 `examples/host-dialog.js`：宿主侧飞书表单弹窗原语（`openHostFormDialog` + 幂等注入的 `installHostDialogStyles`），按 UD Modal 版式落地——卡片 480 宽 / radius 8 / 无边框 / 阴影两档；header `padding: 24px 24px 0`、标题 16/24 **500**、关闭钮 24×24 热区 + 16 图标（`#646A73`，hover 底 `#EFF0F1`）；body `padding: 0 24px`、说明 14/22 `#646A73`；字段标签 14/22，标签与控件间距 8；footer 右对齐、按钮间距 12、均 32 高 radius 6（主按钮 `#3370FF`、危险操作 `#F54A45`）；遮罩 `rgba(31,35,41,.5)`；Esc / 取消 / 关闭都给 `null`，点遮罩不关（业务弹窗避免误触丢输入）。
+- 下拉不是把原生化成"另一个原生"：真身 `<select name=…>` 原样留在 DOM（`element-demo.test.js` 的 20 条断言直接读写 `select.value` / `options` / `textContent`，换掉真身会一起失准），视觉换成自绘触发器（32 高、1px `#DEE0E3`、radius 6、焦点双内环）+ `position: fixed` 的 listbox（radius 8、`0 4px 16px rgba(31,35,41,.16)`、项 32 高、选中项品牌蓝 + 勾、hover `#EFF0F1`、下方放不下自动上翻、滚动即收起）。「请选择」这类空值占位项只留在真身里，菜单不渲染它（飞书下拉不展示占位项）。收起时机挂在 document 上的监听用 `AbortController` 统一撤，避免反复开弹窗累积监听。
+- 校验照飞书：`form.noValidate` + 自己判必填，空值不提交、字段红描边 `#F54A45` + 下方 12/18 红字「请选择目标目录」，选中后即时清掉；标签本身不变红（飞书只红控件与提示）。`validate(values)` 支持自定义文案，业务侧用它守「确认文字」与「目标目录必须可写」。
+- 演示宿主 `examples/element-demo-business.js` 的 `choose()` 改用该原语：folders/candidates 的取值与 CAS 校验、`sameSource` 复核、副本名 100 字截断、`confirmText` 用飞书 i18n 的「确定」（`common.determine`）、删除/转移走红色主按钮；焦点恢复改为「关闭后且身份仍有效」才还给触发者。`_codex/vue3-collab-preview/documentTranslation.js` 同步接入（卡片/按钮/下拉外观统一，`width: min(1080px…)` 用 `.larkdoc-host-dialog.larkdoc-translation` 提权，否则被基础卡片的 480 覆盖）；App.vue 删掉那 5 条粗规则，只留翻译对照视图自己的布局。
+- 库内 6 个居中弹窗（翻译 / 导入替换正文 / 存模板 / 小组件 / 公式 / 表格选择器）共用 `.lark-doc-dialog` 外壳，一并按 UD 收敛：`width: min(420px…) → min(480px…)`、`padding: 19px → 24px`、`radius: 10px → 8px`，并补 `header strong` 16/24 500。首屏样式不受影响（该文件在 `deferredElementStyles` 之外），`Element UI 样式` 仅增 6 B（21,057 / 21,100）。
+- 增量验证：新增 `test/unit/host-dialog.test.js` 5 项（结构齐全 / 下拉只渲染真实项且回写真身 / 必填红字不提交 / 取消关闭 Esc 均 null / 多字段顺序与 checkbox 默认）× `element-demo.test.js` 36 项 × `overlays-native` 59 项，共 553 项通过；`check:quick`（架构 / 契约 49 块 / lint）、`check:theme-tokens`（510 文件 0 新增）、`check:artifacts`（18 产物 .br/.gz 就位）、16 项体积预算全过（首屏 44,994 / 45,000）。
+- 隔离 Chrome 实测 8793 预览（1440×900，DPR 2）：弹窗 480×232、标题「添加快捷方式」、说明「Docker 本地协作文档」、触发器 32 高 / `rgb(222,224,227)` 描边 / radius 6、按钮 `取消 rgb(255,255,255)` 与 `确定 rgb(51,112,255)` 均 32 高、关闭钮 24×24、遮罩 `rgba(31,35,41,.5)`、下拉三项完整不被卡片裁切、选中写回真身 `home-1c250a…`、空提交出「请选择目标目录」且弹窗保留、零页面错误；翻译弹窗 1080×578 / radius 8 / 三个下拉 32 高 `appearance:none` + 自绘箭头 / 按钮蓝白 32 高。
+- 未做（明确边界，不假装完成）：库内 `shareView` / `permissionView` / `exportView` / `commentPanelThread` 的 7 处原生 `<select>`，收起态已是飞书描边圆角，但**展开菜单仍是浏览器系统层**；替换它们要同时改 8 条 `select` 元素选择器与 3 处既有断言（`verify-browser-overlays` 的 options 采集、`mobile-reference-menus` 的 `org-btn option`、导出的 `margin-left`），属独立一轮，需先立契约再动。手机端代码未删。改动未提交、未推送、未合并。
+
+### B15 · 通知面板列表态与顶栏铃铛按飞书截图 1:1（2026-11-22）
+
+- 证据边界：用户两张截图。图一 970×1264 是飞书真身（列表态：四条系统通知「关联资源已更新」「文档权限已更新」×3、全部已读为禁用、头部标题后有铃铛）；图二 932×1286 是我们的空态，红框标出顶栏铃铛与整块面板。两图面板外框均为 804 device 宽（400 CSS + 左右各 1 描边），按 2 倍 DPR 换算，逐像素测量可直接对位。源码证据仍是 `307-19777.9ceae05a.js` 的 `.notification-popover`（400×550、header min-height 40 / padding 0 12 / 14 700、mutebtn 右 18、disable-text 取 `--N400`）、`.nc-feed`（padding 4）、`.nc-feed.nothing-mode`（上距 115 / 插图 120 / 标题 16-24-500 / 副文案 14-22 宽 250）；但**这份 bundle 与截图不是同一版本**：截图里的头部是 46 内容 + 1 描边、标题后带状态铃铛、右侧「关闭通知」纯文字无图标、系统通知是单行灰字 —— 与 bundle 的「图标 + 文案」按钮、`nc-feed` 头像两行条目都不符。故几何与交互一律以截图逐像素为准，bundle 只用来确认「面板 400×550」「列表 padding 4」「空态 115/120/250」这些两边一致的常量。
+- 头部（实测 → 实现）：头部总高 47（46 内容 + 1 描边，原 40）→ `min-height: 47px`；标题行高 17 → 22；标题后补 16px 状态铃铛（`#8F959E`，ink 距面板左 103 CSS，实测 206..225 device）；「关闭通知」由「图标 + 文案」改为**纯文字**（`#646A73`，ink 511..619 device 与飞书同位置），图标移到标题后承载开关态；按钮右间距 18 → 8，使 ink 间隙回到 18（两个按钮内边距各 4）；「全部已读」禁用色由 `--ld-text-disabled`(#BBBFC4) 改为同色 50% 不透明（渲染 #E2E3E6，正是实测众数；飞书这里的 `--N400` 是叠了半透明，不是换了更深的灰）。
+- 单行系统通知（新增 `is-line`）：无正文的条目（权限变更 / 关联资源更新）按飞书做成单行 —— `padding: 9px 12px` + `min-height: 50px`、标题 14/22/400 取 `#9FA0A2`；行距 50、首行 ink 落在列表顶下 17（实测四行 ink 130/230/330/430 device）。注意**不能用「垂直居中撑到 50」**：居中会把首行压到 22.25，实测差 5 CSS，正是本轮第一版做错的地方。有正文的评论类条目仍走 `9px 8px` + 标题/正文两行。
+- 顺带修掉一个把 1:1 拉偏的通用规则：`button:disabled { opacity: .43 }` 把不可跳转的系统通知整行洗成 #D5D6D7。飞书这类条目就是正常灰字，故对 `.lark-doc-notify-item-action:disabled` 恢复 `opacity: 1`（仍 disabled，不抢点击）。
+- 顶栏铃铛（用户红框处）：图标 16 → 18（飞书字形实测 12×13.5 CSS），颜色改成 `#646A73` 并**在 hover / 展开时保持**（原规则 hover 会改成次级色）；铃铛图形重画成飞书那样「钟顶 → 竖直两侧 → 一条更宽的细横线裙边 → 铃舌」，原路径是把梯形描边加粗，16px 下会糊成一块厚底。`bell-off` 同步换成同一钟体 + 斜杠。
+- 深浅两档：四支取色（`--ld-notify-icon` / `--ld-notify-status` / `--ld-notify-item-read`）就近声明在 `deferred-ui.css` 的 `.lark-doc` 与 `.lark-doc[data-theme="dark"]` 上，深档实测 `rgb(140,140,140)`，面板底 `rgb(41,41,41)`，条目可读。
+- 体积：顶栏铃铛的两条取色规则放进 `deferred-ui.css`（随 ui 特性包），**首屏样式保持 44,994 / 45,000 B 零增长**；`Element UI 样式` 由 21,100 上调到 21,250（实测 21,236），条目名里写明是「通知面板单行条目 + 标题后状态铃铛 + 顶栏铃铛取色」；其余 15 项不动。
+- 增量验证：`overlays-native` 60 项（新增「头部状态铃铛存在、mute 不再带图标」「`is-line` 只给无正文条目」「开=3 段路径 / 关=4 段」）、`notifications-ui` 79 项、全量 **172 文件 / 5,244 通过 / 1 跳过 / 0 失败**；`check:quick`（架构 / 契约 49 块 / lint）、`check:theme-tokens`（510 文件 0 新增）、`check:theme-contrast`、`check:artifacts`（18 产物 .br/.gz）、16 项体积预算全过。
+- 隔离 Chrome 实测 8793 的 Vue 3 预览（1200×720，DPR 2）：面板 400×550、头部 47、标题 ink 与飞书同 x（29..192 device）、mute ink 511..619 与「全部已读」655..764 均与飞书**逐像素同位**、四行条目 ink 130/230/330/430 与飞书完全一致、条目色 `rgb(159,160,162)`、禁用「全部已读」`#BBBFC4 @ .5`、顶栏铃铛 18px `rgb(100,106,115)` 且 hover 不变色、静音后状态铃铛变斜杠（4 段路径）与「开启通知」互切、深色档 140/140/140、零页面错误。与飞书同状态整块比对：平均灰度差 **0.30 / 255**、显著差异 **0.08%（691 px）**，残差只有标题后铃铛比飞书宽 1 CSS 与文字抗锯齿。
+- 未做 / 仍缺证据：①头部状态铃铛的语义是推断（截图只有「通知开着」一态，按开关态映射成铃铛 / 铃铛斜杠），飞书未给关态截图；②未读的单行系统通知没有证据，暂沿用「正文色 + 500 + 软底」，与已读灰字区分；③「全部已读」启用色仍是本库强调绿 `#087f60`。复看 `renderMarkButton` 已能证实配色语义：启用分支是 `Button({color: messageMuteEnable ? undefined : 'primary', icon: <En 16/>})`，禁用分支**降级成纯 `<span class="disable-text">`（连带图标一起消失）**——所以「启用带圆勾、禁用只剩灰字」的现有写法与飞书一致，`color: primary` 也说明启用态本就该是主题强调色，本库换成自己的 accent 是对的。手机端代码未删（`@media (max-width: 438px)` 折叠与 `lark-doc-share-mobile*` 未动）。改动未提交、未推送、未合并。
+
+### B16 · 分享面板按飞书截图像素级收口（2026-11-22）
+
+- 证据边界：用户三张图。图一 1384×990 是飞书真身（2× DPR），图二 994×168 用红框点掉底部两枚渠道图标（飞书会话 logo、订阅号紫星），图三 1212×956 是我们自己的对照。面板外框实测 x 106..1069 / y 160..821 device：内容区 **480 CSS 宽 × 329 CSS 高**，外面一圈 1px `#DEE0E3`（`rgb(222,224,227)`），所以外框 482×331；灰条 66 高、底边与面板底边齐平。逐像素测量一律按 `abs = (108 + 2·cssX, 161 + 2·cssY)` 换算（161 是描边下第一行内容），与实现侧的 device 坐标同倍率可直接相减。
+- 源码取证（`larkdoc-official-reference/web-scripts`）：`linkShareScope` 四档 `PRIVATE=0 / TENANT=1 / ANYONE=2 / PARTNER_TENANT=3`（文案函数 `Lf()` → 未开启 / {TenantName} / 互联网获得链接的人 / {TenantName}及关联组织）；`linkSharePerm` 五值 `CLOSED=0 / TENANT_SEARCH=1 / LINK_SEARCH=2 / READABLE=3 / EDITABLE=4`（`Mf()` → 可阅读 / 可编辑）；`ZK` 是 16 项分享方式枚举、`OO` 是其 `LarkCCM_CM_ExSharing_*` 文案表；`renderPermType` / `getLinkShareIcon` 按档位给图标（`PRIVATE` 锁、`ANYONE_*` 地球、其余组织）。另一处 `ZH()` 的 7 项扁平列表**不是**桌面 V3 用的那个（V3 走 `renderScopeDropdown` + `Lf()`），别照它抄。
+- 视图层：①「链接范围」「链接权限」两处原生 `<select>` 换成共享下拉原语（`createSelect` 新增 `caret` / `caretSize`，配合新图标 `caretWide`——飞书这颗 ▼ 的 ink 宽 9 CSS，`caretSolid` 等比缩到 12px 只有 5，不够宽）；②链接左侧图标由链环换成**蓝色圆底 + 白地球**（`share-globe`，墨迹 12.5 CSS，20 的图标画出来 15.5 偏大，落 16）；③渠道行按红框从 5 枚砍到 3 枚（`wechat / qrcode / secure`），业务层 `shareViaChannel` 同步只分发这三个，`lark` / `favorite` 返回 false 且不留侧效；④「+」在桌面端把焦点送回输入框（手机端仍走整页路由）；⑤协作者头像兜底不再空串（`shareMembers` 的 idle 态对象恒真，原来会把首字算成空）。
+- 五处结构性坑（都会让像素对不齐，且都不是「调个值」能解决的）：
+  1. **灰条挂错父级**：`copyRow` 原先 `appendChild` 到 `linkCard`，而那张卡有 `padding: 16`，于是灰条右移 16、底下再白留 16（弹窗 343 而非 335）。改挂弹窗内层（与手机同父级），并把 `lower` 的 `min-height` 194 → 128（灰条不再算在这块里）。
+  2. **空壳状态行**：`shareLinkStatus` 无文案时 `<div class="lark-doc-share-status">` 仍吃 `margin-top: 8`，链接卡比飞书高 8。改为「无文案且无按钮才 `hidden`」——第一版写成 `!linkReload.hidden`（取反错），状态行恒显示。
+  3. **全局兜底赢过裸类名**：`.lark-doc button { min-height: 30px; padding: 4px 8px }`（0,1,1）压得住 `.lark-doc-share-perm-btn` / `.lark-doc-share-avatars`（0,1,0）。表现是「权限设置」按钮 94 宽、齿轮前多 8、右侧文字离面板边 10 CSS 而不是 1；头像被右推 8、与右三角只剩 1.5 的缝。两处都补 `.lark-doc` 前缀解决（与之前「启用密码」字号被顶回 14 是同一个坑）。
+  4. **h3 默认粗体**：面板标题 `h3` 没写 `font-weight`，同框同字号下墨量比飞书多 21%，补 `font-weight: 500` 后降到 4.9%。
+  5. **齿轮被横拉**：`.lark-doc-share-perm-btn svg { width: 20px; height: 16px }` 把 16 的方图压成扁的（墨迹 10.5×6.5），飞书实测 14×15，改 16×16。
+- 其余几何（实测 → 实现）：链接卡 `margin-top` 26 → 19（早前按「灰条在卡内」的旧箱子量的，整体把地球压下去 7）；标题到标签的缝 8 → 4（标签底应落在 76）；下拉「文字→三角 ink」缝 8 → 3；「邀请协作者」右侧的 `›` 字符换成实心右向三角（`caretRight`，ink 5×8、取三级灰，16 框里左偏 2 + `margin-left: 8`）；面板描边用 `box-shadow: 0 0 0 1px` 画**外环**而不是 `border`（用 border 会把内容压成 478，实测内容正好 480）。
+- 逐像素结果：与本轮同状态截图（480×329 CSS @2× = 960×659）比对，整体 0.5 CSS 竖向错位（飞书面板在视口里落在半像素上，与本库定位方式不同，非样式差异）扣掉后：平均灰度差 **3.92 / 255**、接近一致（<8）**94.51%**、显著差异（>40）**3.07%**；不扣错位为 6.11 / 92.86% / 4.52%。残差只剩文字抗锯齿、字形差异，以及**按用户口径删掉的两枚渠道图标**（飞书图里仍在，必然计入差异）。
+- 增量验证：`overlays-native` 60 项（原先直接写原生 `select.value` 并派发 `change`，现改为「点开触发按钮 → 点目标 option」的 `pick()` 辅助）、`mobile-reference-menus` 36 项，共 96 通过；`check:quick`（架构 / 契约 49 块 / lint）、`check:theme-tokens`（510 文件 0 新增——本轮一度因 `icons.js` 注释里写了 `#8F959E` 而失败，注释里的字面 hex 也会被扫）、`check:theme-contrast`（105 组，2 已知豁免）全绿。
+- 体积：分享面板样式改动全在 `deferred-ui.css`（随 ui 特性包），但两枚新 token 写在 `share.css` 的 token 块里、随首屏下发，故 `Element 首屏样式` 45 → 45.05 KB（实测 45,002）、`Element UI 样式` 21.25 → 21.4 KB（实测 21,324），两条来由都写进 `package.json` 条目名；其余 14 项不动（runtime 549,947 / 550,000）。
+- 未做（明确边界）：范围下拉的「本组织」「本组织及关联组织」两档**置灰不可选**——本库 `share-links` 协议把 `organizationAvailable` 固定为 unavailable，没有后端能力，所以只禁用不隐藏（与飞书「能力不足时禁用」形态一致）；「仅当前页面」标签文案沿用 `shareLinkScopeTag`（它属页面级 scope，与 `linkShareScope` 不是同一维度）。手机端代码全部保留（`lark-doc-share-mobile*` 与窄屏 `@media` 未动），仅把灰条的挂载父级统一成弹窗内层。改动未提交、未推送、未合并。
+
+### B17 · 通知面板条目按飞书 nf-feed-message 重写，头部与系统通知按真身截面对齐（2026-11-22）
+
+- 证据边界：用户两张图。932×1286 是飞书真身**空态**（用户用红框标出顶栏铃铛与整块面板），970×1264 是飞书真身**列表态**（四条系统通知「关联资源已更新」「文档权限已更新」×3）。两图面板内容都是 801 device 宽、按 2 倍 DPR 正好 400 CSS；列表态描边内第一行在 y111，下面所有纵向坐标都从这里起算。源码证据是 `larkdoc-official-reference/web-scripts/307-19777.9ceae05a.js`：`.notification-popover`（400×550 / header min-height 40 / padding 0 12 / 14 700）、`.nc-feed`（padding 4）、`.nc-feed-message_wrapper`（`width:100%;padding:9px 8px;display:flex;cursor:pointer;border-radius:6px`）、`_image`（32 圆头像）、`_badge`（`top:-3;right:-1`，11 圆，`--function-danger-fill-default`）、`_content`（`margin-left:8px;flex:1;max-width:calc(100% - 40px)`）、`_title`（14/22/500）、`_suffix`（`margin-left:2px`，placeholder 色）、`_quote`（`height:20px;padding:0 6px` + `:after` 2×14 竖条）、`_summary-wrapper`（`width:344px;margin:8px 0 8px -8px;padding:8px;border-radius:8px`）、`_summary-image`（16 圆）、`_summary-message`（14/22，`margin-left:6px`）、`_reset-comment-number`（`margin-top:8px` + `margin-left:18px`，`padding:2px 8px 2px 4px`）、`_time`（12/20，placeholder 色），以及 `Xn` 组件的 `getText` / `renderContent` / `messageClick` / `markHasRead` 与 `notice_type`（`COMMNET_ADD_COMMENT=1` / `ADD_REPLY_NOTIFY_OWNER=2` / `ADD_REPLY_NOTIFY_UPSTAIRS=3` / `FINISH_COMMENT=4` / `REOPEN_COMMENT=5` / `ADD_REACTION=6` / `ADD_WHOLE_COMMENT=7` / `ADD_CONTENT_REACTION=8` / `MENTION_AT_IN_CONTENT=2001` / `MENTION_AT_IN_COMMENT=2002` / `ADD_REVISION=101` / `ACCEPT=102` / `REJECT=103` / `AI_SMART_REPLY=104` / `MESSAGE_DOC_SHARE=1182`）、`notice_status`（`NORMAL=0` / `COMMENT_DELETED=11` / `COMMENT_FINISH=12` …）两套枚举。用户点名的「提及 / 评论你编辑的内容 / 回复你的评论」这三种在截图里没有样本，只有源码有，所以这几类**一律照 bundle 的结构与文案 key 落值**，不靠想象补。
+- 文案的可信度边界：`CreationDoc_Common_Notifications_*` / `LarkCCM_Docs_*` 的中文值不在 web-scripts 快照里 —— 飞书的 i18n 走运行时 `window.TTI18N` 注入，`P(key)` 现取。所以 `NOTIFY_ACTIONS` 那 18 条是「按 key 语义 + 同一功能面的既有中文拷贝」落的，句式统一成「{人名} + 动作」，与源码 `userNamePlaceholder` 替换后的成品一致；没有一条是逐字从快照里抄来的。
+- 条目结构重写（`buildRow`）：`li > button` 内是「32 圆头像（右上 11 红点）+ 内容列」；内容列 = 标题 14/500 + 可选后缀 + 引用或灰卡 + 时间 12/20。灰卡里是「引用行 + 16 小头像 + 作者名 + 正文 + 查看剩余 N 条评论 ▸」。`presentNotification()` 是把一条通知摊平成渲染字段的**纯函数**（不碰 DOM），既吃结构化字段（`actor` / `excerpt` / `quote` / `restCount` / `time`），也兼容老宿主的 `title` + `body`，所以宿主侧不需要跟着改。时间行 `formatNotifyTime()`：刚刚 / N 分钟前 / HH:mm / 昨天 HH:mm / M月D日 / YYYY年M月D日。
+- 头部按列表态真身逐段对齐（ink 实测 → 实现）：标题 ink 14..95、y 16.5..29.5（居中于 46 内容高）；标题后 16 铃铛 ink 102.5..112；「关闭通知」纯文字 ink 255.5..309；「全部已读」ink 333.5..388、禁用 #BBBFC4 且**不渲染图标**（源码 disabled 分支只出 `span.disable-text`）。为此头部 `min-height` 40 → **47**（46 内容 + 1 描边），左内衬 12、**右内衬 8**（真身「全部已读」右缘只留 11 = 8 + 按钮 2 + 1 字形边距，源码写的 `0 12px` 与真身有 4 的差），两按钮外距 18。
+- 系统通知单独一条分支 `is-line`：真身里「文档权限已更新」这类**没有头像、没有时间**，是单行灰字（ink 距面板左 14、首行 ink 落在 65、行距 50）。实现用 `padding: 9px 12px` + `min-height: 50` + 14/400 取 `--ld-notify-item-read`；只有未读时才提亮成正文色 + 500。B15 做过这一支，本轮重写条目时一度把它丢掉、把所有行都套成 feed-message（头像 + 500），照截图看是回归，已补回。
+- 空态插图按真身逐件收窄（真身 = 932×1286 那张，ink 111×107 落在 120 框里）：卡片 80.5×**58**（原按 54 画矮了）、两条灰线改 46.5 / 27 长、起于 x35；气泡 ink 由 45×34 收到 **39×31**（`M17.8 65.8H46.2Q50.2 65.8…`，与真身 bbox 12.5..51.5 × 64.5..95.5 对齐到 0.5）；缎带线宽按 ink 实测 **10 → 8**（早前偏粗）；顶部青绿带是**两段**（ink x6..25 与 x33.5..52.5，中间 8.5 的白缝），且端头是斜切 —— 圆头会把缝糊死，所以只有这两段用 `stroke-linecap="butt"`。
+- 点击分流（`notifyMixin`）：照 `messageClick` 的三条短路，评论已删 / 无权限 / 已解决**不定位**，只弹提示；已读回执照旧先发出去（用户确实点开看过）。「查看剩余 N 条评论」进评论历史弹层（`onOpenHistory` → `openCommentHistory`），并 `stopPropagation` —— 行本身是 `<button>`，不能再嵌 button，飞书那颗也是 div + onClick。
+- 四处结构性坑（都不是调值能解决的）：
+  1. **`max-width: 100%` 会把灰卡钳成 334**。源码 `width:344px;margin-left:-8px` 挂在只有 334 宽的内容列里，本来就左溢 8、右溢 2（2 落进 wrapper 的 8px 内衬，不出横向滚动条）。照 `max-width: 100%` 写会少 10 CSS、右边多留 10 空白，必须 `calc(100% + 10px)`。
+  2. **引用是 `<span>`**：在灰卡里当行内元素时 `max-width` / `text-overflow` / `height` 全部失效，长引用直接顶出卡片。补 `display: block` 才能在「卡片内」和「标题下」两处都按宽度截断。
+  3. **复用签名只留结构字段**。第一版把 `busy` / `time` 也塞进 `dataset.signature`，结果 loading 一翻就整行换节点：外部持有的行引用（焦点、测试里的 item）成孤儿、滚动位置跳。现在已读 / 时间 / 忙碌态一律原地改（`is-unread` / `setText` / `disabled`）。
+  4. **`button:disabled{opacity:.43}` 会把不可跳转的行洗灰**（B15 已记过），本轮重写后仍在，靠 `.lark-doc-notify-item-action:disabled{opacity:1}` 兜住。
+- 逐像素结果：头部 ink 四段与真身对齐 —— 标题 14.5..95.5（真身 14..95）、铃铛 102.5..113（102.5..112）、关闭通知 255.5..309.5（255.5..309）、全部已读 333.5..388（333.5..388，完全同位）。空态插图按卡片角对齐后：平均灰度差 12.09 → **9.85 / 255**、显著差异 8.09% → **6.28%**，残差是缎带曲率与抗锯齿。
+- 增量验证：`overlays-native` 61 项（通知子集 14 项，新增「铃铛在标题后 16×16、两颗按钮无图标」「系统通知走 is-line：无头像 / 无时间 / 未读才 500」「带引用的非评论通知把引用挂在卡片外」）、`notifications-ui` + `notifications-provider`，共 **155 通过**；`check:quick`（架构 R1 494 文件 / 契约 49 块 / lint）、`check:theme-tokens`（510 文件 0 新增）、`check:theme-contrast`（105 组，2 已知豁免）通过；18 个产物 .br/.gz 就位。
+- 体积：`Element UI 面板包` 99.6 → **99.7 KB**（实测 99,618）、`Element UI 样式` 21.6 → **21.75 KB**（实测 21,699），两条原因都写进 `package.json` 条目名；首屏样式 45,002 / 45,050、runtime 550,059 / 550,200 零增长。
+- 未做（明确边界，不假装完成）：①表情回复（`ADD_REACTION` / `ADD_CONTENT_REACTION` 的 emoji 图标）与 AI 回复正文（`_ai_reply`，源码 2 行截断）没有数据字段，条目里不渲染；②列表「加载更多」仍是文字按钮，飞书是滚到底自动预取（`handlePrefetchNoticeAfterScroll`，阈值 1000px）；③中文文案表在运行时 i18n 里，18 条动作短语的**用词**仍是按语义落的，若后续拿到 `CreationDoc_Common_Notifications_*` 的真实中文值应逐条替换。手机端代码未删（`@media (max-width: 438px)` 折叠与 `lark-doc-share-mobile*` 未动）。改动未提交、未推送、未合并。
+
+### B18 · 顶栏「更多」菜单按飞书 2× 截图逐项收口：23 项 / 9 条线 / 25 枚原路径图标 / help 气泡（2026-11-22）
+
+- 证据边界：用户两张图（390×1510、366×1032）都是**同一个「更多」菜单**的上下两段（不是通知面板）。两图缩放不同（同一条菜单在两张图里内容宽 372 vs 348 device、行距 61.5 vs 64.3），所以几何一律以第一张为准 —— 它按 2× DPR 严丝合缝：20 行 × 30 CSS + 8 条分隔线 ≈ 671 CSS，实测墨迹顶差 1342 device，反推 scale = **1.997**。据此定：面板内容 **186 CSS**、外框 188、行 **30**、分隔线 **1+8**（`margin: 4px 0`，穿满整宽）、图标框 16 居中于内衬 12、文字左缘 36、右侧附属物右缘 162。
+- 图标取证（飞书 web-scripts 337 个 bundle）：所有图标都是 `data-icon` 标注的 React 组件，全库 **767 个 `data-icon` 名**、**619 个**能提出 viewBox + path 原文。把这 619 个按 32×32 渲染成 30 列网格，再与 16px 截图裁块做二值化墨迹交并比（±4px 平移搜索），**得分 ≥0.98 即同一图标** —— 22 个菜单图标里 **21 个命中**。唯一落空的「历史记录」不在抓到的 bundle 里（`ccm_doc_moremenu_config` / `ccm_docx_moremenu_config` / `ccm_common_moremenu_config` / `anonymous-more-menu-panel` 四个 chunk 名在 `010-docx_app_spa` 的 chunk 表里有，`web-scripts/` 里没有那个文件），改为按截图参数化拟合（弧 r=8.9、缺口 40°、箭头 3.0、指针 4.2/2.8、线宽 1.6），IoU 0.66，**代码注释里明写「拟合」**，不冒充原图。
+- 结构按截图逐行重排（旧表有两处错）：①**23 项**（旧表 22 项，漏了「另存为版本」—— 前一轮按「手动建版本已改为自动快照」把它删了，截图证明飞书桌面端仍在，落在「打印」与「查看已存版本」之间）；②**9 条分隔线**（旧表 8 条，少了「文档权限」之后那条），10 个分组；③两处反直觉但截图确凿的：**「页宽设置」与「演示模式」之间没有线**（同在视图组），**「打印」独自成组**（前后各一条线）；④右侧附属物实测 **7 个箭头**（页宽设置/下载为/翻译为英语/查看已存版本/文档权限/**文档小组件**/更多 —— 旧表把「文档小组件」记成普通项，实际它有箭头且子面板来自 `documentWidgetItems`）、**2 个开关**（关注文档更新 on、**转换为模板 off** —— 旧表把它记成普通项）、**1 个 help 圆点**（添加快捷方式到，ink 26×26 device、色 #646A73）。
+- help 气泡：文案以用户给的截图为唯一来源，**「添加后支持从不同位置展示并链接到原始内容」**（20 字）。气泡实测 264×36 CSS ⇒ **12px 字 / 20 行高 / 左右 12 上下 8 / 圆角 8 / 无箭头**，底色 `--ld-bg-tooltip`（飞书档 #1F2329）。实现落在 `.lark-doc-topbar-more-tip`，锚在**整行右缘 +2**（真身气泡左缘正好压在面板右边线上）。没有右侧空间时翻到左侧 —— 飞书那张截图是「右侧有位置」的情形，翻左是同一套 tooltip 的溢出行为，不是另造。
+- 三个结构性坑（都不是调值能解决的）：
+  1. **`.lark-doc button{border:1px solid transparent}` 白吃 1px 内衬**：行按钮没声明 border，全局兜底那条给它加了 1px，于是内容整体右移 1、右侧附属物整体左移 1，面板还窄 2。表现为「明明 padding 写的是 12/24，量出来 13/25」。加 `border: 0` 归零才对齐。
+  2. **`margin-left` 把面板顶宽**：给箭头/开关/help 各加 6px `margin-left` 后，「添加快捷方式到 + help」这行内宽算到 182+16+24 > min-width，面板从 186 被撑到 **192**。飞书的行间距全靠 `gap: 8`，附属物不加外边距 —— 去掉后回到 188/186。
+  3. **关闭态开关色比飞书深**：`--ld-bg-switch-off` 在飞书档写的是 #BBBFC4（187,191,196），截图实测轨道 rgb(209,211,214) = 主文字色 20% 白底合成。改成 `rgba(31,35,41,0.2)` 才逐像素一致。
+- 逐项实测对照（内容坐标，CSS）：外框宽 188/188、内容宽 186/186、行高 30/30、图标框左 12/12、文字左 36/36、右侧附属物右缘 162/162、开关 28×16、分隔线满宽 1px 上下各 4、字号 14、图标色 #646A73、箭头色 #8F959E、文字色 #1F2329、气泡 264×36。全部相同。
+- 增量验证：直接引用这四个模块的 **14 个测试文件 / 544 项全通过**（`topbar-more-ui` 42 项含新增的「23 项 + 顺序逐项」「每项 icon 都在 ICONS 里」「help 只有 shortcut 有且文案逐字」「7 箭头 / 2 开关」「9 条线逐项」；`extended-overlays-native` 12 项、`overlays-native`、`mobile-reference-menus` 等）；`check:quick`（架构 / 契约 49 块 / lint）、`check:theme-tokens`（510 文件 0 新增）、`check:theme-contrast`（105 组，2 已知豁免）、`compress-dist --check`（18 产物）通过。
+- 体积（3 条理由写进 `package.json` 条目名）：`ESM 主包` 395 → **405 KB**（实测 399,692）、`Element runtime` 550.2 → **556 KB**（实测 555,008）、`Element UI 交互包` 42 → **43.1 KB**（实测 43,006）、`Element 首屏样式` 45.05 → **45.1 KB**（实测 45,051）。涨的都是 25 枚 `menu-*` 图标原路径进包（icons.js 单文件 +16,394 B raw / 约 5.9 KB gzip）。
+- 未做 / 仍缺证据：①「历史记录」图标是拟合（见上），拿到 `ccm_doc_moremenu_config` 那个 chunk 后应换成原图；②help 气泡的翻转行为无截图证据（见上）；③子面板（下载为/文档权限/更多/页宽设置/查看已存版本/文档小组件）的图标没补 —— 两张图都没拍开子面板，按「不猜需求」留着，等截图或源码给；④示例页里「另存为版本」「文档权限」是灰的，因为 demo 没接 `versionProvider` / 权限 Provider，属能力门控不是样式问题。手机端代码未删（`has-reference-mobile-menu` 分支与 `TOPBAR_MORE_SUBPANELS` 原样保留，两套清单现在指向同一组 `menu-*` 图标）。改动未提交、未推送、未合并。
+
+### B19 · 「更多」子面板图标按飞书 web-scripts 取证：只补 3 枚，其余确认无图标（2026-11-22）
+
+- 取证手法（可复用）：`010-docx_app_spa` 的 webpack runtime 里有两张表 —— `chunkId → 名称` 与 `chunkId → 8 位 hash`，拼 `static/js/async/<名称>.<hash>.js` 即可从 `lf-package-cn.feishucdn.com` 取到任意异步 chunk。据此补到早前缺失的 `314-ccm_docx_moremenu_config.fdefabcc.js`（767 B）：它只有一句 `createDocxItemList` 把 40 个模块拼成一级项，真正的项定义散在 313/315 两个 chunk 里。
+- 项定义形态：class + `getConfig()` 返回 `{text, icon, allowed, isSubMenu, subMenuItemKeys}`；`icon` 指向图标模块，图标模块里 `svgProps:{"data-icon":"<原名>"}`。全库 15410 个 webpack 模块按 `id = 枚举.CONST` 建了「项常量 → 模块」索引，可反查任意一项的图标名。
+- 六个子面板逐项结论：①**下载为** = 懒加载面板（`320-72799`），条目是纯 `<Menu.Item>` + `<span>Word/PDF/Markdown</span>`，**无图标**，与现有实现一致；②**文档权限** `isSubMenu`，子项 `[管理协作者, 权限设置, 转移所有权]`，只有「管理协作者」带 `AdminSettingOutlined`，另两项 `getConfig` 里没有 `icon` 字段；③**更多** `isSubMenu`，源码子项 12 个（时区 / 添加文档应用 / PDF 预览 / 双向链接 / 显示作者 / 收藏或置顶 / 保留标签 / 离线 / 举报 / shortcutList / feedback …），其中只有「举报」= `WarnReportOutlined`；④**页宽设置** 不是箭头子菜单，是 hover 触发的 Popover（`placement:"leftTop"`，头部一行说明 + 三档），每档左侧是 4 条 `<div>` 拼的**宽度预览线条图**，没有 data-icon；⑤**查看已存版本** 是 `renderCustomComponent`（版本列表动态）；⑥**文档小组件** 来自运行时 `documentWidgetItems`。
+- 落码三处：`menu-history` 换回 `HistoryOutlined` 原路径（废弃拟合版）；新增 `menu-admin-setting` = `AdminSettingOutlined` 给「管理协作者」、`menu-report` = `WarnReportOutlined` 给「举报」。
+- 反向验证：同一套解析对已收口的一级项复现出 `SettingOutlined`（文档权限）/ `MoreOutlined`（更多）/ `HistoryOutlined`（历史记录）/ `HistoryCommantOutlined`（历史评论）/ `ExportOutlined`（下载为）/ `ReadinfoOutlined`（另存为版本）/ `OperationrecordOutlined`（查看已存版本），与上一轮 IoU 命中结果一致。
+- 对齐依据：飞书渲染是 `!disabled && pk(icon)`（`101-29232` 的菜单项组件），图标不存在就不占位，所以同一子面板里「有图标行文字右移、无图标行靠左」是真身行为，不做占位对齐。实测自有 demo：子面板 176×146、行 34、有图标行 icon 16 + 文字左 37、无图标行文字左 13、页面零错误。
+- 仍未做（等证据，不猜）：①子面板自己的行高/内衬/面板宽没有飞书截图，沿用 §4.2 实测；②页宽设置的三档线条预览与 hover 行为未实现（结构差，需拍板）；③「更多」子面板我们 4 项、飞书 12 项（含企业能力差异，截图没拍开过），未动；④help 气泡翻转仍是「右侧无位翻左」的自定行为，飞书用的是默认 tooltip（`K.u`，不传 placement）。
+- 增量验证：4 个受影响的测试文件 **151 项通过**；`check:quick`、`check:theme-tokens`（510 文件 0 新增）、`size`（预算全过，esm 399,690 / 405,000）、`compress:dist --check`（18 产物）全绿。改动未提交、未推送、未合并。
+
+### B20 · 分享弹窗「权限设置」页按飞书 1:1（2026-11-22）
+
+- 证据边界：用户两张飞书截图（权限设置页上半/下半，2× DPR）为唯一视觉证据。源码证据全部来自 `larkdoc-official-reference/web-scripts`：`279-33888.b3a2968c.js` 的 `suite-config-title_v2`（标题 + 帮助问号 `suite-config-title__help`/`Wn.A`、`title=sE("guide.help_doc")`、点击 `gotoAuthorityHelp`）、`suite-config-item-v2` 复选/下拉结构、`VR` 下拉组件（`At.Select` + `bordered:"underlying"`→实为 `underlined`）；`273-permission_i18n20.3bbd39f6.js` 的逐项中文（`invite.suite_config_header`=权限设置、`guide.help_doc`=帮助中心、三档 `LarkCCM_Perm_UserWith*PermCanViewAddRemoveCollaborator_Dropdown`=可阅读/可编辑/可管理的用户、`LarkCCM_Docs_ManagersPerm_AutoApprovePermForManagers_Radio`=文档所有者上级申请访问时自动通过、`LarkCCM_Docs_Perm_ManagerOnly_Title_1_Common`=仅可管理权限的用户可以申请、`LarkCCM_Docs_Perm_DisableViewDescription_Tooltip_1_Common`=如文档内的引用文档涉及敏感信息可勾选此选项）。本机 REA 无原生分析引擎；未连飞书登录态，交互以截图 + 发布源码为准。
+- 与现状的结构差（都不是「调个值」能解决）：①飞书权限行是**复选框**（勾=蓝实心白勾、未选=灰描边空心、禁用=浅灰字），现状是 iOS 开关；②值是**下划线式下拉**，箭头紧跟文字，三档「可阅读的用户/可编辑的用户/可管理的用户」，现状是带框原生 select + 空选项「服务尚未接入」；③「仅可管理权限可以将内容分享到组织外」「仅组织内的用户可以查看、添加、移除协作者」「仅可管理权限的用户可以申请」在飞书是**独立复选行**，现状是描述文字；④标题后有**圆圈问号**（tooltip「帮助中心」），申请引用项后有 info 图标；⑤折叠头是**实心下三角**。
+- 落码：`src/ui/permissionView.js` 重写渲染层；`src/styles/deferred-ui.css` 加 B20 覆盖块。`MaybeOutlined`（飞书帮助问号原路径，早前 B18 已收录进 `SHARE_REFERENCE_ICONS`）走 `svgIcon('MaybeOutlined',16)`；info 走 `iconNode('menu-info',14)`（ICONS 表）。勾选蓝用 `var(--ld-brand-content)`（`#1456F0`）——**不是** `--ld-share-brand`（外壳绿），与 B13 查换面板激活页签同一坑；实测浏览器采样勾选框 `rgb(20,86,240)` 与飞书一致。
+- 契约保全（不回归）：`.lark-doc-permission-switch` 的 role=switch / aria-label / data-capability / disabled 顺序、原生 select 的 `[aria-label]` 与 disabled、`[aria-label="启用加密链接"]`、`.lark-doc-secure-link`、两个 Dialog 的 handler 全部保留。三档选项照飞书展示但组织服务未接入时仍 disabled + title 说明（能力门控，不捏造写入）；说明性复选是纯禁用展示，不新增 handler。`verify-browser-overlays.js` 的权限文案断言同步改读静态复选框 label（弯引号口径）。
+- 飞书二级页没有的冗余行（邀请行 / 搜索框 / 链接范围-权限 detail / 服务提示）用 `display:none` 隐藏节点但保留 DOM 与 handler，使结构对齐飞书纯权限项列表；能力诚实性由 disabled 下拉 + title 承担。
+- 浏览器实测（Vite dev + 构建产物）：弹窗 500×830、3 个接 handler 复选开关、3 个静态复选、7 个下拉、帮助图标 1、info 图标 1、零页面错误；标题问号/勾选蓝/下划线箭头/折叠三角/两档复选灰与飞书截图逐项对照通过。
+- 增量验证：`overlays-native` + `extended-overlays-native` + `mobile-reference-menus` 109 项通过；`check:quick`（架构/契约 49 块/lint）、`check:theme-tokens`（510 文件 0 新增）、`size`（16 项预算全过，esm 399,690 / 405,000、elementRuntime 555,008 / 556,000、uiOverlays 32,079 / 32,100）、`compress:dist --check`（18 产物）全绿。改动未提交、未推送、未合并。
+
+### B21 · 全部操作反馈提示换成飞书正式消息条（2026-11-22）
+
+- 需求裁定：用户给三张图——①Vue 预览页自己画的黄横幅 `.notice`（`#fff4dc`，业务 `onStatus` 写入"添加快捷方式已提交。"）；②组件 `showDocumentToast` 的绿气泡 `.lark-doc-doc-toast`（"已关注…"）；③飞书真身"这是飞书弹出来的消息提示框"两条上下堆叠。先 AskUserQuestion 裁定"正式弹窗"形态，用户选 **飞书式消息条 toast**（不是模态框），与 REA 证据一致：飞书对关注/操作成功用 `ud__msg-manager--top` → `.ud__notice--outlined`，不弹带按钮 Dialog。
+- 飞书真身量取（用户 996×376 截图，2× DPR）：绿底 `rgb(228,250,225)`=`#E4FAE1`、绿描边 `rgb(49,166,69)`≈`#32A645`、16px 实心圆白勾、文字 `rgb(31,35,41)`=#1F2329 14px/22、条高 104 device=52 CSS、圆角 6px、**两条间距 52 device=26 CSS**、同中心上下堆叠、文案不同也各占一条。另 `requirements/02-块类型规格总表.md:955-1002`、`requirements/07-交互与状态机.md:462-477` 有逐属性 computed style 佐证（padding 15px 3px 15px 19px、三层阴影、z9999、top 40、~3~4s 自收）。
+- 落码：`src/ui/topBarMenus.js` 把单条气泡替换为 `.lark-doc-toast-stack` + N×`.lark-doc-doc-toast`（role=status + 16px 对勾），改渲染态 `docToasts` 并保留单条 `docToast` 入参兜底（测试契约不回归）；`src/components/lark-doc/editor/topbarMoreMixin.js` 的 `showDocumentToast` 改成带 id 栈、每条独立 3s timer、按 id 精确摘除，`beforeDestroy` 全清；`src/editor/nativeEditorHost.js` 状态桥接加 `docToasts`；`src/styles/deferred-ui.css` 换成 outlined 绿条样式（字面色全走 `var(--ld-share-toast-success-bg)`/`var(--ld-share-success)`/`var(--ld-text)`，主题门禁 0 新增）。
+- Vue 预览页（`.gitignore` 排除的本地 harness `_codex/vue3-collab-preview/App.vue`）黄条同步换成同款正式消息条（绿底绿边对勾 + error 红底描边保留 role=alert），`onStatus` 加 3s 自收 timer、`closeClient` 清理。
+- 视觉复核：源 CSS 链 + 无头 Chrome 直接渲染两条消息，几何量得条高 **52px**、两条间距 **26px**，与飞书 2× 截图（104px/52px）逐像素对齐；`--ld-share-*` token 取色避免新增字面 hex。
+- 契约与验证：`docToast` 单条 state 仍渲染/清空；新增堆叠用例（两条 role=status + 对勾 icon）。受影响 4 套单测（`mobile-reference-shell` 47、`mode-switch`、`topbar-more-ui`、`dom-renderer-contract` 446）全绿；`check:quick`、`check:theme-tokens`（510 文件 0 新增）、`check:theme-contrast`（103 通过/2 豁免/0 失败）全绿。改动未提交、未推送、未合并。
+
+### B22 · 二级权限弹窗逐像素对齐飞书真身（2026-11-22）
+
+- 需求：用户再给两张飞书真身 2× DPR 截图（点进「权限设置」后的完整弹窗，含展开的「更多高级设置」下半屏），要求 UI/交互/icon 1:1，不明确处继续取证、不捏造。B20 已有主体，本轮做**逐像素复核**补齐漏项。
+- 取证手法：真身截图用 PIL 缩到 1×（1026×1348→513×674）与本地直载渲染（Vite + 无头 Chrome，同视口）并排比对；`getBoundingClientRect`/`getComputedStyle` 通过 `document.title` 导出 DOM 实测坐标；主色采样 Counter。关键量取：标题栏下分隔线 y=158 device=79px `#DEE0E3`、折叠头上方整行分隔线 y=582 device=291px；复制链接受 `rgb(21,86,240)`≈`#1456F0`；关闭 X 13px、帮助问号 16px、实心斜铅笔约 14px。
+- B20 之后仍存的 4 处差异（真身 vs 本地实测）：①标题栏下无分隔线；②「更多高级设置」上方无整行分隔线；③密码行「复制链接和密码」是外壳绿 `.lark-doc-secure-link-copy-btn{color:var(--ld-share-brand)}` 被 `.lark-doc button{color:inherit}`（权重 0,1,1）压过仍继承正文深色，非蓝；④密码行铅笔 `svgIcon('pencil')` 是 1.4px 描边细线且 span 在 flex 行被压到 6px，几乎不可见。
+- 落码：`src/styles/deferred-ui.css` B22 覆盖块——标题栏 `height:79px;padding-top:19px;border-bottom:1px solid var(--ld-share-border)`；折叠头 `border-top:1px solid var(--ld-share-border);padding-top:31px`；复选三行 `padding:4px 0`；下拉标题 `margin-bottom:8px`、值→说明 `padding-top:7px`（行距贴近真身 30/34/36px）；复制按钮选择器升到 `.lark-doc .lark-doc-secure-link-copy-btn{color:var(--ld-brand-content)}` 压过 `.lark-doc button`；铅笔 span `flex:0 0 16px` 锁定不被压。`src/ui/icons.js` 新增实心 `pencil-solid`（fill=currentColor 的实心斜铅笔，源码飞书真身形态）；`src/ui/permissionView.js` 的 `editPassword` 从描边 `svgIcon('pencil')` 改 `iconNode('pencil-solid',16)`。DOM 结构、`aria-label`、handler、disabled/capability 契约零改动。
+- 视觉复核：直载截图实测——两条分隔线到位；复制链接计算色 `rgb(20,86,240)` 与真身同；铅笔为清晰 16px 实心斜铅笔；复选框蓝/下划线式下拉/实心下三角/help 问号/info 图标均与 B20 保持一致。绝对 y 仍有 10-20px 偏差（demo 原布局与真身容器不同），未大改布局以免回归 B20。
+- 验证：lint 通过；`check:theme-tokens` 510 文件 0 新增、`check:theme-contrast` 通过、`check:quick` 通过；受影响单测 `overlays-native`+`passive-panels-lazy` 100、`mobile-reference-shell` 47、`dom-renderer-contract` 446 全绿。临时直载 fixture/probe 已清理。改动未提交、未推送、未合并。
+
+### B23 · 邀请协作者后的管理/添加协作者弹窗（2026-11-22）
+
+- 需求：用户给三张图——①本地分享弹窗（红框=「邀请协作者」右侧蓝圆「我」+灰蓝下拉三角）；②飞书「管理协作者」弹窗真身（返回箭头+标题、副标题「所有可访问此文档的用户」、成员行头像/名字/所有者标签/组织/角色、底部分隔线+「添加协作者」）；③飞书「添加协作者」弹窗真身（返回箭头+标题、搜索框+、两个默认勾选复选框、备注框、取消/灰禁用发送）。要求 1:1，不确定继续取证不捏造。
+- 证据边界：`requirements/04-浮层与弹窗.md §4.2.3`（E2 Chrome CUA 真机）逐字给出两弹窗字段与交互：管理面板显示「所有可访问此文档的用户」+ 样本成员崔健军/所有者/婚介小程序项目部/可管理 + 底部「添加协作者」；添加表单 = 搜索「搜索用户、群组、部门、用户组或智能体」+ 复选「允许协作者同时访问子页面」（说明同步访问子页面）+ 复选「发送通知」+ 备注「添加备注（消息会发送到飞书会话）」+ 按钮「取消」「发送」，未选收件人时发送 disabled。`05 §1631` 协作者 create/update/delete/transfer 接口字段。`providers/authorization.js:348` 确认 listMembers 成员对象**只有 principalId/scopes/sources**，无 displayName/组织/isOwner。
+- 量取（真身 2× DPR）：管理弹窗宽 960 device=480 CSS（与分享 popover 同宽）、顶边 y=72 device、底部分隔线 y=564 device；蓝 `#1556F0`、分隔线 `#DEE0E3`、边框灰 `#BFC3C9`、头像圆约 20 CSS、字体 #1F2329。添加弹窗搜索框蓝框高 36 CSS、复选块 16 CSS、顶边 y=20 device。两弹窗**替换**分享 popover 位置、无暗遮罩、无 ×、头是返回箭头+标题。
+- 落码：新建 `src/ui/collaboratorView.js`（`createManageView` / `createAddView`），业务全复用现有 shareMembers/shareDirectory/shareInvitation 状态与 handler，不新增写入语义；成员名回退 principalId、角色按 scopes 映射（grant.manage→可管理 / document.write→可编辑 / 否则可阅读），**不渲染真身样本里的 displayName/组织/所有者标签**（服务层无此字段，不臆造）。`shareView.js` 加两弹窗实例+显隐路由（头像在桌面端→管理弹窗、移动端保持原 members 单页契约），Esc：添加→关闭/管理→关闭。`shareMixin.js` 加 5 状态字段（两 open + 子页面/通知/备注默认 true/true/''）；`shareDialogMethods.js` 加 open/close/toggle 方法并接入 Esc 互斥链与 closeSharePopover 清理；`overlaysUiMixin.js` 加 watch/handler/state 投影。`deferred-ui.css` B23 覆盖块按真身几何。
+- 三处纠错（均有实测证据）：①footer「添加协作者」按钮 class 与添加弹窗根容器撞名 → 按钮被当 fixed 卡片渲染成游离小白条，改名 `lark-doc-collab-add-btn`；②成员头像误用外壳绿 `--ld-share-brand` → 真身蓝，改 `var(--ld-brand-content)`（B20 同坑）；③两个复选初始态未传字段时第一个不勾 → 改 `!== false` 默认勾选，重渲染量得两复选各 204 蓝像素。另修正 popover 挂载条件：权限 Dialog 是两层叠加（保留 popover），只在协作者弹窗打开时收 popover，修回既有 1067 行测试。
+- 验证：直载无头 Chrome + 源 CSS 渲染两弹窗，与真身逐项对齐（返回头/副标题/成员行/底部分隔线+添加行；搜索框/双复选/备注/取消+灰发送）。lint 通过；`check:theme-tokens` 511 文件 0 新增、`check:theme-contrast` 通过、`check:quick` 通过；单测 `overlays-native` 63（含新增 2 用例）、`overlays-native`+`mobile-reference-menus` 99、`mobile-reference-shell`+`extended-overlays-native` 59 全绿。临时 fixture 已清理。改动未提交、未推送、未合并。
+- 待确认边界：图1红框控件（蓝圆「我」+下拉三角）按用户三图序列接为「查看协作者→管理协作者」入口；若飞书真身此处实为「邀请身份切换」下拉，则需换接，当前以用户截图序列为准（弹窗本体 1:1 不受影响）。成员列表的真人姓名/组织/所有者标签依赖服务层提供，当前 provider 无字段，按 principalId 回退显示。

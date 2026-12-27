@@ -16,6 +16,7 @@ const LarkDocListItemNumber = Extension.create({
       attributes: {
         numberStart: {
           default: null,
+          keepOnSplit: false,
           parseHTML: (element) => {
             const value = Number(element.getAttribute('value'))
             return Number.isFinite(value) && value > 0 ? clampHeadingNumberStart(value) : null

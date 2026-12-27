@@ -9,10 +9,18 @@ const exists = (relative) => fs.existsSync(path.join(root, relative))
 const editor = source('src/editor/nativeEditorHost.js')
 const workspace = source('src/components/lark-doc/LarkDocWorkspace.js')
 const baseline = source('scripts/architecture-baseline.json')
-const overlays = source('src/ui/overlays.js') + source('src/ui/overlayViews.js')
+// 浮层实现已从 ui/overlays.js 拆到同目录五个文件（overlays.js 只剩出口）。
+const overlays = source('src/ui/overlays.js') +
+  ['overlayShared', 'shareView', 'permissionView', 'exportView', 'imageShareView']
+    .map((name) => source(`src/ui/${name}.js`)).join('\n') +
+  source('src/ui/shareEntry.js')
 const overlaysUi = source('src/components/lark-doc/editor/overlaysUiMixin.js')
-const shareMixin = source('src/components/lark-doc/editor/shareMixin.js')
+// 分享 mixin 已按方法域拆开：断言落到 mixin 本体 + 两个方法域文件的拼接。
+const shareMixin = ['shareMixin', 'shareLinkMethods', 'shareDialogMethods']
+  .map(name => source(`src/components/lark-doc/editor/${name}.js`)).join('\n')
 const exportMixin = source('src/components/lark-doc/editor/exportMixin.js')
+// 导出派发逻辑已抽到 exportInteraction.js；断言落到实际承载实现的文件。
+const exportInteraction = source('src/components/lark-doc/editor/exportInteraction.js')
 const index = source('src/index.js')
 
 const removed = [
@@ -25,7 +33,7 @@ const removed = [
 
 const shareHandlers = [
   'onRequestAccess', 'onToggleSharePopover', 'onOpenPermissionDialog', 'onSetShareInviteQuery',
-  'onSetShareLinkPerm', 'onCopyShareLink', 'onClosePermissionDialog', 'onTogglePermissionValue',
+  'onSetShareLinkPerm', 'onCopyShareLink', 'onClosePermissionDialog', 'onLoadSharePolicy',
   'onSetPermissionValue', 'onToggleAdvancedSettings', 'onToggleSecureLink', 'onCopyLinkAndPassword',
   'onOpenPasswordDialog', 'onCancelSecureLinkConfirm', 'onConfirmSecureLink', 'onClosePasswordDialog',
   'onSetPasswordDraft', 'onRandomizePasswordDraft', 'onSaveSharePassword',
@@ -56,8 +64,8 @@ describe('阶段7浮层批次 · 分享与权限 SFC 收口', () => {
   })
 
   it('移除真实 import/注册，不保留两个旧 SFC 的引用', () => {
-    expect(editor).not.toContain('SharePopover')
-    expect(editor).not.toContain('PermissionDialog')
+    expect(editor).not.toMatch(/\bSharePopover\b/)
+    expect(editor).not.toMatch(/\bPermissionDialog\b/)
     expect(overlaysUi).not.toContain("from '../SharePopover.vue'")
     expect(overlaysUi).not.toContain("from '../PermissionDialog.vue'")
     expect(overlays).toContain('export function createOverlays')
@@ -79,7 +87,7 @@ describe('阶段7浮层批次 · 分享与权限 SFC 收口', () => {
   it('覆盖加密链接、密码、Esc 层级、toast 与导出路径的状态接线', () => {
     [
       'secureLinkEnabled', 'secureLinkPassword', 'secureLinkConfirmOpen', 'passwordDialogOpen',
-      'passwordDraft', 'sharePasswordRules', 'shareToast', 'shareDialogScopeText',
+      'passwordDraft', 'sharePasswordRules', 'shareToast', 'shareScopeText',
       'exportOpen', 'exportToast', 'exportPanelTitle', 'exportScopeOptions', 'exportScopeValue',
       'exportCanExport', 'exportSubmitDisabled',
     ].forEach((key) => expect(overlaysUi).toContain(key))
@@ -96,13 +104,13 @@ describe('阶段7浮层批次 · 分享与权限 SFC 收口', () => {
     expect(shareMixin).toContain('this.secureLinkConfirmOpen')
     expect(shareMixin).toContain('this.permissionDialogOpen')
     expect(shareMixin).toContain('this.sharePopoverOpen')
-    expect(exportMixin).toContain('dispatchExport(format, scope, fileName, context)')
+    expect(exportInteraction).toContain('dispatchExport(format, scope, fileName, context)')
   })
 
-  it('补齐 renderer 对动态协作者和二级 scope 的刷新监听', () => {
-    expect(overlaysUi).toContain('shareCollaborators: { deep: true')
-    expect(overlaysUi).toContain('shareDialogLinkPerm()')
-    expect(overlaysUi).toContain('shareCollaboratorInitial: this.shareCollaboratorInitial')
-    expect(overlaysUi).toContain('shareDialogScopeText: this.shareDialogScopeText')
+  it('原生 renderer 随成员、目录及权限策略刷新', () => {
+    expect(overlaysUi).toContain('shareMembers: deepRefresh')
+    expect(overlaysUi).toContain('shareDirectory: deepRefresh')
+    expect(overlaysUi).toContain('sharePolicy: refresh')
+    expect(overlaysUi).toContain('sharePolicy: this.sharePolicy')
   })
 })

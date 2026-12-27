@@ -13,7 +13,11 @@
 const path = require('path')
 const fs = require('fs')
 const { chromium } = require('playwright-core')
+const BASE_URL = process.argv[2] || 'http://localhost:8765/examples/element-demo.html'
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
+  const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME || '', 'Library', 'Caches', 'ms-playwright')
   const dirs = fs.readdirSync(cache).filter((n) => /^chromium-\d+$/.test(n)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
   for (const dir of dirs) {
@@ -36,7 +40,7 @@ async function main() {
   })
   const SHOTS = path.join(__dirname, '..', '.verify-shots')
   fs.mkdirSync(SHOTS, { recursive: true })
-  await page.goto(process.argv[2] || process.env.LARK_DOC_VERIFY_ELEMENT_URL || 'http://localhost:8765/examples/element-demo.html', { waitUntil: 'networkidle', timeout: 60000 })
+  await page.goto(BASE_URL, { waitUntil: 'networkidle', timeout: 60000 })
   await page.waitForTimeout(2500)
 
   // 1. 自定义元素注册 + 挂载
@@ -57,7 +61,7 @@ async function main() {
   })
   record('样式由 JS 注入（自包含）', styled.styleTags > 0 && styled.height > 200, JSON.stringify(styled))
 
-  // 4. 初始内容来自 content 属性
+  // 4. 初始内容来自标签内 HTML（slot 兜底）
   const textA = await page.locator('#editor-a .ProseMirror').first().innerText()
   record('标签内 HTML 作为初始内容', textA.includes('飞书风格文档'), textA.slice(0, 30).replace(/\n/g, ' '))
 
@@ -106,21 +110,114 @@ async function main() {
   })
   record('第二个实例（JS 注入能力 + ready 后 setContent）', secondOk.mounted === 'true' && secondOk.text.includes('JS 注入能力'), JSON.stringify(secondOk))
 
-  // 10. 卸载与重建：remove 后重新 append 不应报错，且能重建
-  await page.evaluate(() => {
-    const el = document.getElementById('editor-a')
-    const parent = el.parentNode
-    parent.removeChild(el)
-    setTimeout(() => parent.insertBefore(el, parent.firstChild), 60)
+  // 10. Use a scoped editor without declared content so it can hydrate its saved draft.
+  const rebuilt = await page.evaluate(async () => {
+    const el = document.createElement('lark-doc')
+    el.options = { storage: 'local', storageNamespace: 'element-verification', documentId: 'draft-reconnect' }
+    const ready = () => new Promise(resolve => el.addEventListener('lark-doc-ready', resolve, { once: true }))
+    const initialMount = ready()
+    document.body.append(el)
+    await initialMount
+    const instance = el.getInstance()
+    el.setContent('<p>独立验证的草稿正文</p>')
+    const before = el.getText()
+    const saved = await el.save()
+    el.remove()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const unmounted = el.getInstance() === null
+    const remount = ready()
+    document.body.append(el)
+    await remount
+    const result = {
+      mounted: el.getAttribute('data-mounted'), pmCount: el.querySelectorAll('.ProseMirror').length,
+      unmounted, newInstance: el.getInstance() !== instance, saved, before, text: el.getText(),
+    }
+    el.remove()
+    return result
   })
-  await page.waitForTimeout(1200)
-  const rebuilt = await page.evaluate(() => {
-    const el = document.getElementById('editor-a')
-    return { mounted: el.getAttribute('data-mounted'), hasPM: !!el.querySelector('.ProseMirror'), text: el.getText().slice(0, 12) }
+  record('移除后重新插入可重建且已保存正文保留', rebuilt.mounted === 'true' && rebuilt.pmCount === 1 && rebuilt.unmounted && rebuilt.newInstance && rebuilt.saved === true && rebuilt.before === '独立验证的草稿正文' && rebuilt.text === rebuilt.before, JSON.stringify(rebuilt))
+
+  // 11. 隔离验证 slot 缓存：关闭持久化，避免草稿恢复遮蔽声明正文的初始化契约。
+  const slot = await page.evaluate(async () => {
+    const el = document.createElement('lark-doc')
+    el.options = { storage: 'none' }
+    el.innerHTML = '<p>独立验证的 slot 初始正文</p>'
+    const appendReady = async () => {
+      const ready = new Promise(resolve => el.addEventListener('lark-doc-ready', resolve, { once: true }))
+      document.body.appendChild(el)
+      await ready
+    }
+    await appendReady()
+    const initial = el.getText()
+    el.setContent('<p>不应被当作 slot 缓存的临时覆写</p>')
+    const written = el.getText()
+    el.remove()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    const unmounted = el.getInstance() === null
+    await appendReady()
+    const result = { initial, written, unmounted, text: el.getText(), pmCount: el.querySelectorAll('.ProseMirror').length }
+    el.remove()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    return result
   })
-  record('移除后重新插入可重建且初始内容保留', rebuilt.mounted === 'true' && rebuilt.hasPM && rebuilt.text.includes('覆写成功') === false, JSON.stringify(rebuilt))
-  const rebuiltContent = await page.evaluate(() => document.getElementById('editor-a').getText().includes('飞书风格文档'))
-  record('重建后标签内初始内容恢复（slot 缓存）', rebuiltContent)
+  record('无持久化草稿时重连恢复标签内初始内容（slot 缓存）', slot.initial === '独立验证的 slot 初始正文' && slot.written === '不应被当作 slot 缓存的临时覆写' && slot.unmounted && slot.text === slot.initial && slot.pmCount === 1, JSON.stringify(slot))
+
+  const cold = await browser.newPage()
+  try {
+    const url = new URL('/__larkdoc-cold-blocks.html', BASE_URL).href
+    const requests = []
+    cold.on('request', request => {
+      if (/\.umd\.min\.(?:(?:media|interactive|embedded|code)Blocks|uiTopbarMenus)\.js$/.test(new URL(request.url()).pathname)) requests.push(request.url())
+    })
+    cold.on('pageerror', error => errors.push(String(error)))
+    await cold.route(url, route => route.fulfill({ contentType: 'text/html', body:
+      '<!doctype html><meta charset="utf-8"><script defer src="/dist/lark-doc-element.umd.min.js"></script><lark-doc id="cold"><p>核验纯文本</p></lark-doc>' }))
+    await cold.goto(url, { waitUntil: 'networkidle' })
+    await cold.waitForFunction(() => document.querySelector('#cold')?.getText?.() === '核验纯文本')
+    record('纯文本首屏不请求区块渲染分包', requests.length === 0, requests.join(' '))
+    await cold.route('**/lark-doc-element.umd.min.interactiveBlocks.js', route =>
+      route.fulfill({ contentType: 'text/javascript', body: '/* stale package with no feature registration */' }), { times: 1 })
+    let releaseEmbed
+    const embedGate = new Promise(resolve => { releaseEmbed = resolve })
+    await cold.route('**/lark-doc-element.umd.min.embeddedBlocks.js', async route => { await embedGate; await route.continue() })
+    await cold.evaluate(() => {
+      const make = (type, attrs = {}) => ({ type, attrs })
+      document.querySelector('#cold').setContent({ type: 'doc', content: [
+        make('image', { src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }),
+        make('fileBlock', { name: '本机核验附件.pdf', viewType: 'Card' }),
+        make('bitable'),
+        make('isv', { kind: 'catalog', instanceId: 'cold-layout-catalog', height: 335 }),
+      ] })
+    })
+    const retry = cold.locator('#cold .ProseMirror').getByRole('button', { name: '区块加载失败，重试' })
+    try {
+      await retry.click()
+      const catalog = cold.locator('#cold .ProseMirror .docx-isv-block[aria-busy="true"]')
+      record('目录控件加载前保持正文占位高度', await catalog.evaluate(node => node.getBoundingClientRect().height) === 364)
+    } finally { releaseEmbed() }
+    for (const selector of ['.lark-doc-image-frame', '.lark-doc-file', '.lark-doc-bitable-toolbar', '.docx-isv-block[data-isv-state="catalog"]']) {
+      await cold.locator('#cold .ProseMirror ' + selector).first().waitFor({ state: 'attached' })
+    }
+    record('图片、附件、交互卡片和嵌入块同源按需挂载，未注册的分包可重试', requests.length === 4 &&
+      new Set(requests).size === 3 && requests.every(request => new URL(request).origin === new URL(url).origin),
+    requests.map(request => new URL(request).pathname).join(' '))
+    let releaseCode
+    const codeGate = new Promise(resolve => { releaseCode = resolve })
+    await cold.route('**/lark-doc-element.umd.min.codeBlocks.js', async route => { await codeGate; await route.continue() })
+    try {
+      await cold.evaluate(() => document.querySelector('#cold').setContent('<pre><code>source</code></pre>'))
+      const source = cold.locator('#cold .lark-doc-code-input')
+      await source.evaluate(node => { window.codeVerificationSource = node })
+      await source.click()
+      await cold.keyboard.press('End')
+      await cold.keyboard.type(' preserved')
+      record('代码控件尚未加载时可直接编辑源码', (await source.textContent()) === 'source preserved')
+      releaseCode()
+      await cold.locator('#cold .lark-doc-code-toolbar').waitFor({ state: 'attached' })
+      record('代码工具加载后源码 DOM、编辑内容和单次分包请求均保留', await source.evaluate(node =>
+        node === window.codeVerificationSource && node.textContent === 'source preserved') && requests.length === 5)
+    } finally { releaseCode() }
+  } finally { await cold.close() }
 
   await page.screenshot({ path: path.join(SHOTS, 'element-01.png'), fullPage: true })
   record('无页面脚本错误', errors.length === 0, errors.slice(0, 3).join(' | '))

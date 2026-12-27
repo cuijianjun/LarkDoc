@@ -7,7 +7,7 @@
  * 给出可读提示）。宿主想要回这些能力时，加载 lark-doc/features/* 特性包
  * 即可，主产物无需更换。
  */
-import { readFeature } from './registry'
+import { loadFeature, readFeature } from './registry'
 
 const unavailable = () => {
   throw new Error('[lark-doc] lite 构建不含该可选依赖；请先加载对应特性包（lark-doc/features/*）')
@@ -22,6 +22,10 @@ export const marked = { parse(...args) {
   }
   return feature.marked.parse(...args)
 } }
+export const serializeMarkdown = (...args) => loadFeature('markdown.serialize')
+  .then(api => api.serializeMarkdown(...args))
+export const buildDocx = unavailable
+export const buildMarkdownZip = unavailable
 export const Document = unavailable
 export const Packer = { toBlob: unavailable }
 export const Paragraph = unavailable

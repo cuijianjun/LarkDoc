@@ -6,7 +6,7 @@
  * DOM 片段（`src/ui/bubbleBar.js`），本套断言是那批改动的**回归闸门**：开跑前
  * 先让它 44/44 绿，改完必须仍然是 44/44，一条都不许「调松」。换的是渲染层，
  * 但气泡条是本项目里「时序 + 定位 + 悬停」最密集的一个浮层，历史上踩过的坑都在这里：
- * - 六段结构（AI / 标题级别 / 缩进对齐 / 行内格式 / 高亮取色 / 复制）不许换位或丢段；
+ * - 按当前次序核对 AI、标题级别、缩进对齐、行内格式、文字颜色及选区操作；
  * - 标题级别下拉与工具栏**共用同一份菜单**，观感不许再分叉；
  * - 弹出层永远排在吸顶工具栏**下面**（`bubbleSafeTop()`）；
  * - 触发器与弹层之间有 6px 间隙，鼠标穿过去不许闪（160ms 延时关闭）；
@@ -26,6 +26,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -69,6 +70,7 @@ const bubbleSegments = () => {
     if (el.classList.contains('lark-doc-bubble-ai')) return 'ai'
     if (el.classList.contains('lark-doc-bubble-heading')) return 'heading'
     if (el.classList.contains('lark-doc-bubble-align')) return 'align'
+    if (el.classList.contains('lark-doc-bubble-mark-highlight')) return 'highlight'
     if (el.classList.contains('lark-doc-bubble-caret-button')) return 'highlight-caret'
     const label = el.getAttribute('aria-label') || ''
     if (label === '复制选中文字') return 'copy'
@@ -151,7 +153,7 @@ const bubbleVisible = (page) => page.evaluate(() => !!document.querySelector('.l
 const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.lark-doc-bubble-align-menu'))
 
 ;(async () => {
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: findChromium() || undefined })
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await context.newPage()
   const errors = []
@@ -185,28 +187,22 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
 
   // ——————————————————— ② 六段结构 ———————————————————
   const segments = await page.evaluate(bubbleSegments)
-  // demo 没有接评论 provider：按「评论没接入就先隐藏 UI」，末尾不该再出现 `divider` + 评论按钮，
-  // 否则就是留了一个永远点不动的空位（需求 2）。
-  const translation = await page.evaluate(() => window.__larkDoc.getConfig().features.translation !== false)
-  const expected = ['ai', ...(translation ? ['mark:翻译选中文字'] : []), 'divider', 'heading', 'align', 'divider', 'mark:加粗', 'mark:删除线', 'mark:斜体', 'mark:下划线', 'mark:行内代码', 'highlight-caret', 'divider', 'copy']
-  record('[结构] 六段顺序与 demo 全量特性下的按钮序列一致', JSON.stringify(segments) === JSON.stringify(expected), segments ? segments.join(' | ') : '未取到')
-  record('[结构] 未接评论 provider 时末尾不渲染评论按钮与多余分隔符',
-    Array.isArray(segments) && !segments.includes('mark:添加评论') && segments[segments.length - 1] === 'copy',
+  const expected = ['ai', 'divider', 'heading', 'divider', 'align', 'divider',
+    'mark:加粗', 'mark:删除线', 'mark:斜体', 'mark:下划线', 'mark:插入链接', 'mark:行内代码',
+    'highlight-caret', 'divider', 'mark:更多', 'mark:分享选中文字']
+  record('[结构] 划词工具栏按现行次序包含链接、色板、更多及分享',
+    JSON.stringify(segments) === JSON.stringify(expected), segments ? segments.join(' | ') : '未取到')
+  record('[结构] 未接评论 provider 时不渲染评论按钮与多余分隔符',
+    Array.isArray(segments) && !segments.includes('mark:添加评论') && segments[segments.length - 1] === 'mark:分享选中文字',
     Array.isArray(segments) ? segments.slice(-3).join(' | ') : '未取到')
-  const copyIconOk = await page.evaluate(() => {
-    const button = [...document.querySelectorAll('.lark-doc-bubble button')].find((el) => el.getAttribute('aria-label') === '复制选中文字')
-    if (!button) return null
-    const svg = button.querySelector('svg')
-    return { hasSvg: !!svg, paths: button.innerHTML.length }
-  })
-  record('[结构] 复制按钮有实际图标（不再留空位）', !!copyIconOk && copyIconOk.hasSvg && copyIconOk.paths > 40,
-    copyIconOk ? `svg=${copyIconOk.hasSvg} html=${copyIconOk.paths}` : '缺按钮')
-  record('[结构] 三个分隔符把气泡条分成「AI / 块级与行内格式 / 复制」三段',
-    Array.isArray(segments) && segments.filter((item) => item === 'divider').length === 3,
+  const shareIcon = page.locator('.lark-doc-bubble button[aria-label="分享选中文字"] svg path')
+  record('[结构] 分享选中文字按钮渲染 SVG 图标', await shareIcon.count() > 0)
+  record('[结构] 四个分隔符区分 AI、标题、对齐、行内格式与选区操作',
+    Array.isArray(segments) && segments.filter((item) => item === 'divider').length === 4,
     Array.isArray(segments) ? `${segments.filter((item) => item === 'divider').length} 个` : '')
-  record('[结构] 行内格式按钮按固定顺序渲染 5 个 mark',
-    Array.isArray(segments) && ['加粗', '删除线', '斜体', '下划线', '行内代码'].every((label, index) => segments[5 + index] === `mark:${label}`),
-    Array.isArray(segments) ? segments.slice(5, 10).join(' | ') : '')
+  record('[结构] 行内格式按钮按固定顺序渲染，链接位于下划线和代码之间',
+    Array.isArray(segments) && ['加粗', '删除线', '斜体', '下划线', '插入链接', '行内代码'].every((label, index) => segments[6 + index] === `mark:${label}`),
+    Array.isArray(segments) ? segments.slice(6, 12).join(' | ') : '')
 
   // ——————————————————— ③ 位置 ———————————————————
   const bubbleBox = await page.evaluate(() => {
@@ -219,12 +215,12 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
   // ——————————————————— ④ 标题级别下拉 ———————————————————
   const headingTriggerState = await page.evaluate(() => {
     const trigger = document.querySelector('.lark-doc-bubble-heading-trigger')
-    return trigger ? { haspopup: trigger.getAttribute('aria-haspopup'), expanded: trigger.getAttribute('aria-expanded'), text: trigger.textContent.trim() } : null
+    return trigger ? { haspopup: trigger.getAttribute('aria-haspopup'), expanded: trigger.getAttribute('aria-expanded'), label: trigger.getAttribute('aria-label'), hasIcon: !!trigger.querySelector('svg path') } : null
   })
   record('[标题] 触发器声明 haspopup=menu 且初始 aria-expanded=false',
     !!headingTriggerState && headingTriggerState.haspopup === 'menu' && headingTriggerState.expanded === 'false',
     headingTriggerState ? `${headingTriggerState.haspopup}/${headingTriggerState.expanded}` : '缺触发器')
-  record('[标题] 当前块是正文时触发器显示「正文」', !!headingTriggerState && headingTriggerState.text.startsWith('正文'), headingTriggerState?.text || '')
+  record('[标题] 文本样式触发器有可访问名称与图标', headingTriggerState?.label === '文本样式' && headingTriggerState.hasIcon)
 
   await page.hover('.lark-doc-bubble-heading-trigger')
   await page.waitForTimeout(450)
@@ -269,13 +265,14 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
       level: editor.getAttributes('heading').level || null,
       open: !!document.querySelector('.lark-doc-bubble-heading .lark-doc-heading-menu'),
       bubble: !!document.querySelector('.lark-doc-bubble'),
-      value: document.querySelector('.lark-doc-bubble-heading-trigger')?.textContent.trim(),
     }
   })
   record('[标题] 点「二级标题」改块类型并关闭下拉', headingApplied.level === 2 && !headingApplied.open, `level=${headingApplied.level} 菜单还在=${headingApplied.open}`)
-  // 改块类型只收起下拉、不收起气泡条（选区还在，气泡条跟着选区走）；
-  // 与 mark 按钮不同——那边会把 bubbleVisible 置 false。触发器随即显示新的级别。
-  record('[标题] 改块类型后气泡条保留且触发器显示 H2', headingApplied.bubble && String(headingApplied.value).startsWith('H2'), `气泡=${headingApplied.bubble} 触发器=${headingApplied.value}`)
+  await page.hover('.lark-doc-bubble-heading-trigger')
+  await page.locator('.lark-doc-bubble-heading .lark-doc-heading-menu').waitFor()
+  const afterHeading = await page.evaluate(measureHeadingMenu, '.lark-doc-bubble-heading .lark-doc-heading-menu')
+  record('[标题] 改块类型后气泡条保留，重开下拉选中 H2',
+    headingApplied.bubble && String(afterHeading?.activeText).startsWith('H2'), String(afterHeading?.activeText || ''))
 
   // focus / click 两个入口也能展开（飞书口径：悬停、聚焦、点击都能开）。
   // Vue 是异步渲染：入口触发后必须等一次渲染帧再查 DOM，否则永远读到展开前的状态。
@@ -468,22 +465,22 @@ const alignMenuOpen = (page) => page.evaluate(() => !!document.querySelector('.l
     const { from, to } = window.__larkDoc.getEditor().state.selection
     return window.__larkDoc.getEditor().state.doc.textBetween(from, to, '\n')
   })
-  await page.click('.lark-doc-bubble button[aria-label="复制选中文字"]')
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await page.keyboard.press('ControlOrMeta+c')
   await page.waitForTimeout(320)
   const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
-  record('[复制] 点「复制选中文字」把选区纯文本写进剪贴板', !!expectedText && clip === expectedText, `期望「${expectedText}」实得「${clip}」`)
+  record('[复制] 桌面复制快捷键把选区纯文本写进剪贴板', !!expectedText && clip === expectedText, `期望「${expectedText}」实得「${clip}」`)
 
-  // 唯一的文字颜色入口（复制不收起气泡条，选区还在）
-  const copyLeftBubble = await bubbleVisible(page)
   await dragSelect(page, '.ProseMirror p')
-  const highlightEntry = await page.evaluate(() => ({
-    bubble: !!document.querySelector('.lark-doc-bubble'),
-    labels: [...document.querySelectorAll('.lark-doc-bubble button')].map((item) => item.getAttribute('aria-label') || item.textContent.trim()),
-    button: !!document.querySelector('.lark-doc-bubble button[aria-label="高亮"]'),
-    caret: !!document.querySelector('.lark-doc-bubble button[aria-label="选择高亮颜色"]'),
-  }))
-  record('[颜色] 划词工具栏只保留色板入口', !highlightEntry.button && highlightEntry.caret,
-    `复制后气泡=${copyLeftBubble} 重新划词后=${highlightEntry.bubble} caret=${highlightEntry.caret} 按钮=${highlightEntry.labels.join('|')}`)
+  const colorTrigger = page.getByRole('button', { name: '选择文字颜色', exact: true })
+  const colorTriggerSize = await colorTrigger.boundingBox()
+  record('[高亮] 颜色触发器具有可操作的右侧取色箭头',
+    !!colorTriggerSize && await colorTrigger.locator('.lark-doc-color-arrow svg').count() === 1)
+  await colorTrigger.hover({ position: { x: colorTriggerSize.width - 6, y: colorTriggerSize.height / 2 } })
+  const palette = page.getByRole('menu', { name: '背景颜色面板' })
+  await palette.waitFor()
+  record('[高亮] 右侧取色箭头打开同时提供字色和背景色的面板',
+    await palette.getByText('背景颜色', { exact: true }).isVisible())
 
   // ——————————————————— ⑦ 只读 ———————————————————
   await setDoc(page, '<p>只读时不该出现气泡条</p><p>第二段落用于对照</p>')

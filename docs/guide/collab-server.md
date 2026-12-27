@@ -1,7 +1,7 @@
 # 协同服务端契约
 
 ::: warning 源码开发参考
-当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。以下子入口示例仅适用于额外构建协同模块并配置入口的环境。常规接入请看[会话与权限](/guide/collaboration)。
+本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。常规接入请看[会话与权限](/guide/collaboration)。
 :::
 
 lark-doc 的协同服务端是**独立 package `@lark-doc/collab-server`**（独立仓库、独立发布），不在本仓库。本页是它的**实现契约**：任何满足本契约的服务端（自研或第三方）都能驱动 lark-doc 客户端，客户端代码只对契约编程。
@@ -54,6 +54,14 @@ createHocuspocusBridge({ url, documentId, token?, ...callbacks }) // → { ydoc,
 createCommentAnchors({ ydoc, type? })              // Y.RelativePosition 编解码（UI 在 P6b）
 isRemoteTransaction(tr)                            // core 只认这个谓词
 ```
+
+接评论面板的宿主还要多引一行按需子入口（不接评论就不用引，主入口不含这段坐标编解码）：
+
+```ts
+import { createYjsAnchorCodec, createEditorCommentAnchorCodec } from 'lark-doc/collab/anchors'
+```
+
+签名与从 `lark-doc/collab` 导出时逐字一致；两者只是换个入口加载。
 
 正文所在的 fragment 名统一走 `COLLAB_CONTENT_FIELD`（值为 `default`，与
 `@tiptap/extension-collaboration` 的默认 `field` 一致）。**写错名字的症状是「连上了、
@@ -137,3 +145,6 @@ location /collab {
 3. 服务端要接 Postgres / Redis / 鉴权 / 多实例，属运维领域——塞进来会污染本仓 `files` 白名单与 CI。
 
 边界靠 CI 守：`hocuspocus/server` 只准出现在 `test/`，出现第二个位置就红（`scripts/check-architecture.js` 断言）。
+
+
+文档软删除后，业务 metadata 流继续提供当前受权的回收站状态，编辑正文隐藏，原 Y.Doc/pending 保留。明确的 `deleted → active` 推送才触发 Session 的受保护 `connect()`；宿主 collaboration 端口可调用 bridge 的 `resumeAuthorization()`，以新票据恢复曾因认证超时/续票次数限制隔离的连接。该显式入口不清 pending/receipt、不重发 UPDATE，epoch/receipt/数据损坏隔离仍拒绝恢复。普通自动续票仍使用原 `connect()`，保留三次/15 秒的失败封顶。

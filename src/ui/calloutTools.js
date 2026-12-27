@@ -6,7 +6,7 @@
 import { replaceChildren } from '../utils/replaceChildren'
 import { applyStyle, mountNode, setAttr, syncChildren } from './dom'
 import { iconNode } from './icon'
-import { wrap } from './icons'
+import { ICONS, wrap } from './icons'
 import { editorChromeSafeTop, placeMenu } from './menuLayout'
 import { CALLOUT_COLOR_OPTIONS } from './palette'
 
@@ -16,16 +16,16 @@ const DEFAULT_CALLOUT_BACKGROUND = CALLOUT_COLOR_OPTIONS[1].value
 const CALLOUT_EMOJI_ICONS = {
   recent: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/>'),
   smileys: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M5.4 9.5a3 3 0 0 0 5.2 0M6 6.4h.3m3.4 0h.3"/>'),
-  people: 'rev-avatar',
+  people: ICONS['rev-avatar'],
   nature: wrap('<path d="M13.5 2.5C9 2.4 4 3.9 4 8.5a3.5 3.5 0 0 0 3.5 3.5c4.6 0 6.1-5 6-9.5ZM2.5 13.5 9 7"/>'),
   food: wrap('<path d="M3 5.7h8v3.7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM11 6h1a1.8 1.8 0 0 1 0 3.6h-1M2.5 14h10"/>'),
-  travel: 'share-embed-compass',
+  travel: ICONS['share-embed-compass'],
   activity: wrap('<circle cx="8" cy="8" r="5.6"/><path d="M2.5 8h11M8 2.5v11M4 4c2.8 2 2.8 6 0 8m8-8c-2.8 2-2.8 6 0 8"/>'),
-  objects: 'block-callout',
-  symbols: 'inlineCode',
+  objects: ICONS['block-callout'],
+  symbols: ICONS.inlineCode,
   flags: wrap('<path d="M4 14V2.5h8l-1.6 3.1L12 8.7H4"/>'),
+  random: wrap('<path d="m9.5 2.8 3.9 2.3-3.9 2.3V2.8ZM2.4 5.1h1.7c4 0 3.8 5.8 7.3 5.8h2m-11 0h1.7c1.1 0 2-.4 2.6-1.2m4.7-4.6h2m-2.5 3.9 2.5 1.9-2.5 1.9"/>'),
 }
-const RANDOM_ICON = wrap('<path d="m9.5 2.8 3.9 2.3-3.9 2.3V2.8ZM2.4 5.1h1.7c4 0 3.8 5.8 7.3 5.8h2m-11 0h1.7c1.1 0 2-.4 2.6-1.2m4.7-4.6h2m-2.5 3.9 2.5 1.9-2.5 1.9"/>')
 
 function button(label, title, onClick) {
   const node = document.createElement('button')
@@ -74,6 +74,7 @@ function createPicker(handlers) {
   searchIcon.setAttribute('aria-hidden', 'true')
   const search = document.createElement('input')
   search.type = 'search'
+  picker.addEventListener('mousedown', event => { if (event.target !== search) event.preventDefault() })
   search.setAttribute('aria-label', '搜索高亮块图标')
   search.placeholder = '搜索表情名称'
   search.addEventListener('input', () => handlers.onQuery(search.value))
@@ -90,7 +91,7 @@ function createPicker(handlers) {
   searchLabel.append(searchIcon, search)
   const random = button('随机高亮块图标', '随机高亮块图标', () => handlers.onRandom())
   random.className = 'lark-doc-callout-emoji-random'
-  const randomIcon = iconNode(RANDOM_ICON, 18)
+  const randomIcon = iconNode('random', 18, '', CALLOUT_EMOJI_ICONS)
   randomIcon.setAttribute('aria-hidden', 'true')
   replaceChildren(random, randomIcon)
   head.append(searchLabel, random)
@@ -137,7 +138,38 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
   reset.textContent = '↺'
   const remove = button('删除高亮块', '', () => handlers.onDelete && handlers.onDelete())
   remove.textContent = '⌫'
-  root.append(...labels, emojiButton, reset, remove)
+  const styles = [...labels, emojiButton, reset, remove]
+  let expanded = false
+  const tool = (label, icon, click) => {
+    const node = button(label, '', click)
+    replaceChildren(node, iconNode(icon, 18))
+    return node
+  }
+  const palette = tool('高亮块样式', 'palette', () => {
+    if (state.emojiOpen) handlers.onToggleEmoji?.()
+    expanded = !expanded
+    paintTools()
+  })
+  const actions = [
+    tool('复制链接', 'link', () => state.actions?.copy?.()),
+    tool('引用', 'block-quote', () => state.actions?.reference?.()),
+    tool('评论', 'mode-comment', () => state.actions?.comment?.()),
+  ]
+  function paintTools() {
+    const active = state.actions
+    palette.setAttribute('aria-expanded', String(expanded))
+    actions[0].disabled = !active?.copy
+    actions[1].disabled = !active?.reference
+    actions[2].disabled = !active?.comment
+    const tools = active ? [palette, ...(expanded ? styles : actions)] : [...styles]
+    syncChildren(root, tools.map(node => ({ node, on: true })))
+  }
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !expanded || state.emojiOpen || event.isComposing) return
+    event.preventDefault(); event.stopPropagation()
+    expanded = false; paintTools(); palette.focus()
+  })
+
 
   const picker = createPicker(handlers)
   const panelHost = host.closest('.lark-doc') || host
@@ -179,7 +211,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
   })
 
   function updateTabs(next) {
-    const categories = [{ key: 'recent', label: '最近使用' }, ...(next.categories || [])]
+    const categories = [{ key: 'recent', label: '最近使用' }, ...(next.groups || [])]
     const signature = categories.map(({ key, label }) => key + ':' + label).join(SEP)
     const data = picker.__ld
     if (signature !== data.tabSig) {
@@ -190,7 +222,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
         tab.role = 'tab'
         tab.dataset.category = key
         tab.setAttribute('aria-label', label)
-        const icon = iconNode(CALLOUT_EMOJI_ICONS[key], 18)
+        const icon = iconNode(key, 18, '', CALLOUT_EMOJI_ICONS)
         icon.setAttribute('aria-hidden', 'true')
         tab.appendChild(icon)
         tab.title = label
@@ -219,7 +251,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     const tiles = document.createElement('div')
     tiles.className = 'lark-doc-callout-emoji-tiles'
     for (const item of items) {
-      const node = button(item.label, '', () => handlers.onEmoji(item.glyph))
+      const node = button(item.label, item.label, () => handlers.onEmoji(item.glyph))
       node.setAttribute('role', 'menuitem')
       node.textContent = ''
       node.__ldItem = item
@@ -253,7 +285,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     } else {
       const recent = section('recent', '最近使用', next.recentItems, '暂无最近使用')
       if (catalogChanged || grid.firstElementChild?.dataset.category !== 'recent') {
-        replaceChildren(grid, recent, ...next.categories.map(({ key, label }) => section(key, label, next.items.filter(item => item.category === label))))
+        replaceChildren(grid, recent, ...next.groups.map(({ key, label }) => section(key, label, next.items.filter(item => item.category === label))))
       } else {
         const previous = grid.firstElementChild, before = previous.offsetHeight
         const scrolledPastRecent = grid.scrollTop >= before
@@ -291,7 +323,10 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
     update(next = {}) {
       const wasOpen = state.emojiOpen, previousAnchor = state.anchor
       const queryChanged = next.query !== state.query
+      if (!next.visible || next.actions?.node !== state.actions?.node) expanded = false
+      if (next.emojiOpen && next.actions) expanded = true
       Object.assign(state, next)
+      paintTools()
       mountNode(host, root, !!state.visible)
       if (state.visible) paintToolbar(state)
       if (previousAnchor && (previousAnchor !== state.anchor || !state.emojiOpen)) setAttr(previousAnchor, 'aria-expanded', 'false')
@@ -299,6 +334,7 @@ export function createCalloutTools({ host, handlers = {} } = {}) {
         if (wasOpen) animatePicker(false)
         return
       }
+      if (!state.anchor) state.anchor = emojiButton
       const opened = !wasOpen || previousAnchor !== state.anchor
       if (opened) {
         selected = 'recent'

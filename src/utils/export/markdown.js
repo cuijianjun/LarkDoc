@@ -1,3 +1,4 @@
+import { flattenHeadingContainers, safeUrl } from '../../core/documentOperations'
 /**
  * Markdown 往返 codec（P6b-04 导出线·核心）。
  *
@@ -16,16 +17,25 @@
  *
  * 为什么**解析仍要过一遍 HTML**：
  *   Markdown 的块结构（尤其嵌套列表、懒延续行、表格对齐行）自己写解析器极易出偏。
- *   marked 的 GFM 输出是稳定、可测的事实标准，所以 `parseMarkdown` 走
+ *   marked 的 GFM 输出是稳定、可测的事实标准，所以解析走
  *   「marked → HTML → 自己的 HTML→doc 归一」。归一器不依赖 DOM（Node 单测与浏览器
  *   同路径），只认标签名与属性，从而保证 `serialize(parse(md))` 幂等。
+ *
+ * **解析半边不在这里**：`src/utils/export/markdown-parse.js`。本文件只做
+ * `doc → Markdown`（导出），一行都不需要 marked；把 `import { marked }` 留在这里会把
+ * 78.5 KiB 的 marked 钉进首屏 chunk（vue.config.js 的 `markdown` 按需组因此永不生效）。
+ * 依赖方向固定为 parse → serialize：下面四个 `HTML_*` 表与 `clampHeadingLevel` 之所以
+ * `export`，就是给解析半边复用的，**不要把它们改回模块私有**，也不要在本文件里 import
+ * markdown-parse.js（会立刻把 marked 拉回首屏）。
  *
  * 六条负结论（别实现）：
  *   1. **不引入 GFM 之外的方言语法**：Markdown 没有下划线与高亮的原生写法，本文件用
  *      `<u>` / `<mark>` 两种**行内 HTML** 承载（marked 原样透传、归一器认这两个标签）。
  *      不发明 `==highlight==` 之类只在个别渲染器里生效的记号。
- *   2. **未知块保留兼容策略**：unknownBlock 仍跳过；已实现的卡片、容器与公式
- *      导出可读文本、链接或数据表，不把语义回退冒称为原块结构的无损往返。
+ *   2. **不把未知块硬塞成段落**：fileBlock / webEmbed / cardEmbed / bookmark /
+ *      calendar_event / isv / sheet / poll / bitable / unknownBlock / blockMath 一律
+ *      **跳过、不落 Markdown**（见 `INLINE_FALLBACK` 与 `BLOCK_SKIP`）；宁可少一段文本，
+ *      也不产出一个「看着像正文、其实丢了结构」的 md。
  *   3. **不支持的 mark 组合不绕**：`代码 + 强调/链接` 在 Markdown 里只能保住外层时，
  *      按 `MD_MARK_WRAPPERS` 的固定顺序取内外层，不做二次转义。
  *   4. **不为围栏里的反引号转义**：代码块按内容里最长连续反引号 +1 取围栏长度，
@@ -33,15 +43,6 @@
  *   5. **不做文件名 / 落盘**：文件名安全化与下载在 index.js，本文件只产正文字符串。
  *   6. **不碰编辑器实例**：入参是 doc（JSON 或节点实例），不读 editor 状态。
  */
-import { marked } from 'marked'
-import { flattenHeadingContainers, safeUrl } from '../../core/documentOperations'
-import { readCard } from '../../core/embed/card'
-import { readCalendarEvent } from '../../core/embed/calendar-event'
-import { readSheet, cellText, columnLabel } from '../../core/blocks/sheet-render'
-import { readBitable, gridRows } from '../../core/blocks/bitable-render'
-import { readPoll } from '../../core/blocks/poll-render'
-import { normalizeImageCrop } from '../../core/media/image-crop'
-
 /** 硬换行的落地写法：`\` + 换行（比行尾两空格更抗「被编辑器 trim」）。 */
 export const MD_HARD_BREAK = '\\\n'
 
@@ -93,105 +94,28 @@ export const MD_MARK_WRAPPERS = Object.freeze([
  * 注意：退化后**结构不往返**（mention 节点 → 普通文本），是刻意的取舍，见负结论 2。
  */
 export const INLINE_FALLBACK = Object.freeze({
-  emoji: (node) => node.attrs?.name || '',
-  mention: (node) => `@${node.attrs?.name || node.attrs?.id || ''}`,
-  inlineMath: (node) => `$${node.attrs?.latex || ''}$`,
+  emoji: (node) => node.attrs.name || '',
+  mention: (node) => `@${node.attrs.name || node.attrs.id || ''}`,
+  inlineMath: (node) => `$${node.attrs.latex || ''}$`,
 })
 
 /** 直接跳过（不落任何 Markdown）的块级节点 —— 见负结论 2。 */
-export const BLOCK_SKIP = Object.freeze([
-  'unknownBlock',
-])
-
-const exportText = value => typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-const exportParagraph = text => ({ type: 'paragraph', content: text ? [{ type: 'text', text: String(text) }] : [] })
-const exportLink = (label, href) => ({ type: 'paragraph', content: [{ type: 'text', text: String(label || href || ''),
-  ...(typeof href === 'string' && !href.includes('\\') && (safeUrl(href) || (safeUrl(href, true) && !/^data:/i.test(href))) ? { marks: [{ type: 'link', attrs: { href } }] } : {}),
-}] })
-function exportTable(rows) {
-  return { type: 'table', content: rows.map((row, index) => ({ type: 'tableRow', content: row.map(value => ({
-    type: index ? 'tableCell' : 'tableHeader', content: [exportParagraph(exportText(value))],
-  })) })) }
-}
-
-/** Known atoms become portable semantic content; unknown payloads remain on the compatibility path. */
-function portableBlock(node, options) {
-  const attrs = node.attrs || {}
-  const portable = child => portableBlock(child, options)
-  if (BLOCK_SKIP.includes(node.type)) return []
-  if (['callout', 'details', 'detailsContent'].includes(node.type) || (options?.format !== 'word' && ['columns', 'column'].includes(node.type))) return childrenOf(node).flatMap(portable)
-  if (node.type === 'detailsSummary') return [{ ...node, type: 'paragraph' }]
-  if (['linkEmbed', 'webEmbed', 'bookmark', 'fileBlock'].includes(node.type)) {
-    const href = attrs.href || attrs.url || attrs.src || attrs.originalSrc || ''
-    let meta = {}
-    try { if (typeof attrs.cardMeta === 'string') meta = JSON.parse(attrs.cardMeta) || {} } catch (_) { /* A readable URL is still useful without metadata. */ }
-    const label = exportText(meta.title) || attrs.title || attrs.name || href || (node.type === 'fileBlock' ? '附件' : '网页')
-    const result = [exportLink(label, href)]
-    const desc = exportText(meta.desc) || exportText(attrs.desc)
-    if (desc) result.push(exportParagraph(desc))
-    return result
-  }
-  if (node.type === 'blockMath' && options?.format !== 'word') return [{ type: 'codeBlock', attrs: { language: 'latex' }, content: [{ type: 'text', text: exportText(attrs.latex) }] }]
-  if (node.type === 'sheet') {
-    const sheet = readSheet(attrs.sheet)
-    if (!sheet) return [exportParagraph('[电子表格]')]
-    const rows = [Array.from({ length: sheet.cols }, (_, col) => columnLabel(col))]
-    for (let row = 0; row < sheet.rows; row += 1) rows.push(Array.from({ length: sheet.cols }, (_, col) => cellText(sheet, row, col)))
-    return [exportParagraph(sheet.name || '电子表格'), exportTable(rows)]
-  }
-  if (node.type === 'bitable') {
-    const bitable = readBitable(attrs.bitable)
-    if (!bitable) return [exportParagraph('[多维表格]')]
-    const grid = gridRows(bitable)
-    return [exportParagraph(bitable.name), ...(grid.header.length ? [exportTable([grid.header, ...grid.rows])] : [])]
-  }
-  if (node.type === 'poll') {
-    const poll = readPoll(attrs.poll)
-    if (!poll) return [exportParagraph('[投票]')]
-    return [exportParagraph(poll.title || '投票'), ...poll.options.map(option => exportParagraph(`${option.text || '未命名选项'} (${poll.votes[option.id] || 0} 票)`)),
-      ...(poll.deadline ? [exportParagraph(`截止：${poll.deadline}`)] : [])]
-  }
-  if (node.type === 'calendar_event') {
-    const event = readCalendarEvent(attrs)
-    return event ? [event.title, event.dateLine, event.organizerLine?.name, event.location, event.reminderLine].filter(Boolean).map(exportParagraph) : [exportParagraph(attrs.title || '[日程]')]
-  }
-  if (node.type === 'isv') return [attrs.kind === 'button' ? exportLink(attrs.buttonText || '按钮', attrs.linkUrl) : exportParagraph('[目录导航]')]
-  if (node.type === 'agenda') return childrenOf(node).flatMap(portable)
-  if (node.type === 'agendaItem') return [exportParagraph(`${attrs.durationMinutes} 分钟`), ...childrenOf(node).flatMap(portable)]
-  if (node.type === 'agendaTitle') return [{ ...node, type: 'paragraph' }]
-  if (node.type === 'agendaContent') return childrenOf(node).flatMap(portable)
-  if (node.type === 'cardEmbed') {
-    const card = readCard(attrs.card)
-    const payload = card?.payload || {}
-    return [exportParagraph(exportText(payload.title) || '[卡片]'), ...(payload.desc ? [exportParagraph(exportText(payload.desc))] : []),
-      ...(Array.isArray(payload.fields) ? payload.fields.map(field => exportParagraph([exportText(field.label), exportText(field.value)].filter(Boolean).join('：'))) : []),
-      ...(Array.isArray(card?.actions) ? card.actions.filter(action => action.kind === 'open').map(action => exportLink(action.label || action.href, action.href)) : [])]
-  }
-  return [{ ...node, ...(Array.isArray(node.content) ? { content: node.content.flatMap(portable) } : {}) }]
-}
-
-/** Shared JSON boundary for Word/Markdown, including public heading.children and PM nodes. */
-export function normalizeExportDocument(doc, options) {
-  const source = typeof doc?.toJSON === 'function' ? doc.toJSON() : doc
-  const nodes = Array.isArray(source) ? source : childrenOf(source)
-  const flat = flattenHeadingContainers({ type: 'doc', content: nodes.map(node => typeof node?.toJSON === 'function' ? node.toJSON() : node) })
-  return { type: 'doc', content: flat.content.filter(node => node && typeof node === 'object').flatMap(node => portableBlock(node, options)) }
-}
+export const BLOCK_SKIP = Object.freeze(['unknownBlock'])
 
 /** HTML 里「不产生节点、直接下钻」的容器（marked 的 thead/tbody 就是这种）。 */
-const HTML_TRANSPARENT = Object.freeze(['thead', 'tbody', 'tfoot', 'colgroup', 'html', 'body'])
+export const HTML_TRANSPARENT = Object.freeze(['thead', 'tbody', 'tfoot', 'colgroup', 'html', 'body'])
 
 /** HTML 空元素：没有闭合标签，别等 `</x>`。 */
-const HTML_VOID = Object.freeze(['br', 'img', 'hr', 'input', 'meta', 'link', 'col', 'area', 'base', 'source', 'wbr'])
+export const HTML_VOID = Object.freeze(['br', 'img', 'hr', 'input', 'meta', 'link', 'col', 'area', 'base', 'source', 'wbr'])
 
 /** HTML 块级标签：出现即打断当前行内累积。 */
-const HTML_BLOCK = Object.freeze([
+export const HTML_BLOCK = Object.freeze([
   'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote',
   'pre', 'hr', 'table', 'tr', 'td', 'th', 'section', 'article', 'figure', 'dl', 'dt', 'dd',
   'main', 'header', 'footer', 'nav', 'aside',
 ])
 
-const HTML_ENTITIES = Object.freeze({
+export const HTML_ENTITIES = Object.freeze({
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
 })
 
@@ -309,12 +233,10 @@ export function prefixLines(text, firstPrefix, restPrefix, emptyPrefix) {
 // —— 序列化：doc → Markdown ——
 
 function serializeImage(node) {
-  if (normalizeImageCrop(node.attrs?.crop)) return escapeText(`[裁剪图片未导出原图链接：${node.attrs?.alt || node.attrs?.caption || '请另存可见区域'}]`, false)
-  const rawSrc = String(attrOf(node, 'src', ''))
-  if (rawSrc.includes('\\') || !safeUrl(rawSrc, true)) return '[图片链接无效]'
+  if (Array.isArray(node.attrs?.crop)) return `[${escapeText(String(node.attrs.alt || '可见裁剪图'), false)}：此格式暂不支持安全导出裁剪图]`
   // escapeText 已经处理过 `[` `]`，这里别再转一次（会变成 `\\[`）。
   const alt = escapeText(String(attrOf(node, 'alt', '') || ''), false)
-  const src = linkHref({ attrs: { href: rawSrc } })
+  const src = linkHref({ attrs: { href: attrOf(node, 'src', '') } })
   const title = attrOf(node, 'title', '')
   const suffix = title ? ` "${String(title).replace(/"/g, '\\"')}"` : ''
   return `![${alt}](${src}${suffix})`
@@ -424,7 +346,7 @@ function plainRuns(nodes, state) {
   return out
 }
 
-function clampHeadingLevel(level) {
+export function clampHeadingLevel(level) {
   const value = Number(level)
   if (!Number.isFinite(value)) return MD_HEADING_MAX
   if (value < MD_HEADING_MIN) return MD_HEADING_MIN
@@ -530,7 +452,7 @@ function serializeTable(node, indent) {
     if (row.length) rows.push(row)
   }
   if (!rows.length) return ''
-  const columnCount = rows[0].length
+  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
   const lines = []
   for (let i = 0; i < rows.length; i += 1) {
     const cells = []
@@ -555,12 +477,47 @@ function serializeTableRow(node) {
     const parts = []
     const blocks = childrenOf(kid)
     for (let b = 0; b < blocks.length; b += 1) {
-      const text = serializeInline(childrenOf(blocks[b]))
+      const text = blocks[b].type === 'image' ? serializeImage(blocks[b]) : serializeInline(childrenOf(blocks[b]))
       if (text !== '') parts.push(text)
     }
     cells.push(parts.join('<br>'))
   }
   return cells
+}
+
+/**
+ * 会议议程 → Markdown。
+ *
+ * Markdown 没有议程语法，按「一项一条列表项」投影：`- **20 分钟** 标题`，议程内容作为
+ * 该项的续行块挂在下面。为什么**不能走 default 分支**：default 只拼 attrs 上的
+ * title/latex 再下钻子块，而标题正文挂在 `agendaTitle` 的**文本节点**上（块层拿不到）、
+ * 时长在 `agendaItem.attrs.durationMinutes` 上（default 不看 attrs 数字）——
+ * 两步都不覆盖，导出的 md 里整块议程直接变成空串。
+ */
+function serializeAgenda(node, indent) {
+  const items = childrenOf(node)
+  const lines = []
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i] || {}
+    const minutes = Number(item.attrs && item.attrs.durationMinutes)
+    const head = Number.isFinite(minutes) && minutes > 0 ? `**${minutes} 分钟**` : ''
+    const kids = childrenOf(item)
+    const parts = []
+    let title = ''
+    for (let k = 0; k < kids.length; k += 1) {
+      if (kids[k].type === 'agendaTitle') title = serializeInline(childrenOf(kids[k]))
+      else {
+        const block = serializeChildren(childrenOf(kids[k]), '')
+        if (block !== '') parts.push(block)
+      }
+    }
+    const lead = [head, title].filter(Boolean).join(' ')
+    if (lead) parts.unshift(lead)
+    if (!parts.length) continue
+    // 续行不空行：空行会把续行判成列表项之外的段落，内容与议程项脱钩。
+    lines.push(prefixLines(parts.join('\n'), `${indent}- `, `${indent}  `))
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -571,6 +528,13 @@ function serializeBlock(node, indent) {
   if (!node || typeof node !== 'object') return ''
   if (BLOCK_SKIP.indexOf(node.type) !== -1) return ''
   switch (node.type) {
+    case 'linkEmbed': {
+      const href = attrOf(node, 'href', '')
+      if (!href) return ''
+      const text = serializeInline([{ type: 'text', text: attrOf(node, 'title', '') || href, marks: [{ type: 'link', attrs: { href } }] }])
+      return prefixLines(text, indent, indent)
+    }
+    case 'image': return serializeImage(node)
     case 'paragraph': {
       const text = serializeInline(childrenOf(node))
       // 全空段落不落空行，否则文档里会出现一串无意义的分隔。
@@ -601,10 +565,14 @@ function serializeBlock(node, indent) {
       return `${indent}---`
     case 'table':
       return serializeTable(node, indent)
-    case 'image':
-      return prefixLines(serializeImage(node), indent, indent)
-    default:
-      return ''
+    case 'agenda':
+      return serializeAgenda(node, indent)
+    default: {
+      const attrs = node.attrs || {}, label = attrs.title || attrs.name || attrs.latex || ''
+      const href = attrs.href || attrs.src || attrs.url || ''
+      const inner = serializeChildren(childrenOf(node), indent)
+      return [label ? escapeText(String(label), false) : '', safeUrl(href) ? String(href) : '', inner].filter(Boolean).join('\n\n')
+    }
   }
 }
 
@@ -619,6 +587,25 @@ function serializeChildren(nodes, indent) {
   return blocks.join(MD_BLOCK_SEPARATOR)
 }
 
+/** Build an export snapshot without changing editor JSON or ProseMirror nodes. */
+export function normalizeExportDocument(doc, options) {
+  const source = typeof doc?.toJSON === 'function' ? doc.toJSON() : doc
+  const content = childrenOf(Array.isArray(source) ? { content: source } : source)
+  const flat = flattenHeadingContainers({
+    type: 'doc',
+    content: content.map(node => typeof node?.toJSON === 'function' ? node.toJSON() : node),
+  })
+  if (options?.format === 'word') return flat
+  function flattenColumns(node) {
+    if (!node || typeof node !== 'object') return []
+    if (node.type === 'columns' || node.type === 'column') return childrenOf(node).flatMap(flattenColumns)
+    if (Array.isArray(node.content)) node.content = node.content.flatMap(flattenColumns)
+    return [node]
+  }
+  flat.content = flat.content.flatMap(flattenColumns)
+  return flat
+}
+
 /**
  * 从 ProseMirror doc 直接序列化 Markdown。
  *
@@ -630,14 +617,12 @@ export function serializeMarkdown(doc) {
   return serializeChildren(normalizeExportDocument(doc).content, '')
 }
 
-// —— 解析：Markdown → HTML → doc ——
-
 function decodeEntities(value) {
   return String(value || '').replace(/&(#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, body) => {
     if (body[0] === '#') {
       const isHex = body[1] === 'x' || body[1] === 'X'
       const code = isHex ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
-      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+      return code <= 0x10FFFF ? String.fromCodePoint(code) : match
     }
     const named = HTML_ENTITIES[body]
     return named === undefined ? match : named
@@ -722,306 +707,6 @@ function parseAttributes(input) {
   return attrs
 }
 
-function isBlockTag(tag) {
+export function isBlockTag(tag) {
   return HTML_BLOCK.indexOf(tag) !== -1
-}
-
-/**
- * 子树 → 块数组。
- *
- * 行内内容**累积后**再包成一个段落：这样 `<li>文本<ul>…</ul></li>` 里的文本不会被丢，
- * 也不会把紧跟的嵌套列表吞进同一个段落。
- */
-function blocksFromNodes(nodes) {
-  const blocks = []
-  let pending = []
-  const flush = () => {
-    if (!pending.length) return
-    const inline = trimInlineEdges(mergeInlineRuns(inlineFromNodes(pending, [])))
-    pending = []
-    if (!inline.length) return
-    blocks.push({ type: 'paragraph', content: inline })
-  }
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]
-    if (node.tag !== '#text' && isBlockTag(node.tag)) {
-      flush()
-      const block = blockFromNode(node)
-      if (block) blocks.push(block)
-      continue
-    }
-    // 行内标签（<strong>/<a>/<code>/<br>/<img> …）连自己一起进累积区。
-    pending.push(node)
-  }
-  flush()
-  return blocks
-}
-
-/**
- * 软换行归一。
- *
- * marked 把一个段落里的换行**原样留在 HTML**（`<p>第一行\n第二行</p>`）。CommonMark
- * 里软换行等价于一个空格，直接保留换行会在下一轮被 `escapeText` 落成硬换行标记，
- * 于是「一行变两行」，往返漂移。这里统一折成空格；代码块走 `collapseInline`，不受影响。
- */
-function softenText(value) {
-  return String(value === null || value === undefined ? '' : value).replace(/[ \t]*\r?\n[ \t]*/g, ' ')
-}
-
-/** 去掉块首尾的空白文本节点（HTML 缩进的产物），hardBreak 不算空白。 */
-function trimInlineEdges(nodes) {
-  const out = []
-  for (let i = 0; i < nodes.length; i += 1) out.push(nodes[i])
-  while (out.length && out[0].type === 'text' && out[0].text.trim() === '') out.shift()
-  while (out.length && out[out.length - 1].type === 'text' && out[out.length - 1].text.trim() === '') out.pop()
-  if (out.length && out[0].type === 'text') out[0] = { ...out[0], text: out[0].text.replace(/^\s+/, '') }
-  const last = out.length - 1
-  if (out.length && out[last].type === 'text') out[last] = { ...out[last], text: out[last].text.replace(/\s+$/, '') }
-  return out
-}
-
-/** 行内累积区 → 纯文本（`<br>` 落成硬换行标记），供代码块取正文。 */
-function collapseInline(nodes) {
-  let out = ''
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]
-    if (node.tag === '#text') {
-      out += node.text
-      continue
-    }
-    if (node.tag === 'br') {
-      out += MD_HARD_BREAK
-      continue
-    }
-    out += collapseInline(node.children || [])
-  }
-  return out
-}
-
-/**
- * 行内累积区 → doc 内联节点数组（带 mark）。
- *
- * 走「遍历 + 上下文 mark 栈」：`<strong><em>x</em></strong>` 得到的是 `x` 上同时挂
- * bold + italic，而不是嵌套结构 —— ProseMirror 的行内模型本来就是扁的。
- */
-function inlineFromNodes(nodes, marks) {
-  const result = []
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]
-    if (node.tag === '#text') {
-      const text = softenText(node.text)
-      if (text !== '') result.push(withMarks({ type: 'text', text }, marks))
-      continue
-    }
-    if (node.tag === 'br') {
-      result.push(withMarks({ type: 'hardBreak' }, marks))
-      continue
-    }
-    if (node.tag === 'img') {
-      result.push(withMarks({
-        type: 'image',
-        attrs: { src: node.attrs.src || '', alt: node.attrs.alt || '', title: node.attrs.title || '' },
-      }, marks))
-      continue
-    }
-    const next = marks.slice()
-    const mark = markFromTag(node)
-    if (mark) next.push(mark)
-    const kids = inlineFromNodes(node.children || [], next)
-    for (let k = 0; k < kids.length; k += 1) result.push(kids[k])
-  }
-  return result
-}
-
-function withMarks(node, marks) {
-  if (!marks.length) return node
-  return { ...node, marks: marks.slice() }
-}
-
-/** 归并相邻、mark 完全相同的文本节点 —— 不并会在往返比较里产生假差异。 */
-function mergeInlineRuns(nodes) {
-  const out = []
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]
-    const prev = out[out.length - 1]
-    if (prev && node.type === 'text' && prev.type === 'text' && sameMarks(prev, node)) {
-      prev.text += node.text
-      continue
-    }
-    out.push(node)
-  }
-  return out
-}
-
-function sameMarks(a, b) {
-  const left = a.marks || []
-  const right = b.marks || []
-  if (left.length !== right.length) return false
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i].type !== right[i].type) return false
-    if (JSON.stringify(left[i].attrs || {}) !== JSON.stringify(right[i].attrs || {})) return false
-  }
-  return true
-}
-
-function markFromTag(node) {
-  switch (node.tag) {
-    case 'strong':
-    case 'b':
-      return { type: 'bold' }
-    case 'em':
-    case 'i':
-      return { type: 'italic' }
-    case 'del':
-    case 's':
-      return { type: 'strike' }
-    case 'u':
-      return { type: 'underline' }
-    case 'mark':
-      return { type: 'highlight' }
-    case 'code':
-      return { type: 'code' }
-    case 'a':
-      return { type: 'link', attrs: { href: node.attrs.href || '' } }
-    default:
-      return null
-  }
-}
-
-function blockFromNode(node) {
-  if (node.tag === 'hr') return { type: 'horizontalRule' }
-  if (node.tag === 'pre') return codeBlockFrom(node)
-  if (node.tag === 'blockquote') return blockquoteFrom(node)
-  if (node.tag === 'ul' || node.tag === 'ol') return listFrom(node)
-  if (node.tag === 'table') return tableFrom(node)
-  if (/^h[1-6]$/.test(node.tag)) return headingFrom(node)
-  // `<p>` 与游离的 `<li>` / 未知块标签都按段落落，优先保住文本。
-  return paragraphFrom(node)
-}
-
-function paragraphFrom(node) {
-  const inline = trimInlineEdges(mergeInlineRuns(inlineFromNodes(node.children || [], [])))
-  return { type: 'paragraph', content: inline }
-}
-
-function headingFrom(node) {
-  const level = clampHeadingLevel(Number(String(node.tag).slice(1)) || MD_HEADING_MAX)
-  const inline = trimInlineEdges(mergeInlineRuns(inlineFromNodes(node.children || [], [])))
-  return { type: 'heading', attrs: { level }, content: inline }
-}
-
-function blockquoteFrom(node) {
-  const kids = node.children || []
-  // marked 的 blockquote 里通常是块；只有行内时（手写 HTML 的 `> 文本`）包一层段落。
-  const hasBlock = kids.some((kid) => kid.tag !== '#text' && isBlockTag(kid.tag))
-  const blocks = hasBlock ? blocksFromNodes(kids) : [paragraphFrom(node)]
-  return { type: 'blockquote', content: blocks.length ? blocks : [{ type: 'paragraph' }] }
-}
-
-/** 列表：先判任务列表（子节点 `<li>` 开头是 checkbox input），再分有序 / 无序。 */
-function listFrom(node) {
-  const items = []
-  const kids = node.children || []
-  for (let i = 0; i < kids.length; i += 1) {
-    if (kids[i].tag === 'li') items.push(kids[i])
-    else if (isBlockTag(kids[i].tag)) {
-      // 列表里夹着的非 li 块（少见）：按段落保住文本，别整段丢。
-      const block = blockFromNode(kids[i])
-      if (block) items.push({ tag: 'li', children: kids[i].children || [] })
-    }
-  }
-  if (!items.length) return null
-  const isTask = items.some((item) => Boolean(checkboxOf(item)))
-  if (isTask) {
-    return {
-      type: 'taskList',
-      content: items.map((item) => {
-        const box = checkboxOf(item)
-        const rest = item.children.filter((kid) => kid !== box)
-        const blocks = blocksFromNodes(rest)
-        return { type: 'taskItem', attrs: { checked: Boolean(box && box.attrs.checked !== undefined) }, content: blocks.length ? blocks : [{ type: 'paragraph' }] }
-      }),
-    }
-  }
-  const content = items.map((item) => {
-    const blocks = blocksFromNodes(item.children || [])
-    return { type: 'listItem', content: blocks.length ? blocks : [{ type: 'paragraph' }] }
-  })
-  if (node.tag === 'ol') return { type: 'orderedList', attrs: { start: 1 }, content }
-  return { type: 'bulletList', content }
-}
-
-function checkboxOf(item) {
-  const kids = item.children || []
-  for (let i = 0; i < kids.length; i += 1) {
-    const kid = kids[i]
-    if (kid.tag === 'input' && String(kid.attrs.type || '').toLowerCase() === 'checkbox') return kid
-  }
-  return null
-}
-
-function codeBlockFrom(node) {
-  const code = node.children.filter((kid) => kid.tag === 'code')[0] || node
-  const matched = /language-([\w+#.-]+)/.exec(String(code.attrs.class || ''))
-  const text = collapseInline(code.children || []).replace(/\n$/, '')
-  const content = text === '' ? [] : [{ type: 'text', text }]
-  return matched ? { type: 'codeBlock', attrs: { language: matched[1] }, content } : { type: 'codeBlock', content }
-}
-
-function tableFrom(node) {
-  const rows = collectRows(node.children || [])
-  if (!rows.length) return null
-  const content = []
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]
-    const cells = []
-    for (let c = 0; c < row.cells.length; c += 1) {
-      const cell = row.cells[c]
-      const blocks = blocksFromNodes(cell.children)
-      cells.push({ type: cell.header ? 'tableHeader' : 'tableCell', content: blocks.length ? blocks : [{ type: 'paragraph' }] })
-    }
-    content.push({ type: 'tableRow', content: cells })
-  }
-  return { type: 'table', content }
-}
-
-/** 表格行：`<thead>/<tbody>/<tfoot>` 是透明容器，行按文档序收。 */
-function collectRows(nodes) {
-  const rows = []
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i]
-    if (node.tag === 'tr') {
-      const cells = []
-      for (let c = 0; c < node.children.length; c += 1) {
-        const kid = node.children[c]
-        if (kid.tag === 'td') cells.push({ header: false, children: kid.children })
-        else if (kid.tag === 'th') cells.push({ header: true, children: kid.children })
-      }
-      rows.push({ cells })
-      continue
-    }
-    if (HTML_TRANSPARENT.indexOf(node.tag) !== -1) {
-      const kids = collectRows(node.children || [])
-      for (let k = 0; k < kids.length; k += 1) rows.push(kids[k])
-    }
-  }
-  return rows
-}
-
-/**
- * Markdown → ProseMirror doc JSON。
- *
- * 走 marked（GFM）生成 HTML，再交给 `htmlToDoc` 归一。返回的 JSON 可直接喂
- * `editor.commands.setContent()`，且满足 `serializeMarkdown(parseMarkdown(md))` 幂等
- * （转义与缩进都取规范形式，见 `escapeText` / `prefixLines`）。
- */
-export function parseMarkdown(markdown) {
-  const html = marked.parse(String(markdown === null || markdown === undefined ? '' : markdown), { gfm: true, mangle: false, headerIds: false })
-  const content = htmlToDoc(html)
-  return { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] }
-}
-
-/** HTML 字符串 → 块数组（marked 的产物可以直接喂进来）。 */
-export function htmlToDoc(html) {
-  return blocksFromNodes(scanHtml(html))
 }

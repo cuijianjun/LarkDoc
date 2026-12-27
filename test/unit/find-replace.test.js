@@ -5,7 +5,7 @@
  *  1. 行为层：真 import viewModesMixin / overlayDismissMixin，用假 this 直测
  *     tab 切换、⌘+F / ⌘+Shift+H 派发、拖拽位置写入、关闭归位；
  *  2. 规格层：读 lark-doc.css / SearchPanel.vue 文本，锁住 04 §3.2 实测像素
- *     （406 宽、186/286 高、z-index 100、radius 8、ink 位移 60）与宿主契约
+ *     （406 宽、186/286 高、z-index 100、radius 6、ink 位移 60）与宿主契约
  *     （ref="searchInput" + focus() 转发）。像素改了要同步改这里，避免悄悄漂。
  */
 
@@ -17,16 +17,32 @@ import viewModesMixin from '../../src/components/lark-doc/editor/viewModesMixin'
 import overlayDismissMixin from '../../src/components/lark-doc/editor/overlayDismissMixin'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const css = fs.readFileSync(path.join(root, 'src/components/lark-doc/lark-doc.css'), 'utf8')
-const darkCss = fs.readFileSync(path.join(root, 'src/components/lark-doc/theme-dark.css'), 'utf8')
+// 浮层样式已抽到 deferred-ui.css（由 src/features/ui.js 加载）；测试须把两份都读进来。
+// 查换面板的主按钮禁用档 token 成对写在 deferred-ui.css：浅档挂 .lark-doc、深档挂
+// .lark-doc[data-theme="dark"]。这里按「行内是否带深档选择器」切开，两边各入各的集合，
+// 免得深档声明混进浅档集合里自证通过（下面那条「浅档每个 --ld-fr-* 都有深档同名覆盖」）。
+const deferredCss = fs.readFileSync(path.join(root, 'src/styles/deferred-ui.css'), 'utf8')
+const DARK_SELECTOR = '.lark-doc[data-theme="dark"] {'
+const deferredLines = deferredCss.split('\n')
+const css = [
+  fs.readFileSync(path.join(root, 'src/components/lark-doc/lark-doc.css'), 'utf8'),
+  deferredLines.filter((line) => !line.includes(DARK_SELECTOR)).join('\n'),
+].join('\n')
+const darkCss = [
+  fs.readFileSync(path.join(root, 'src/components/lark-doc/theme-dark.css'), 'utf8'),
+  deferredLines.filter((line) => line.includes(DARK_SELECTOR)).join('\n'),
+].join('\n')
 const panel = fs.readFileSync(path.join(root, 'src/ui/searchPanel.js'), 'utf8')
 const panelMixin = fs.readFileSync(path.join(root, 'src/components/lark-doc/editor/searchPanelUiMixin.js'), 'utf8')
 const nativeHost = fs.readFileSync(path.join(root, 'src/editor/nativeEditorHost.js'), 'utf8')
 const shell = fs.readFileSync(path.join(root, 'src/ui/workspaceShell.js'), 'utf8')
 
-/** 取一条单行 CSS 规则（本仓库 CSS 一律一行一条，读整行即可）。 */
+/** 取指定选择器开头的 CSS 规则，支持单行和多行声明。 */
 function ruleFor(selector) {
-  return css.split('\n').find((line) => line.startsWith(`${selector} {`)) || ''
+  const source = `\n${css}`
+  const start = source.indexOf(`\n${selector} {`)
+  if (start === -1) return ''
+  return source.slice(start + 1, source.indexOf('}', start) + 1)
 }
 
 /**
@@ -166,13 +182,32 @@ describe('P4-05 查找替换 —— 快捷键（overlayDismissMixin）', () => {
   })
 })
 
+describe('分页查找的替换意图', () => {
+  it.each(['query', 'replacement', 'document'])('等待查询时 %s 改变会使原替换失效', async (changed) => {
+    let resolve
+    const pending = new Promise(done => { resolve = done })
+    const ed = createEd({
+      searchOpen: true, searchTitleMatches: [], _searchGeneration: 1,
+      editor: { state: { doc: {} } }, writable: () => true,
+      updateSearch: () => pending,
+    })
+    const replace = viewModesMixin.methods.replace.call(ed, true)
+    ed.replace = () => { throw new Error('过期替换不能重放') }
+    if (changed === 'query') ed.setSearchQuery('另一个查询')
+    if (changed === 'replacement') ed.setReplacement('新文本')
+    if (changed === 'document') ed.editor.state.doc = {}
+    resolve()
+    await replace
+  })
+})
+
 describe('P4-05 查找替换 —— 面板规格（04 §3.2 实测像素）', () => {
-  it('面板 406 宽 / z-index 100 / radius 8 / fixed', () => {
+  it('面板 406 宽 / z-index 100 / radius 6 / fixed', () => {
     const rule = ruleFor('.lark-doc .lark-doc-fr')
     expect(rule).toMatch(/position: fixed/)
     expect(rule).toMatch(/z-index: 100/)
     expect(rule).toMatch(/width: 406px/)
-    expect(rule).toMatch(/border-radius: 8px/)
+    expect(rule).toMatch(/border-radius: 6px/)
   })
 
   it('Tab 32×48 / fs16，激活色走 --ld-brand-content（不新造蓝）', () => {
@@ -181,10 +216,13 @@ describe('P4-05 查找替换 —— 面板规格（04 §3.2 实测像素）', ()
     expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-tab.is-active')).toMatch(/color: var\(--ld-brand-content\)/)
   })
 
-  it('激活 ink：容器 32×3 裁 ::before 32×6，替换 Tab 右移 60px', () => {
+  it('激活 ink：容器 32×3 裁 ::before 32×6，替换 Tab 右移 62px（页签间距 30）', () => {
+    expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-bar')).toMatch(/gap: 30px/)
     expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-ink')).toMatch(/width: 32px; height: 3px/)
     expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-ink::before')).toMatch(/height: 6px/)
-    expect(ruleFor('.lark-doc .lark-doc-fr.is-replace .lark-doc-fr-ink')).toMatch(/translateX\(60px\)/)
+    // 下划线是品牌蓝而不是外壳绿：飞书截图的 ink 实测 rgb(21,86,240)，本档取 --ld-brand-content。
+    expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-ink::before')).toMatch(/background: var\(--ld-brand-content\)/)
+    expect(ruleFor('.lark-doc .lark-doc-fr.is-replace .lark-doc-fr-ink')).toMatch(/translateX\(62px\)/)
   })
 
   it('输入框外壳 356 等效宽 + 32 高 + radius 6；按钮 80×32 间距 12', () => {
@@ -193,6 +231,28 @@ describe('P4-05 查找替换 —— 面板规格（04 §3.2 实测像素）', ()
     const actions = ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-actions')
     expect(actions).toMatch(/gap: 12px/)
     expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-btn')).toMatch(/width: 80px; min-width: 80px; height: 32px/)
+  })
+
+  it('聚焦态由外壳的品牌色描边表示', () => {
+    const focus = ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-input:focus-within')
+    expect(focus).toMatch(/border-color: var\(--ld-brand-content\)/)
+    expect(focus).not.toMatch(/box-shadow/)
+  })
+
+  it('默认主题的主按钮禁用是浅蓝底加灰字', () => {
+    expect(ruleFor('.lark-doc .lark-doc-fr .lark-doc-fr-btn.is-primary:disabled'))
+      .toMatch(/background: var\(--ld-fr-primary-disabled-bg\); color: var\(--ld-fr-primary-disabled-text\)/)
+  })
+
+  it('飞书浅色「全部替换」使用白字，边框随可用状态切换为蓝色或灰色', () => {
+    const primary = '.lark-doc[data-theme-preset="feishu"]:not([data-theme="dark"]) .lark-doc-fr .lark-doc-fr-btn.is-primary'
+    const enabled = ruleFor(`${primary}:enabled`)
+    const disabled = ruleFor(`${primary}:disabled`)
+    expect(enabled).toContain('border-color: var(--ld-fr-primary-bg)')
+    expect(enabled).toContain('color: var(--ld-text-on-brand)')
+    expect(disabled).toContain('border-color: var(--ld-fr-text-disabled)')
+    expect(disabled).toContain('background: var(--ld-fr-text-disabled)')
+    expect(disabled).toContain('color: var(--ld-text-on-brand)')
   })
 
   it('关闭按钮 28×28、主按钮填 --ld-fr-primary-bg（深档是 #3370EB 不是品牌蓝）', () => {

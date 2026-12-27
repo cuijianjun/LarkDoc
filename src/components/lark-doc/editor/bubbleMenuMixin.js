@@ -1,6 +1,6 @@
 /**
- * bubbleMenuMixin — 划词浮动工具条（对齐飞书：AI 入口 → 标题级别 → 对齐缩进 →
- * 行内格式 → 高亮取色 → 复制）。
+ * bubbleMenuMixin — 划词浮动工具条（对齐飞书：豆包 → 文本样式 → 对齐 →
+ * 行内格式 → 文字颜色 → 更多 / 分享 / 评论）。
  *
  * 通过 this.editor、this.writable()、this.changeIndent()/this.setAlign()/this.toggleMark()
  * （主组件方法）协作；selectionPacingMixin 的 onSelectionUpdate 会读写 bubbleVisible 并调用
@@ -13,41 +13,20 @@
  * / `closeBubbleHeadingMenu()` / `positionBubbleAlignMenu()`）一个都不能少 ——
  * `selectionPacingMixin`、`overlayDismissMixin`、`readingModeMixin` 与单测都在用。
  */
-import { maxIndentAt, orderedListNumbersAt, preserveConvertedListNumbers, rememberHeadingListOrigin } from '../documentOperations'
-import { createLazyUi } from '../../../ui/lazy'
-import { editorChromeSafeTop } from '../../../ui/menuLayout'
+import { TextSelection } from '@tiptap/pm/state'
+import { closeHistory } from '@tiptap/pm/history'
+import { isCommandEnabled } from '../larkDocConfig'
+import { maxIndentAt } from '../documentOperations'
+import { rememberHeadingListOrigin } from '../../../core/documentSections'
+import { orderedListNumbersAt, preserveConvertedListNumbers } from '../../../core/listNumbering'
+import { createBubbleBar } from '../../../ui/bubbleBar'
+import { evaluateOutputPolicy } from '../../../core/policy/output'
+import { aiNetworkAllows, createNetworkPolicy } from '../../../core/policy/network'
+import { resolveSystemPrompt } from '../ai/prompt'
+import { editorChromeSafeTop, MENU_GAP } from '../../../ui/menuLayout'
 
-function createLazyBubbleBar(host, options, onError) {
-  let config = options.config
-  let view = null
-  const lazy = createLazyUi({
-    load: () => import('../../../ui/bubbleBar'),
-    create: module => {
-      view = module.createBubbleBar(host, { ...options, config })
-      return {
-        get el() { return view.el },
-        update(state) {
-          if (!state.open) { view.hide(); return }
-          view.setConfig(config)
-          view.update(state)
-        },
-        destroy() { view.destroy(); view = null },
-      }
-    },
-    onError,
-  })
-  return {
-    get el() { return lazy.el },
-    setConfig(next) { config = next },
-    update(state) { lazy.update({ ...state, open: true }) },
-    hide() { lazy.update({ open: false }) },
-    positionAlignMenu() { view?.positionAlignMenu() },
-    positionHeadingMenu() { view?.positionHeadingMenu() },
-    destroy() { lazy.destroy() },
-  }
-}
 
-// 气泡条的行内格式顺序：加粗 → 删除线 → 斜体 → 下划线 → 行内代码。
+// 飞书气泡条的行内格式顺序：加粗 → 删除线 → 斜体 → 下划线 → 链接 → 行内代码 → 文字颜色。
 const BUBBLE_MARK_ORDER = [
   { id: 'bold', icon: 'mark-bold', label: '加粗' },
   { id: 'strike', icon: 'mark-strike', label: '删除线' },
@@ -86,11 +65,17 @@ export default {
   // 任何一处变化都要重新算 state 推给 `src/ui/bubbleBar.js`。
   // Vue 的 watcher 在渲染帧前批量触发，节奏与过去模板重渲染一致。
   watch: {
-    bubbleVisible() { this.refreshBubbleBar() },
     blockMenuOpen() { this.refreshBubbleBar() },
+    bubbleVisible() { this.refreshBubbleBar() },
     bubblePosition() { this.refreshBubbleBar() },
     bubbleAlignOpen() { this.refreshBubbleBar() },
     bubbleHeadingOpen() { this.refreshBubbleBar() },
+    aiProvider() { this.closeSelectionTranslation() },
+    session() { this.closeSelectionTranslation() },
+    larkDocConfig() {
+      if (this.bubbleVisible && this.$refs?.root?.dataset?.themePreset === 'feishu') this.scheduleSelectionLayout()
+      if (this._selectionTranslation && !this.selectionTranslationCurrent(this._selectionTranslation)) this.closeSelectionTranslation()
+    },
     colorPaletteOpen() { this.refreshBubbleBar() },
     appliedTextStyle: { deep: true, handler() { this.refreshBubbleBar() } },
   },
@@ -105,42 +90,169 @@ export default {
       if (this._bubbleUi) return
       const host = this.$refs.bubbleHost
       if (!host) return
-      this._bubbleUi = createLazyBubbleBar(host, {
+      const root = this.$refs.root
+      const updateCaret = event => {
+        const view = this.editor?.view
+        if (host.contains(event.target) || !view || root.dataset.themePreset !== 'feishu' || this._mobileEditorMedia?.matches) return
+        let { selection } = view.state
+        const inside = event.type === 'click' && view.dom.contains(event.target)
+        // click 早于 PM 的 selectionchange，按浏览器实际落点匹配下一帧，不派发选区事务。
+        const native = inside && view.root?.getSelection?.()
+        if (native?.isCollapsed && native.anchorNode?.nodeType === Node.TEXT_NODE && view.dom.contains(native.anchorNode)) {
+          const pos = view.posAtDOM(native.anchorNode, native.anchorOffset)
+          if (pos >= 0 && (selection.from !== pos || !selection.empty)) selection = TextSelection.create(view.state.doc, pos)
+        }
+        const clicked = inside && selection.empty &&
+          !view.composing && !this.effectiveReadonly && selection.$from.parent.isTextblock &&
+          !selection.$from.parent.type.spec.code && !!selection.$from.parent.textContent.trim()
+        if (!clicked && !this._clickedCaret) return
+        this._clickedCaret = clicked ? selection : null
+        this.scheduleSelectionLayout()
+      }
+      const events = ['click', 'beforeinput', 'compositionstart', 'keydown']
+      events.forEach(type => root?.addEventListener(type, updateCaret))
+      this._clearCaretEvents = () => events.forEach(type => root?.removeEventListener(type, updateCaret))
+      this._bubbleUi = createBubbleBar(host, {
         config: this.bubbleBarConfig(),
         handlers: {
           safeTop: () => this.bubbleSafeTop(),
-          onAi: () => this.$emit('ai-request', 'rewrite'),
-          onTranslate: () => this.$emit('ai-request', 'translate'),
+          onAi: () => this.$emit('ai-request', this.larkDocConfig.layout.aiToolbarOpensChat ? { action: 'chat' } : 'rewrite'),
           onCancelHoverClose: () => this.cancelBubbleHoverClose(),
           onHeadingOpen: () => this.openBubbleHeadingMenu(),
           onHeadingLeave: () => this.scheduleBubbleHeadingClose(),
-          onHeadingChoose: (level) => this.bubbleHeadingAction(level),
+          onHeadingChoose: level => {
+            if (this.bubbleHeadingOpen && this.bubbleHeadingCurrent()) this.bubbleHeadingAction(level)
+          },
+          canChooseHeading: level => this.bubbleHeadingAllowed(level),
+          onStyle: id => this.bubbleStyleAction(id),
           onAlignOpen: () => this.openBubbleAlignMenu(),
           onAlignLeave: () => this.scheduleBubbleAlignClose(),
-          onAlignAction: (id) => this.bubbleAlignAction(id),
-          onToggleMark: (id) => this.toggleMark(id),
+          onAlignAction: id => {
+            if (!this.bubbleAlignOpen || (this._bubbleAlignCurrent && !this._bubbleAlignCurrent())) return
+            if (this._bubbleAlignCurrent) this.rememberSelection(true)
+            this.bubbleAlignAction(id)
+          },
+          onMoreGuard: () => this.bubbleSelectionGuard(),
+          onCopyAnchor: () => {
+            if (this.bubbleCanCopyAnchor()) return this.copyBlockLink({ from: this.editor.state.selection.$from.before() })
+          },
+          onInlineCode: () => {
+            if (!this.writable() || !this.bubbleMarkItems.some(item => item.id === 'code')) return
+            this.rememberSelection(true)
+            this.toggleMark('code')
+          },
+          onToggleMark: id => {
+            if (id === 'highlight') {
+              if (!this.bubbleHighlightAllowed || !this.writable() || this.editor.state.selection.empty) return
+              this.rememberSelection()
+            }
+            this.toggleMark(id)
+          },
+          onColumns: () => {
+            const current = this.bubbleSelectionGuard()
+            this.closeBubbleHeadingMenu()
+            this.closeBubbleAlignMenu()
+            return count => {
+              if (!current() || !this.selectionColumnChoices().includes(count)) return
+              this.rememberSelection(true)
+              this.executeCommand('columns' + count)
+            }
+          },
+          onIndent: () => {
+            if (!this.writable() || !this.featureEnabled('blockStyle') || !this.bubbleAlignCanIncrease()) return
+            this.rememberSelection(true)
+            this.bubbleAlignAction('increaseIndent')
+          },
           onPalette: (event) => this.toggleColorPalette('textBackground', event),
+          onApplyBackground: () => this.toggleSelectionBackground(),
           onPaletteEnter: (event) => this.openColorPaletteOnHover(event, 'textBackground'),
           onPaletteLeave: () => this.scheduleColorPaletteClose(),
           onCopy: () => this.bubbleCopy(),
-          onComment: () => { if (this.beginCommentComposer()) this.bubbleVisible = false },
+          onCut: () => this.bubbleCopy(true),
+          onShare: () => {
+            if (this.featureEnabled('share') && this.nativeScopeValid !== false) this.openSelectionShareDialog()
+          },
+          onLink: () => this.openLinkDialog(false),
+          onTranslate: () => this.openSelectionTranslation(),
+          onWorkspaceSearch: (trigger) => {
+            if (!this.contentCopyAllowed() || !this._topBarUi?.canOpenWorkspaceSearch?.()) return false
+            const { selection, doc } = this.editor.state
+            if (selection.empty || selection.node) return false
+            const query = doc.textBetween(selection.from, selection.to, '\n').trim()
+            return query ? this._topBarUi.openWorkspaceSearch(false, trigger, query) : false
+          },
+          onSelectAll: () => {
+            if (this.contentCopyAllowed()) { this.editor.commands.selectAll(); this.editor.view.focus() }
+          },
+          onComment: () => {
+            if (this.effectiveReadonly && !this._mobileEditorMedia?.matches && !this.readonlyCommentSelection(true)) return
+            if (this.openSelectionComment()) this.bubbleVisible = false
+          },
         },
-      }, () => { this.error = '工具条暂时无法打开，请重新选择文字后重试' })
+      })
       this.refreshBubbleBar()
     },
     destroyBubbleBar() {
+      this._clearCaretEvents?.()
+      this._clickedCaret = null
+      this.closeSelectionTranslation()
       if (!this._bubbleUi) return
       this._bubbleUi.destroy()
       this._bubbleUi = null
     },
+    readonlyCommentSelection(requireCurrent = false) {
+      if (!this.commentEntryVisible || !this.commentRemote || !this.commentAllowed?.('create')) return null
+      const view = this.editor?.view
+      const dom = view?.dom
+      const native = view?.root?.getSelection?.() ?? dom?.ownerDocument.getSelection()
+      if (!dom || !native || native.isCollapsed || !dom.contains(native.anchorNode) || !dom.contains(native.focusNode)) return null
+      try {
+        const anchor = view.posAtDOM(native.anchorNode, native.anchorOffset)
+        const head = view.posAtDOM(native.focusNode, native.focusOffset)
+        const from = Math.min(anchor, head), to = Math.max(anchor, head)
+        if (from === to || requireCurrent && (view.state.selection.from !== from || view.state.selection.to !== to)) return null
+        return { from, to }
+      } catch { return null }
+    },
+    syncReadonlyCommentSelection() {
+      if (!this.effectiveReadonly || this._mobileEditorMedia?.matches) return
+      const range = this.readonlyCommentSelection()
+      if (!range) {
+        if (this.bubbleVisible) this.bubbleVisible = false
+        return
+      }
+      const { selection } = this.editor.state
+      if (selection.from !== range.from || selection.to !== range.to) this.editor.commands.setTextSelection(range)
+      else this.scheduleSelectionLayout()
+    },
+    bubbleCanCopyAnchor() {
+      const selection = this.editor?.state.selection
+      return selection instanceof TextSelection && !selection.empty && selection.$from.sameParent(selection.$to) &&
+        !!selection.$from.parent.attrs.blockId && this.shareCan('canView') && this.contentCopyAllowed() && this.isBlockActionEnabled('copyLink')
+    },
     /** 特性快照：气泡条哪几段存在由它决定（段序断言依赖于此）。 */
     bubbleBarConfig() {
+      const feishu = this.$refs?.root?.dataset?.themePreset === 'feishu' && !this._mobileEditorMedia?.matches
       return {
-        // 评论走「没接入就隐藏」：`commentEntryVisible` = 有 provider 且 canView。
-        // 之前这里硬编码 true，会把按钮摆出来、点下去报「尚未配置评论服务」。
-        comment: this.commentEntryVisible,
+        feishu,
+        canCopyAnchor: feishu && this.bubbleCanCopyAnchor(),
+        canCode: feishu && this.bubbleMarkItems.some(item => item.id === 'code'),
+        columnOnly: feishu && !!this.bubblePosition?.column && this.editor?.state.selection.empty,
+        columns: feishu ? this.selectionColumnChoices() : [],
+        mobile: !!this._mobileEditorMedia?.matches,
+        readonly: this.effectiveReadonly,
+        canCopy: this.contentCopyAllowed(),
+        canComment: this.commentAllowed?.('create') === true,
+        canShare: this.featureEnabled('share') && this.selectionShareAllowed?.() === true,
+        canTranslate: this.featureEnabled('ai') && this.translationAllowed(),
+        canLink: this.writable() && this.featureEnabled('marks') && this.linkCommandEnabled?.() !== false
+          && !this.editor?.state?.selection?.empty && !this.editor?.state?.selection?.node,
+        canWorkspaceSearch: this.contentCopyAllowed() && !this.editor?.state?.selection?.empty
+          && !this.editor?.state?.selection?.node && this._topBarUi?.canOpenWorkspaceSearch?.() === true,
+        comment: this.commentEntryVisible && this.featureEnabled('comments'),
         ai: this.featureEnabled('ai'),
-        translation: this.featureEnabled('translation'),
+        canAi: !this.effectiveReadonly,
+        aiUnavailableReason: this.effectiveReadonly ? '当前文档未配置只读问答服务' : '',
         blockStyle: this.featureEnabled('blockStyle'),
         marks: this.bubbleMarkItems,
         highlightAllowed: this.bubbleHighlightAllowed,
@@ -155,15 +267,20 @@ export default {
       if (!bar) return
       // v7 第二道闸：即便 bubbleVisible 已由选区置真，只要唯一表格浮窗开着
       // （mode=text / table），气泡条必须真从 DOM 摘掉，杜绝两个浮窗并存。
-      if (!this.bubbleVisible || this.effectiveReadonly || this.blockMenuOpen
+      if (!this.bubbleVisible || this.blockMenuOpen || (this.effectiveReadonly && !this._mobileEditorMedia?.matches && !this.readonlyCommentSelection(true))
         || this.buildTableToolsState?.().open === true) { bar.hide(); return }
-      bar.setConfig(this.bubbleBarConfig())
+      if (this.bubbleAlignOpen && this._bubbleAlignCurrent && !this._bubbleAlignCurrent()) this.closeBubbleAlignMenu()
+      if (this.bubbleHeadingOpen && this._bubbleHeadingCurrent && !this._bubbleHeadingCurrent()) this.closeBubbleHeadingMenu()
+      const config = this.bubbleBarConfig()
+      bar.setConfig(config)
       const alignValue = this.bubbleAlignValue()
       bar.update({
+        open: true,
         ...this.bubblePosition,
         headingValue: this.bubbleHeadingValue(),
         headingOpen: this.bubbleHeadingOpen,
         headingLevel: this.bubbleHeadingLevel(),
+        styles: this.bubbleHeadingOpen && config.feishu ? this.bubbleStyleOptions() : null,
         alignOpen: this.bubbleAlignOpen,
         alignValue,
         alignItems: BUBBLE_ALIGN_ORDER.map((id) => ({ id, glyph: this.alignGlyphs[id], name: this.alignNames[id], tooltip: this.bubbleAlignTooltip(id), active: alignValue === id })),
@@ -172,9 +289,15 @@ export default {
         canDecrease: this.bubbleAlignIndent() > 0,
         decreaseTooltip: this.bubbleAlignTooltip('decreaseIndent'),
         marks: this.bubbleMarkItems.map((item) => ({ id: item.id, active: this.isActive(item.id) })),
+        highlightActive: this.isActive('highlight'),
+        empty: this.editor?.state.selection.empty,
         paletteOpen: this.colorPaletteOpen === 'textBackground',
         textStyle: this.appliedTextStyle,
       })
+      if (this.colorPaletteOpen && this.colorPalettePosition?.selection) {
+        const rect = bar.el?.querySelector('.lark-doc-bubble-caret-button')?.getBoundingClientRect()
+        if (rect) this.colorPalettePosition = { top: rect.bottom + MENU_GAP, left: rect.left, selection: true }
+      }
     },
     /**
      * 顶部安全线：sticky/fixed 的顶栏（标题栏、工具栏）会盖住视口上沿，
@@ -230,6 +353,7 @@ export default {
       // 已经开着：只是位置要跟着选区/滚动重算一次。
       if (this.bubbleAlignOpen) { this.positionBubbleAlignMenu(); return }
       this.closeBubbleHeadingMenu()
+      if (this.$refs?.root?.dataset?.themePreset === 'feishu') this._bubbleAlignCurrent = this.bubbleSelectionGuard()
       this.bubbleAlignOpen = true
       // 原生 DOM 同步插入即可同步测量，旧版这里的 `$nextTick(() => position…)` 已删除。
       this.refreshBubbleBar()
@@ -237,12 +361,13 @@ export default {
     closeBubbleAlignMenu() {
       this.cancelBubbleHoverClose()
       if (!this.bubbleAlignOpen) return
+      this._bubbleAlignCurrent = null
       this.bubbleAlignOpen = false
     },
     /** 滚动/尺寸变化时由主组件的 rAF 调用（菜单已开才动）。 */
     positionBubbleAlignMenu() { if (this._bubbleUi) this._bubbleUi.positionAlignMenu() },
     bubbleAlignAction(id) {
-      if (!this.writable()) return
+      if (!this.writable() || !this.featureEnabled('blockStyle')) return
       if (id === 'increaseIndent') this.changeIndent(1)
       else if (id === 'decreaseIndent') this.changeIndent(-1)
       else this.setAlign(id)
@@ -263,32 +388,111 @@ export default {
       this.cancelBubbleHoverClose()
       if (this.bubbleHeadingOpen) { this.positionBubbleHeadingMenu(); return }
       this.closeBubbleAlignMenu()
+      if (this.$refs?.root?.dataset?.themePreset === 'feishu') this._bubbleHeadingCurrent = this.bubbleSelectionGuard()
       this.bubbleHeadingOpen = true
       this.refreshBubbleBar()
     },
     toggleBubbleHeadingMenu() {
-      if (!this.writable()) return
-      this.closeBubbleAlignMenu()
-      this.cancelBubbleHoverClose()
-      this.bubbleHeadingOpen = !this.bubbleHeadingOpen
-      this.refreshBubbleBar()
+      if (this.bubbleHeadingOpen) this.closeBubbleHeadingMenu()
+      else this.openBubbleHeadingMenu()
     },
     closeBubbleHeadingMenu() {
       this.cancelBubbleHoverClose()
       if (!this.bubbleHeadingOpen) return
+      this._bubbleHeadingCurrent = null
       this.bubbleHeadingOpen = false
     },
     positionBubbleHeadingMenu() { if (this._bubbleUi) this._bubbleUi.positionHeadingMenu() },
+    bubbleSelectionGuard() {
+      const { editor, session } = this
+      const { selection, doc } = editor.state
+      const generation = session?._authorizationGeneration, actor = session?.user?.id, documentId = session?.documentId
+      const tenant = session?.tenantId, identity = session?._privateIdentityGeneration, callback = this.onDocumentAction
+      return () => this.bubbleVisible && this.nativeScopeValid !== false && !this._isDestroyed && !this._isBeingDestroyed &&
+        this.editor === editor && !editor.isDestroyed && session === this.session && !session?._destroyed && !this.versionPreviewPageId &&
+        callback === this.onDocumentAction && tenant === session?.tenantId && identity === session?._privateIdentityGeneration &&
+        actor === session?.user?.id && documentId === session?.documentId && generation === session?._authorizationGeneration &&
+        doc === editor.state.doc && selection.eq(editor.state.selection) && !editor.view.composing && !this._mobileEditorMedia?.matches
+    },
+    bubbleHeadingCurrent() {
+      if (!this._bubbleHeadingCurrent || this._bubbleHeadingCurrent()) return true
+      this.closeBubbleHeadingMenu()
+      return false
+    },
+    bubbleHeadingAllowed(level) {
+      return this.$refs?.root?.dataset?.themePreset !== 'feishu' ||
+        (this.featureEnabled('blockStyle') && (!level || this.featureEnabled('headings')) &&
+          this.isBlockActionEnabled(level ? 'heading' + level : 'paragraph'))
+    },
+    bubbleStyleRange() {
+      const { selection, doc } = this.editor.state
+      if (!(selection instanceof TextSelection) || this.editor.view.composing) return null
+      const { $from, $to } = selection
+      if ($from.sameParent($to) && ['listItem', 'taskItem'].includes($from.node(-1)?.type.name)) {
+        return { from: $from.before($from.depth - 1), to: $from.after($from.depth - 1) }
+      }
+      const range = $from.blockRange($to)
+      if (!range || range.parent.type.name === 'columns') return null
+      const node = doc.nodeAt(range.start)
+      if (!node?.isTextblock) return null
+      for (let i = range.startIndex; i < range.endIndex; i++) {
+        if (!range.parent.child(i).isTextblock) return null
+      }
+      return { from: range.start, to: range.end }
+    },
+    bubbleStyleOptions() {
+      const range = this.bubbleStyleRange()
+      const items = this.visibleBlockTypeActions.filter(item => !/^heading/.test(item.id) && item.id !== 'paragraph')
+      const block = range && this.editor.state.doc.nodeAt(range.from)
+      // Code blocks only accept text. Converting a partial selection also converts its entire paragraph.
+      let hasAtom = false
+      if (range) this.editor.state.doc.nodesBetween(range.from, range.to, node => {
+        if (node.isInline && !node.isText) hasAtom = true
+        return !hasAtom
+      })
+      const pending = this._bubbleSyncPending?.some(request => request.session === this.session &&
+        request.documentId === this.session?.documentId && request.blockId === block?.attrs.blockId)
+      const sync = !pending && this.nativeScopeValid !== false && isCommandEnabled(this.larkDocConfig, 'source_synced', 'insert')
+        && this.session?.can?.('canView') !== false && typeof this.onDocumentAction === 'function' && this.onDocumentAction.supportedActions?.includes('source_synced')
+        && this.session?.documentId && this.session?.user?.id && block?.attrs.blockId && range.to === range.from + block.nodeSize
+        && this.contentCopyAllowed() && this.isBlockActionEnabled('source_synced')
+      return [...items.map(item => ({ ...item, disabled: !range || (item.id === 'codeBlock' && hasAtom), active: this.blockTypeActive(item.id, range) })),
+        { id: 'source_synced', label: '同步块', icon: 'insert-synced', disabled: !sync }]
+    },
+    async bubbleStyleAction(id) {
+      if (!this.bubbleVisible || !this.bubbleHeadingOpen || !this.bubbleHeadingCurrent() || !this.writable() || !this.featureEnabled('blockStyle') ||
+        !this.bubbleStyleOptions().some(item => item.id === id && !item.disabled)) return false
+      const range = this.bubbleStyleRange()
+      this.closeBubbleHeadingMenu()
+      if (id !== 'source_synced') return this.blockTypeAction(id, range)
+      const { session, onDocumentAction, editor } = this
+      const documentId = session.documentId, actorId = session.user.id
+      const blockId = editor.state.doc.nodeAt(range.from).attrs.blockId
+      const request = { session, documentId, blockId }
+      const pending = this._bubbleSyncPending || (this._bubbleSyncPending = [])
+      pending.push(request)
+      try {
+        if (await onDocumentAction(Object.freeze({ action: id, blockId, documentId, actorId })) === true) return true
+      } catch { /* 只向当前宿主报告失败 */ } finally {
+        pending.splice(pending.indexOf(request), 1)
+        if (!editor.isDestroyed && this.bubbleHeadingOpen) this.refreshBubbleBar()
+      }
+      if (this.nativeScopeValid !== false && this.session === session && this.editor === editor && !editor.isDestroyed && this.onDocumentAction === onDocumentAction &&
+        session.user?.id === actorId && session.documentId === documentId && this.writable()) this.showDocumentToast?.('同步块未创建，请在文档服务中核对。', 'info')
+      return false
+    },
     /** @param {number|null} level 标题级别（null = 正文），由 LarkDocHeadingMenu 的 choose 事件传入。 */
     bubbleHeadingAction(level) {
       if (!this.writable()) return
       const { state } = this.editor
       const target = Number.isInteger(level) ? level : null
+      if (!this.bubbleHeadingAllowed(target)) return
       const targetType = target == null ? state.schema.nodes.paragraph : state.schema.nodes.heading
       if (!targetType) { this.closeBubbleHeadingMenu(); return }
       const { blocks, listItems } = this.bubbleHeadingTargets()
+      if (blocks.length || listItems.length) this.editor.view.dispatch(closeHistory(state.tr))
       if (blocks.length) {
-        const tr = state.tr
+        const tr = this.editor.state.tr
         blocks.forEach((pos) => {
           const node = tr.doc.nodeAt(pos)
           if (!node || node.type !== targetType || (target != null && Number(node.attrs?.level) !== target)) {
@@ -300,6 +504,7 @@ export default {
       // 列表项不能直接变标题（listItem 的内容约束是 paragraph + block），先从列表里提出来再改类型。
       // 倒序处理：每提一个位置都会变，靠 blockId 重新定位，不受前面的偏移影响。
       listItems.slice().reverse().forEach((item) => this.convertListItemToBlock(item, target))
+      if (this.editor.state.doc !== state.doc) this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       // 只收起下拉、不收起气泡条：选区还在，气泡条跟着选区走（mark 按钮那边才会收起）。
       this.closeBubbleHeadingMenu()
     },
@@ -351,17 +556,18 @@ export default {
       if (start < 0) return false
       const { doc, schema } = this.editor.state
       const $start = doc.resolve(start)
-      if ($start.parent.type.name !== item.type) return false
+      if ($start.parent.type.name !== item.type || item.type === 'taskItem' && $start.parent.childCount !== 1) return false
+      const type = level == null ? schema.nodes.paragraph : schema.nodes.heading
+      if (!type) return false
       const numbers = orderedListNumbersAt(doc, $start.before())
       const listOrigin = level == null ? null : rememberHeadingListOrigin(doc.resolve($start.before()), numbers)
-      const type = level == null ? schema.nodes.paragraph : schema.nodes.heading
       return this.editor.chain().setTextSelection(start + 1).command(({ commands, tr }) => {
-        if (!commands.liftListItem(item.type) || tr.selection.$from.parent.attrs.blockId !== item.blockId ||
-            tr.selection.$from.depth > 1 && tr.selection.$from.node(-1).type.name === item.type) {
+        if (!commands.liftListItem(item.type)) { tr.setMeta('preventDispatch', true); return false }
+        const { $from } = tr.selection
+        if ($from.parent.attrs.blockId !== item.blockId || $from.node(-1).type.name === item.type) {
           tr.setMeta('preventDispatch', true)
           return false
         }
-        const { $from } = tr.selection
         const pos = $from.before()
         tr.setNodeMarkup(pos, type, { ...$from.parent.attrs, level, listOrigin })
         preserveConvertedListNumbers(tr, pos, numbers)
@@ -369,23 +575,148 @@ export default {
       }).run()
     },
     /** 复制选中的纯文本（飞书气泡条最右侧的复制入口）。 */
-    bubbleCopy() {
-      if (!this.editor) return
-      const { from, to, empty } = this.editor.state.selection
-      if (empty) return
-      const text = this.editor.state.doc.textBetween(from, to, '\n')
-      const fallback = () => {
-        const area = document.createElement('textarea')
-        area.value = text
-        area.style.position = 'fixed'
-        area.style.opacity = '0'
-        document.body.appendChild(area)
-        area.select()
-        try { document.execCommand('copy') } catch (error) { /* 剪贴板不可用时静默 */ }
-        document.body.removeChild(area)
+    translationAllowed() {
+      return this.larkDocConfig?.features?.translation !== false && this.contentCopyAllowed()
+    },
+    contentCopyAllowed() {
+      return !!this.editor && !this.editor.isDestroyed && !this._isDestroyed && !this._isBeingDestroyed
+        && !this.session?._destroyed
+        && this.session?.can?.('canView') !== false && this.session?.can?.('canCopy') !== false
+        && evaluateOutputPolicy(this.session?.getProvider?.('security')?.policy, 'copy').allowed
+    },
+    contentCopyContext() {
+      const session = this.session
+      return { owner: this, editor: this.editor, doc: this.editor.state.doc, session,
+        provider: session?.getProvider?.('authorization'), principal: session?.user?.id,
+        security: session?.getProvider?.('security'),
+        identity: session?._privateIdentityGeneration, auth: session?._authorizationGeneration, documentId: session?.documentId }
+    },
+    bubbleCopy(cut = false) {
+      if (!this.contentCopyAllowed()) return false
+      if (cut && !this.writable()) return false
+      const context = this.contentCopyContext()
+      const selection = context.editor.state.selection, { from, to, empty } = selection
+      if (empty) return false
+      return import(/* webpackChunkName: "content-clipboard" */ '../../../utils/contentClipboard')
+        .then(async module => {
+          const copied = await module.copySelection(context, { from, to }, cut)
+          if (copied && !cut && this._mobileEditorMedia?.matches && module.copyContextCurrent(context)
+            && context.editor.state.selection.eq(selection)) {
+            this.bubbleVisible = false; this.refreshBubbleBar()
+          }
+          return copied
+        }).catch(() => false)
+    },
+    selectionTranslationCurrent(target) {
+      const context = target?.context, session = this.session
+      return !!context && this._selectionTranslation === target && !target.closed && this.translationAllowed() && this.featureEnabled('ai')
+        && context.editor === this.editor && context.doc === this.editor.state.doc && context.session === session
+        && context.provider === session?.getProvider?.('authorization') && context.security === session?.getProvider?.('security')
+        && context.principal === session?.user?.id && context.identity === session?._privateIdentityGeneration
+        && context.auth === session?._authorizationGeneration && context.documentId === session?.documentId
+        && target.provider === this.aiProvider
+        && target.network === JSON.stringify(this.larkDocConfig?.network || {})
+    },
+    closeSelectionTranslation() {
+      const target = this._selectionTranslation
+      this._selectionTranslation = null
+      if (!target) return
+      target.closed = true; target.request += 1
+      try { target.stream?.cancel?.() } catch { /* 宿主取消失败也必须退休旧界面。 */ }
+      target.offs?.forEach(off => { try { off() } catch { /* 继续清除其他订阅。 */ } }); target.ui?.destroy()
+    },
+    async openSelectionTranslation() {
+      if (!this.translationAllowed() || !this.featureEnabled('ai') || this.editor.state.selection.empty || this.editor.state.selection.node) return false
+      const context = this.contentCopyContext(), { from, to } = context.editor.state.selection
+      const text = context.doc.textBetween(from, to, '\n')
+      if (!text.trim()) return false
+      this.closeSelectionTranslation()
+      const target = { context, text, from, to, provider: this.aiProvider,
+        language: (this._mobileEditorMedia?.matches && this._preferredTranslationLanguage) || 'en', request: 0, offs: [], closed: false,
+        network: JSON.stringify(this.larkDocConfig?.network || {}) }
+      this._selectionTranslation = target
+      const check = () => { if (this._selectionTranslation === target && !this.selectionTranslationCurrent(target)) this.closeSelectionTranslation() }
+      context.editor.on('transaction', check); context.editor.on('destroy', check)
+      target.offs.push(() => context.editor.off('transaction', check), () => context.editor.off('destroy', check))
+      for (const event of ['provider', 'provider-changed', 'identity', 'editor', 'connection', 'capabilities']) {
+        const off = context.session?.on?.(event, check)
+        if (typeof off === 'function') target.offs.push(off)
       }
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback)
-      else fallback()
+      try {
+        const module = await import(/* webpackChunkName: "dialogs" */ '../../../ui/dialogs')
+        if (!this.selectionTranslationCurrent(target)) { check(); return false }
+        target.ui = module.createSelectionTranslationDialog({ host: this.$refs.root, handlers: {
+          onClose: () => { if (this._selectionTranslation === target) this.closeSelectionTranslation() },
+          onLanguage: language => {
+            if (!this.selectionTranslationCurrent(target)) { check(); return }
+            target.language = language
+            if (this._mobileEditorMedia?.matches) this._preferredTranslationLanguage = language
+            this.runSelectionTranslation(target)
+          },
+          onCopy: () => this.copySelectionTranslationResult(target),
+        } })
+        this.bubbleVisible = false; this.refreshBubbleBar?.()
+        this.runSelectionTranslation(target)
+        return true
+      } catch {
+        if (this._selectionTranslation === target) this.closeSelectionTranslation()
+        return false
+      }
+    },
+    runSelectionTranslation(target) {
+      if (!this.selectionTranslationCurrent(target)) {
+        if (this._selectionTranslation === target) this.closeSelectionTranslation()
+        return
+      }
+      const request = ++target.request
+      try { target.stream?.cancel?.() } catch { /* 此请求已退休，继续新语种。 */ }
+      target.stream = null; target.result = ''; target.completed = false
+      const current = () => {
+        if (target.request !== request || target.closed || this._selectionTranslation !== target) return false
+        if (!this.selectionTranslationCurrent(target)) { this.closeSelectionTranslation(); return false }
+        return true
+      }
+      const render = (message = '', busy = false) => target.ui.update({ source: target.text, result: target.result,
+        language: target.language, message, busy })
+      if (!target.provider || typeof target.provider.stream !== 'function') { render('未配置翻译服务，请联系文档管理员。'); return }
+      if (target.provider.kind === 'endpoint' && !aiNetworkAllows(target.provider.endpoint || target.provider.baseURL,
+        createNetworkPolicy(this.larkDocConfig?.network), this.$refs.root?.ownerDocument.defaultView?.location?.href)) {
+        render('当前网络策略禁止访问翻译服务。'); return
+      }
+      render('翻译中…', true)
+      let settled = false
+      const valid = () => !settled && current()
+      const callbacks = {
+        onStart: () => { if (valid()) render('翻译中…', true) },
+        onChunk: chunk => { if (valid()) { target.result += String(chunk || ''); render('翻译中…', true) } },
+        onDone: () => { if (valid()) { settled = true; target.completed = !!target.result; render(target.result ? '' : '翻译服务未返回译文。') } },
+        onCancelled: () => { if (valid()) { settled = true; target.result = ''; render('翻译已停止。') } },
+        onError: () => { if (valid()) { settled = true; target.result = ''; render('翻译失败，请切换语种后重试。') } },
+      }
+      try {
+        const handle = target.provider.stream({ action: 'translate', text: target.text, language: target.language,
+          system: resolveSystemPrompt('translate', target.language), prompt: '请翻译以下内容，只输出译文。',
+          range: { from: target.from, to: target.to, source: 'selection' },
+          context: { text: target.text, from: target.from, to: target.to, source: 'selection' }, ...callbacks })
+        const stream = typeof handle === 'function' ? { cancel: handle } : handle
+        stream?.done?.catch?.(() => {})
+        if (!current()) stream?.cancel?.()
+        else target.stream = stream
+      } catch { callbacks.onError() }
+    },
+    async copySelectionTranslationResult(target) {
+      if (!this.selectionTranslationCurrent(target) || !target.completed || !target.result) return false
+      const text = target.result, request = target.request
+      const current = () => this.selectionTranslationCurrent(target) && request === target.request && text === target.result
+      try {
+        const module = await import(/* webpackChunkName: "content-clipboard" */ '../../../utils/contentClipboard')
+        if (!current()) return false
+        const copied = await module.copySelectionTranslation(target.context, text, current)
+        if (current()) target.ui.update({ source: target.text, result: target.result, language: target.language,
+          message: copied ? '已复制译文' : '无法访问剪贴板，请手动选择译文复制。' })
+        return copied
+      } catch { return false }
     },
   },
+  beforeDestroy() { this.closeSelectionTranslation() },
 }

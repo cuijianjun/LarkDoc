@@ -10,8 +10,11 @@
  *   3. filterCommands 按 features 开关、commands.disabled/allow 与关键词过滤（逻辑原样保留）。
  * CommandDef 契约见 requirements/09 §3.2：tier = required | skeleton | skip。
  *
- * 数据、绘图与企业应用只插入链接预览卡；投票走本地 poll 节点。
- * 旧 sheet/bitable/cardEmbed 数据继续兼容。
+ * 🔴 只出菜单里**真的能用**的项。原先挂在这里的 10 条（电子表格
+ * `sheet`、多维表格 5 条、绘图 3 条、投票 `poll`）在 master 上只有块定义、没有可用的
+ * 插入链路 —— 点了只留一个空段落。功能没落地就不该在菜单里占位，已整段摘掉
+ * （块类型与 `editor.commands.setSheet/setPoll/setBitable` 仍保留，老文档正文照样能渲染）。
+ * 附件 file 的上传、插入及取消链路现已实现，恢复入口并受 files 能力控制。
  */
 import { basicCommands } from './basic'
 import { commonCommands } from './common'
@@ -24,6 +27,7 @@ import { advancedCommands } from './advanced'
 import { docmanageCommands } from './docmanage'
 import { inlineCommands } from './inline'
 import { EMBED_MENU_ITEMS } from '../embed/presets'
+import { withSkipReasons } from '../embed/enterprise'
 import { APP_PREVIEW_ITEMS } from '../embed/app-preview'
 
 const GROUPS = [
@@ -105,6 +109,7 @@ const COMMAND_FEATURES = {
   meegoDetail: 'insert',
   agenda: 'insert',
   subscribeArticle: 'insert',
+  blockBookmark: 'embed', blockWebEmbed: 'embed',
 }
 
 // 15 项内嵌网页共用一个 `embed` 开关（`LARK_DOC_FEATURES` 白名单里同名）：
@@ -125,19 +130,24 @@ export function commandFeatureOf(id) {
   return COMMAND_FEATURES[id] || 'blockStyle'
 }
 
-export function filterCommands(query, kind = 'slash', config = null, context = 'block') {
+export function filterCommands(query, kind = 'slash', config = null, context = 'block', belowBlock = false) {
+  const phone = String(context).startsWith('phone')
+  const cell = context === 'cell' || context === 'phone-cell'
   const needle = String(query || '').trim().toLocaleLowerCase()
   // LarkDoc keeps the column count picker behind the single “分栏” entry.
   // The count options are implementation ids for the secondary picker, not
   // independent slash commands.
-  const candidates = COMMANDS.filter((item) => {
+  const entries = kind === 'plus' && belowBlock ? COMMANDS.concat([
+    { id: 'blockBookmark', label: '网页卡片', category: '链接', glyph: '↗', tone: 'blue' },
+    { id: 'blockWebEmbed', label: '内嵌网页', category: '链接', glyph: '嵌', tone: 'blue' },
+  ]) : COMMANDS
+  const candidates = entries.filter((item) => {
     if (item.menu === false) return false
     if (/^columns[2-5]$/.test(item.id)) return false
     // Existing block-math documents stay readable; Feishu has one inline formula entry.
-    if (item.id === 'blockMath') return false
-    // 飞书 plus 菜单「基础」段显示 H1~H5；正文与 H6~H9 不进图标网格（仍可从标题下拉选）。
-    if (kind === 'plus' && (item.id === 'paragraph' || /^heading[6-9]$/.test(item.id))) return false
-    if (kind === 'plus' && context === 'cell' && ['table', 'template'].includes(item.id)) return false
+    if (!phone && item.id === 'blockMath') return false
+    if (!phone && kind === 'plus' && (item.id === 'paragraph' || /^heading[6-9]$/.test(item.id))) return false
+    if (kind === 'plus' && cell && ['table', 'template'].includes(item.id)) return false
     const feature = COMMAND_FEATURES[item.id]
     if (feature && config?.features?.[feature] === false) return false
     if (feature === 'mention' && config?.features?.insert === false) return false
@@ -146,22 +156,22 @@ export function filterCommands(query, kind = 'slash', config = null, context = '
     return kind !== 'plus' || item.plus !== false
   })
   const filtered = !needle ? candidates : candidates.filter((item) => `${item.label} ${item.id} ${item.keywords}`.toLocaleLowerCase().includes(needle))
-  if (kind !== 'plus') return filtered.map(item => {
+  if (kind !== 'plus') return withSkipReasons(filtered.map(item => {
     if (item.id !== 'table') return { ...item }
     const directTable = { ...item }
     delete directTable.submenu
     delete directTable.submenuType
     return directTable
-  })
+  }))
   // The source plus menu has icon shortcuts followed by normal common rows.
   // Task and callout have two visual entries, backed by the same command.
-  const basic = ['heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'orderedList', 'bulletList', 'taskList', 'code', 'blockquote', 'callout', 'divider', 'link']
+  const basic = [...(phone ? ['paragraph', 'heading4', 'heading5', 'heading6', 'heading7', 'heading8', 'heading9'] : []), 'heading1', 'heading2', 'heading3', ...(phone ? [] : ['heading4', 'heading5']), 'orderedList', 'bulletList', 'taskList', 'code', 'blockquote', 'callout', 'divider', 'link']
   const common = ['taskList', 'image', 'file', 'table', 'columns', 'callout', 'inlineMath', 'template']
   const byId = new Map(filtered.map(item => [item.id, item]))
   const entry = (id, category) => ({ ...byId.get(id), category, ...(id === 'taskList' ? { label: '任务' } : id === 'image' ? { label: '图片' } : {}) })
-  return [
+  return withSkipReasons([
     ...basic.filter(id => byId.has(id)).map(id => entry(id, '基础')),
     ...common.filter(id => byId.has(id)).map(id => entry(id, '常用')),
     ...filtered.filter(item => !basic.includes(item.id) && !common.includes(item.id)).map(item => ({ ...item, category: item.id === 'diagram' ? '绘图' : item.plusCategory || item.category })),
-  ]
+  ])
 }

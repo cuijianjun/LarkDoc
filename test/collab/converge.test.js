@@ -9,12 +9,18 @@
  * 与飞书的偏差：没有远端光标（awareness 需要 provider，纯 doc 对 doc 没有 awareness 通道），
  * C6 因此只验「只读端仍收更新、本地不可输入」，不验光标可见性。
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   blockIds, countOf, createNetwork, createPeer, insertBlock, typeAt,
 } from '../helpers/collab-harness'
 import { shouldSeed } from '../../src/collab/policies'
+import { buildRevisionDecisionTr } from '../../src/core/revision/commands'
 import { createUiStateStore, toggleCollapsed, defaultUiState } from '../../src/collab/policies'
+import { collectRevisions } from '../../src/core/blocks/revision'
+import { createEditorCommentAnchorCodec } from '../../src/collab/anchors'
+import * as Y from 'yjs'
+import commentsMixin from '../../src/components/lark-doc/editor/commentsMixin'
+import revisionBehavior from '../../src/components/lark-doc/editor/revisionMixin'
 
 const peers = []
 let network = null
@@ -35,6 +41,95 @@ afterEach(() => {
 })
 
 describe('C1 双向同步', () => {
+  it('正式编辑器评论codec使用真实y-sync字符映射，另一端前插后仍指向原词', () => {
+    const [a, b] = pair()
+    typeAt(a, 1, 'hello world')
+    const blockId = blockIds(a)[0], codec = createEditorCommentAnchorCodec({ editor: a.editor, ydoc: a.ydoc })
+    const payload = codec.encode({ blockId, offset: 6, length: 5 })
+    expect(payload.kind).toBe('y')
+    typeAt(b, 1, 'say ')
+    expect(codec.decode(payload)).toEqual({ blockId, offset: 10, length: 5 })
+  })
+  it('跨段评论分别保存两端位置，远端在选区内插入仍覆盖完整范围', () => {
+    const [a, b] = pair()
+    a.editor.commands.setContent({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'hello' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'world' }] },
+    ] })
+    const blockId = blockIds(a)[0], codec = createEditorCommentAnchorCodec({ editor: a.editor, ydoc: a.ydoc })
+    const payload = codec.encode({ blockId, offset: 1, length: 9 })
+    expect(payload.kind).toBe('y')
+    const from = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(payload.from), a.ydoc)
+    const to = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(payload.to), a.ydoc)
+    expect(from.type).not.toBe(to.type)
+    expect(codec.decode(payload)).toEqual({ blockId, offset: 1, length: 9 })
+    typeAt(b, 9, 'new')
+    expect(codec.decode(payload)).toEqual({ blockId, offset: 1, length: 12 })
+  })
+  it('跨mention两侧的评论终点来自独立文本type，不截到首段文字尾', () => {
+    const [a] = pair()
+    a.editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'text', text: 'alpha ' }, { type: 'mention', attrs: { id: 'bob', label: 'Bob' } }, { type: 'text', text: ' omega' },
+    ] }] })
+    const blockId = blockIds(a)[0], codec = createEditorCommentAnchorCodec({ editor: a.editor, ydoc: a.ydoc })
+    const payload = codec.encode({ blockId, offset: 2, length: 9 })
+    expect(payload.kind).toBe('y')
+    const end = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(payload.to), a.ydoc)
+    expect(end.type.toString().slice(0, end.index)).toBe(' ome')
+    expect(codec.decode(payload)).toEqual({ blockId, offset: 2, length: 9 })
+    a.editor.commands.deleteRange({ from: 8, to: 14 })
+    expect(codec.decode(payload)).toBeNull()
+  })
+  it('跨段评论和输入草稿在两段正文中均显示实际高亮', () => {
+    const [a] = pair()
+    a.editor.commands.setContent({ type: 'doc', content: [
+      { type: 'paragraph', content: [{ type: 'text', text: 'hello' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'world' }] },
+    ] })
+    const blockId = blockIds(a)[0], codec = createEditorCommentAnchorCodec({ editor: a.editor, ydoc: a.ydoc })
+    const anchor = codec.encode({ blockId, offset: 1, length: 9 })
+    const vm = { editor: a.editor, commentProvider: () => ({ isRemote: true }), commentCan: () => true,
+      commentAnchorCodec: codec, commentSourceThreads: [{ id: 'cross', blockId, anchor, scope: 'selection', replies: [] }], commentActiveThreadId: 'cross' }
+    commentsMixin.methods.installCommentDecorations.call(vm)
+    const text = selector => [...a.editor.view.dom.querySelectorAll(selector)].map(node => node.textContent)
+    expect(text('[data-thread-id="cross"]')).toEqual(['ello', 'wor'])
+    vm.commentSourceThreads = []; vm.commentComposerOpen = true; vm.commentComposerContext = { anchor }
+    commentsMixin.methods.refreshCommentDecorations.call(vm)
+    expect(text('.lark-doc-comment.is-draft')).toEqual(['ello', 'wor'])
+    expect(a.editor.getJSON().content.every(node => node.content.every(child => !child.marks))).toBe(true)
+  })
+  it('原生表格选区刚变化立即按评论快捷键时，读取DOM当前选区而非PM旧空选区', () => {
+    const [a] = pair()
+    a.editor.commands.setContent({ type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', content: [
+      { type: 'tableCell', content: [{ type: 'paragraph', attrs: { blockId: 'table_text' }, content: [{ type: 'text', text: 'table quote' }] }] },
+    ] }] }] })
+    let from
+    a.editor.state.doc.descendants((node, position) => { if (node.isText && node.text === 'table quote') from = position })
+    a.editor.commands.setTextSelection(from)
+    const dom = a.editor.view.dom; document.body.appendChild(dom)
+    const native = document.getSelection(), range = document.createRange(), text = dom.querySelector('td p').firstChild
+    range.setStart(text, 0); range.setEnd(text, 5); native.removeAllRanges(); native.addRange(range)
+    let captured
+    const vm = { ...commentsMixin.methods, editor: a.editor, commentCan: () => true, openSelectionComment() { captured = this.commentSelectionRange() } }
+    try {
+      expect(a.editor.state.selection.empty).toBe(true)
+      commentsMixin.methods.onCommentShortcut.call(vm, { metaKey: true, altKey: true, code: 'KeyM', preventDefault() {}, stopPropagation() {} })
+      expect(captured).toMatchObject({ blockId: 'table_text', offset: 0, length: 5, text: 'table' })
+    } finally { native.removeAllRanges(); dom.remove() }
+  })
+  it('修订态不把远端同步正文重新标成本地建议，本地键入仍带原建议', () => {
+    const [a, b] = pair()
+    typeAt(a, 1, '原文')
+    b.editor.storage.larkDocRevisionTracker.active = true
+    typeAt(a, 1, '远端')
+    expect(b.text).toBe(a.text)
+    expect(collectRevisions(b.editor.state.doc)).toEqual([])
+    typeAt(b, 1, '本地建议')
+    const revisions = collectRevisions(b.editor.state.doc)
+    expect(revisions).toHaveLength(1)
+    expect(revisions[0].text).toBe('本地建议')
+    expect(collectRevisions(a.editor.state.doc)).toEqual(revisions)
+  })
   it('A 输入的文本在 B 侧同步出现，反向亦然', () => {
     const [a, b] = pair()
     typeAt(a, 1, '甲乙')
@@ -67,6 +162,78 @@ describe('C2 并发同位置插入', () => {
 })
 
 describe('C3 撤销隔离', () => {
+  it('协同历史捕获窗口为 800ms，跟踪本地 origin 且不跟踪远端', () => {
+    const [a] = pair()
+    const plugin = a.editor.state.plugins.find(item => item.key.startsWith('y-undo$'))
+    const manager = plugin.getState(a.editor.state).undoManager
+    expect(manager.captureTimeout).toBe(800)
+    expect(manager.trackedOrigins.has('local')).toBe(true)
+    expect(manager.trackedOrigins.has('collab-harness:remote')).toBe(false)
+  })
+
+  it.each(['accept', 'reject'])('协同 %s 文档Undo恢复建议且另一客户端收敛', (action) => {
+    const [a, b] = pair()
+    insertBlock(a, { type: 'paragraph', content: [{ type: 'text', text: '建议', marks: [
+      { type: 'revision', attrs: { revisionId: 'r1', kind: 'insert', author: 'a' } },
+    ] }] })
+    const manager = a.editor.state.plugins.find(item => item.key.startsWith('y-undo$')).getState(a.editor.state).undoManager
+    manager.clear()
+    const before = a.editor.getJSON()
+    a.editor.view.dispatch(buildRevisionDecisionTr(a.editor.state, 'r1', action))
+    const decided = a.editor.getJSON()
+    expect(manager.undoStack).toHaveLength(1)
+    expect(b.text).toBe(a.text)
+    expect(a.text.includes('建议')).toBe(action === 'accept')
+    expect(a.editor.commands.undo()).toBe(true)
+    expect(a.editor.getJSON()).toEqual(before)
+    expect(b.editor.getJSON()).toEqual(before)
+    expect(b.editor.commands.undo()).toBe(false)
+    expect(a.editor.commands.redo()).toBe(true)
+    expect(a.editor.getJSON()).toEqual(decided)
+    expect(b.editor.getJSON()).toEqual(decided)
+  })
+
+  it.each(['accept', 'reject'])('host %s 决策与前后本地输入保持三个独立Yjs Undo步骤', action => {
+    const [a, b] = pair()
+    insertBlock(a, { type: 'paragraph', content: [{ type: 'text', text: '建议', marks: [
+      { type: 'revision', attrs: { revisionId: 'r-group', kind: 'insert', author: 'a' } },
+    ] }] })
+    const manager = a.editor.state.plugins.find(item => item.key.startsWith('y-undo$')).getState(a.editor.state).undoManager
+    manager.clear()
+    a.editor.commands.insertContentAt(1, '前文')
+    const before = a.editor.getJSON()
+    const host = { ...revisionBehavior.methods, editor: a.editor, writable: () => true, revisionReadonly: false }
+    host.decideRevision('r-group', action)
+    const decided = a.editor.getJSON()
+    expect(manager.undoStack).toHaveLength(2)
+    a.editor.commands.insertContentAt(a.editor.state.doc.content.size - 1, '后文')
+    expect(manager.undoStack).toHaveLength(3)
+    expect(a.editor.commands.undo()).toBe(true)
+    expect(a.editor.getJSON()).toEqual(decided)
+    expect(a.editor.commands.undo()).toBe(true)
+    expect(a.editor.getJSON()).toEqual(before)
+    expect(b.editor.getJSON()).toEqual(before)
+    expect(b.editor.commands.undo()).toBe(false)
+  })
+
+  it('协同历史严格裁剪到 100 组，远端编辑不入本地栈', () => {
+    const [a, b] = pair()
+    insertBlock(a, { type: 'paragraph', content: [{ type: 'text', text: '已有' }] })
+    const manager = a.editor.state.plugins.find(item => item.key.startsWith('y-undo$')).getState(a.editor.state).undoManager
+    for (let index = 0; index < 105; index += 1) {
+      manager.stopCapturing()
+      typeAt(a, 1, 'x')
+    }
+    expect(manager.undoStack).toHaveLength(100)
+    typeAt(b, b.editor.state.doc.content.size - 1, '远端保留')
+    expect(manager.undoStack).toHaveLength(100)
+    for (let index = 0; index < 100; index += 1) expect(a.editor.commands.undo()).toBe(true)
+    expect(a.editor.commands.undo()).toBe(false)
+    expect(countOf(a, 'x')).toBe(5)
+    expect(a.text).toContain('远端保留')
+    expect(a.text).toBe(b.text)
+  })
+
   it('A 撤销只撤自己的输入，B 的不变', () => {
     const [a, b] = pair()
     // 先铺一段「服务端已有正文」：真实顺序是 sync 完成后再输入。
@@ -268,7 +435,7 @@ describe('C9 嵌入块协同边界', () => {
     attrs: { src, title, height: 400 },
   })
 
-  it('两端同时插入同一嵌入块 → attrs 收敛，iframe 各自独立', () => {
+  it('两端同时插入同一嵌入块 → attrs 收敛，iframe 各自独立', async () => {
     const [a, b] = pair()
     network.setOnline(false)
     insertBlock(a, embedNode('https://example.com/a', 'A的'))
@@ -286,6 +453,7 @@ describe('C9 嵌入块协同边界', () => {
     expect(attrsOf(a).title).toBe(attrsOf(b).title)
 
     // 每个客户端自己建 iframe（iframe 里的运行时归那个 app，不由对端驱动）。
+    await vi.dynamicImportSettled()
     const frameA = a.editor.view.dom.querySelector('iframe')
     const frameB = b.editor.view.dom.querySelector('iframe')
     expect(frameA).toBeTruthy()

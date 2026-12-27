@@ -1,3 +1,4 @@
+import { replaceChildren } from '../../utils/replaceChildren'
 /**
  * 文件 / 视频块 NodeView —— 纯 DOM，core 零 UI 框架依赖（P2-04）。
  *
@@ -19,9 +20,11 @@
  * loading 容器」那类误判。
  */
 import { safeAttachmentId, safeUrl } from '../documentOperations'
-import { FILE_KIND, fileFallbackText, fileFooterText, fileKindOf, isPreviewableKind } from '../media/file-block'
+import { syncAsyncBlockDomState } from '../blocks/shared'
+import { FILE_KIND, fileFallbackText, fileFooterText, fileKindOf, isPreviewableKind, safeFileUrl } from '../media/file-block'
 import { iconNode } from '../../ui/icon'
 import { bindHoverTips } from '../../ui/hoverTips'
+import { attachAtomDom } from './lazy-atom'
 
 /** 标记「属于 NodeView 自己的交互元素」：事件停在这里，不进 ProseMirror。 */
 const UI_ATTR = 'data-lark-doc-file-ui'
@@ -53,14 +56,18 @@ const BLOCK_ICON = {
 
 /**
  * 视频播放器自绘图标：全部 currentColor，随控制条的浅色文字走；不写字面色。
- * `iconNode('fullscreen')` 复用图标表里现成那枚，避免重复登记。
+ * 图形沿用参考播放器的 24px viewBox，颜色随控制条主题。
  */
+const videoIcon = path => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${path}"/></svg>`
 const VIDEO_ICON = {
-  play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.6 2.9v10.2l8-5.1z"/></svg>',
-  pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="2.6" height="10" rx=".6"/><rect x="9.4" y="3" width="2.6" height="10" rx=".6"/></svg>',
-  volume: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 6h2.3L8 3.2v9.6L4.3 10H2zM10.4 5.4a3.6 3.6 0 0 1 0 5.2l.9.9a4.9 4.9 0 0 0 0-7z"/></svg>',
-  muted: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 6h2.3L8 3.2v9.6L4.3 10H2z"/><path d="m10.3 5.6 1.2 1.2 1.2-1.2.8.8L12.3 7.6l1.2 1.2-.8.8-1.2-1.2-1.2 1.2-.8-.8 1.2-1.2-1.2-1.2z"/></svg>',
-  pip: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.9" y="2.9" width="12.2" height="10.2" rx="1.3"/><rect x="7.7" y="7.6" width="5.4" height="4" rx=".6" fill="currentColor" stroke="none"/></svg>',
+  play: videoIcon('M21.073 13.698a2.018 2.018 0 0 0 0-3.396L7.116 1.325C5.771.459 4 1.425 4 3.023v17.954c0 1.599 1.771 2.564 3.116 1.698l13.957-8.977Z'),
+  pause: videoIcon('M5 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H5Zm12 0a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2h-2Z'),
+  volume: videoIcon('M11.554 2.487 6 7v10l5.554 4.513c.98.796 2.446.099 2.446-1.164V3.652c0-1.264-1.466-1.961-2.446-1.165ZM2 7a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h2V7H2Zm14.371 1.223a1 1 0 0 1 1.406.148c.813 1.004 1.334 2.17 1.334 3.63 0 1.458-.521 2.624-1.334 3.628a1 1 0 1 1-1.554-1.258c.577-.714.888-1.448.888-2.37 0-.924-.31-1.658-.888-2.372a1 1 0 0 1 .148-1.406Z M19.667 4.547a1 1 0 1 0-1.334 1.49A7.977 7.977 0 0 1 21 12a7.977 7.977 0 0 1-2.667 5.963 1 1 0 0 0 1.334 1.49A9.977 9.977 0 0 0 23 12a9.977 9.977 0 0 0-3.333-7.453Z'),
+  muted: videoIcon('m6 7 5.554-4.513C12.534 1.691 14 2.388 14 3.652v16.697c0 1.263-1.466 1.96-2.446 1.164L6 17V7ZM1 8a1 1 0 0 1 1-1h2v10H2a1 1 0 0 1-1-1V8Zm15.207 7.425a1 1 0 0 1 0-1.415l1.987-1.987-1.901-1.902a1 1 0 0 1 1.414-1.414l1.902 1.902 1.901-1.902a1 1 0 0 1 1.414 1.414l-1.901 1.902 1.987 1.988a1 1 0 0 1-1.414 1.414l-1.987-1.988-1.988 1.988a1 1 0 0 1-1.414 0Z'),
+  pip: videoIcon('M11 16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-4a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v4Z M3 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H3Zm0 16V5h18v14H3Z'),
+  exitPip: videoIcon('M14.031 8.98v1.646l4.303-4.303a1 1 0 0 1 1.415 1.414l-4.243 4.243h1.526a1 1 0 0 1 0 2h-4a1 1 0 0 1-1-1v-4a1 1 0 1 1 2 0Z M1 5c0-1.1.9-2 2-2h18c1.1 0 2 .9 2 2v14c0 1.1-.9 2-2 2H3c-1.1 0-2-.9-2-2V5Zm20 0H3v14h18V5Z'),
+  fullscreen: videoIcon('M6.4 19H9a1 1 0 1 1 0 2H4a.997.997 0 0 1-1-1v-5a1 1 0 1 1 2 0v2.571l4.486-4.486a.979.979 0 0 1 1.389 0c.393.396.4 1.04.005 1.435L6.4 19ZM18.985 6.5l-4.428 4.429a.993.993 0 0 1-1.405 0 1.006 1.006 0 0 1-.003-1.421L17.657 5h-2.672a1 1 0 1 1 0-2h5a.997.997 0 0 1 1 1v5a1 1 0 1 1-2 0V6.5Z'),
+  exitFullscreen: videoIcon('M18.648 9.417h-2.6l4.48-4.48a1.019 1.019 0 0 0-.005-1.435.979.979 0 0 0-1.388 0l-4.487 4.486V5.417a1 1 0 1 0-2 0v5a.997.997 0 0 0 1 1h5a1 1 0 1 0 0-2ZM5.38 14.596h2.6l-4.48 4.48a1.019 1.019 0 0 0 .005 1.435.979.979 0 0 0 1.389 0l4.486-4.486v2.571a1 1 0 1 0 2 0v-5a.997.997 0 0 0-1-1h-5a1 1 0 1 0 0 2Z'),
 }
 
 /** 分享：宿主还没接分享面板，块工具条上先只隐藏 UI。
@@ -98,7 +105,6 @@ function markUi(element) {
   return element
 }
 
-const safeFileUrl = (value) => typeof value === 'string' && value && safeUrl(value, true)
 
 /**
  * 换票结果按「编辑器 + token」缓存。
@@ -109,36 +115,98 @@ const safeFileUrl = (value) => typeof value === 'string' && value && safeUrl(val
  */
 const resolveCache = new WeakMap()
 
-function resolveTokenOnce(editor, token, resolver, node) {
+function resolveTokenOnce(editor, token, resolver, node, ownerCurrent) {
   if (!editor || typeof editor !== 'object') return Promise.resolve().then(() => resolver(token, node))
   let cache = resolveCache.get(editor)
   if (!cache) {
     cache = new Map()
     resolveCache.set(editor, cache)
   }
-  if (!cache.has(token)) {
-    cache.set(token, Promise.resolve()
+  if (!cache.has(token) || cache.get(token).ownerCurrent?.() === false) {
+    const entry = { ownerCurrent, result: Promise.resolve()
       .then(() => resolver(token, node))
       .catch((error) => {
-        cache.delete(token)
+        if (cache.get(token) === entry) cache.delete(token)
         throw error
-      }))
+      }) }
+    cache.set(token, entry)
   }
-  return cache.get(token)
+  return cache.get(token).result
 }
 
-export function createFileBlockNodeView(props) {
+/** Keep the first control action while the optional video menu module arrives. */
+function loadVideoPopups(options) {
+  const triggers = [options.rate, options.quality, options.volume]
+  const events = ['pointerenter', 'pointerleave', 'click', 'keydown']
+  let active = true
+  let loading = false
+  let pending = null
+  let unbind
+
+  const detach = () => {
+    triggers.forEach(trigger => events.forEach(name => trigger.removeEventListener(name, queue)))
+  }
+  function load() {
+    if (loading) return
+    loading = true
+    import('./video-popups').then(({ bindVideoPopups }) => {
+      if (!active) return
+      detach()
+      unbind = bindVideoPopups(options)
+      if (pending) {
+        const { trigger, event } = pending
+        trigger.dispatchEvent(new event.constructor(event.type, event))
+      }
+      pending = null
+    }, () => { loading = false; pending = null })
+  }
+  function queue(event) {
+    if (event.type === 'pointerleave') {
+      if (pending?.event.type === 'pointerenter' && pending.trigger === event.currentTarget) pending = null
+      return
+    }
+    if (event.type === 'keydown' && (event.currentTarget !== options.volume || !['ArrowUp', 'ArrowDown'].includes(event.key))) return
+    if (event.type === 'pointerenter' && event.pointerType === 'touch') return
+    if (event.type === 'keydown') event.preventDefault()
+    event.stopPropagation()
+    if (event.type !== 'pointerenter' || !pending || pending.event.type === 'pointerenter') pending = { trigger: event.currentTarget, event }
+    load()
+  }
+  triggers.forEach(trigger => events.forEach(name => trigger.addEventListener(name, queue)))
+  load()
+  return () => { active = false; pending = null; detach(); unbind?.() }
+}
+
+export function createFileBlockNodeView(props, target) {
 
   const { editor, node, extension, getPos } = props
   const resolveFileUrl = extension && extension.options ? extension.options.resolveFileUrl : null
   let currentNode = node
   let status = STATUS.LOADING
   let resolvedSrc = null
+  let videoTracks = null
+  let resolvedVideoSources = null
+  let resolvedOwnerCurrent = null
   let attemptedToken = null
+  let attemptedOwnerCurrent = null
+  let resolutionRetry
   let generation = 0
+  let destroyed = false
+  const allows = (action, url) => !destroyed && !editor?.isDestroyed &&
+    (!['edit', 'delete'].includes(action) || editor?.isEditable !== false) &&
+    extension?.options?.allowFileAction?.(action, url) !== false
 
   const attrs = () => currentNode.attrs || {}
   const kind = () => fileKindOf(attrs().mimeType)
+  const resolvedAddress = (url) => {
+    if (!safeFileUrl(url) || url.includes('\\')) return null
+    const doc = dom.ownerDocument
+    try {
+      const target = new URL(url, doc.baseURI)
+      const policyUrl = target.origin === doc.location?.origin ? url : target.href
+      return allows('preview', policyUrl) ? target.href : null
+    } catch (_) { return null }
+  }
 
   /**
    * 被出网策略拦下的块：`src` 空了但 `originalSrc` 有值（见 policy/network.js 的 applyDocument）。
@@ -152,7 +220,7 @@ export function createFileBlockNodeView(props) {
        > div.lark-doc-file-footer    （42）
      失败态与成功态共用同一个 preview 容器，只换里面的内容，
      所以「块高恒定 453」这条在失败态下也成立（02 L3911：别用块高判断成败）。 */
-  const dom = el('figure', 'lark-doc-file docx-file-block', { 'data-type': 'file', 'data-block-type': 'file', contenteditable: 'false' })
+  const dom = attachAtomDom(target, el('figure', 'lark-doc-file docx-file-block', { 'data-type': 'file', 'data-block-type': 'file', contenteditable: 'false' }))
   const preview = markUi(el('div', 'lark-doc-file-preview'))
   const footer = markUi(el('div', 'lark-doc-file-footer'))
   dom.appendChild(preview)
@@ -188,85 +256,49 @@ export function createFileBlockNodeView(props) {
     return name
   }
 
-  /** `a[download]` 真正落盘：不进 iframe、不导航当前页。 */
-  function saveByAnchor(href, name, revoke) {
-    const view = dom.ownerDocument.defaultView
-    const doc = dom.ownerDocument
-    const anchor = doc.createElement('a')
-    anchor.setAttribute('data-lark-doc-file-ui', '')
-    anchor.setAttribute('aria-hidden', 'true')
-    anchor.href = href
-    anchor.download = name
-    anchor.rel = 'noopener'
-    anchor.style.display = 'none'
-    doc.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    if (revoke && view?.URL?.revokeObjectURL) view.setTimeout(() => view.URL.revokeObjectURL(href), 1000)
-  }
-
-  /**
-   * 飞书下载的本地等价物：飞书走「服务端附件地址 + Content-Disposition: attachment」，
-   * 靠隐藏 iframe（010-docx_app_spa module 998866 的 `docs-open-link-iframe`）交给浏览器；
-   * 本地没有那个端点，iframe 里塞 mp4 只会播起来、不落盘。
-   * 所以本仓库自己取字节造 `a[download]`：**真下载，仍不开新页、不 window.open**。
-   * 取不到字节（跨域无 CORS）时退回 iframe 那条老路，至少不会把当前页导航走。
-   */
   async function downloadFile(url) {
-    if (!url) return
-    const view = dom.ownerDocument.defaultView
-    const doc = dom.ownerDocument
+    if (!url || !allows('download', url)) return
+    const downloadGeneration = generation
+    const ownerCurrent = extension?.options?.captureFileOwner?.()
+    const current = () => (!ownerCurrent || ownerCurrent()) && generation === downloadGeneration && allows('download', url)
     const name = downloadName(url)
-    if (typeof view?.fetch === 'function' && typeof view?.URL?.createObjectURL === 'function') {
-      try {
-        const response = await view.fetch(url, { credentials: 'same-origin' })
-        if (response?.ok) {
-          const blob = await response.blob()
-          if (blob && blob.size) { saveByAnchor(view.URL.createObjectURL(blob), name, true); return }
-        }
-      } catch (_) { /* 跨域 / 离线 → 下面兜底 */ }
+    try {
+      const { downloadFile: download } = await import('./file-download')
+      if (current()) await download(dom.ownerDocument, url, name, current)
+    } catch (error) {
+      if (current()) dom.dispatchEvent(new dom.ownerDocument.defaultView.CustomEvent('lark-doc-error', { bubbles: true, detail: { error } }))
     }
-    let sameOrigin = false
-    try { sameOrigin = new view.URL(url, doc.baseURI).origin === view.location.origin } catch (_) { sameOrigin = false }
-    if (sameOrigin || url.startsWith('blob:') || url.startsWith('data:')) saveByAnchor(url, name, false)
-    else downloadByIframe(url)
-  }
-
-  /** 兜底：隐藏 iframe 交给浏览器（同源直链缺 CORS 时也还能触发下载）。 */
-  function downloadByIframe(url) {
-    if (!url) return
-    const view = dom.ownerDocument.defaultView
-    const doc = dom.ownerDocument
-    const frame = doc.createElement('iframe')
-    frame.setAttribute('data-lark-doc-file-ui', '')
-    frame.setAttribute('aria-hidden', 'true')
-    frame.style.display = 'none'
-    frame.style.width = '0'
-    frame.style.height = '0'
-    frame.style.border = '0'
-    frame.src = url
-    doc.body.appendChild(frame)
-    // iframe 加载完（或失败）就摘掉：下载一旦被浏览器接管，节点去留无所谓。
-    const cleanup = () => { if (frame.parentNode) frame.parentNode.removeChild(frame) }
-    frame.addEventListener('load', cleanup, { once: true })
-    frame.addEventListener('error', cleanup, { once: true })
-    if (view?.setTimeout) view.setTimeout(cleanup, 30000)
   }
 
   /** 块外部浮动工具条的 tips 句柄（随块销毁清理）。 */
   let blockToolbarTips = null
 
+  let theater
+  function closeTheater(restore = false) {
+    if (!theater) return
+    const { dialog, link } = theater
+    theater = null
+    dialog.close?.()
+    dialog.remove()
+    teardownMedia()
+    if (restore && link.isConnected) link.focus({ preventScroll: true })
+  }
+
   function teardownMedia() {
+    if (theater) return closeTheater()
     if (!media) return
     while (videoCleanups.length) {
       const dispose = videoCleanups.pop()
       try { dispose() } catch (_) { /* 已失效的监听/句柄不影响换源 */ }
     }
+    const oldVideo = videoEl
+    videoEl = null
+    oldVideo?.removeAttribute('src')
+    if (oldVideo?.networkState > 0) oldVideo.load()
     media.remove()
     media = null
     mediaKind = null
     mediaSrc = null
-    videoEl = null
     dom.classList.remove('is-video-ready')
   }
 
@@ -276,18 +308,22 @@ export function createFileBlockNodeView(props) {
    * 关键差异（相对旧的「裸 video + 固定 409 + contain」）：
    *   - 容器按视频真实宽高比自适应（`aspect-ratio`），画面 `object-fit: cover` 铺满 —— 消除上下灰留白；
    *   - 静态态：中央大播放键 + 右下角时长徽标；悬浮态：左上角文件名 + 底部自绘控制条
-   *     （播放/暂停、进度、时间、倍速、清晰度占位、画中画、音量、全屏）。
+   *     （播放/暂停、进度、时间、倍速、清晰度、画中画、音量、全屏）。
    *   - 原生 `controls` 保留在 DOM 上供无 JS / 无障碍回退，但被 CSS 隐藏，视觉交给自绘条。
    * 全部交互元素走 `markUi`，事件被 stopEvent 吃掉，不进 ProseMirror 事务。
    */
   function buildVideo(src) {
     const shell = markUi(el('div', 'lark-doc-video-player'))
+    const sources = { '原画': src, ...resolvedVideoSources }
+    const initialQuality = sources['480p'] ? '480p' : '原画'
+    let switching = null
+    let decoded = false
 
     const video = el('video', 'lark-doc-file-video', {
       controls: 'controls', // 保留原生控件作无障碍回退；CSS 隐藏，视觉交给自绘条（测试契约也依赖此属性）。
       playsinline: 'playsinline',
       preload: 'metadata',
-      src,
+      src: sources[initialQuality],
       'aria-label': String(attrs().name || '视频'),
     })
     videoEl = video
@@ -316,40 +352,94 @@ export function createFileBlockNodeView(props) {
     const rate = markUi(el('button', 'lark-doc-video-text-btn', { type: 'button', 'aria-label': '播放速度', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
     rate.textContent = '1x'
     const quality = markUi(el('button', 'lark-doc-video-text-btn', { type: 'button', 'aria-label': '清晰度', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
-    quality.textContent = '480p'
+    quality.textContent = initialQuality
     const pip = markUi(el('button', 'lark-doc-video-btn', { type: 'button', 'aria-label': '画中画' }))
     pip.innerHTML = VIDEO_ICON.pip
     const volume = markUi(el('button', 'lark-doc-video-btn', { type: 'button', 'aria-label': '静音', 'aria-expanded': 'false', 'data-tooltip-none': '' }))
     volume.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown')
     volume.innerHTML = VIDEO_ICON.volume
     const fullscreen = markUi(el('button', 'lark-doc-video-btn lark-doc-video-fullscreen', { type: 'button', 'aria-label': '进入全屏' }))
-    fullscreen.appendChild(iconNode('fullscreen', 16))
+    fullscreen.innerHTML = VIDEO_ICON.fullscreen
 
     // 进度条先入 DOM（绝对定位在控制栏顶部），再放一排按钮。
     controls.appendChild(seek)
     controls.appendChild(toggle)
     controls.appendChild(time)
     controls.appendChild(spacer)
+    const currentTrack = () => videoEl === video && desktopVideo() && resolvedOwnerCurrent?.() !== false && allows('preview')
+    if (Array.isArray(videoTracks?.chapters)) {
+      const chapters = markUi(el('select', 'lark-doc-video-text-btn video-extra', { 'aria-label': '章节' }))
+      chapters.add(new Option('章节', ''))
+      for (const item of videoTracks.chapters) {
+        if (typeof item?.title === 'string' && item.title.trim() && Number.isFinite(item.startTime) && item.startTime >= 0)
+          chapters.add(new Option(item.title, String(item.startTime)))
+      }
+      chapters.onchange = () => {
+        if (currentTrack() && chapters.value && !switching) video.currentTime = Number(chapters.value)
+        chapters.value = ''
+      }
+      if (chapters.length > 1) controls.append(chapters)
+    }
     controls.appendChild(rate)
+    if (Array.isArray(videoTracks?.subtitles) && typeof VTTCue === 'function' && video.addTextTrack) {
+      const lines = videoTracks.subtitles.filter(x => typeof x?.text === 'string' && x.text.trim() &&
+        Number.isFinite(x.startTime) && x.startTime >= 0 && Number.isFinite(x.endTime) && x.endTime > x.startTime)
+      if (lines.length) {
+        const cc = markUi(el('button', 'lark-doc-video-text-btn video-extra', { type: 'button', 'aria-label': '字幕', 'aria-pressed': 'false' }))
+        cc.textContent = 'CC'
+        let track
+        cc.onclick = () => {
+          if (!currentTrack()) return
+          if (!track) {
+            track = video.addTextTrack('subtitles', '字幕')
+            track.mode = 'disabled'
+            for (const line of lines) track.addCue(new VTTCue(line.startTime, line.endTime, line.text))
+          }
+          track.mode = track.mode === 'showing' ? 'disabled' : 'showing'
+          cc.setAttribute('aria-pressed', String(track.mode === 'showing'))
+        }
+        controls.append(cc)
+      }
+    }
     controls.appendChild(quality)
     controls.appendChild(pip)
     controls.appendChild(volume)
     controls.appendChild(fullscreen)
 
+    const pipStatus = markUi(el('div', 'lark-doc-video-pip-status', { role: 'status' }))
+    const pipName = el('span')
+    pipName.textContent = nameOverlay.textContent
+    pipStatus.innerHTML = VIDEO_ICON.pip
+    pipStatus.append(pipName, '正在以画中画形式播放')
     shell.appendChild(video)
+    shell.appendChild(pipStatus)
     shell.appendChild(nameOverlay)
+    const parsing = markUi(el('span', 'lark-doc-video-parsing', { role: 'status', 'aria-label': '视频解析中' }))
+    shell.appendChild(parsing)
     shell.appendChild(centerPlay)
     shell.appendChild(durationBadge)
     shell.appendChild(controls)
 
     /* ---- 播放态切换：中央键 ↔ 暂停键，静态徽标 ↔ 悬浮条 ---- */
     const syncPlaying = () => {
-      const playing = !video.paused && !video.ended
+      const playing = switching?.playing ?? (!video.paused && !video.ended)
       shell.classList.toggle('is-playing', playing)
       toggle.innerHTML = playing ? VIDEO_ICON.pause : VIDEO_ICON.play
       toggle.setAttribute('aria-label', playing ? '暂停' : '播放')
     }
+    const canPlay = () => {
+      if (video !== videoEl) return false
+      if (!theater || (effectiveSrc() === src && resolvedAddress(src) && resolvedAddress(video.getAttribute('src')))) return true
+      closeTheater(true)
+      return false
+    }
     const togglePlay = () => {
+      if (!canPlay()) return
+      if (switching) {
+        switching.playing = !switching.playing
+        syncPlaying()
+        return
+      }
       if (video.paused || video.ended) video.play().catch(() => {})
       else video.pause()
     }
@@ -357,11 +447,12 @@ export function createFileBlockNodeView(props) {
     toggle.addEventListener('click', togglePlay)
     // 点画面本身也切换（与飞书一致），但控制条上的按钮不算（各自 stopPropagation）。
     video.addEventListener('click', togglePlay)
-    video.addEventListener('play', syncPlaying)
+    video.addEventListener('play', () => { if (canPlay()) syncPlaying() })
     video.addEventListener('pause', syncPlaying)
     video.addEventListener('ended', syncPlaying)
 
     const syncTime = () => {
+      if (switching) return
       const dur = Number.isFinite(video.duration) ? video.duration : 0
       const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0
       const percent = dur > 0 ? Math.min(100, Math.round(cur / dur * 100)) : 0
@@ -376,6 +467,7 @@ export function createFileBlockNodeView(props) {
     })
 
     const seekTo = (clientX) => {
+      if (switching) return
       const dur = Number.isFinite(video.duration) ? video.duration : 0
       if (dur <= 0) return
       const rect = seek.getBoundingClientRect()
@@ -387,232 +479,55 @@ export function createFileBlockNodeView(props) {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       event.preventDefault()
       event.stopPropagation()
+      if (switching) return
       const step = Number.isFinite(video.duration) ? video.duration * 0.05 : 5
       video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + (event.key === 'ArrowRight' ? step : -step)))
     })
 
-    /* ---------- 播放器弹层（倍速 / 清晰度 / 音量） ----------
-       飞书口径：倍速与清晰度是**贴着控制栏上沿浮出的深色菜单**，选中项左侧打 ✓；
-       音量是**竖向滑杆面板**，顶部百分比 + 蓝色已填 + 白色圆钮。
-       三个弹层都挂在播放器壳里（绝对定位），不吃 ProseMirror 事务。 */
+    function switchQuality(name, restoring = false) {
+      if (resolvedOwnerCurrent?.() === false) {
+        syncAll()
+        maybeResolveToken()
+        return false
+      }
+      const src = sources[name]
+      if (!resolvedAddress(src) || (switching?.name ?? quality.textContent) === name) return false
+      const ownerCurrent = extension?.options?.captureFileOwner?.('asset')
+      switching = {
+        time: video.currentTime,
+        playing: !video.paused && !video.ended,
+        rate: video.playbackRate,
+        ...switching,
+        name,
+        ownerCurrent,
+        restoring,
+      }
+      quality.setAttribute('aria-busy', 'true')
+      rate.disabled = true
+      seek.setAttribute('aria-disabled', 'true')
+      video.preload = 'auto'
+      video.src = src
+      return true
+    }
+
     const doc = dom.ownerDocument
-    const view = doc.defaultView
-    let openPopup = null
-    let openTrigger = null
-    let popupHideTimer = null
-    let popupResize = null
-    const onPopupResize = () => closePopup(openPopup?.contains(doc.activeElement))
-    const cancelPopupHide = () => {
-      view.clearTimeout(popupHideTimer)
-      popupHideTimer = null
-    }
-    const closePopup = (restoreFocus = false) => {
-      cancelPopupHide()
-      const trigger = openTrigger
-      const popup = openPopup
-      openPopup = null
-      openTrigger = null
-      view.removeEventListener('resize', onPopupResize)
-      popupResize?.disconnect()
-      popupResize = null
-      popup?.remove()
-      trigger?.setAttribute('aria-expanded', 'false')
-      if (restoreFocus) trigger?.focus({ preventScroll: true })
-    }
-    const placePopup = (popup, trigger) => {
-      const playerRect = shell.getBoundingClientRect()
-      const triggerRect = trigger.getBoundingClientRect()
-      const width = popup.offsetWidth
-      const left = Math.max(8, Math.min(playerRect.width - width - 8, triggerRect.left - playerRect.left + triggerRect.width / 2 - width / 2))
-      popup.style.left = `${Math.round(left)}px`
-    }
-    const showPopup = (popup, trigger) => {
-      cancelPopupHide()
-      if (openPopup === popup) return
-      closePopup()
-      shell.appendChild(popup)
-      openPopup = popup
-      openTrigger = trigger
-      trigger.setAttribute('aria-expanded', 'true')
-      placePopup(popup, trigger)
-      view.addEventListener('resize', onPopupResize)
-      if (view.ResizeObserver) {
-        popupResize = new view.ResizeObserver(() => {
-          if (openPopup === popup) placePopup(popup, trigger)
-        })
-        popupResize.observe(shell)
-      }
-    }
-    const bindPopupHover = (popup, trigger) => {
-      const leave = () => {
-        if (openPopup !== popup) return
-        cancelPopupHide()
-        popupHideTimer = view.setTimeout(() => {
-          if (openPopup === popup && !popup.contains(doc.activeElement)) closePopup()
-        }, 200)
-      }
-      trigger.addEventListener('pointerenter', event => {
-        if (event.pointerType !== 'touch') showPopup(popup, trigger)
-      })
-      trigger.addEventListener('pointerleave', leave)
-      popup.addEventListener('pointerenter', cancelPopupHide)
-      popup.addEventListener('pointerleave', leave)
-      popup.addEventListener('focusout', event => {
-        if (openPopup === popup && !popup.contains(event.relatedTarget)) closePopup()
-      })
-    }
-    const buildMenu = (ariaLabel, options, current, onPick) => {
-      const popup = markUi(el('div', 'lark-doc-video-popup lark-doc-video-menu', { role: 'menu', 'aria-label': ariaLabel }))
-      const rows = options.map((option) => {
-        const item = el('button', 'lark-doc-video-menu-item', { type: 'button', role: 'menuitemradio', 'aria-checked': String(option.value === current) })
-        const check = el('span', 'lark-doc-video-menu-check', { 'aria-hidden': 'true' })
-        check.textContent = '✓'
-        const label = el('span', 'lark-doc-video-menu-label')
-        label.textContent = option.label
-        item.appendChild(check)
-        item.appendChild(label)
-        item.addEventListener('click', (event) => {
-          event.stopPropagation()
-          onPick(option.value)
-          rows.forEach((row) => row.setAttribute('aria-checked', String(row === item)))
-          closePopup(popup.contains(doc.activeElement))
-        })
-        popup.appendChild(item)
-        return item
-      })
-      return popup
-    }
-
-    const RATE_OPTIONS = [2, 1.5, 1, 0.75, 0.5].map(value => ({ value, label: `${value}x` }))
-    const rateMenu = buildMenu('播放速度', RATE_OPTIONS, 1, (value) => {
-      video.playbackRate = value
-      rate.textContent = `${value}x`
-    })
-    const QUALITY_OPTIONS = ['360p', '480p', '原画'].map(value => ({ value, label: value }))
-    // 本地只有一个源文件，清晰度是**档位展示**（切档不换源，和飞书同款菜单交互）。
-    const qualityMenu = buildMenu('清晰度', QUALITY_OPTIONS, '480p', (value) => { quality.textContent = value })
-
-    for (const [trigger, menu] of [[rate, rateMenu], [quality, qualityMenu]]) {
-      bindPopupHover(menu, trigger)
-      trigger.addEventListener('click', event => {
-        event.stopPropagation()
-        showPopup(menu, trigger)
-        if (event.detail === 0) menu.querySelector('[aria-checked="true"]').focus()
-      })
-      const items = Array.from(menu.children)
-      menu.addEventListener('keydown', event => {
-        const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
-        if (!step) return
-        event.preventDefault()
-        event.stopPropagation()
-        items[(items.indexOf(event.target) + step + items.length) % items.length].focus()
-      })
-    }
-
-    /* 音量面板 */
-    const volumePanel = markUi(el('div', 'lark-doc-video-popup lark-doc-video-volume', { role: 'group', 'aria-label': '音量' }))
-    const volumeValue = el('span', 'lark-doc-video-volume-value')
-    const volumeTrack = markUi(el('div', 'lark-doc-video-volume-track', {
-      role: 'slider', tabindex: '0', 'aria-label': '音量', 'aria-orientation': 'vertical', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '100',
-    }))
-    const volumeFill = el('div', 'lark-doc-video-volume-fill')
-    const volumeKnob = el('span', 'lark-doc-video-volume-knob')
-    volumeTrack.appendChild(volumeFill)
-    volumeTrack.appendChild(volumeKnob)
-    volumePanel.appendChild(volumeValue)
-    volumePanel.appendChild(volumeTrack)
-
-    let lastVolume = 1
-    const currentVolume = () => (video.muted ? 0 : (Number.isFinite(video.volume) ? video.volume : 1))
-    const syncVolume = () => {
-      const value = Math.max(0, Math.min(1, currentVolume()))
-      const percent = Math.round(value * 100)
-      volumeValue.textContent = `${percent}%`
-      volumeFill.style.height = `${percent}%`
-      volumeKnob.style.bottom = `${percent}%`
-      volumeTrack.setAttribute('aria-valuenow', String(percent))
-      volume.classList.toggle('is-muted', value === 0)
-      volume.innerHTML = value === 0 ? VIDEO_ICON.muted : VIDEO_ICON.volume
-      volume.setAttribute('aria-label', value === 0 ? '取消静音' : '静音')
-    }
-    const setVolume = (value) => {
-      const next = Math.max(0, Math.min(1, value))
-      video.volume = next
-      video.muted = next === 0
-      if (next > 0) lastVolume = next
-      syncVolume()
-    }
-    const volumeAt = (clientY) => {
-      const rect = volumeTrack.getBoundingClientRect()
-      if (!rect.height) return
-      setVolume((rect.bottom - clientY) / rect.height)
-    }
-    bindPopupHover(volumePanel, volume)
-    volume.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-      event.preventDefault()
-      event.stopPropagation()
-      showPopup(volumePanel, volume)
-      volumeTrack.focus()
-    })
-    volume.addEventListener('click', (event) => {
-      event.stopPropagation()
-      if (event.pointerType === 'touch' && openPopup !== volumePanel) {
-        showPopup(volumePanel, volume)
-        return
-      }
-      if (currentVolume() === 0) setVolume(lastVolume || 1)
-      else setVolume(0)
-    })
-    let volumeDragging = false
-    volumeTrack.addEventListener('pointerdown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      volumeDragging = true
-      volumeAt(event.clientY)
-      volumeTrack.setPointerCapture?.(event.pointerId)
-    })
-    volumeTrack.addEventListener('pointermove', (event) => {
-      if (!volumeDragging) return
-      event.stopPropagation()
-      volumeAt(event.clientY)
-    })
-    const endVolumeDrag = () => { volumeDragging = false }
-    volumeTrack.addEventListener('pointerup', endVolumeDrag)
-    volumeTrack.addEventListener('pointercancel', endVolumeDrag)
-    volumeTrack.addEventListener('keydown', (event) => {
-      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-      event.preventDefault()
-      event.stopPropagation()
-      setVolume(currentVolume() + (event.key === 'ArrowUp' ? 0.05 : -0.05))
-    })
-
-    /* 点空白处 / Esc 收起弹层（挂在 document 上，随块销毁解绑）。 */
-    const onDocumentPointerDown = (event) => {
-      if (!openPopup) return
-      if (openPopup.contains(event.target) || openTrigger.contains(event.target)) return
-      closePopup()
-    }
-    const onDocumentKeyDown = (event) => {
-      if (event.key !== 'Escape' || !openPopup) return
-      if (shell.contains(event.target)) event.stopPropagation()
-      closePopup(openPopup.contains(doc.activeElement))
-    }
-    doc.addEventListener('pointerdown', onDocumentPointerDown, true)
-    doc.addEventListener('keydown', onDocumentKeyDown, true)
-    videoCleanups.push(() => {
-      doc.removeEventListener('pointerdown', onDocumentPointerDown, true)
-      doc.removeEventListener('keydown', onDocumentKeyDown, true)
-      closePopup()
-    })
+    videoCleanups.push(loadVideoPopups({ shell, video, rate, quality, volume, el, markUi, icons: VIDEO_ICON,
+      qualities: Object.keys(sources), switchQuality }))
 
     pip.addEventListener('click', (event) => {
       event.stopPropagation()
-      if (doc.pictureInPictureElement === video) doc.exitPictureInPicture?.().catch(() => {})
+      if (video.getRootNode().pictureInPictureElement === video || doc.pictureInPictureElement === video) doc.exitPictureInPicture?.().catch(() => {})
       else video.requestPictureInPicture?.().catch(() => {})
     })
-    video.addEventListener('enterpictureinpicture', () => pip.setAttribute('aria-label', '退出画中画'))
-    video.addEventListener('leavepictureinpicture', () => pip.setAttribute('aria-label', '画中画'))
+    const syncPip = event => {
+      if (video !== videoEl) return
+      const active = event.type === 'enterpictureinpicture'
+      shell.classList.toggle('is-pip', active)
+      pip.innerHTML = active ? VIDEO_ICON.exitPip : VIDEO_ICON.pip
+      pip.setAttribute('aria-label', active ? '退出画中画' : '画中画')
+    }
+    video.addEventListener('enterpictureinpicture', syncPip)
+    video.addEventListener('leavepictureinpicture', syncPip)
     fullscreen.addEventListener('click', (event) => {
       event.stopPropagation()
       if (doc.fullscreenElement === shell) doc.exitFullscreen?.().catch(() => {})
@@ -623,35 +538,65 @@ export function createFileBlockNodeView(props) {
     // 全屏按钮的中文提示随状态切换（飞书：进入全屏 / 退出全屏）。
     const syncFullscreenLabel = () => {
       const active = doc.fullscreenElement === shell || Boolean(video.webkitDisplayingFullscreen)
+      fullscreen.innerHTML = active ? VIDEO_ICON.exitFullscreen : VIDEO_ICON.fullscreen
       fullscreen.setAttribute('aria-label', active ? '退出全屏' : '进入全屏')
     }
     doc.addEventListener('fullscreenchange', syncFullscreenLabel)
     videoCleanups.push(() => doc.removeEventListener('fullscreenchange', syncFullscreenLabel))
     video.addEventListener('webkitbeginfullscreen', syncFullscreenLabel)
     video.addEventListener('webkitendfullscreen', syncFullscreenLabel)
-    video.addEventListener('volumechange', syncVolume)
-    videoCleanups.push(() => video.removeEventListener('volumechange', syncVolume))
     // 播放、画中画和全屏悬停时显示动作提示。
     const controlTips = bindHoverTips(controls)
     videoCleanups.push(() => controlTips.destroy())
-    syncVolume()
 
     // 封面走 `coverUrl`（⑤ 的既有属性，此前没有任何消费者）。被出网策略拦下时
     // 它已经是本地透明占位，不会发请求。
-    if (safeFileUrl(attrs().coverUrl)) video.setAttribute('poster', attrs().coverUrl)
-    // 解码拿到真实尺寸后按宽高比撑容器（cover 铺满 + 容器同比 → 无留白、不裁切）。
-    video.addEventListener('loadedmetadata', () => {
+    if (safeUrl(attrs().coverUrl, true)) video.setAttribute('poster', attrs().coverUrl)
+    const markReady = () => {
+      parsing.remove()
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         shell.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`
       }
       durationBadge.textContent = formatDuration(video.duration)
       syncTime()
-      dom.classList.add('is-video-ready')
+      if (!theater) dom.classList.add('is-video-ready')
       status = STATUS.READY
       syncPreview()
+    }
+    const currentVideo = () => video === videoEl && (!video.currentSrc || video.currentSrc === video.src)
+    video.addEventListener('loadedmetadata', () => {
+      if (!currentVideo()) return
+      if (!switching) { markReady(); return }
+      video.currentTime = Math.min(switching.time, video.duration || switching.time)
     })
-    // 解码失败 = 视频兜底态（③-octies B 段：45MB mp4 落的块高 268、文案换掉、下载仍在）。
-    video.addEventListener('error', () => { status = STATUS.ERROR; syncPreview() })
+    // 等目标档实际解码后再确认档位，首帧解码失败仍能恢复原来的源。
+    video.addEventListener('loadeddata', () => {
+      if (!currentVideo()) return
+      decoded = true
+      if (switching) {
+        const request = switching
+        if (request.ownerCurrent?.() === false) { syncAll(); maybeResolveToken(); return }
+        switching = null
+        quality.textContent = request.name
+        quality.removeAttribute('aria-busy')
+        rate.disabled = false
+        seek.removeAttribute('aria-disabled')
+        video.preload = 'metadata'
+        video.playbackRate = request.rate
+        if (request.playing && canPlay()) video.play().catch(syncPlaying)
+        syncPlaying()
+      }
+      markReady()
+    })
+    video.addEventListener('error', () => {
+      if (!currentVideo()) return
+      if (resolvedOwnerCurrent?.() === false) { syncAll(); maybeResolveToken(); return }
+      if (switching && !switching.restoring && switchQuality(quality.textContent, true)) return
+      if (!switching && !decoded && initialQuality === '480p' && switchQuality('原画', true)) return
+      parsing.remove()
+      status = STATUS.ERROR
+      syncPreview()
+    })
     return shell
   }
 
@@ -666,6 +611,12 @@ export function createFileBlockNodeView(props) {
     return frame
   }
 
+  function videoFileIcon() {
+    const icon = el('span', 'lark-doc-video-file-icon', { 'aria-hidden': 'true' })
+    icon.innerHTML = '<svg viewBox="0 0 44 50" fill="currentColor"><path d="M5 0h24l15 15v30a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V5a5 5 0 0 1 5-5Z"/><path fill="var(--ld-text-on-brand)" opacity=".5" d="M29 0v11a4 4 0 0 0 4 4h11Z"/><path fill="var(--ld-text-on-brand)" d="M11 21h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H11a2 2 0 0 1-2-2V23a2 2 0 0 1 2-2Zm17 5 7-5v14l-7-5Z"/></svg>'
+    return icon
+  }
+
   function buildCard() {
     const card = markUi(el('div', 'lark-doc-file-card'))
     const icon = el('span', 'lark-doc-file-card-icon', { 'aria-hidden': 'true' })
@@ -677,8 +628,49 @@ export function createFileBlockNodeView(props) {
     body.appendChild(title)
     body.appendChild(sub)
     card.appendChild(icon)
-    card.appendChild(body)
+    if (kind() === FILE_KIND.VIDEO) {
+      const play = markUi(el('button', 'lark-doc-video-card-play video-extra', { type: 'button', 'aria-label': '播放视频' }))
+      play.innerHTML = VIDEO_ICON.play
+      play.disabled = !resolvedAddress(effectiveSrc())
+      play.addEventListener('click', event => { event.stopPropagation(); openTheater(play) })
+      card.append(videoFileIcon(), body, play)
+    } else card.appendChild(body)
     return card
+  }
+
+  function openTheater(link) {
+    const src = effectiveSrc(), root = dom.closest('.lark-doc[data-theme-preset="feishu"]')
+    if (!root || !desktopVideo() || !preview.contains(link) || !link.isConnected || theater ||
+        !resolvedAddress(src) || kind() !== FILE_KIND.VIDEO) return
+    status = STATUS.LOADING
+    const dialog = el('dialog', 'lark-doc-video-theater', { 'aria-label': '视频剧场' })
+    const header = el('header')
+    const leave = el('button', null, { type: 'button', 'aria-label': '退出剧场' })
+    leave.textContent = '× 退出'
+    leave.addEventListener('click', () => closeTheater(true))
+    // 原生 cancel 负责还焦，避免编辑器根节点随后抢回焦点。
+    dialog.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation() })
+    dialog.addEventListener('cancel', event => { event.preventDefault(); closeTheater(true) })
+    const details = el('div', 'lark-doc-video-theater-details')
+    const name = el('span'), size = el('span')
+    name.textContent = String(attrs().name || '未命名视频')
+    size.textContent = fileFooterText('', attrs().size).replace(/([0-9])([A-Z]+)$/, '$1 $2')
+    details.append(name, size)
+    const save = el('button', null, { type: 'button' })
+    save.textContent = '下载'
+    save.disabled = !allows('download', src)
+    save.addEventListener('click', () => { if (theater?.dialog === dialog && effectiveSrc() === src) downloadFile(src) })
+    header.append(leave, videoFileIcon(), details, save)
+    media = buildVideo(src)
+    mediaSrc = src
+    mediaKind = FILE_KIND.VIDEO
+    theater = { dialog, link, viewType: attrs().viewType, name: attrs().name, size: attrs().size }
+    dialog.append(header, media)
+    root.appendChild(dialog)
+    if (dialog.showModal) dialog.showModal()
+    else dialog.setAttribute('open', '')
+    leave.focus()
+    videoEl.play()?.catch(() => {})
   }
 
   /** 文本视图（飞书 inline view）：图标 + 文件名 + 大小，一行紧凑展示，点击走下载。 */
@@ -691,7 +683,21 @@ export function createFileBlockNodeView(props) {
     const href = effectiveSrc()
     if (href) link.setAttribute('data-href', href)
     else link.setAttribute('aria-disabled', 'true')
-    link.addEventListener('click', (event) => { event.stopPropagation(); downloadFile(link.getAttribute('data-href')) })
+    const inlineVideo = () => kind() === FILE_KIND.VIDEO && dom.closest('[data-theme-preset="feishu"]') && window.innerWidth > 760
+    link.tabIndex = href ? 0 : -1
+    link.addEventListener('click', event => {
+      event.stopPropagation()
+      if (!inlineVideo()) downloadFile(link.getAttribute('data-href'))
+      else if (!event.detail) openTheater(link)
+    })
+    link.addEventListener('dblclick', event => {
+      if (inlineVideo()) { event.preventDefault(); event.stopPropagation(); openTheater(link) }
+    })
+    link.addEventListener('keydown', event => {
+      if (event.isComposing || !['Enter', ' '].includes(event.key)) return
+      event.preventDefault()
+      link.click()
+    })
     const sub = el('span', 'lark-doc-file-inline-size')
     sub.textContent = fileFooterText('', attrs().size)
     row.appendChild(icon)
@@ -725,6 +731,9 @@ export function createFileBlockNodeView(props) {
     if (download.getAttribute('aria-disabled') === 'true') return
     downloadFile(effectiveSrc())
   })
+  for (const event of ['auxclick', 'contextmenu']) {
+    download.addEventListener(event, e => { if (!allows('download', effectiveSrc())) e.preventDefault() })
+  }
   footer.appendChild(footerName)
   footer.appendChild(footerSep)
   footer.appendChild(footerSize)
@@ -736,7 +745,7 @@ export function createFileBlockNodeView(props) {
     footerSep.hidden = !name
     footerSize.textContent = fileFooterText('', attrs().size)
     const href = effectiveSrc()
-    if (href) {
+    if (href && allows('download', href)) {
       download.setAttribute('href', href)
       download.setAttribute('download', downloadName(href))
       download.setAttribute('aria-label', `下载 ${name || '文件'}`)
@@ -752,7 +761,7 @@ export function createFileBlockNodeView(props) {
   function effectiveSrc() {
     const direct = attrs().src
     if (safeFileUrl(direct)) return direct
-    if (safeFileUrl(resolvedSrc)) return resolvedSrc
+    if (safeFileUrl(resolvedSrc) && resolvedOwnerCurrent?.() !== false) return resolvedSrc
     return null
   }
 
@@ -770,12 +779,21 @@ export function createFileBlockNodeView(props) {
   const TOOLBAR_HIDE_DELAY = 180
   let toolbarHideTimer = null
 
+  let syncVideoTools
+  const desktopVideo = () => !!dom.closest('[data-theme-preset="feishu"]') && window.innerWidth > 760
   function openBlockToolbar() {
+    if (blockToolbar?.hidden) return
     if (toolbarHideTimer != null) { clearTimeout(toolbarHideTimer); toolbarHideTimer = null }
+    syncVideoTools?.()
+    if (desktopVideo()) {
+      const actions = extension?.options?.getVideoActions?.()
+      for (const button of blockToolbar.querySelectorAll('[data-video-action]')) button.disabled = !actions?.[button.dataset.videoAction]
+    }
     dom.classList.add(TOOLBAR_OPEN_CLASS)
   }
 
   function closeBlockToolbarSoon() {
+    if (blockToolbar?.hidden) return
     if (toolbarHideTimer != null) clearTimeout(toolbarHideTimer)
     toolbarHideTimer = setTimeout(() => {
       toolbarHideTimer = null
@@ -806,21 +824,23 @@ export function createFileBlockNodeView(props) {
   }
 
   function setViewType(viewType) {
+    if (!allows('edit')) return
     const pos = typeof getPos === 'function' ? getPos() : null
     if (pos == null || !editor || !editor.view) return
     try {
       const at = editor.state.doc.nodeAt(pos)
-      if (!at || at.type.name !== currentNode.type.name) return
+      if (at !== currentNode || at.attrs.viewType === viewType) return
       editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...at.attrs, viewType }))
     } catch (_) { /* 编辑器正在销毁*/ }
   }
 
   function deleteBlock() {
+    if (!allows('delete')) return
     const pos = typeof getPos === 'function' ? getPos() : null
     if (pos == null || !editor || !editor.view) return
     try {
       const at = editor.state.doc.nodeAt(pos)
-      if (!at) return
+      if (at !== currentNode) return
       editor.view.dispatch(editor.state.tr.delete(pos, pos + at.nodeSize))
       // 删块后把焦点交回编辑器，否则 Ctrl+Z 落在别处、history 收不到（飞书删除即可撤销）。
       editor.view.focus()
@@ -828,11 +848,8 @@ export function createFileBlockNodeView(props) {
   }
 
   function copyBlockLink() {
-    const anchor = typeof attrs().blockId === 'string' && attrs().blockId
-      ? `#${attrs().blockId}`
-      : (effectiveSrc() || '')
-    const clipboard = dom.ownerDocument.defaultView.navigator?.clipboard
-    clipboard?.writeText?.(anchor).catch(() => {})
+    if (!allows('copy') || !attrs().blockId) return
+    fireFileAction('copyLink')
   }
 
   function buildBlockToolbar() {
@@ -853,6 +870,36 @@ export function createFileBlockNodeView(props) {
     })
     const download = blockIconButton('download', '下载', BLOCK_ICON.download)
     download.addEventListener('click', (event) => { event.stopPropagation(); downloadFile(effectiveSrc()) })
+    const extra = (name, label, icon) => {
+      const button = blockIconButton(name, label, icon, { 'data-tooltip-none': '' })
+      button.classList.add('video-extra')
+      return button
+    }
+    const hostButton = (key, label, icon) => {
+      const button = extra(key, label, icon)
+      button.dataset.videoAction = key
+      button.disabled = true
+      button.onclick = event => {
+        event.stopPropagation()
+        const pos = getPos?.()
+        if (desktopVideo() && allows('preview') && pos != null && editor.state.doc.nodeAt(pos) === currentNode)
+          extension.options.getVideoActions?.()?.[key]?.(pos, currentNode)
+      }
+      return button
+    }
+    const fit = extra('fit', '适应宽度', '↔')
+    const zoom = extra('zoom', '缩小', '↙')
+    function resizePreview(event) {
+      event.stopPropagation()
+      if (!desktopVideo() || !preview.contains(videoEl) || !allows('preview')) return
+      const compact = dom.classList.toggle('is-small-video')
+      dom.classList.toggle('is-zoomed-out', compact && event.currentTarget === zoom)
+      syncVideoTools()
+    }
+    fit.onclick = zoom.onclick = resizePreview
+    bar.addEventListener('focusin', openBlockToolbar)
+    bar.addEventListener('focusout', closeBlockToolbarSoon)
+    const ai = hostButton('video-ai', '问问豆包', 'AI')
     bar.appendChild(fullscreen)
     bar.appendChild(download)
     bar.appendChild(divider())
@@ -874,7 +921,9 @@ export function createFileBlockNodeView(props) {
     copyLink.addEventListener('click', (event) => { event.stopPropagation(); copyBlockLink() })
     const share = blockIconButton('shareTextLink', '分享', BLOCK_ICON.share)
     share.addEventListener('click', (event) => { event.stopPropagation(); fireFileAction('share') })
-    bar.appendChild(copyLink)
+    bar.append(copyLink)
+    const reference = hostButton('video-reference', '引用', BLOCK_ICON.share)
+    const discussion = hostButton('video-comment', '评论', BLOCK_ICON.comment)
 
     const comment = blockIconButton('comment', '评论', BLOCK_ICON.comment)
     comment.addEventListener('click', (event) => { event.stopPropagation(); fireFileAction('comment') })
@@ -887,6 +936,25 @@ export function createFileBlockNodeView(props) {
     remove.addEventListener('click', (event) => { event.stopPropagation(); deleteBlock() })
     bar.appendChild(remove)
 
+    const original = Array.from(bar.children)
+    const tools = [ai, divider(), zoom, download, viewButtons.Inline, divider(), fit, fullscreen,
+      divider(), copyLink, reference, discussion, divider(true), viewButtons.Card, viewButtons.Preview, divider(), remove]
+    syncVideoTools = () => {
+      const desktop = desktopVideo()
+      if (desktop !== !!fit.parentNode) {
+        replaceChildren(bar, ...(desktop ? tools : original))
+        viewButtons.Inline.setAttribute('aria-label', desktop ? '收起为行内链接' : '文本视图')
+        for (const button of bar.querySelectorAll('button')) button.toggleAttribute('data-tooltip-none', desktop)
+        if (!desktop) dom.classList.remove('is-small-video', 'is-zoomed-out')
+      }
+      viewButtons.Inline.disabled = desktop && (attrs().viewType === 'Inline' || !allows('edit'))
+      if (!desktop) { fullscreen.disabled = false; return }
+      const compact = dom.classList.contains('is-small-video')
+      fit.setAttribute('aria-pressed', String(!compact))
+      zoom.setAttribute('aria-label', compact ? '放大' : '缩小')
+      zoom.textContent = compact ? '↗' : '↙'
+      fit.disabled = zoom.disabled = fullscreen.disabled = !preview.contains(videoEl) || !allows('preview')
+    }
     return bar
   }
 
@@ -894,17 +962,27 @@ export function createFileBlockNodeView(props) {
     // 只给视频形态挂这条（用户本轮聚焦视频；其它 file 块保持原样不动）。
     const isVideo = kind() === FILE_KIND.VIDEO
     dom.classList.toggle('has-block-toolbar', isVideo)
-    if (!isVideo) return
+    if (!isVideo) {
+      if (blockToolbar) {
+        disposeBlockToolbar()
+        blockToolbarTips.hide()
+        blockToolbar.hidden = true
+      }
+      return
+    }
     if (!blockToolbar) {
       blockToolbar = buildBlockToolbar()
       dom.appendChild(blockToolbar)
       blockToolbarTips = bindHoverTips(blockToolbar)
       // 块与条各自进出都走同一对开关；跨 8px 空隙时靠 180ms 延时兜住。
+      window.addEventListener('resize', syncVideoTools)
       dom.addEventListener('pointerenter', openBlockToolbar)
       dom.addEventListener('pointerleave', closeBlockToolbarSoon)
       blockToolbar.addEventListener('pointerenter', openBlockToolbar)
       blockToolbar.addEventListener('pointerleave', closeBlockToolbarSoon)
     }
+    blockToolbar.hidden = false
+    syncVideoTools()
     const current = ['Preview', 'Card', 'Inline'].includes(attrs().viewType) ? attrs().viewType : 'Card'
     Object.keys(viewButtons).forEach(value => {
       viewButtons[value].setAttribute('aria-pressed', String(value === current))
@@ -919,6 +997,16 @@ export function createFileBlockNodeView(props) {
       ? attrs().viewType
       : (isPreviewableKind(shape) ? 'Preview' : 'Card')
 
+    if (theater && viewType === theater.viewType && attrs().name === theater.name && attrs().size === theater.size &&
+        src && src === mediaSrc && shape === mediaKind && resolvedAddress(src)) {
+      if (status === STATUS.ERROR) {
+        const message = el('p', 'lark-doc-media-error', { role: 'alert' })
+        message.textContent = '视频加载失败，请退出后重试'
+        replaceChildren(media, message)
+      }
+      return
+    }
+    if (theater) closeTheater()
     preview.classList.remove('is-fallback', 'is-card', 'is-inline')
 
     // 没有地址 / 宿主明确要卡片 / 形态本身不该内嵌 → 三条路都不挂预览元素。
@@ -947,6 +1035,15 @@ export function createFileBlockNodeView(props) {
       return
     }
     if (media && mediaKind === shape && mediaSrc === src) {
+      if (videoEl) {
+        const name = String(attrs().name || '未命名视频')
+        const title = media.querySelector('.lark-doc-video-name')
+        if (title.textContent !== name) {
+          title.textContent = name
+          media.querySelector('.lark-doc-video-pip-status span').textContent = name
+        }
+        videoEl.setAttribute('aria-label', String(attrs().name || '视频'))
+      }
       replacePreview(media, true)
       return
     }
@@ -986,27 +1083,78 @@ export function createFileBlockNodeView(props) {
     const token = attrs().token
     if (blockedByPolicy()) return
     if (safeFileUrl(attrs().src) || safeFileUrl(resolvedSrc) || !safeAttachmentId(token) || typeof resolveFileUrl !== 'function') return
-    if (attemptedToken === token) return
+    if (!allows('preview')) return
+    if (attemptedToken === token && attemptedOwnerCurrent?.() !== false) return
+    clearTimeout(resolutionRetry)
     attemptedToken = token
     const current = ++generation
-    resolveTokenOnce(editor, token, resolveFileUrl, currentNode)
-      .then((url) => {
-        if (current !== generation) return
-        if (!safeFileUrl(url)) { status = STATUS.ERROR; syncPreview(); return }
+    const ownerCurrent = extension?.options?.captureFileOwner?.()
+    const assetOwnerCurrent = extension?.options?.captureFileOwner?.('asset')
+    attemptedOwnerCurrent = ownerCurrent
+    const currentResolution = () => {
+      if (current !== generation) return false
+      if (ownerCurrent?.() !== false) return true
+      // Renewal may briefly suspend canView while the same actor is waiting for derivatives.
+      const until = Date.now() + 3000
+      const retry = () => {
+        if (current !== generation || assetOwnerCurrent?.() !== true) return
+        if (allows('preview')) maybeResolveToken()
+        else if (Date.now() < until) resolutionRetry = setTimeout(retry, 150)
+      }
+      retry()
+      return false
+    }
+    resolveTokenOnce(editor, token, resolveFileUrl, currentNode, ownerCurrent)
+      .then((result) => {
+        if (!currentResolution()) return
+        const url = typeof result === 'string' ? result : result?.url
+        const original = resolvedAddress(url)
+        if (!original) {
+          if (!allows('preview')) attemptedToken = null
+          status = STATUS.ERROR
+          syncPreview()
+          return
+        }
         resolvedSrc = url
+        resolvedOwnerCurrent = extension?.options?.captureFileOwner?.('asset')
+        if (kind() === FILE_KIND.VIDEO) {
+          const seen = new Set([original])
+          videoTracks = { chapters: result?.chapters, subtitles: result?.subtitles }
+          resolvedVideoSources = {}
+          for (const quality of ['480p', '360p']) {
+            const source = result?.videoSources?.[quality]
+            const address = resolvedAddress(source)
+            if (!address || seen.has(address)) continue
+            seen.add(address)
+            resolvedVideoSources[quality] = source
+          }
+        }
         status = STATUS.LOADING
         syncFooter()
         syncPreview()
       })
       .catch(() => {
-        if (current !== generation) return
+        if (!currentResolution()) return
         status = STATUS.ERROR
         syncPreview()
       })
   }
 
+  function resetResolvedSource() {
+    clearTimeout(resolutionRetry)
+    status = STATUS.LOADING
+    resolvedSrc = null
+    videoTracks = null
+    resolvedVideoSources = null
+    resolvedOwnerCurrent = null
+    attemptedToken = null
+    attemptedOwnerCurrent = null
+  }
+
   function syncAll() {
+    if (resolvedOwnerCurrent?.() === false) resetResolvedSource()
     dom.setAttribute('data-block-type', 'file')
+    syncAsyncBlockDomState(dom, attrs().asyncState)
     dom.setAttribute('data-view-type', attrs().viewType || 'Card')
     if (safeAttachmentId(attrs().token)) dom.setAttribute('data-token', attrs().token)
     else dom.removeAttribute('data-token')
@@ -1030,11 +1178,15 @@ export function createFileBlockNodeView(props) {
     update(newNode) {
       if (!newNode || !newNode.type || newNode.type.name !== currentNode.type.name) return false
       // 换源才复位状态机，否则上一份的 error 会粘住新文件。
-      // 两侧都归一到 null 再比：Tiptap 创建后紧跟的那次 `update()` 会把「未传 src（undefined）」
-      // 补成默认的 null，直接比会让「没换源」被误判成换源（→ 白白重换一次票）。
+      // src/token 两侧都归一到 null 再比，避免 schema 补默认值被误判成换源。
       const previousSrc = attrs().src || null
+      const previousToken = attrs().token || null
       currentNode = newNode
-      if (previousSrc !== (attrs().src || null)) { status = STATUS.LOADING; resolvedSrc = null; attemptedToken = null }
+      if (previousSrc !== (attrs().src || null) || previousToken !== (attrs().token || null)) {
+        closeTheater()
+        generation += 1
+        resetResolvedSource()
+      }
       syncAll()
       maybeResolveToken()
       return true
@@ -1048,9 +1200,12 @@ export function createFileBlockNodeView(props) {
     },
     ignoreMutation() { return true },
     destroy() {
+      destroyed = true
       generation += 1
+      clearTimeout(resolutionRetry)
       teardownMedia()
       disposeBlockToolbar()
+      if (syncVideoTools) window.removeEventListener('resize', syncVideoTools)
       blockToolbarTips?.destroy()
       blockToolbarTips = null
       blockToolbar?.remove()

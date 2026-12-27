@@ -253,29 +253,24 @@ async function main() {
   check('错误态源码区可见（便于修错）', Boolean(codeBody) && codeBody.style.display !== 'none')
   const blockButtons = () => Array.from(firstBlock.querySelectorAll('.lark-doc-code-toolbar button')).map((button) => button.textContent.trim())
   check('图表块出现「编辑源码」按钮', blockButtons().indexOf('编辑源码') !== -1)
-  check('图表块隐藏语言下拉（独立外观，不与代码框共用）', firstBlock.querySelectorAll('.lark-doc-code-toolbar select, .lark-doc-code-toolbar .lark-doc-select, .lark-doc-code-language').length === 0)
+  check('图表块隐藏语言下拉（独立外观，不与代码框共用）', firstBlock.querySelectorAll('.lark-doc-code-toolbar select').length === 0 && firstBlock.querySelectorAll('.lark-doc-code-toolbar .lark-doc-select').length === 0)
   check('图表块携带独立外观类', firstBlock.className.indexOf('lark-doc-code-diagram') !== -1)
-  // 当前语言选择器是 71 项可搜索 listbox；Mermaid 使用上面的独立图表外观。
-  const languageButton = host.querySelector('.lark-doc-code:not(.lark-doc-code-diagram) button[aria-label="代码语言"]')
-  if (languageButton) languageButton.click()
-  if (languageButton) await waitFor(() => host.querySelector('.lark-doc-code-language-menu[role="listbox"]'))
-  const languageMenu = host.querySelector('.lark-doc-code-language-menu[role="listbox"]')
-  const languageSearch = languageMenu && languageMenu.querySelector('input[aria-label="搜索代码语言"]')
-  const languageOptions = languageMenu ? Array.from(languageMenu.querySelectorAll('[role="option"]')) : []
-  check('代码语言按钮打开 71 项可搜索菜单', Boolean(languageButton && languageSearch)
-    && languageButton.getAttribute('aria-expanded') === 'true' && languageOptions.length === 71)
-  if (languageSearch) {
-    languageSearch.value = 'pYtH'
-    languageSearch.dispatchEvent(new window.Event('input', { bubbles: true }))
-  }
-  const pythonOptions = languageMenu ? Array.from(languageMenu.querySelectorAll('[role="option"]')) : []
-  const pythonMatched = pythonOptions.length === 1 && pythonOptions[0].textContent.trim() === 'Python'
-  if (pythonMatched) pythonOptions[0].click()
-  check('语言菜单搜索并选择 Python 更新实际节点', Boolean(languageButton) && pythonMatched
-    && languageButton.textContent.indexOf('Python') !== -1
-    && languageButton.getAttribute('aria-expanded') === 'false'
-    && !host.querySelector('.lark-doc-code-language-menu')
-    && collect(doc.getJSON(), 'codeBlock').some(node => node.attrs.language === 'python'))
+  // 原生 NodeView 使用可搜索的 DOM listbox；通过按钮打开，验证真实菜单选项。
+  const langSelect = host.querySelector('.lark-doc-code-toolbar button[aria-label="代码语言"]')
+  check('代码块使用原生语言下拉', Boolean(langSelect))
+  if (langSelect) langSelect.click()
+  const langMenuItems = langSelect
+    ? Array.from(host.querySelectorAll('[role="listbox"][aria-label="代码语言"] [role="option"]')).map(option => option.textContent.trim())
+    : []
+  // 当前原生菜单与 code-block-nodeview 契约为 71 项语言；图表保留独立插入/源码入口。
+  check('普通语言菜单不混入 Mermaid 图表功能项', !langMenuItems.some(text => text.indexOf('Mermaid 图表') !== -1))
+  check('语言下拉精确包含 71 项语言', langMenuItems.length === 71, `实际 ${langMenuItems.length} 项`)
+  check('语言下拉首项为 Plain Text', langMenuItems[0] === 'Plain Text')
+  const jsBlock = Array.from(host.querySelectorAll('.lark-doc-code')).find((block) =>
+    block.querySelector('.lark-doc-code-input').textContent === 'console.log(1)')
+  const jsSelect = jsBlock && jsBlock.querySelector('button[aria-label="代码语言"]')
+  check('历史 js 别名回填 JavaScript 且不改写落库值', Boolean(jsSelect) && jsSelect.textContent.trim() === 'JavaScript'
+    && collect(doc.getJSON(), 'codeBlock').some((node) => node.attrs.language === 'js'))
   let blockButton = Array.from(firstBlock.querySelectorAll('.lark-doc-code-toolbar button')).find((button) => button.textContent.trim() === '编辑源码')
   if (blockButton) blockButton.click()
   await delay(100)
@@ -324,7 +319,7 @@ async function main() {
   check('销毁后移除 DOM', host.children.length === 0)
 
   /* ---------- 6. features.diagram: false 关闭图表 ---------- */
-  // 新实例关闭 features.diagram 后不应触发包内运行时渲染副作用。
+  // 新实例关闭 features.diagram 后不应触发本地动态区块的渲染副作用。
   const host2 = document.createElement('div')
   document.body.appendChild(host2)
   const doc2 = new pkg.LarkDoc({
@@ -337,27 +332,30 @@ async function main() {
   const buttons2 = Array.from(host2.querySelectorAll('.lark-doc-code-toolbar button')).map((button) => button.textContent.trim())
   check('关闭 features.diagram 无预览按钮', buttons2.indexOf('预览图表') === -1)
   check('关闭后无预览层', host2.querySelectorAll('.lark-doc-diagram').length === 0)
-  const languageButton2 = host2.querySelector('button[aria-label="代码语言"]')
-  if (languageButton2) languageButton2.click()
-  if (languageButton2) await waitFor(() => host2.querySelector('.lark-doc-code-language-menu[role="listbox"]'))
-  const languageMenu2 = host2.querySelector('.lark-doc-code-language-menu[role="listbox"]')
-  const languageSearch2 = languageMenu2 && languageMenu2.querySelector('input[aria-label="搜索代码语言"]')
-  const languageOptions2 = languageMenu2 ? Array.from(languageMenu2.querySelectorAll('[role="option"]')) : []
-  check('关闭图表后仍可打开 71 项普通代码语言菜单', Boolean(languageButton2 && languageSearch2)
-    && languageButton2.getAttribute('aria-expanded') === 'true' && languageOptions2.length === 71)
-  const noMermaid = languageOptions2.length === 71 && languageOptions2.every(option => !/mermaid/i.test(option.textContent))
-  if (languageSearch2) {
-    languageSearch2.value = 'c++'
-    languageSearch2.dispatchEvent(new window.Event('input', { bubbles: true }))
-  }
-  const cppOptions = languageMenu2 ? Array.from(languageMenu2.querySelectorAll('[role="option"]')) : []
-  const cppMatched = cppOptions.length === 1 && cppOptions[0].textContent.trim() === 'C++'
-  if (cppMatched) cppOptions[0].click()
-  check('关闭图表仅去 Mermaid，普通语言仍可搜索选择', Boolean(languageButton2) && noMermaid && cppMatched
-    && languageButton2.textContent.indexOf('C++') !== -1
-    && languageButton2.getAttribute('aria-expanded') === 'false'
-    && !host2.querySelector('.lark-doc-code-language-menu')
-    && collect(doc2.getJSON(), 'codeBlock').some(node => node.attrs.language === 'cpp'))
+  const langSelect2 = host2.querySelector('.lark-doc-code-toolbar button[aria-label="代码语言"]')
+  check('关闭后仍使用原生语言下拉', Boolean(langSelect2))
+  if (langSelect2) langSelect2.click()
+  const languageOptions2 = () => Array.from(host2.querySelectorAll('[role="listbox"][aria-label="代码语言"] [role="option"]'))
+  const langMenuItems2 = langSelect2
+    ? languageOptions2().map(option => option.textContent.trim())
+    : []
+  check('关闭后语言下拉保留 71 项语言', langMenuItems2.length === 71, `实际 ${langMenuItems2.length} 项`)
+  check('关闭后下拉无 Mermaid 图表功能项', Boolean(langSelect2)
+    && !langMenuItems2.some(label => label.indexOf('Mermaid 图表') !== -1))
+  check('关闭后保留已有 Mermaid 源码及语言', collect(doc2.getJSON(), 'codeBlock').some((node) =>
+    node.attrs.language === 'mermaid' && node.content[0].text === 'graph TD\n  A --> B'))
+  // HTML / Shell 都有独立落库值，不能因高亮别名归一化而回填成 XML / Bash。
+  const languageChanges = [['html', 'HTML'], ['shell', 'Shell'], ['rust', 'Rust'], ['abap', 'ABAP'], ['plaintext', 'Plain Text']].map(([language, label]) => {
+    if (!langSelect2) return false
+    if (langSelect2.getAttribute('aria-expanded') !== 'true') langSelect2.click()
+    const option = languageOptions2().find(option => option.textContent.trim() === label)
+    if (!option) return false
+    option.click()
+    const block = collect(doc2.getJSON(), 'codeBlock')[0]
+    return langSelect2.textContent.trim() === label && langSelect2.getAttribute('aria-expanded') === 'false' && block && block.attrs.language === language
+      && block.content[0].text === 'graph TD\n  A --> B'
+  })
+  check('原生下拉切换语言保留落库值、当前选项及正文', languageChanges.every(Boolean))
   check('关闭后无 mermaid 渲染痕迹（无 SVG / 错误态）', host2.querySelectorAll('.lark-doc-diagram-svg, .lark-doc-diagram-error, .lark-doc-diagram-status').length === 0)
   doc2.destroy()
   check('第二个实例销毁', host2.children.length === 0)

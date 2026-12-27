@@ -2,9 +2,9 @@
 import { replaceChildren } from '../utils/replaceChildren'
 import { mountNode, setText } from './dom'
 import { iconNode } from './icon'
-import { safeUrl } from '../core/documentOperations'
+import { safeUrl } from '../core/policy/url'
 import { createNetworkPolicy, BLOCKED_IMAGE_PLACEHOLDER } from '../core/policy/network'
-import { createImageViewer } from '../core/nodeviews/image-viewer'
+import { loadImageViewer } from '../core/nodeviews/load-image-viewer'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 let presentationSequence = 0
@@ -38,7 +38,7 @@ function clonePresentation(source, state) {
   const base = source.ownerDocument.baseURI
   const svgScopes = new WeakMap()
   const prefix = `ld-presentation-${++presentationSequence}`
-  clone.querySelectorAll(EDITING_UI).forEach(node => node.remove())
+  clone.querySelectorAll(EDITING_UI + ',.collaboration-carets__caret,.collaboration-carets__label').forEach(node => node.remove())
   // Controls that carry document content become static labels, not dead editor buttons.
   clone.querySelectorAll('input,textarea,select,button,form').forEach(control => {
     if (control.matches('input[type="file"],input[type="hidden"]')) { control.remove(); return }
@@ -82,7 +82,7 @@ function clonePresentation(source, state) {
         if (ids?.has(attribute.value)) element.setAttribute('id', ids.get(attribute.value))
         else element.removeAttribute(attribute.name)
       } else if (/^on/.test(name) || ['contenteditable','tabindex','data-block-id','data-record-id','autofocus','srcset','srcdoc','action','formaction','download','href','xlink:href','background','ping','autoplay'].includes(name)) element.removeAttribute(attribute.name)
-      else if (name.startsWith('data-lark-doc-')) element.removeAttribute(attribute.name)
+      else if (name.startsWith('data-lark-doc-') || name.startsWith('data-collaboration-')) element.removeAttribute(attribute.name)
       else if (ids && ['aria-labelledby','aria-describedby'].includes(name)) {
         const references = attribute.value.split(/\s+/).map(id => ids.get(id)).filter(Boolean)
         if (references.length) element.setAttribute(attribute.name, references.join(' '))
@@ -132,7 +132,8 @@ function clonePresentation(source, state) {
     }
     if (tag === 'iframe' && !element.hasAttribute('sandbox')) element.setAttribute('sandbox', '')
     element.setAttribute('draggable', 'false')
-    element.classList.remove('ProseMirror-focused','ProseMirror-selectednode','selectedCell','is-selected','is-resizing','lark-doc-block-handle-hovered','lark-doc-heading-section-hovered')
+    element.classList.remove('ProseMirror-focused', 'ProseMirror-selectednode', 'selectedCell', 'is-selected', 'is-resizing',
+      'lark-doc-block-handle-hovered', 'lark-doc-heading-section-hovered', 'collaboration-carets__block', 'collaboration-carets__selection')
     if (element.hasAttribute('data-presentation-href') || element.hasAttribute('data-presentation-image')) element.tabIndex = 0
   }
   // Canvas-backed readonly blocks keep their rendered pixels without fetching or exporting them.
@@ -197,7 +198,9 @@ export function createSlideStage({ host, handlers = {} }) {
     })
   }
   const sizeObserver = win.ResizeObserver ? new win.ResizeObserver(measure) : null
-  function closeViewer() { viewer?.destroy(); viewer = null }
+  let viewerGeneration = 0
+  let projectedImages = null
+  function closeViewer() { viewerGeneration++; viewer?.destroy(); viewer = null }
   function refreshContent() {
     if (!state.open || destroyed) return
     if (state.isCurrent && !state.isCurrent()) { state.open = false; close(); return }
@@ -206,6 +209,7 @@ export function createSlideStage({ host, handlers = {} }) {
     setText(title, state.title)
     if (state.source) { body.className = ''; replaceChildren(body, clonePresentation(state.source, state)) }
     else { body.className = 'ProseMirror'; body.textContent = state.text }
+    projectedImages = state.images
     el.scrollTop = top
   }
   function scheduleRefresh() {
@@ -220,12 +224,23 @@ export function createSlideStage({ host, handlers = {} }) {
     sourceObserver = observed && win.MutationObserver ? new win.MutationObserver(scheduleRefresh) : null
     sourceObserver?.observe(observed, { childList: true, subtree: true, attributes: true, characterData: true })
   }
-  function activate(target, event) {
+  async function activate(target, event) {
     if (destroyed || !state.open || (state.isCurrent && !state.isCurrent())) { event.preventDefault(); return }
     const image = target.closest?.('[data-presentation-image]')
     if (image && el.contains(image)) {
       event.preventDefault()
       closeViewer()
+      const generation = viewerGeneration
+      const sourceImages = projectedImages
+      const current = () => generation === viewerGeneration && state.images === sourceImages && !destroyed &&
+        state.open && (!state.isCurrent || state.isCurrent()) && el.contains(image)
+      if (!current()) return
+      let createImageViewer
+      try { createImageViewer = await loadImageViewer() } catch {
+        if (current()) handlers.onImageError?.()
+        return
+      }
+      if (!current()) return
       // The viewer filters denied items, so derive its index from that same allowed gallery.
       const network = createNetworkPolicy(state.getNetwork?.() || state.network)
       const selected = state.images[Number(image.dataset.presentationImage)]

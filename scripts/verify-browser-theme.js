@@ -32,6 +32,7 @@ const SHOT_DIR = process.env.LARK_DOC_EVIDENCE_DIR || path.join(__dirname, '..',
 const THEME_NONE = process.argv.includes('--theme-none')
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME || '', 'Library', 'Caches', 'ms-playwright')
@@ -64,10 +65,12 @@ const READ_PAGE = `(() => {
   }
   const root = document.querySelector('.lark-doc')
   return {
-    tdBorder: cs('.ProseMirror tr:first-child > :first-child', 'borderTopColor'),
+    // 单元格只画右/下两条线（border: 0; border-right/bottom: 1px solid var(--ld-table-line)），
+    // 取 borderTopColor 会落到 currentColor 上。
+    tdBorder: cs('.ProseMirror tr:first-child > :first-child', 'borderRightColor'),
     thBg: cs('.ProseMirror th', 'backgroundColor'),
     tdBg: cs('.ProseMirror td', 'backgroundColor'),
-    imgFilter: cs('.lark-doc-image-frame img', 'filter'),
+    imgFilter: cs('.lark-doc-image-frame img, .lark-doc-image-img', 'filter'),
     paperBg: cs('.lark-doc-paper', 'backgroundColor'),
     textColor: cs('.ProseMirror p', 'color'),
     mediaDim: root ? getComputedStyle(root).getPropertyValue('--ld-media-dim').trim() : null,
@@ -141,7 +144,7 @@ async function main() {
     await page.evaluate(() => {
       document.querySelector('.lark-doc-paper').insertAdjacentHTML('beforeend',
         '<figure class="lark-doc-image" data-align="center"><div class="lark-doc-image-frame">' +
-        '<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="t"></div></figure>')
+        '<img class="lark-doc-image-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="t"></div></figure>')
       const editor = window.__larkDoc.getEditor()
       if (editor.commands.insertTable) editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })
     })
@@ -274,11 +277,16 @@ async function main() {
     watch(tabB)
     await tabB.goto(BASE_URL, { waitUntil: 'networkidle', timeout: 60000 })
     await tabB.waitForSelector('.ProseMirror', { timeout: 30000 })
+    await page.bringToFront()
     await page.evaluate(() => { window.__larkDoc.setTheme('light', 'auto') })
-    await page.waitForTimeout(800)
+    await tabB.bringToFront()
+    await tabB.waitForFunction(expected => document.querySelector('.lark-doc')?.dataset.theme === expected, 'light')
     const bBefore = await tabB.evaluate(READ_CONTRACT)
+    await page.bringToFront()
     await page.evaluate(() => { window.__larkDoc.setTheme('dark', 'auto') })
-    await page.waitForTimeout(800)
+    await tabB.bringToFront()
+    await tabB.waitForFunction(expected => document.querySelector('.lark-doc')?.dataset.theme === expected, firstTheme)
+    if (THEME_NONE) await tabB.waitForTimeout(800)
     const bAfter = await tabB.evaluate(READ_CONTRACT)
     record(THEME_NONE ? 'G6 当前实例换档，其他标签保留宿主主题' : 'G6 多标签同步：A 换档后 B 页跟随（light→dark）',
       !!bBefore && !!bAfter && bBefore.theme === 'light' && bAfter.theme === firstTheme,

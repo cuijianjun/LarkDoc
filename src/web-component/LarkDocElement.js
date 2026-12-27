@@ -22,6 +22,7 @@
 
 import { LarkDoc } from '../LarkDoc'
 import { OBSERVED_ATTRIBUTES, readOptionsFromElement, applyAttributeChange } from './attributes'
+import { DOCUMENT_SCHEMA_VERSION } from '../core/documentSchema'
 import { EVENT_MAP } from './events'
 
 /**
@@ -65,12 +66,12 @@ export class LarkDocElement extends HTMLElement {
     this._autosaveDeclaredChanged = false
     // 宿主尚未设置 property 前不允许挂载：标记为待定，等微任务。
     this._pending = false
-    // A fully detached element is rebuilt from its original slot content on
-    // the next connection. This keeps the documented slot-cache contract
-    // independent from any local draft saved by the previous instance.
-    this._reconnectFresh = false
-    this._slotContentOverridden = false
-    this._reconnectContent = null
+    // 异步注册前写入的自有属性会遮住原型 setter，升级时重新交给 setter。
+    if (Object.prototype.hasOwnProperty.call(this, 'options')) {
+      const options = this.options
+      delete this.options
+      this.options = options
+    }
   }
 
   /* ------------------------------ 生命周期 ------------------------------ */
@@ -95,8 +96,6 @@ export class LarkDocElement extends HTMLElement {
     this._disconnectTask = setTimeout(() => {
       this._disconnectTask = null
       if (this.isConnected) return
-      this._reconnectFresh = true
-      if (this._slotContentOverridden && this.document) this._reconnectContent = this.document.getJSON()
       this._unmount()
     }, 0)
   }
@@ -117,6 +116,10 @@ export class LarkDocElement extends HTMLElement {
       return
     }
     const result = applyAttributeChange(name, newValue)
+    if (name === 'user' && result.options?.user?.id !== this._options?.user?.id) {
+      this._scheduleRebuild()
+      return
+    }
     // 自动保存标量属性：走门面运行时 API 热更，不重建实例。
     // 属性被移除时 result.value 为 null —— 传 undefined 让配置回落默认值，
     // 否则 delay 会变成 0（每次改动立刻落盘）、语义与「没配过」不一致。
@@ -141,7 +144,7 @@ export class LarkDocElement extends HTMLElement {
     if (result.options && Object.keys(result.options).length && this.document && this.document.options) {
       Object.assign(this.document.options, result.options)
     }
-    if (name === 'theme' || name === 'content-theme') this._applyTheme()
+    if (name === 'theme' || name === 'content-theme' || name === 'theme-preset') this._applyTheme(name)
   }
 
   /**
@@ -167,15 +170,9 @@ export class LarkDocElement extends HTMLElement {
 
   _mount(preservedState = {}) {
     if (this.document || !this.isConnected) return
-    if (this._reconnectFresh && !Object.keys(preservedState).length) {
-      const content = this._reconnectContent || this._slotHTML || this._options?.content
-      preservedState = {
-        ...(content != null ? { content } : {}),
-        _preserveRuntimeState: { content: true, title: true },
-      }
-      this._reconnectContent = null
-      this._reconnectFresh = false
-    }
+    // 重建时先移除上一轮 renderer 留下的编辑器 DOM；否则属性读取会把
+    // ready 回调写入的正文误当成新的 slot 初始内容。原始 slot 已缓存，随后恢复。
+    if (this._slotHTML != null && this.innerHTML) this.innerHTML = ''
     const { options, props } = readOptionsFromElement(this)
     this._rendererProps = props
     // 标题值已经落到 props.title，标签上的 title 属性立刻摘掉（否则浏览器会画原生 tooltip）。
@@ -191,6 +188,7 @@ export class LarkDocElement extends HTMLElement {
     // 这是 Web Component 的通用惯例；content 属性存在时以属性为准。
     const slotHTML = this._consumeSlotHTML()
     if (slotHTML && this._options.content == null && props.initialContent == null) {
+      // slot 是宿主提供的正文，与 content 属性采用相同的初始化优先级。
       this._options.content = slotHTML
       props.initialContent = slotHTML
     }
@@ -240,19 +238,29 @@ export class LarkDocElement extends HTMLElement {
       const newContent = Object.prototype.hasOwnProperty.call(nextOptions, 'content') &&
         !Object.is(nextOptions.content, this._options.content)
       const newTitle = !Object.is(nextOptions.title, this._options.title) && nextOptions.title !== undefined
-      // 在重建执行时取值，保留排队期间的编辑；只有显式新 content 才是换文档。
-      const preservedState = this.document && !newContent
+      const newOwner = ['documentId', 'tenantId', 'storageNamespace', 'session'].some(key => nextOptions[key] !== this._options[key]) ||
+        nextOptions.user?.id !== this._options.user?.id
+      // 只给同一文档的外观/配置重建带上实时正文。
+      const preservedState = this.document && !newContent && !newOwner
         ? { content: this.document.getJSON(), title: this.document.getTitle() }
         : {}
+      const documentId = this._options.documentId ?? this._options.content?.documentId
+      if (preservedState.content && documentId) {
+        preservedState.content = {
+          documentId, revisionId: this.document.getWorkspace?.()?.getBaselineRevision?.() ?? null,
+          content: preservedState.content, schemaVersion: DOCUMENT_SCHEMA_VERSION,
+        }
+      }
       if (newTitle) {
         delete preservedState.title
       }
-      if (this.document) {
+      if (this.document && !newOwner) {
         const previous = this.document.options._preserveRuntimeState || {}
         // 首次 ready 前仍恢复草稿；连续重建须延续已保留的运行状态或明确新值。
         preservedState._preserveRuntimeState = {
           content: this._actualReady || previous.content === true || newContent,
           title: this._actualReady || previous.title === true || newContent || newTitle,
+          declaredContent: Object.prototype.hasOwnProperty.call(this._options, 'content'),
         }
         // 运行时 setAutoSave() 只改当前实例；其它非 live 属性（placeholder / content /
         // mode …）触发重建时若不带上，配置会悄悄回落到默认，与门面「重建后仍是新值」
@@ -292,9 +300,6 @@ export class LarkDocElement extends HTMLElement {
           if (this.document !== instance) return
           this._actualReady = true
         }
-        const readyContentBefore = name === 'ready' && this.document
-          ? JSON.stringify(this.document.getJSON())
-          : null
         const detail = {
           type: name,
           document: instance,
@@ -302,12 +307,6 @@ export class LarkDocElement extends HTMLElement {
           payload: payload === undefined ? null : this._sanitizeDetail(payload),
         }
         this.dispatchEvent(new CustomEvent(EVENT_MAP[name], { bubbles: true, composed: true, detail }))
-        // A ready callback is allowed to seed runtime content. Preserve that
-        // explicit write across a later detach/reconnect, while ordinary
-        // post-ready edits still fall back to the original slot contract.
-        if (name === 'ready' && this._options.storage !== 'none' && this._slotHTML && this.document) {
-          try { this._slotContentOverridden = JSON.stringify(this.document.getJSON()) !== readyContentBefore } catch (_) { /* ignore comparison failures */ }
-        }
       })
     })
   }
@@ -398,12 +397,13 @@ export class LarkDocElement extends HTMLElement {
    * themeChange 事件都在 controller 一处收口。
    * 两个属性都缺省时不臆造值：交回门面按 options（默认 light/auto）解析。
    */
-  _applyTheme() {
+  _applyTheme(changed) {
     if (!this.document) return
-    const theme = this.getAttribute('theme')
-    const contentTheme = this.getAttribute('content-theme')
-    if (theme != null || contentTheme != null) {
-      this.document.setTheme(theme == null ? undefined : theme, contentTheme == null ? undefined : contentTheme)
+    const theme = !changed || changed === 'theme' ? this.getAttribute('theme') : null
+    const contentTheme = !changed || changed === 'content-theme' ? this.getAttribute('content-theme') : null
+    const preset = !changed || changed === 'theme-preset' ? this.getAttribute('theme-preset') : null
+    if (theme != null || contentTheme != null || preset != null) {
+      this.document.setTheme(theme == null ? undefined : theme, contentTheme == null ? undefined : contentTheme, preset == null ? undefined : preset)
     } else if (typeof this.document._applyHostAttributes === 'function') {
       this.document._applyHostAttributes()
     }

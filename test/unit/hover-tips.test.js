@@ -11,6 +11,9 @@ import { bindHoverTips, hasNextLevelPopup, hasVisibleText, resolveTarget, tipTex
 import { createBubbleBar } from '../../src/ui/bubbleBar'
 import { createOutlinePanel } from '../../src/ui/outlinePanel'
 import { createBlockHandle } from '../../src/ui/blockHandle'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createTooltip } from '../../src/ui/tooltip'
 import { createTableTools } from '../../src/ui/tableTools'
 import { createCellPlusTools } from '../../src/ui/cellPlusTools'
 import { createImageNodeView } from '../../src/core/nodeviews/image'
@@ -227,7 +230,7 @@ describe('接入 · 气泡条', () => {
       left: 40, top: 40, headingValue: '正文', alignValue: 'left',
       alignItems: ['左', '居中', '右', '两端'].map(name => ({ name, glyph: '·', tooltip: '', active: false })),
       canIncrease: false, canDecrease: false, increaseTooltip: '', decreaseTooltip: '',
-      marks: marks.map(item => ({ id: item.id, active: false })),
+      marks: marks.map(item => ({ id: item.id, active: false })), highlightActive: false,
     })
     return { ui, el: host.querySelector('.lark-doc-bubble') }
   }
@@ -235,13 +238,12 @@ describe('接入 · 气泡条', () => {
   it('纯图标按钮出提示，带中文名或带下拉的不出', () => {
     const { ui, el } = buildBar()
     try {
-      expect(el.querySelector('[aria-label="高亮"]')).toBeNull()
-      for (const label of ['加粗', '斜体', '复制选中文字', '添加评论']) {
+      for (const label of ['加粗', '斜体', '添加评论']) {
         const node = el.querySelector(`[aria-label="${label}"]`)
         expect(node, label).not.toBeNull()
         expect(resolveTarget(node), label).toBe(node)
       }
-      for (const label of ['问问AI', '标题级别', '缩进和对齐', '选择高亮颜色']) {
+      for (const label of ['问问豆包', '文本样式', '缩进和对齐', '选择文字颜色']) {
         const node = el.querySelector(`[aria-label="${label}"]`)
         expect(node, label).not.toBeNull()
         expect(resolveTarget(node), label).toBeNull()
@@ -277,6 +279,23 @@ describe('接入 · 气泡条', () => {
   })
 })
 
+it('025 截断目录项聚焦显示全文，移除后无提示残留', () => {
+  vi.useFakeTimers()
+  const root = mount()
+  root.dataset.themePreset = 'feishu'
+  const outline = createOutlinePanel({ host: root })
+  try {
+    outline.update({ open: true, items: [{ pos: 1, level: 1, text: '超长的标题' }] })
+    const row = outline.el.querySelector('.lark-doc-outline-item button')
+    row.getBoundingClientRect = RECT
+    Object.defineProperties(row, { scrollWidth: { value: 400 }, clientWidth: { value: 80 } })
+    row.focus(); vi.advanceTimersByTime(250)
+    expect(root.querySelector('[role=tooltip]')?.textContent).toBe('超长的标题')
+    outline.update({ items: [] })
+    expect(root.querySelector('[role=tooltip]')).toBeNull()
+  } finally { outline.destroy() }
+})
+
 it('收起目录提示挂在目录滚动区外，目录关闭时清理提示', () => {
   vi.useFakeTimers()
   const root = mount()
@@ -308,12 +327,24 @@ describe('接入 · 六点句柄与块菜单', () => {
         { id: 'paragraph', label: '正文', icon: 'block-text', active: true },
         { id: 'heading1', label: '一级标题', icon: 'block-heading1', active: false },
       ],
-      listActions: [{ id: 'copy', label: '创建副本', icon: 'block-copy' }],
+      canDuplicate: true,
       alignNames: {},
       ...menuPatch,
     })
     return { ui, host }
   }
+
+  it('025 模板预览随悬停打开和关闭', () => {
+    const { host, ui } = buildHandle({ listActions: [{ id: 'saveTemplate', label: '保存为模板', icon: 'block-template' }] })
+    host.dataset.themePreset = 'feishu'
+    try {
+      const row = ui.menuEl.querySelector('[title="保存为模板"]')
+      row.dispatchEvent(new MouseEvent('mouseenter'))
+      expect(host.querySelector('.lark-doc-template-hint')?.textContent).toContain('模板')
+      row.dispatchEvent(new MouseEvent('mouseleave'))
+      expect(host.querySelector('.lark-doc-template-hint')).toBeNull()
+    } finally { ui.destroy() }
+  })
 
   it('句柄本体：六点句柄与空段落 ＋ 都不出提示（悬停直接开菜单）', () => {
     const { ui } = buildHandle()
@@ -372,6 +403,89 @@ describe('接入 · 六点句柄与块菜单', () => {
       vi.advanceTimersByTime(200)
       expect(host.querySelector('[role="tooltip"]')).toBeNull()
     } finally { ui.destroy() }
+  })
+
+  it('155 浅色待办灰带限制在命中的单行，与右侧工具无关', () => {
+    const feishuTheme = readFileSync(resolve(__dirname, '../../src/components/lark-doc/theme-preset-feishu.css'), 'utf8')
+    const rule = feishuTheme.split('}').find(text => text.includes('var(--ld-task-hover)'))
+    expect(feishuTheme).toContain('(min-width: 761px) and (hover: hover) and (pointer: fine)')
+    expect(feishuTheme).toContain('color: var(--ld-block-action-ink)')
+    expect(rule).toContain('[data-content-theme="light"]')
+    expect(rule).toContain('ul[data-type="taskList"] > li:hover:not(:has(li:hover))')
+    expect(rule).toContain('background-size: 100% 25px')
+    expect(rule).toContain('background-repeat: no-repeat')
+  })
+
+  it('025 待办同步独立于评论，禁用时不调用，离开后旧按钮失效', () => {
+    const host = mount(), run = vi.fn()
+    const ui = createBlockHandle({ host })
+    try {
+      const query = () => host.querySelector('[aria-label="同步至飞书任务"]')
+      ui.updateChrome({ taskAction: { top: '12px' } })
+      expect(query().disabled).toBe(true)
+      ui.updateChrome({ taskAction: { top: '12px', run } })
+      const button = query()
+      button.click()
+      expect(run).toHaveBeenCalledOnce()
+      ui.updateChrome({ taskAction: null })
+      expect(query()).toBeNull()
+      button.click()
+      expect(run).toHaveBeenCalledOnce()
+    } finally { ui.destroy() }
+  })
+
+  it('行尾评论按钮使用飞书气泡图标与“评论”提示，并独立触发评论动作', () => {
+    vi.useFakeTimers()
+    const host = mount()
+    const openHoveredBlockComment = vi.fn()
+    const ui = createBlockHandle({ host, handlers: { openHoveredBlockComment } })
+    try {
+      expect(host.querySelector('.lark-doc-block-comment-action')).toBeNull()
+      ui.updateChrome({ commentActionVisible: true, commentActionStyle: { top: '12px', right: '24px' } })
+      const button = host.querySelector('.lark-doc-block-comment-action')
+      expect(button).not.toBeNull()
+      expect(button.getAttribute('aria-label')).toBe('评论')
+      expect(button.querySelector('svg')).not.toBeNull()
+      expect(button.style.top).toBe('12px')
+      expect(button.style.right).toBe('24px')
+
+      button.getBoundingClientRect = RECT
+      button.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(150)
+      expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('评论')
+      expect(host.querySelector('[role="tooltip"]')?.classList.contains('is-below')).toBe(true)
+      button.click()
+      expect(openHoveredBlockComment).toHaveBeenCalledOnce()
+
+      ui.updateChrome({ commentActionVisible: false })
+      expect(host.querySelector('.lark-doc-block-comment-action')).toBeNull()
+      expect(host.querySelector('[role="tooltip"]')).toBeNull()
+    } finally { ui.destroy() }
+  })
+
+  it('优先将行尾评论提示放在按钮下方，空间不足时翻到上方', () => {
+    vi.useFakeTimers()
+    const host = mount()
+    const tips = createTooltip({ host, placement: 'bottom' })
+    const button = document.createElement('button')
+    const dimensions = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return this.classList.contains('lark-doc-tooltip')
+        ? { left: 0, top: 0, right: 60, bottom: 36, width: 60, height: 36 }
+        : RECT()
+    })
+    try {
+      host.appendChild(button)
+      button.getBoundingClientRect = () => ({ left: 100, top: 100, right: 140, bottom: 130, width: 40, height: 30 })
+      tips.show(button, () => ({ title: '评论' })); vi.advanceTimersByTime(150)
+      expect(host.querySelector('[role="tooltip"]')?.style.top).toBe('140px')
+      expect(host.querySelector('[role="tooltip"]')?.classList.contains('is-below')).toBe(true)
+
+      tips.hide()
+      button.getBoundingClientRect = () => ({ left: 100, top: 735, right: 140, bottom: 765, width: 40, height: 30 })
+      tips.show(button, () => ({ title: '评论' })); vi.advanceTimersByTime(150)
+      expect(host.querySelector('[role="tooltip"]')?.style.top).toBe('689px')
+      expect(host.querySelector('[role="tooltip"]')?.classList.contains('is-below')).toBe(false)
+    } finally { tips.destroy(); dimensions.mockRestore() }
   })
 })
 
@@ -463,13 +577,11 @@ describe('接入 · 图片功能栏', () => {
     const { view, bar } = buildImageToolbar()
     try {
       expect(bar, '图片工具条').not.toBeNull()
-      for (const label of ['裁剪', '编辑图片说明', '左对齐', '居中对齐', '右对齐', '复制图片链接']) {
+      for (const label of ['裁剪', '编辑图片说明', '左对齐', '居中对齐', '右对齐', '分享图片', '复制图片链接']) {
         const node = bar.querySelector(`[aria-label="${label}"]`)
         expect(node, label).not.toBeNull()
         expect(resolveTarget(node), label).toBe(node)
       }
-      // 分享 / 评论按钮暂时隐藏 UI（不挂节点、不留空位）。
-      expect(bar.querySelector('[aria-label="分享图片"]')).toBeNull()
       expect(bar.querySelector('[aria-label="添加评论"]')).toBeNull()
       const ask = bar.querySelector('[aria-label="问问AI"]')
       expect(ask, '问问AI').not.toBeNull()

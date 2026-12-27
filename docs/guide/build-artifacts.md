@@ -11,15 +11,18 @@
 | `lark-doc/lite` | `dist/lark-doc-lite.esm.js`；整个依赖图排除 KaTeX、Mermaid、Office、Markdown 和高亮实现 | 显式引 `lark-doc/style.css` |
 | `lark-doc/features/*` | `dist/features/*.js`；按需注册 math / mermaid / office / markdown / highlight | math ESM 另引 dist/features/math.css；UMD math 注入样式，保留字体 |
 | `lark-doc/element` 的 import | `dist/lark-doc-element.esm.js`；自定义元素与原生动态 import，供打包器消费 | 随 JS 注入 |
-| `lark-doc/element` 的 require / CDN | `dist/lark-doc-element.umd.min.js` 主 loader + 同目录 `lark-doc-element.runtime.umd.min.js`；浏览器直挂，功能实现从同目录 feature UMD 加载 | 随 runtime 注入 |
+| `lark-doc/element` 的 require / CDN | `dist/lark-doc-element.umd.min.js` 主 loader + 同目录 `lark-doc-element.runtime.umd.min.js`；浏览器直挂，功能实现从同目录 feature UMD 加载 | 独立 `dist/lark-doc-element.css`，由 loader 注入 `<link>` |
+| Element 旧浏览器补丁 | `dist/lark-doc-element.polyfills.umd.min.js`；仅在缺 `Array.at` / `findLast` / `Object.hasOwn` / `replaceAll` / `structuredClone` 时由 loader 主动加载 | 无 |
 | `lark-doc/vue2` / `lark-doc/legacy` | `dist/lark-doc-vue2.{esm,common}.js`；普通 options 对象，渲染仍为原生 DOM | 显式引随包的 `dist/lark-doc.css` |
 | `lark-doc/vue3` / `lark-doc/react` | `dist/lark-doc-{vue3,react}.mjs`；属性、property、事件和方法桥接，需先注册 Element | 不含编辑器样式 |
+| `lark-doc/collab` | `dist/lark-doc-collab.esm.js` / `dist/lark-doc-collab.common.js`；协同依赖保持 external，由宿主提供单例 | 无 |
+| `lark-doc/collab/anchors` | `dist/lark-doc-collab-anchors.esm.js` / `dist/lark-doc-collab-anchors.common.js`；评论锚点 codec 的按需子入口，只在接了评论面板时引 | 无 |
 | `lark-doc/plugin` | `dist/plugin.{mjs,cjs}`；宿主资源构建辅助 | 无 |
 
 
 full 会立即初始化包括 Mermaid 在内的浏览器特性；在 SSR 中将 full / Element 的导入放到客户端生命周期。Node14 构建及 DOM 测试不代表支持无 DOM 渲染。
 
-默认入口的推荐写法始终是 `import { LarkDoc } from 'lark-doc'` 与 `new LarkDoc(options)`。Vue2 options 对象从 `lark-doc/vue2` 引入；当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+默认入口的推荐写法始终是 `import { LarkDoc } from 'lark-doc'` 与 `new LarkDoc(options)`。Vue2 options 对象从 `lark-doc/vue2` 引入；本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。
 
 ## 模块、语法与部署
 

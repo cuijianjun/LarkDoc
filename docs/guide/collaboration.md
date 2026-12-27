@@ -12,7 +12,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 
 ## 介绍
 
-单人编辑可直接使用[快速开始](/guide/getting-started)。当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+单人编辑可直接使用[快速开始](/guide/getting-started)。本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。
 
 </div>
 

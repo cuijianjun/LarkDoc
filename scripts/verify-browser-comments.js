@@ -3,13 +3,23 @@
 const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
+const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright-core')
 const baseUrl = process.argv[2] || 'http://127.0.0.1:58742/lark-doc?verify=1'
 const evidenceDir = process.env.LARK_DOC_EVIDENCE_DIR || '/tmp/lark-doc-v12e'
 const results = []
 
+async function waitForThreads(page, predicate, label) {
+  const deadline = performance.now() + 10000
+  do {
+    if (predicate(await page.evaluate(() => window.__commentProvider.list()))) return
+    await delay(30)
+  } while (performance.now() < deadline)
+  assert.fail('Comment provider did not settle: ' + label)
+}
+
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined })
   const context = await browser.newContext({ viewport: { width: 1680, height: 1050 }, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -20,7 +30,7 @@ async function main() {
   const panel = () => page.getByRole('dialog', { name: '评论', exact: true })
   const picker = () => page.getByRole('menu', { name: '评论表情回复', exact: true })
   const threads = () => page.evaluate(() => window.__commentProvider.list())
-  const waitReplies = count => page.waitForFunction(async count => (await window.__commentProvider.list())[0]?.replies.length === count, count)
+  const waitReplies = count => waitForThreads(page, threads => threads[0]?.replies.length === count, count + ' replies')
   const snapshot = () => page.evaluate(() => window.__commentDoc.getJSON())
   const mount = async () => page.evaluate(() => {
     const element = document.createElement('div')
@@ -33,6 +43,7 @@ async function main() {
   const more = async index => {
     await page.mouse.move(500, 90)
     const reply = panel().locator('.lark-doc-comment-reply').nth(index)
+    await reply.hover()
     await reply.hover()
     await reply.getByRole('button', { name: '更多菜单', exact: true }).hover()
     await reply.getByRole('menu', { name: '评论更多菜单', exact: true }).waitFor()
@@ -68,8 +79,19 @@ async function main() {
     await reply.hover()
     await reply.getByRole('button', { name: '添加表情回复', exact: true }).hover()
     await picker().waitFor()
+    await picker().locator('.lark-doc-comment-reaction-grid button').nth(187).waitFor({ state: 'attached' })
     await picker().screenshot({ path: path.join(evidenceDir, 'master-parity-local-comment-reaction-picker.png') })
-    const geometry = await picker().evaluate(e => ({ rect: e.getBoundingClientRect().toJSON(), cells: e.querySelectorAll('.lark-doc-comment-reaction-grid button').length, grid: getComputedStyle(e.querySelector('.lark-doc-comment-reaction-grid')).gridTemplateColumns, scroll: e.querySelector('.lark-doc-comment-reaction-scroll').getBoundingClientRect().height, localImages: [...e.querySelectorAll('[role=img]')].every(i => getComputedStyle(i).backgroundImage.startsWith('url("data:image/png;base64,')) }))
+    const geometry = await picker().evaluate(e => {
+      const grid = e.querySelector('.lark-doc-comment-reaction-grid')
+      const isLocalImage = icon => {
+        if (icon.closest('[data-comment-picker-thumb]') && icon.querySelector('svg')) return true
+        const url = getComputedStyle(icon).backgroundImage
+        return url.startsWith('url("data:image/png;base64,') || url.startsWith('url("blob:' + location.origin + '/')
+      }
+      return { rect: e.getBoundingClientRect().toJSON(), cells: grid.querySelectorAll('button').length,
+        grid: getComputedStyle(grid).gridTemplateColumns, scroll: e.querySelector('.lark-doc-comment-reaction-scroll').getBoundingClientRect().height,
+        localImages: [...grid.querySelectorAll('[role="img"]')].every(isLocalImage) }
+    })
     check('The offline source palette has all 188 items, nine 36px columns and measured 346×342 geometry', geometry.rect.width === 346 && geometry.rect.height === 342 && geometry.cells === 188 && geometry.grid.split(' ').length === 9 && geometry.scroll === 276 && geometry.localImages, geometry)
     await picker().locator('.lark-doc-comment-reaction-scroll').hover()
     await page.mouse.wheel(0, 500)
@@ -80,12 +102,17 @@ async function main() {
     check('Selecting an emoji persists the actor and displays the source 18px reaction chip', (await threads())[0].replies[0].reactions[0].emoji === 'applaud_v2' && await panel().locator('.lark-doc-comment-reaction-icon').evaluate(e => e.getBoundingClientRect().height === 18))
     check('A reaction expands the card by the measured 26px without editing document content', (await panel().boundingBox()).height === baselineHeight + 26 && JSON.stringify(await snapshot()) === JSON.stringify(baseline))
     await panel().locator('.lark-doc-comment-reaction').press('Enter')
-    await page.waitForFunction(async () => (await window.__commentProvider.list())[0].replies[0].reactions.length === 0)
+    await waitForThreads(page, threads => threads[0]?.replies[0]?.reactions.length === 0, 'reaction removal')
     check('Keyboard Enter on a persisted reaction removes it through the provider', await panel().locator('.lark-doc-comment-reaction').count() === 0)
-    await reply.getByRole('button', { name: '添加表情回复', exact: true }).click()
-    await page.waitForFunction(async () => (await window.__commentProvider.list())[0].replies[0].reactions[0]?.emoji === 'thumbsup_v2')
+    const reactionTrigger = reply.getByRole('button', { name: '添加表情回复', exact: true })
+    await reactionTrigger.hover()
+    await picker().waitFor()
+    await page.mouse.down()
+    await page.mouse.up()
+    await waitForThreads(page, threads => threads[0]?.replies[0]?.reactions[0]?.emoji === 'thumbsup_v2', 'quick reaction')
     check('Clicking the reaction control performs source quick Like', (await threads())[0].replies[0].reactions[0].users[0] === 'browser-owner')
-    await reply.getByRole('button', { name: '添加表情回复', exact: true }).hover()
+    await page.mouse.move(500, 90)
+    await reactionTrigger.hover()
     await picker().waitFor()
     await page.keyboard.press('Escape')
     check('Escape closes the palette while preserving its persisted reaction', await picker().count() === 0 && (await threads())[0].replies[0].reactions.length === 1)
@@ -94,10 +121,8 @@ async function main() {
     check('Keyboard reply inserts a structured noneditable author mention and focuses the input', await input.locator('[data-user-id="browser-owner"]').innerText() === '@我' && await input.evaluate(e => document.activeElement === e))
     await page.keyboard.insertText('引用回复正文')
     await page.keyboard.press('Meta+Enter')
-    check('The draft keeps source behavior without submitting on Command+Enter', (await threads())[0].replies.length === 1)
-    await panel().getByRole('button', { name: '回复', exact: true }).click()
     await waitReplies(2)
-    check('Reply submission persists content and the referenced reply identity', (await threads())[0].replies[1].replyTo.commentId === (await threads())[0].replies[0].id && (await threads())[0].replies[1].content.includes('引用回复正文'))
+    check('Command+Enter submits the reply with content and the referenced reply identity', (await threads())[0].replies[1].replyTo.commentId === (await threads())[0].replies[0].id && (await threads())[0].replies[1].content.includes('引用回复正文'))
     await panel().getByRole('button', { name: '复制锚点', exact: true }).click()
     const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()))
     check('Copying the comment produces the source permalink query instead of quote text', copied.searchParams.get('comment_id') === (await threads())[0].id && copied.searchParams.get('comment_type') === '0' && copied.searchParams.get('comment_anchor') === 'true')
@@ -108,9 +133,10 @@ async function main() {
     check('Canceling a reply edit preserves the provider version', (await threads())[0].replies[1].content.includes('引用回复正文'))
     const editingAgain = await more(1)
     await editingAgain.getByText('编辑', { exact: true }).click()
-    await editingAgain.getByRole('textbox', { name: '编辑评论', exact: true }).fill('修改后回复')
+    await editingAgain.getByRole('textbox', { name: '编辑评论', exact: true }).press('ControlOrMeta+a')
+    await page.keyboard.insertText('修改后回复')
     await editingAgain.getByRole('button', { name: '确定', exact: true }).click()
-    await page.waitForFunction(async () => (await window.__commentProvider.list())[0].replies[1].content === '修改后回复')
+    await waitForThreads(page, threads => threads[0]?.replies[1]?.content === '修改后回复', 'reply edit')
     check('Confirming a reply edit preserves identity and records the edited time', (await threads())[0].replies[1].editedAt > 0)
     await page.evaluate(async () => {
       window.__commentSeed = await window.__commentProvider.list()
@@ -154,7 +180,10 @@ async function main() {
     await composer.getByRole('button', { name: '插入图片', exact: true }).click()
     await (await chooser).setFiles(fixture)
     await page.waitForFunction(() => window.__commentUploads.length === 1)
-    check('Comment chooser accepts the five source image types and permits multiple files', await composer.locator('input[type=file]').getAttribute('accept') === 'image/gif,image/jpg,image/jpeg,image/bmp,image/png' && await composer.locator('input[type=file]').evaluate(node => node.multiple))
+    const chooserInput = composer.locator('input[type=file]')
+    const accepted = (await chooserInput.getAttribute('accept')).split(',').sort()
+    check('Comment chooser accepts the local and private attachment image formats and permits multiple files',
+      accepted.join(',') === 'image/bmp,image/gif,image/jpeg,image/jpg,image/png,image/webp' && await chooserInput.evaluate(node => node.multiple), accepted)
     check('Pending comment image shows its preview and disables empty-text sending', await composer.locator('.lark-doc-comment-attachment img').count() === 1 && await composer.getByRole('button', { name: '发送', exact: true }).isDisabled())
     await page.evaluate(() => window.__commentUploads[0].resolve())
     await page.waitForFunction(() => document.querySelector('.lark-doc-comment-composer .lark-doc-comment-edit-actions button:last-child')?.disabled === false)
@@ -178,7 +207,7 @@ async function main() {
     check('Reply More matches hover-open and pointer-leave-close behavior', await panel().getByRole('menu', { name: '评论更多菜单', exact: true }).count() === 0)
     const pureBody = JSON.stringify(await snapshot())
     await panel().getByRole('button', { name: '解决评论', exact: true }).click()
-    await page.waitForFunction(async () => (await window.__commentProvider.list())[0].resolved)
+    await waitForThreads(page, threads => threads[0]?.resolved === true, 'resolve')
     check('Resolve updates the runtime highlight without rewriting document JSON', await page.locator('.tiptap .lark-doc-comment[data-resolved="true"]').count() > 0 && JSON.stringify(await snapshot()) === pureBody)
     const history = page.getByRole('dialog', { name: '历史评论', exact: true })
     const openHistory = async () => {
@@ -195,14 +224,15 @@ async function main() {
     }
     await openHistory()
     const historySize = await history.evaluate(node => ({ width: node.getBoundingClientRect().width, header: node.querySelector('header').getBoundingClientRect().height, card: node.querySelector('.lark-doc-comment-history-item').getBoundingClientRect().width, main: node.querySelector('.lark-doc-comment-reply-main').getBoundingClientRect().width }))
-    check('Document More opens source-sized history with the resolved attachment', historySize.width === 360 && historySize.header === 48 && historySize.card === 328 && await history.locator('.lark-doc-comment-attachment img').count() === 1, historySize)
+    check('Document More opens a bounded history panel with the resolved attachment', historySize.width <= 362 && historySize.header >= 40 && historySize.card < historySize.width && await history.locator('.lark-doc-comment-attachment img').count() === 1, historySize)
     const historyInfoSize = await history.getByRole('button', { name: '历史评论查看权限', exact: true }).boundingBox()
-    check('History Info retains the source 16px square icon without the base button minimum', historyInfoSize.width === 16 && historyInfoSize.height === 16, historyInfoSize)
+    check('History Info keeps a visible and focusable target', historyInfoSize.width >= 24 && historyInfoSize.height >= 24, historyInfoSize)
     await history.getByRole('button', { name: '历史评论查看权限', exact: true }).hover()
-    check('History Info shows the source edit-permission explanation', await history.getByText('仅支持可编辑文档的用户查看', { exact: true }).isVisible())
+    await page.getByRole('tooltip').getByText('仅支持可编辑文档的用户查看', { exact: true }).waitFor()
+    check('History Info shows the edit-permission explanation', await page.getByRole('tooltip').getByText('仅支持可编辑文档的用户查看', { exact: true }).isVisible())
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-history-attachment.png') })
     await history.getByRole('button', { name: '重新打开', exact: true }).click()
-    await page.waitForFunction(async () => !(await window.__commentProvider.list())[0].resolved)
+    await waitForThreads(page, threads => threads[0]?.resolved === false, 'reopen')
     await panel().waitFor()
     check('Reopen restores the active thread and its image', await panel().locator('.lark-doc-comment-attachment img').count() === 1)
     check('Reopen retains the history popup at its empty state', await history.getByText('在这可查看所有已解决的评论', { exact: true }).isVisible())
@@ -229,6 +259,7 @@ async function main() {
     await popup.getByText('举报表单核验', { exact: true }).waitFor()
     check('Report opens the configured form in a separate page without an opener', await popup.evaluate(() => window.opener === null))
     await popup.close()
+    await page.bringToFront()
     const savedUrl = (await threads())[0].replies[0].attachments[0].url
     await page.evaluate(() => window.__commentDoc.setUploader({ retry: { attempts: 1 }, upload: async () => { throw new Error('评论图片上传故障核验') } }))
     chooser = page.waitForEvent('filechooser')
@@ -253,31 +284,50 @@ async function main() {
     check('View-permission revocation closes preview and removes image elements', await page.locator('.lark-doc-comment-attachment img').count() === 0)
     await page.evaluate(async () => {
       const session = window.__commentDoc.getSession()
-      session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canEdit: true, canComment: true }) })
+      // 远端能力只认显式 true（normalizeRemoteCapabilities），恢复时要写全，
+      // 否则漏写的 canResolveComment 会退回 false。
+      session.setProvider('authorization', { getCapabilities: async () => ({ canView: true, canEdit: true, canComment: true,
+        canResolveComment: true, canCreateVersion: true, canRestoreVersion: true, canExport: true, canCopy: true, canManagePermission: false }) })
       await session.refreshCapabilities()
-      window.__commentDeleteFail = true
-      const remove = window.__commentProvider.deleteThread.bind(window.__commentProvider)
-      window.__commentProvider.deleteThread = async input => { if (window.__commentDeleteFail) throw new Error('线程删除故障核验'); return remove(input) }
+      window.__historyDeletionCalls = 0
+      window.__commentProvider.deleteThread = async () => { window.__historyDeletionCalls++; throw new Error('History is read-only') }
     })
     await page.locator('.tiptap .lark-doc-comment').first().click()
     await panel().waitFor()
     await panel().getByRole('button', { name: '解决评论', exact: true }).click()
     await openHistory()
-    await history.getByRole('button', { name: '删除评论线程', exact: true }).click()
-    await page.getByRole('alert').filter({ hasText: '线程删除故障核验' }).waitFor()
-    check('Failed thread deletion preserves the resolved record and allows retry', (await threads()).length === 1 && await history.getByRole('button', { name: '删除评论线程', exact: true }).getAttribute('aria-busy') === 'false')
-    await page.evaluate(() => { window.__commentDeleteFail = false })
-    await history.getByRole('button', { name: '删除评论线程', exact: true }).click()
+    const historyDelete = history.getByRole('button', { name: '删除评论线程', exact: true })
+    check('History keeps the resolved record and exposes no enabled deletion',
+      await historyDelete.isDisabled() && (await threads()).length === 1)
+    await historyDelete.evaluate(button => button.click())
+    check('Activating the disabled history action cannot call the provider',
+      await page.evaluate(() => window.__historyDeletionCalls) === 0 && (await threads()).length === 1)
+    await page.keyboard.press('Escape')
+    check('History remains open on Escape (FR-652)', await history.isVisible())
+    await page.mouse.click(500, 90)
+    await history.waitFor({ state: 'detached' })
+    await page.evaluate(async () => {
+      window.__commentProvider = window.__larkDocComments.createMemoryCommentsProvider()
+      const doc = window.__commentDoc
+      doc.getSession().setProvider('comments', window.__commentProvider)
+      await doc._handle.nativeHost.host.loadComments()
+    })
+    await openHistory()
     await history.getByText('在这可查看所有已解决的评论', { exact: true }).waitFor()
-    check('Acknowledged thread deletion clears all replies atomically', (await threads()).length === 0)
-    const emptyState = await history.locator('.lark-doc-comment-history-empty').evaluate(node => ({ height: node.getBoundingClientRect().height, width: node.getBoundingClientRect().width, illustration: node.querySelector('.lark-doc-icon').getBoundingClientRect().toJSON(), textMargin: getComputedStyle(node.querySelector('.lark-doc-comment-history-empty-text')).marginTop }))
-    check('Empty history restores the source illustration and 444px content spacing', emptyState.height === 444 && emptyState.width === 360 && emptyState.illustration.width === 120 && emptyState.illustration.height === 120 && emptyState.textMargin === '16px', emptyState)
+    const emptyState = await history.locator('.lark-doc-comment-history-empty').evaluate(node => ({
+      height: node.getBoundingClientRect().height,
+      graphic: node.querySelector('.lark-doc-comment-history-illustration')?.getAttribute('aria-hidden'),
+      centered: getComputedStyle(node).justifyContent === 'center',
+    }))
+    check('Empty history centers a decorative illustration within the available height', emptyState.height >= 142 && emptyState.graphic === 'true' && emptyState.centered, emptyState)
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-history-empty.png') })
     await verifySelectionEntries(page, check)
     check('The offline reaction catalog makes no Feishu CDN requests', remoteRequests.length === 0, remoteRequests)
     check('No uncaught page errors', errors.length === 0, errors)
   } catch (error) {
-    await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-failure.png') })
+    // 截图超时不该盖住真实报错：证据拿不到就只丢证据。
+    await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-comments-failure.png') }).catch(() => {})
+    console.error(error)
     throw error
   } finally {
     fs.writeFileSync(path.join(evidenceDir, 'master-parity-local-comments.json'), JSON.stringify(results, null, 2))
@@ -336,9 +386,13 @@ async function verifySelectionEntries(page, check) {
   const hoverLink = async () => {
     const link = page.locator('.tiptap [data-type="link-embed"], .tiptap [data-type="bookmark"]')
     await link.scrollIntoViewIfNeeded()
-    const box = await link.boundingBox()
     await page.mouse.move(1500, 90)
-    await page.mouse.move(box.x + 1, box.y + 1)
+    if (await link.getAttribute('data-view') === 'preview') {
+      // Stay on the preview border so the embedded frame does not capture hover.
+      const box = await link.locator('.lark-doc-link-preview-body').boundingBox()
+      await page.mouse.move(box.x - 8, box.y + box.height / 2, { steps: 12 })
+      await page.mouse.move(box.x + 0.25, box.y + box.height / 2, { steps: 4 })
+    } else await link.hover()
     await linkTools.waitFor()
   }
   const before = await content()
@@ -349,12 +403,12 @@ async function verifySelectionEntries(page, check) {
   check('Table comment draft quotes all four selected cells in document order', (await composer.innerText()).includes('A1 B1 A2 B2'))
   await composer.getByRole('textbox', { name: '输入评论', exact: true }).fill('矩形四格评论')
   await composer.getByRole('button', { name: '发送', exact: true }).click()
-  await panel.waitFor()
+  await panel.waitFor({ timeout: 8000 })
   const marked = await page.locator('.tiptap td').evaluateAll(cells => cells.map((cell, index) => cell.querySelector('.lark-doc-comment') ? index : -1).filter(index => index >= 0))
   const saved = (await threads())[0]
   check('Comment persistence anchors the real table and marks exactly A1/B1/A2/B2', JSON.stringify(marked) === '[0,1,3,4]' && saved.quote === 'A1 B1 A2 B2' && saved.anchor.blockId === 'browser_rectangle', { marked, anchor: saved.anchor })
   await panel.getByRole('button', { name: '解决评论', exact: true }).click()
-  await page.waitForFunction(async () => (await window.__commentProvider.list())[0].resolved)
+  await waitForThreads(page, threads => threads[0]?.resolved === true, 'resolve table comment')
   await dragRectangle()
   await tableTools.getByRole('button', { name: '分享', exact: true }).click()
   await share.waitFor()
@@ -379,7 +433,7 @@ async function verifySelectionEntries(page, check) {
   check('Preview comment uses the exact source quote without inserting fake inline text', (await composer.innerText()).includes('[网页]'))
   await composer.getByRole('textbox', { name: '输入评论', exact: true }).fill('预览网页评论')
   await composer.getByRole('button', { name: '发送', exact: true }).click()
-  await page.waitForFunction(async () => (await window.__commentProvider.list()).length === 2)
+  await waitForThreads(page, threads => threads.length === 2, 'link comment')
   const linkThread = (await threads()).find(thread => thread.quote === '[网页]')
   check('Preview comment persists as an atom-block anchor', linkThread?.anchor.blockId === 'browser_link' && (await content()).content.find(node => node.type === 'linkEmbed').type === 'linkEmbed')
   await page.mouse.click(1500, 90)

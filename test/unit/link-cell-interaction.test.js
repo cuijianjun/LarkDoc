@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
+/* global globalThis */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Editor } from '@tiptap/core'
+import { Editor, getSchema } from '@tiptap/core'
+import { Table } from '@tiptap/extension-table'
+import { createRequire } from 'module'
 import { CellSelection, selectedRect } from '@tiptap/pm/tables'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import tableTools from '../../src/components/lark-doc/editor/tableToolsUiMixin'
 import linkTools from '../../src/components/lark-doc/editor/linkToolsUiMixin'
 import { createLinkTools } from '../../src/ui/linkTools'
+import { createDocumentSession } from '../../src/session/DocumentSession'
 import { serializeMarkdown } from '../../src/utils/export/markdown'
 import { sanitizeHTML, validateDocument } from '../../src/core/documentOperations'
 import toolbarMenus from '../../src/components/lark-doc/editor/toolbarMenusMixin'
@@ -18,42 +22,13 @@ import { createCommandMenu } from '../../src/ui/commandMenu'
 import { filterCommands } from '../../src/core/commands'
 import commandMenu from '../../src/components/lark-doc/editor/commandMenuMixin'
 import blockHandleUi from '../../src/components/lark-doc/editor/blockHandleUiMixin'
-
-describe('shared link popover viewport bounds', () => {
-  it.each([true, false])('fits the real popup height and follows viewport resize (application=%s)', application => {
-    const width = Object.getOwnPropertyDescriptor(window, 'innerWidth')
-    const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')
-    Object.defineProperty(window, 'innerWidth', { value: 420, configurable: true })
-    Object.defineProperty(window, 'innerHeight', { value: 240, configurable: true })
-    const host = document.createElement('div'); document.body.appendChild(host)
-    const ui = createEmbedDialog({ host })
-    ui.el.getBoundingClientRect = () => ({ left: 9, top: 210, right: 549, bottom: 410, width: 540, height: 200 })
-    try {
-      ui.update({ open: true, application, title: '链接预览', position: { left: '9px', top: '210px' } })
-      expect([...ui.el.querySelectorAll('footer button')].map(button => button.textContent)).toEqual(['确认'])
-      expect(parseFloat(ui.el.style.maxWidth)).toBeLessThanOrEqual(406)
-      expect(parseFloat(ui.el.style.top) + 200).toBeLessThanOrEqual(233)
-      Object.defineProperty(window, 'innerWidth', { value: 320, configurable: true })
-      Object.defineProperty(window, 'innerHeight', { value: 180, configurable: true })
-      window.dispatchEvent(new Event('resize'))
-      expect(parseFloat(ui.el.style.maxWidth)).toBeLessThanOrEqual(306)
-      expect(parseFloat(ui.el.style.maxHeight)).toBeLessThanOrEqual(166)
-      ui.update({ open: false })
-      const before = ui.el.style.cssText
-      window.dispatchEvent(new Event('resize'))
-      expect(ui.el.style.cssText).toBe(before)
-    } finally {
-      ui.destroy(); host.remove()
-      Object.defineProperty(window, 'innerWidth', width)
-      Object.defineProperty(window, 'innerHeight', height)
-    }
-  })
-})
 import { createTooltip } from '../../src/ui/tooltip'
-import { createBubbleBar } from '../../src/ui/bubbleBar'
 import { createDiagramMenu } from '../../src/ui/diagramMenu'
 import viewModes from '../../src/components/lark-doc/editor/viewModesMixin'
 import { createSearchPanel } from '../../src/ui/searchPanel'
+import calloutColor from '../../src/components/lark-doc/editor/calloutColorMixin'
+import blockMenu from '../../src/components/lark-doc/editor/blockMenuMixin'
+import blockHandle from '../../src/components/lark-doc/editor/blockHandleMixin'
 
 const editors = []
 function editor(content, config, options = {}) {
@@ -62,6 +37,61 @@ function editor(content, config, options = {}) {
   return value
 }
 afterEach(() => editors.splice(0).forEach(value => value.destroy()))
+
+it('moves the current block with the advertised shortcuts and follows it with the caret', () => {
+  const ed = editor('<p>Alpha</p><p>Bravo</p><p>Charlie</p>')
+  const host = {
+    ...blockMenu.methods, ...blockHandle.methods,
+    editor: ed, writable: () => true, featureEnabled: () => true, closeBlockMenu() {},
+  }
+  ed.commands.setTextSelection(10)
+  const arrow = (key, options = {}) => {
+    const event = new KeyboardEvent('keydown', { key, ctrlKey: true, shiftKey: true, cancelable: true, ...options })
+    Object.defineProperty(event, 'target', { value: ed.view.dom })
+    commandMenu.methods.onEditorKeydown.call(host, event)
+    return event.defaultPrevented
+  }
+  expect(arrow('ArrowUp')).toBe(true)
+  expect(ed.state.doc.textContent).toBe('BravoAlphaCharlie')
+  expect(ed.state.selection.$from).toMatchObject({ parentOffset: 2 })
+  expect(ed.state.selection.$from.parent.textContent).toBe('Bravo')
+  expect(arrow('ArrowUp')).toBe(false)
+  expect(arrow('ArrowDown', { isComposing: true })).toBe(false)
+  expect(arrow('ArrowDown')).toBe(true)
+  expect(ed.state.doc.textContent).toBe('AlphaBravoCharlie')
+  expect(ed.state.selection.$from.parent.textContent).toBe('Bravo')
+  host.writable = () => false
+  expect(arrow('ArrowDown')).toBe(false)
+})
+
+it('toggles the last chosen background on the current text selection with the documented shortcut', () => {
+  const ed = editor('<p>alpha beta</p>')
+  const color = '#fbd0d0'
+  const host = {
+    ...calloutColor.methods,
+    editor: ed, writable: () => true, featureEnabled: () => true, bubbleHighlightAllowed: true,
+    appliedTextStyle: {}, colorPaletteOpen: 'textBackground', colorPaletteIsText: true,
+    rememberSelection() {}, addRecentTextColor() {},
+    run: (command, value) => ed.commands[command](value),
+  }
+  ed.commands.setTextSelection({ from: 1, to: 6 })
+  host.applyColorPalette(color)
+  ed.commands.setTextSelection({ from: 7, to: 11 })
+  const shortcut = (options = {}) => {
+    const event = new KeyboardEvent('keydown', { key: '˙', code: 'KeyH', metaKey: true, altKey: true, cancelable: true, ...options })
+    Object.defineProperty(event, 'target', { value: ed.view.dom })
+    commandMenu.methods.onEditorKeydown.call(host, event)
+    return event.defaultPrevented
+  }
+  expect(shortcut()).toBe(true)
+  expect(ed.isActive('textStyle', { backgroundColor: color })).toBe(true)
+  expect(shortcut()).toBe(true)
+  expect(ed.isActive('textStyle', { backgroundColor: color })).toBe(false)
+  expect(ed.state.selection).toMatchObject({ from: 7, to: 11 })
+  expect(shortcut({ isComposing: true })).toBe(false)
+  host.writable = () => false
+  expect(shortcut()).toBe(false)
+})
 
 it('search input preserves native Ctrl+Cmd+F while retaining single-modifier find shortcuts', () => {
   const host = document.createElement('div'), onTab = vi.fn()
@@ -90,15 +120,120 @@ function hostFor(ed) {
   return host
 }
 
+describe('正文应用引用悬浮预览', () => {
+  const sheet = 'https://tenant.feishu.cn/sheets/Abc123'
+  const base = 'https://www.feishu.cn/base/Def456?table=tbl123&view=vew123'
+  const ordinary = 'https://feishu.cn.example.test/sheets/Abc123'
+  const board = { status: 'ready', kind: 'board', columns: [{ title: '进行中', cards: ['核对库存'] }], updatedAt: '2026-11-28T02:30:00Z' }
+  const table = { status: 'ready', kind: 'table', headers: ['商品', '库存'], rows: [['商品甲', 0], ['<img src=x>', null]], updatedAt: '2026-11-28T03:00:00Z' }
+
+  async function withPreview(provider, run, config) {
+    const host = hostFor(editor(`<p><a href="${sheet}">任务看板</a> <a href="${base.replace('&', '&amp;')}">经营商品分析</a> <a href="${ordinary}">普通链接</a></p>`, config))
+    const panelHost = document.body.appendChild(document.createElement('div'))
+    host.$refs = { panelHost }
+    host.larkDocConfig = config
+    host.session = createDocumentSession({ tenantId: 'tenant', documentId: 'source', user: { id: 'reader' }, capabilities: { canView: true }, providers: { appPreview: provider } })
+    host.mountLinkTools()
+    const hover = index => host.onLinkMouseOver({ target: host.editor.view.dom.querySelectorAll('a')[index] })
+    const card = () => panelHost.querySelector('.lark-doc-app-link-preview')
+    try { await run({ host, panelHost, hover, card }) }
+    finally {
+      host.destroyLinkTools()
+      try { await host.session.dispose() }
+      finally { panelHost.remove() }
+    }
+  }
+
+  it('renders authorized board and table content with timestamps and preserves ordinary tools', async () => {
+    const provider = vi.fn(({ kind }) => kind === 'sheet' ? board : table)
+    await withPreview(provider, async ({ panelHost, hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('正在加载预览')
+      await vi.waitFor(() => expect(card().querySelector('li')?.textContent).toBe('核对库存'))
+      expect(card().querySelector('footer').textContent).toContain('最后更新时间：')
+      expect(provider).toHaveBeenCalledWith(expect.objectContaining({ url: sheet, kind: 'sheet', tenantId: 'tenant', documentId: 'source', principalId: 'reader' }))
+      hover(1)
+      await vi.waitFor(() => expect(card().querySelector('table tbody').rows).toHaveLength(2))
+      expect(card().querySelector('tbody').rows[0].cells[1].textContent).toBe('0')
+      expect(card().querySelector('img')).toBeNull()
+      expect(card().querySelector('a').href).toBe(base)
+      expect(provider).toHaveBeenLastCalledWith(expect.objectContaining({ url: base, kind: 'bitable' }))
+      hover(2)
+      expect(card()).toBeNull()
+      expect(panelHost.querySelector('button[aria-label="编辑链接"]').hidden).toBe(false)
+      expect(provider).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('distinguishes a missing provider, target permission denial and a stale request', async () => {
+    let resolve
+    const provider = vi.fn(({ kind }) => kind === 'sheet' ? new Promise(done => { resolve = done }) : { status: 'denied', columns: board.columns })
+    await withPreview(null, async ({ host, hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('暂无可用预览')
+      host.session.setProvider('appPreview', provider)
+      host.refreshLinkTools()
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+      hover(1)
+      expect(provider.mock.calls[0][0].signal.aborted).toBe(true)
+      resolve(board)
+      await vi.waitFor(() => expect(card().textContent).toContain('你没有权限查看此内容'))
+      expect(card().textContent).not.toContain('核对库存')
+      expect(card().querySelector('footer').hidden).toBe(true)
+      host.closeLinkTools()
+      expect(card()).toBeNull()
+    })
+  })
+
+  it('discards a pending response after the viewer changes and returns', async () => {
+    let resolve
+    const provider = vi.fn(() => new Promise(done => { resolve = done }))
+    await withPreview(provider, async ({ host, hover, card }) => {
+      hover(0)
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+      host.session.user = { id: 'other-reader' }
+      host.session.user = { id: 'reader' }
+      resolve(board)
+      await vi.waitFor(() => expect(card()).toBeNull())
+      expect(provider.mock.calls[0][0].signal.aborted).toBe(true)
+    })
+  })
+
+  it('keeps preview requests within the editor network policy', async () => {
+    const provider = vi.fn(() => board)
+    await withPreview(provider, async ({ hover, card }) => {
+      hover(0)
+      expect(card().textContent).toContain('暂无可用预览')
+      expect(card().querySelector('a').href).toBe(sheet)
+      await Promise.resolve()
+      expect(provider).not.toHaveBeenCalled()
+    }, { network: { mode: 'offline' } })
+  })
+
+  it('clears existing content when the editor changes to offline mode', async () => {
+    const provider = vi.fn(() => board)
+    await withPreview(provider, async ({ host, hover, card }) => {
+      hover(0)
+      await vi.waitFor(() => expect(card().textContent).toContain('核对库存'))
+      host.larkDocConfig = { network: { mode: 'offline' } }
+      host.refreshLinkTools()
+      expect(card().textContent).toContain('暂无可用预览')
+      expect(card().textContent).not.toContain('核对库存')
+      expect(provider).toHaveBeenCalledOnce()
+    })
+  })
+})
+
 describe('公开LinkEmbed卡片元数据闭环', () => {
   const href = 'https://example.test/page'
   const meta = { title: '网站真实标题', desc: '网站摘要', favicon: 'https://images.example.test/icon.png', cover: 'https://images.example.test/cover.png' }
   const content = (attrs = {}) => ({ type: 'doc', content: [{ type: 'linkEmbed', attrs: { href, view: 'card', blockId: 'public_link_card', ...attrs } }] })
-  it('命令保留cardMeta，渲染缓存的标题摘要与媒体，HTML往返不丢失', () => {
+  it('命令保留cardMeta，渲染缓存的标题摘要与媒体，HTML往返不丢失', async () => {
     const ed = editor('<p></p>')
     const cardMeta = JSON.stringify(meta)
     expect(ed.commands.setLinkEmbed({ href, view: 'card', title: '原始链接文字', cardMeta })).toBe(true)
     expect(ed.state.doc.firstChild.attrs.cardMeta).toBe(cardMeta)
+    await vi.dynamicImportSettled()
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-title')?.textContent).toBe(meta.title)
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-summary')?.textContent).toBe(meta.desc)
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-icon')?.style.backgroundImage).toContain(meta.favicon)
@@ -121,8 +256,9 @@ describe('公开LinkEmbed卡片元数据闭环', () => {
     expect(restored.state.doc.firstChild.attrs.cardMeta).toBe(JSON.stringify(meta))
     expect(restored.state.doc.firstChild.childCount).toBe(0)
   })
-  it('缓存媒体逐项遵守离线策略，保留纯文字卡片', () => {
+  it('缓存媒体逐项遵守离线策略，保留纯文字卡片', async () => {
     const ed = editor(content({ cardMeta: JSON.stringify(meta) }), { network: { mode: 'offline' } })
+    await vi.dynamicImportSettled()
     expect(ed.view.dom.querySelector('.lark-doc-bookmark-title')?.textContent).toBe(meta.title)
     expect(ed.view.dom.querySelector('[style*="images.example.test"]')).toBeNull()
     expect(ed.state.doc.firstChild.attrs.cardMeta).toBe(JSON.stringify(meta))
@@ -321,18 +457,18 @@ describe('v12e link and cell interactions', () => {
     const hoverEvent = kind === 'slash' ? 'mousemove' : 'mouseenter'
     if (kind === 'slash') {
       template.dispatchEvent(new MouseEvent('mouseenter'))
-      expect(menu.submenuEl).toBeNull()
+      expect(menu.el.querySelector('.lark-doc-command-submenu')).toBeNull()
       expect(menu.el.querySelector('button.active')?.dataset.commandId).toBe('paragraph')
     }
     template.dispatchEvent(new MouseEvent(hoverEvent))
-    expect(menu.submenuEl).not.toBeNull()
+    expect(menu.el.querySelector('.lark-doc-command-submenu')).not.toBeNull()
     ordinary.dispatchEvent(new MouseEvent(hoverEvent))
-    expect(menu.submenuEl).toBeNull()
+    expect(menu.el.querySelector('.lark-doc-command-submenu')).toBeNull()
     template.focus(); ordinary.focus()
-    expect(menu.submenuEl).toBeNull()
+    expect(menu.el.querySelector('.lark-doc-command-submenu')).toBeNull()
     template.dispatchEvent(new MouseEvent(hoverEvent))
     menu.update({ activeId: 'callout', activeIndex: items.findIndex(item => item.id === 'callout') })
-    expect(menu.submenuEl).toBeNull()
+    expect(menu.el.querySelector('.lark-doc-command-submenu')).toBeNull()
     menu.destroy(); host.remove()
   })
   it('模板条目原地更新会清除旧子菜单且重新打开显示新列表', () => {
@@ -341,12 +477,12 @@ describe('v12e link and cell interactions', () => {
     menu.update({ open: true, kind: 'plus', items: filterCommands('', 'plus'), templates })
     const trigger = menu.el.querySelector('[data-command-id="template"]')
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
-    expect(menu.submenuEl.textContent).toContain('旧模板')
+    expect(menu.el.querySelector('.lark-doc-command-submenu').textContent).toContain('旧模板')
     templates[0] = { id: 'two', label: '新模板' }
     menu.update({ templates })
-    expect(menu.submenuEl).toBeNull()
+    expect(menu.el.querySelector('.lark-doc-command-submenu')).toBeNull()
     trigger.dispatchEvent(new MouseEvent('mouseenter'))
-    expect(menu.submenuEl.textContent).toContain('新模板')
+    expect(menu.el.querySelector('.lark-doc-command-submenu').textContent).toContain('新模板')
     menu.destroy(); host.remove()
   })
 
@@ -376,89 +512,26 @@ describe('v12e link and cell interactions', () => {
     menu.destroy(); host.remove()
   })
 
-  it('v58 划词对齐子菜单无CSS或原生tips，禁用原因保留在无障碍说明', () => {
-    const host = document.createElement('div'); document.body.append(host)
-    const ui = createBubbleBar(host, { config: { blockStyle: true, marks: [] } })
-    try {
-      ui.update({ left: 100, top: 100, alignOpen: true, alignItems: ['左', '居中', '右', '两端'].map((name, index) => ({ name, tooltip: name + '对齐快捷键', active: index === 0 })), canIncrease: false, canDecrease: false, increaseTooltip: '前面没有可缩进父块', decreaseTooltip: '已经没有缩进' })
-      const panel = host.querySelector('.lark-doc-bubble-align-menu')
-      expect(panel.querySelector('[data-tooltip],[title]')).toBeNull()
-      expect(panel.querySelector('button').getAttribute('aria-description')).toContain('对齐快捷键')
-      expect([...panel.querySelectorAll('button:disabled')].every(button => button.getAttribute('aria-description'))).toBe(true)
-    } finally { ui.destroy(); host.remove() }
-  })
-
-  it.each(['menu', 'listbox', 'dialog', 'alertdialog'])('v58 %s弹层内不显示黑色tips且不残留描述关联', role => {
-    vi.useFakeTimers()
-    const host = document.createElement('div'), popup = document.createElement('div'), button = document.createElement('button')
-    document.body.append(host); host.append(popup); popup.append(button); popup.setAttribute('role', role); button.title = 'Arial'
-    button.getBoundingClientRect = () => ({ left: 100, top: 100, width: 50, height: 30 })
-    const tips = createTooltip({ host }); tips.bind(button)
-    try {
-      button.dispatchEvent(new MouseEvent('mouseenter')); vi.advanceTimersByTime(180)
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
-      button.focus(); vi.advanceTimersByTime(180)
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
-      expect(button.hasAttribute('aria-describedby')).toBe(false)
-      expect(button.title).toBe('')
-    } finally { tips.destroy(); host.remove(); vi.useRealTimers() }
-  })
-
-  it('v58 提示等待期间移入弹窗不补挂，弹窗外图标仍保留提示', () => {
-    vi.useFakeTimers()
-    const host = document.createElement('div'), popup = document.createElement('div'), button = document.createElement('button')
-    document.body.append(host); host.append(button, popup); popup.setAttribute('role', 'listbox'); button.title = '加粗'
-    button.getBoundingClientRect = () => ({ left: 100, top: 100, width: 50, height: 30 })
-    const tips = createTooltip({ host })
-    try {
-      tips.show(button); popup.append(button); vi.advanceTimersByTime(180)
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
-      host.append(button); tips.show(button); vi.advanceTimersByTime(180)
-      expect(host.querySelector('[role="tooltip"]').textContent).toBe('加粗')
-      popup.append(button); tips.refresh()
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
-      expect(button.hasAttribute('aria-describedby')).toBe(false)
-    } finally { tips.destroy(); host.remove(); vi.useRealTimers() }
-  })
-
-  it('v59 ➕ 菜单「基础」纯图标格出提示，收起菜单时提示一并收掉', () => {
+  it('代码块和分隔线提示包含快捷键与Markdown，关闭时清除延迟提示', () => {
     vi.useFakeTimers()
     const host = document.createElement('div'); document.body.appendChild(host)
     const menu = createCommandMenu({ host })
     try {
       menu.update({ open: true, kind: 'plus', items: filterCommands('', 'plus') })
-      for (const id of ['code', 'divider']) {
+      for (const [id, markdown, shortcut] of [['code', '``` 空格 或 ``` 代码语言 空格', 'C'], ['divider', '--- 或 ***', 'S']]) {
         const node = menu.el.querySelector(`[data-command-id="${id}"]`)
-        // 「基础」格的中文名由样式表的 `clip-path: inset(50%)` 藏起来 ——
-        // jsdom 不跑样式表，这里内联同一句，等价复现浏览器里的计算值。
-        node.querySelector('.lark-doc-command-label').style.clipPath = 'inset(50%)'
         node.getBoundingClientRect = () => ({ left: 100, top: 120, right: 140, bottom: 150, width: 40, height: 30 })
-        node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-        vi.advanceTimersByTime(200)
-        expect(host.querySelector('[role="tooltip"]').textContent).toBe(node.dataset.tooltipTitle)
-        node.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: menu.el }))
-        expect(host.querySelector('[role="tooltip"]')).toBeNull()
+        node.dispatchEvent(new MouseEvent('mouseenter')); vi.advanceTimersByTime(150)
+        expect(host.querySelector('[role="tooltip"]').textContent).toContain(`Markdown: ${markdown}`)
+        expect(host.querySelector('[role="tooltip"]').textContent).toContain(` + ${shortcut})`)
         expect(node.hasAttribute('title')).toBe(false)
+        expect(node.getAttribute('aria-describedby')).toBe(host.querySelector('[role="tooltip"]').id)
+        node.dispatchEvent(new MouseEvent('mouseleave'))
+        expect(host.querySelector('[role="tooltip"]')).toBeNull()
+        expect(node.hasAttribute('aria-describedby')).toBe(false)
       }
-      // 菜单收起：锚点没了，提示不能留在文档上。
-      const node = menu.el.querySelector('[data-command-id="code"]')
-      node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-      vi.advanceTimersByTime(200)
-      expect(host.querySelector('[role="tooltip"]')).not.toBeNull()
+      menu.el.querySelector('[data-command-id="code"]').dispatchEvent(new MouseEvent('mouseenter'))
       menu.update({ open: false }); vi.advanceTimersByTime(200)
-      expect(host.querySelector('[role="tooltip"]')).toBeNull()
-    } finally { menu.destroy(); host.remove(); vi.useRealTimers() }
-  })
-  it('v59 斜杠菜单与带中文名的项不出提示（名称已经写在行上）', () => {
-    vi.useFakeTimers()
-    const host = document.createElement('div'); document.body.appendChild(host)
-    const menu = createCommandMenu({ host })
-    try {
-      menu.update({ open: true, kind: 'slash', items: filterCommands('', 'slash') })
-      const node = menu.el.querySelector('[data-command-id="code"]')
-      node.getBoundingClientRect = () => ({ left: 100, top: 120, right: 140, bottom: 150, width: 40, height: 30 })
-      node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-      vi.advanceTimersByTime(200)
       expect(host.querySelector('[role="tooltip"]')).toBeNull()
     } finally { menu.destroy(); host.remove(); vi.useRealTimers() }
   })
@@ -523,6 +596,29 @@ describe('v12e link and cell interactions', () => {
     menu.destroy(); host.remove()
   })
 
+  it('inserts a live plus table-size choice and rejects a retired callback', () => {
+    const ed = editor('<p>正文</p>')
+    const host = { editor: ed, menuKind: 'plus', menuOpen: true, writable: () => true, featureEnabled: () => true,
+      larkDocConfig: {}, filteredCommands: filterCommands('', 'plus'), insertTable: vi.fn(), closeCommandMenu: vi.fn(), restoreSelection: vi.fn() }
+    const pick = { id: 'table', tableSize: { rows: 3, cols: 3 } }
+    commandMenu.methods.chooseCommand.call(host, pick)
+    expect(host.insertTable).toHaveBeenCalledWith(3, 3)
+    host.menuOpen = false; commandMenu.methods.chooseCommand.call(host, pick)
+    expect(host.insertTable).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a retired plus table-size callback after switching to the direct slash table action', () => {
+    const ed = editor('<p>/正文</p>'), before = ed.getJSON()
+    const host = { editor: ed, menuKind: 'slash', menuOpen: true, slashMatch: { from: 1, to: 2 }, writable: () => true,
+      featureEnabled: () => true, larkDocConfig: {}, filteredCommands: filterCommands('', 'slash'),
+      insertTable: vi.fn(), closeCommandMenu: vi.fn(), restoreSelection: vi.fn() }
+    commandMenu.methods.chooseCommand.call(host, { id: 'table', tableSize: { rows: 3, cols: 3 } })
+    expect(host.insertTable).not.toHaveBeenCalled()
+    expect(host.restoreSelection).not.toHaveBeenCalled()
+    expect(host.closeCommandMenu).not.toHaveBeenCalled()
+    expect(ed.getJSON()).toEqual(before)
+  })
+
   it('previews and inserts a selected 9x9 plus table size with keyboard access', () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -534,7 +630,10 @@ describe('v12e link and cell interactions', () => {
     expect(grid?.querySelectorAll('button')).toHaveLength(81)
     const cell = grid.querySelector('[data-row="2"][data-col="3"]')
     cell.focus()
-    expect(menu.submenuEl.querySelector('.lark-doc-submenu-picker-head output').textContent).toBe('3 x 2')
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(grid.querySelector('[data-row="3"][data-col="3"]'))
+    cell.focus()
+    expect(menu.el.querySelector('.lark-doc-submenu-picker-head output').textContent).toBe('3 x 2')
     expect(grid.querySelectorAll('.is-preview')).toHaveLength(6)
     cell.click()
     expect(choose).toHaveBeenCalledWith({ id: 'table', tableSize: { rows: 2, cols: 3 } })
@@ -594,6 +693,26 @@ describe('v12e link and cell interactions', () => {
     for (let depth = $from.depth; depth > 0; depth -= 1) if ($from.node(depth).type.name === 'table') { inserted = $from.node(depth); break }
     expect(inserted.childCount).toBe(4)
     expect(inserted.firstChild.childCount).toBe(2)
+  })
+
+  it('validates native table size without changing a dry run, readonly body or disabled feature', () => {
+    const ed = editor('<p>正文</p>'), before = ed.getJSON()
+    expect(ed.can().insertLarkDocTable({ rows: 3, cols: 3 })).toBe(true)
+    expect(ed.getJSON()).toEqual(before)
+    for (const input of [{ rows: 0 }, { cols: -1 }, { rows: 101 }, { cols: 2.5 }, { rows: NaN }]) expect(ed.commands.insertLarkDocTable(input)).toBe(false)
+    expect(ed.getJSON()).toEqual(before)
+    ed.setEditable(false); expect(ed.commands.insertLarkDocTable()).toBe(false)
+    const disabled = editor('<p>原文</p>', { features: { tables: false } })
+    expect(disabled.schema.nodes.table).toBeDefined(); expect(disabled.commands.insertLarkDocTable()).toBe(false)
+  })
+
+  it('preserves the registered schema when adding the native table command', () => {
+    const extensions = createLarkDocExtensions()
+    const standard = getSchema(extensions.map(extension => extension.name === 'table' ? Table.configure({ resizable: true }) : extension))
+    const native = getSchema(extensions)
+    const { serializeMap } = createRequire(import.meta.url)('../../scripts/lib/schema-contract.js')
+    expect(serializeMap(native.spec.nodes)).toEqual(serializeMap(standard.spec.nodes))
+    expect(serializeMap(native.spec.marks)).toEqual(serializeMap(standard.spec.marks))
   })
 
   it('opens the real table block menu from the toolbar and closes it on the next click', () => {
@@ -678,6 +797,22 @@ describe('v12e link and cell interactions', () => {
     ui.destroy()
   })
 
+  it('keeps the focused table button when its selection changes from a row to a column', () => {
+    const ui = createTableTools({ host: document.body })
+    const selection = { open: true, cellKind: 'line', canMergeCell: true }
+    ui.update({ ...selection, headerAxis: 'row' })
+    const more = ui.el.querySelector('[data-cmd="more"]')
+    const originalIcon = more.firstElementChild
+    more.focus()
+    expect(document.activeElement).toBe(more)
+
+    ui.update({ ...selection, headerAxis: 'column' })
+    expect(ui.el.querySelector('[data-cmd="more"]')).toBe(more)
+    expect(more.firstElementChild).toBe(originalIcon)
+    expect(document.activeElement).toBe(more)
+    ui.destroy()
+  })
+
   it('reads alignment from the current cells after formatting, switching cells, undo and mixed selection', () => {
     const ed = editor(tableHTML)
     const host = tableHost(ed)
@@ -714,6 +849,35 @@ describe('v12e link and cell interactions', () => {
     ui.destroy()
   })
 
+  it('keeps eager table visibility independent of optional projection and live editing guards', () => {
+    const ed = editor('<p>outside</p>' + tableHTML), host = tableHost(ed)
+    const p = ed.view.dom.querySelector('td p'), from = ed.view.posAtDOM(p, 0)
+    const anchor = { x: 100, y: 100, placement: 'top' }
+    host.tableTextAnchor = host.tableToolbarAnchor = () => anchor
+    host.tableSelectionAlignment = vi.fn(() => { throw new Error('cold projection must not run') })
+    ed.commands.setTextSelection({ from, to: from + 1 })
+    const baseline = ed.getJSON()
+    expect(host.buildTableToolsVisibility()).toMatchObject({ open: true, anchor, selection: ed.state.selection, cellSelection: false })
+    host.onTableSelectLine('column', 0)
+    expect(host.buildTableToolsVisibility()).toMatchObject({ open: true, anchor, cellKind: 'line', cellSelection: true })
+    expect(host.tableSelectionAlignment).not.toHaveBeenCalled()
+    for (const change of ['readonly', 'writable', 'feature', 'dismissed']) {
+      host.effectiveReadonly = change === 'readonly'
+      host.writable = () => change !== 'writable'
+      host.featureEnabled = () => change !== 'feature'
+      host.tableToolsDismissed = () => change === 'dismissed'
+      expect(host.buildTableToolsVisibility().open, change).toBe(false)
+    }
+    host.effectiveReadonly = false; host.writable = host.featureEnabled = () => true; host.tableToolsDismissed = () => false
+    ed.commands.setTextSelection(from)
+    expect(host.buildTableToolsVisibility().open).toBe(false)
+    ed.commands.setTextSelection({ from: 1, to: 3 })
+    expect(host.buildTableToolsVisibility().open).toBe(false)
+    ed.commands.setTextSelection({ from, to: from + 1 }); host.tableTextAnchor = () => null
+    expect(host.buildTableToolsVisibility().open).toBe(false)
+    expect(ed.getJSON()).toEqual(baseline)
+  })
+
   it.each(['Delete', 'Backspace'])('clears a selected column with %s without deleting its structure', key => {
     const ed = editor(tableHTML)
     const host = tableHost(ed)
@@ -744,6 +908,87 @@ describe('v12e link and cell interactions', () => {
     expect(host.deleteSelectedTableLine()).toBe(true)
     expect(ed.state.doc.firstChild.firstChild.childCount).toBe(1)
     expect(ed.state.doc.textContent).toBe('CF')
+  })
+
+  it('selects only cells contained in a row through a merged column and removes only that row', () => {
+    const ed = editor('<table><tr><td rowspan="3"><p>A</p></td><td><p>B</p></td><td><p>C</p></td></tr><tr><td><p>D</p></td><td><p>E</p></td></tr><tr><td><p>F</p></td><td><p>G</p></td></tr></table>')
+    const host = tableHost(ed)
+    const selected = () => {
+      const cells = []
+      ed.state.selection.forEachCell(node => cells.push(node.textContent))
+      return cells
+    }
+
+    host.onTableSelectLine('row', 0)
+    expect(selected()).toEqual(['B', 'C'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('line')
+    expect(host.tableCellLineFromRect(ed.state.selection)).toEqual({ axis: 'row', index: 0 })
+    expect(ed.commands.setCellAttribute('backgroundColor', '#fbd0d0')).toBe(true)
+    expect(selected()).toEqual(['B', 'C'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('line')
+
+    host.onTableSelectLine('row', 2, { shiftKey: true })
+    expect(selected()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+    host.onTableSelectLine('column', 0)
+    expect(selected()).toEqual(['A'])
+
+    host.onTableSelectLine('row', 0)
+    expect(host.deleteSelectedTableLine()).toBe(true)
+    const table = ed.state.doc.firstChild
+    expect(table.childCount).toBe(2)
+    expect(table.firstChild.firstChild.attrs.rowspan).toBe(2)
+    expect(table.textContent).toBe('ADEFG')
+  })
+
+  it('extends a clipped row selection to the geometric corners when the last corner starts above', () => {
+    const ed = editor('<table><tr><td rowspan="3"><p>A</p></td><td><p>B</p></td><td rowspan="2"><p>C</p></td></tr><tr><td><p>D</p></td></tr><tr><td><p>E</p></td><td><p>F</p></td></tr></table>')
+    const host = tableHost(ed)
+    host.onTableSelectLine('row', 0)
+    host.onTableSelectLine('row', 1, { shiftKey: true })
+    const cells = []
+    ed.state.selection.forEachCell(node => cells.push(node.textContent))
+    expect(cells).toEqual(['B', 'C', 'D'])
+    expect(host.tableCellSelectionKind(ed.state.selection)).toBe('rows')
+  })
+
+  it('excludes an interior vertical merge from row selection, formatting, copy and clear', () => {
+    const ed = editor('<table><tr><td><p>A1</p></td><td rowspan="2"><p>B1B2</p></td><td><p>C1</p></td></tr><tr><td><p>A2</p></td><td><p>C2</p></td></tr></table>')
+    const host = tableHost(ed)
+    const selected = () => {
+      const cells = []
+      ed.state.selection.forEachCell(node => cells.push(node.textContent))
+      return cells
+    }
+
+    host.onTableSelectLine('row', 0)
+    expect(selected()).toEqual(['A1', 'C1'])
+    expect(ed.state.selection.content().content.textBetween(0, ed.state.selection.content().content.size)).toBe('A1C1')
+    expect(ed.commands.setCellAttribute('backgroundColor', '#fbd0d0')).toBe(true)
+    expect(ed.state.doc.firstChild.firstChild.child(1).attrs.backgroundColor).toBeNull()
+    expect(selected()).toEqual(['A1', 'C1'])
+
+    host.onTableSelectLine('row', 1, { shiftKey: true })
+    expect(selected()).toEqual(['A1', 'B1B2', 'C1', 'A2', 'C2'])
+    host.onTableSelectLine('row', 1)
+    expect(selected()).toEqual(['A2', 'C2'])
+    host.onTableSelectLine('row', 0)
+    const clearSelection = () => {
+      const event = new KeyboardEvent('keydown', { key: 'Delete', cancelable: true })
+      Object.defineProperty(event, 'target', { value: ed.view.dom })
+      host.onTableDeleteKeyDown(event)
+    }
+    clearSelection()
+    expect(ed.state.doc.textContent).toBe('B1B2A2C2')
+    expect(ed.commands.undo()).toBe(true)
+    expect(selected()).toEqual(['A1', 'C1'])
+    clearSelection()
+    expect(ed.state.doc.textContent).toBe('B1B2A2C2')
+    expect(ed.view.pasteText('P', new Event('paste'))).toBe(true)
+    const table = ed.state.doc.firstChild
+    expect(table.textContent).toBe('PB1B2PA2C2')
+    expect(table.firstChild.child(1).attrs.rowspan).toBe(2)
+    expect(ed.view.pasteHTML('<table><tr><td>X</td><td>Y</td><td>Z</td></tr></table>', new Event('paste'))).toBe(true)
+    expect(ed.state.doc.firstChild.textContent).toBe('XB1B2ZA2C2')
   })
 
   it('averages only the selected logical columns and preserves other widths across a spanning cell', () => {
@@ -804,9 +1049,10 @@ describe('v12e link and cell interactions', () => {
   it('matches link form confirmation eligibility for blank text and unsafe protocols', () => {
     const ui = createLinkDialog({ host: document.body })
     ui.update({ open: true, text: '', value: 'https://example.com' })
-    expect(ui.el.querySelector('button').disabled).toBe(false)
+    const confirm = [...ui.el.querySelectorAll('button')].find(button => button.textContent === '确认')
+    expect(confirm.disabled).toBe(false)
     ui.update({ text: 'text', value: 'javascript:alert(1)' })
-    expect(ui.el.querySelector('button').disabled).toBe(true)
+    expect(confirm.disabled).toBe(true)
     ui.destroy()
   })
 
@@ -1314,18 +1560,39 @@ describe('v12e link and cell interactions', () => {
     }
   })
 
-  it('removes links but preserves their text for inline and block views', () => {
+  it('removes links but preserves their text for inline and block views', async () => {
     const ed = editor('<p>before <a href="https://example.com">Example</a> after</p>')
     const host = hostFor(ed)
     host._linkTarget = host.linkTargetAt(ed.view.dom.querySelector('a'))
+    const focus = vi.spyOn(ed.view, 'focus')
+    // jsdom has no Range layout; retain real focus while excluding layout-only scrolling.
+    vi.spyOn(ed.view, 'scrollToSelection').mockImplementation(() => {})
+    const outside = document.createElement('input'); document.body.appendChild(outside); outside.focus()
     expect(host.removeHoveredLink()).toBe(true)
+    await vi.waitFor(() => expect(focus).toHaveBeenCalled())
+    expect(document.activeElement).toBe(ed.view.dom)
     expect(ed.state.doc.textContent).toBe('before Example after')
     expect(ed.view.dom.querySelector('a')).toBeNull()
     ed.commands.setLinkEmbed({ href: 'https://example.com', title: 'Block', view: 'card' })
     host._linkTarget = host.linkTargetAt(ed.view.dom.querySelector('[data-type="link-embed"]'))
+    outside.focus()
     expect(host.removeHoveredLink()).toBe(true)
     expect(ed.state.doc.textContent).toContain('Block')
     expect(ed.view.dom.querySelector('[data-type="link-embed"]')).toBeNull()
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(2))
+    expect(document.activeElement).toBe(ed.view.dom)
+    outside.remove()
+  })
+
+  it('strips oversized UTF-16 link titles before schema parsing while preserving a 300-codepoint bookmark title', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `<div data-type="link-embed" data-href="https://example.com" data-title="${'😀'.repeat(50001)}"></div><a href="https://example.com" data-link-title="${'😀'.repeat(50001)}">link</a><div data-type="bookmark" data-url="https://example.com" data-title="${'😀'.repeat(300)}"></div>`
+    const clean = sanitizeHTML(root.innerHTML)
+    root.innerHTML = clean
+    expect(root.querySelector('[data-type="link-embed"]').hasAttribute('data-title')).toBe(false)
+    expect(root.querySelector('a').hasAttribute('data-link-title')).toBe(false)
+    expect(root.querySelector('[data-type="bookmark"]').getAttribute('data-title')).toBe('😀'.repeat(300))
+    expect(() => editor(clean)).not.toThrow()
   })
 
   it('rejects stale hover edits, unsafe URLs, malformed attributes and readonly mutations', () => {

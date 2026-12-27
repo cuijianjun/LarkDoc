@@ -273,8 +273,9 @@ describe('P7-04 trailing debounce', () => {
 })
 
 describe('P7-04 selection pacing', () => {
-  it('collapses 200 selection updates into a single layout pass', () => {
+  it.each([false, true])('collapses 200 selection updates into one layout pass with handle hovering=%s', hovering => {
     const { self, frame, calls } = selectionHost()
+    self.handleHovering = hovering
     for (let index = 0; index < 200; index += 1) {
       self.editor.state.selection.from = 10 + index
       self.onSelectionUpdate()
@@ -284,7 +285,7 @@ describe('P7-04 selection pacing', () => {
     expect(calls.boundary).toBe(0)
     expect(frame.pending).toBe(1)
     frame.tick()
-    expect(calls.position).toBe(1)
+    expect(calls.position).toBe(hovering ? 1 : 0)
     expect(calls.boundary).toBe(1)
     expect(calls.callout).toBe(1)
   })

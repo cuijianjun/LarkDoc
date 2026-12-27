@@ -42,8 +42,8 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 | --- | --- |
 | 工具栏 / 插入菜单 | 打开文件选择。 |
 | 粘贴 / 拖拽 | 直接插入，自动走同一 Provider；source 为 paste / drop。 |
-| 选中图片 | 四角等比缩放；工具条提供问问AI、裁剪、说明、左/中/右对齐、复制图片链接（分享与评论入口当前不展示，见下方说明）。 |
-| 已选中后单击 / 阅读模式单击 | 大图查看：前后图片、缩放、原始尺寸、旋转、下载、关闭（评论入口当前不展示）。 |
+| 选中图片 | 四角等比缩放；工具条提供问问AI、裁剪、说明、左/中/右对齐、分享与复制图片链接。配置评论且当前账号有权限时显示评论。 |
+| 已选中后单击 / 阅读模式单击 | 大图查看：前后图片、缩放、原始尺寸、旋转、下载和关闭。配置评论时可在查看器打开评论。 |
 
 数据契约：`<img src alt width data-attch-id>`；JSON 为 `{ type: 'image', attrs: { src, alt, width, attchId? } }`。被网络策略拦下的外链图 `src` 为空、原地址留在 `data-original-src`。
 
@@ -103,10 +103,6 @@ const html = doc.getHTML({ media: { mode: 'link' } })
 :::
 
 ## 原位裁剪与分享
-
-::: tip 分享与评论入口当前不展示
-按「界面暂时隐藏、不留空位」的口径，图片工具条与查看器不再挂分享 / 评论按钮（真摘除，不是 `display:none`，后面不留占位）。工具条由 `src/core/nodeviews/image.js` 的 `SHOW_SHARE` / `SHOW_COMMENT` 两个常量控制，查看器由 `src/core/nodeviews/image-viewer.js` 的按钮清单控制；选区与表格的分享入口同源受 `features.share`（默认 `false`）约束。恢复时这几处要一起开，避免「工具条有、查看器没有」的半截状态。下方 `onImageShare` 契约保持不变，入口恢复即生效。
-:::
 
 裁剪保留原始 `src` 与 `attchId`，只保存 `crop: [left, top, right, bottom]`（0–1 的边界，提交精度四位小数）以及 `naturalWidth`、`naturalHeight`。八个手柄调整边界，Enter 或点击外部提交，Escape 取消草稿；重新进入裁剪并扩展边界，或点击裁剪后出现的「重置图片」，均可还原全图，已有显示宽度不变。HTML/JSON 保留裁剪属性；Markdown 降级为原图链接。
 

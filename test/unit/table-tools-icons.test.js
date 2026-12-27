@@ -30,16 +30,17 @@ describe('表格浮窗按值图标', () => {
     }
   })
 
-  it('iconMarkup passes ready-made svg through and still resolves plain keys', () => {
-    expect(iconMarkup(TABLE_ICONS['table-float-bold'])).toBe(TABLE_ICONS['table-float-bold'])
+  it('iconMarkup resolves names from trusted icon tables only', () => {
+    expect(iconMarkup('table-float-bold', TABLE_ICONS)).toBe(TABLE_ICONS['table-float-bold'])
     expect(iconMarkup('block-text')).toBe(ICONS['block-text'])
     expect(iconMarkup('block-text')).toContain('<svg')
     expect(iconMarkup('no-such-icon')).toBe('')
     expect(iconMarkup(undefined)).toBe('')
+    expect(iconMarkup('<svg></svg>')).toBe('')
   })
 
   it('iconNode and setIcon render the svg payload with the documented span contract', () => {
-    const node = iconNode(TABLE_ICONS['valign-top'], 24, 'lark-doc-table-tools-icon')
+    const node = iconNode('valign-top', 24, 'lark-doc-table-tools-icon', TABLE_ICONS)
     expect(node.className).toBe('lark-doc-table-tools-icon lark-doc-icon')
     expect(node.style.width).toBe('24px')
     expect(node.style.height).toBe('24px')
@@ -49,7 +50,7 @@ describe('表格浮窗按值图标', () => {
 
     const target = document.createElement('span')
     target.innerHTML = '<svg></svg>'
-    setIcon(target, TABLE_ICONS['table-float-distribute'], 18)
+    setIcon(target, 'table-float-distribute', 18, TABLE_ICONS)
     expect(target.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 24 24')
     expect(target.style.width).toBe('18px')
     // 键名路径不变：已知键仍然按表取图。

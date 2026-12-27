@@ -5,6 +5,7 @@
  * widget行为必须通过getPos读取当前位置，不能捕获首次构造的旧坐标。
  */
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { TextSelection } from '@tiptap/pm/state'
 import {
   canContinueListNumber,
   collectFoldRanges,
@@ -87,7 +88,20 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
   // （2,000 块实测 275 ms）。collectFoldRanges 用一趟结构化遍历给同样的结果。
   // 结果留在 foldRanges 里给下面「折叠隐藏」的循环复用 —— 它需要同一份
   // {from,to,node}，再调一次 foldedRange / nodeAt 又是两次 O(n) 随机访问。
-  const foldRanges = preparedFoldRanges || prepared?.foldRanges || collectFoldRanges(doc)
+  let foldIndex = prepared?.foldIndex
+  let foldRanges = preparedFoldRanges || prepared?.foldRanges
+  if (!foldIndex || !foldRanges) {
+    foldIndex = new Map()
+    const collected = collectFoldRanges(doc, foldIndex)
+    foldRanges ||= collected
+  }
+  // Stable identities share the paged analysis; ordinary documents collect both
+  // ranges and ids once. Last duplicate wins; missing ids retain position fallback.
+  const widgetIds = prepared?.widgetIds || {}
+  if (!prepared?.widgetIds) {
+    foldIndex.forEach((pos, id) => { widgetIds[pos] = `id:${id}` })
+    if (prepared) prepared.widgetIds = widgetIds
+  }
   foldRanges.forEach(({ node }, pos) => {
     if (!TEXT_FOLD_TYPES.has(node.type.name)) return
     if (!inWindow(pos)) return
@@ -132,7 +146,9 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
         const foldRange = foldedRange(editor.state.doc, at)
         // 光标落在即将隐藏的章节正文里：折叠后把焦点移回调用的标题，
         // 避免选区留在 display:none 的后代中（13.6.1 焦点迁移规则）。
-        const caretInBody = !wasFolded && foldRange && editor.state.selection.from >= foldRange.from && editor.state.selection.from <= foldRange.to
+        const selection = editor.state.selection
+        const caret = selection instanceof TextSelection ? selection.head : selection.from
+        const caretInBody = !wasFolded && foldRange && caret >= foldRange.from && caret < foldRange.to
         if (enabled('folding')) editor.commands.toggleLarkDocFold(at)
         if (caretInBody) editor.commands.setTextSelection(at + 1)
         editor.view.focus()
@@ -144,7 +160,7 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
         }
       })
       return button
-    }, { key: `lark-doc-heading-fold-${pos}-${collapsed ? 'closed' : 'open'}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.FOLD_TOGGLE }))
+    }, { key: `lark-doc-heading-fold-${widgetIds[pos] || pos}-${blockOffset}-${collapsed ? 'closed' : 'open'}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.FOLD_TOGGLE }))
   })
   // 标题编号：和折叠箭头落在同一个行内位置（pos+1）。push 顺序决定 DOM 顺序，
   // 箭头先 push、编号后 push，渲染出来才是飞书的「▾ 2. 标题」。
@@ -185,7 +201,7 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
         }
       })
       return button
-    }, { key: `lark-doc-heading-number-${pos}-${info.label}-${info.canContinue}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.HEADING_NUMBER }))
+    }, { key: `lark-doc-heading-number-${widgetIds[pos] || pos}-${info.level}-${info.label}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.HEADING_NUMBER }))
   })
   // 列表序号 / 圆点：飞书把标记画在正文流里（序号是蓝色、contentEditable=false），
   // 不是浏览器的 ::marker —— 所以这里也走装饰层：箭头 → 标记 → 正文。
@@ -238,15 +254,15 @@ export function collectDocumentDecorations({ state, storage, editor, enabled, op
         })
       })
       return marker
-    }, { key: `${className}-${pos}-${label}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.LIST_MARKER }))
+    }, { key: `${className}-${widgetIds[pos] || pos}-${depth}-${value}-${label}`, side: -1, ignoreSelection: true, category: DECORATION_CATEGORY.LIST_MARKER }))
   }
   ;(prepared?.orderedListNumbers || computeOrderedListNumbers(doc)).forEach((info, pos) => pushListMarker(pos, info.label, info.depth, 'lark-doc-list-number', info.index, info.firstChildIsParagraph))
-  ;(prepared?.bulletItems || computeBulletItems(doc)).forEach((info, pos) => pushListMarker(pos, info.depth === 2 ? '◦' : '•', info.depth, 'lark-doc-list-bullet', undefined, info.firstChildIsParagraph))
-  // 折叠集合为空是常态（默认不折叠）：foldableIdPositions 是一次全树扫描，
-  // 没有折叠项时直接跳过 —— 热路径上这笔省下来是纯赚。
+  const bullets = ['•', '◦', '■']
+  ;(prepared?.bulletItems || computeBulletItems(doc)).forEach((info, pos) => pushListMarker(pos, bullets[(info.depth - 1) % bullets.length], info.depth, 'lark-doc-list-bullet', undefined, info.firstChildIsParagraph))
+  // The same identity index also resolves stored fold preferences. An empty
+  // preference set needs no hidden-range decorations.
   if (storage.folded.size) {
     // 折叠集合存 blockId，装饰需要位置：一次扫描建索引。
-    const foldIndex = foldableIdPositions(doc)
     storage.folded.forEach((foldId) => {
       const pos = foldIndex.get(foldId)
       if (pos === undefined) return
@@ -332,6 +348,12 @@ function expandFoldWindows(doc, storage, ranges) {
 }
 
 /**
+ * 脏区增量更新：previous已由DerivedIndex映射到新坐标，只重收集窗口内的装饰。
+ * 窗口外保留原key与DOM；稳定blockId的key包含显示/行为参数，旧/缺ID使用位置fallback。
+ * map只搬from/to，不重写fallback key；key是身份令牌，不能用来反推当前位置。
+ * DOM复用时toDOM不会重跑，点击坐标必须通过resolveBlockPos/getPos读取。
+ * 真实DOM/坐标回归见test/unit/document-decorations-widget-pos.test.js。
+ * @returns {import('@tiptap/pm/view').DecorationSet|null} null表示需要全量重建。
  * previous已由DerivedIndex映射到新坐标。只摘除脏区装饰并重算，保留窗口外widget身份。
  * 搜索中的文本编辑暂走完整装饰重建；命中扫描仍按需分片，共享当前doc/query结果。
  * 格式路径的precise分析已含折叠/编号差异，其他路径继续保守扩张标题与折叠窗口。

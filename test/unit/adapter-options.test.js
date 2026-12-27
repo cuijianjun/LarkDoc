@@ -61,6 +61,22 @@ afterEach(() => {
   mocks.realEditor = false
 })
 
+it('adopts options assigned before custom element registration and keeps the setter active', () => {
+  const tag = 'lark-doc-before-registration'
+  const element = document.createElement(tag)
+  const persistence = { save: vi.fn() }
+  element.options = { persistence }
+  document.body.appendChild(element)
+  customElements.define(tag, class extends LarkDocElement {})
+  vi.runAllTimers()
+  expect(mocks.documents).toHaveLength(1)
+  expect(mocks.documents[0].options.persistence).toBe(persistence)
+  const uploader = { upload: vi.fn() }
+  element.options = { persistence, uploader }
+  expect(mocks.documents[0].setUploader).toHaveBeenCalledWith(uploader)
+  element.destroy()
+})
+
 // Exercise the injected hook contract without adding React or Vue to the library dependencies.
 function reactHost() {
   const slots = []

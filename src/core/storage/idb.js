@@ -18,6 +18,9 @@
  * 内存 的三级降级在 `src/providers/persistence.js`。
  */
 import { isValidDerivedSnapshot } from '../derive/snapshot'
+import { DEFAULT_MAX_SNAPSHOTS, IDB_UNAVAILABLE, INVALID_RECORD_ERROR, READ_ERROR, isIndexedDbAvailable, isValidDocumentRecord } from './idbConfig'
+
+export { IDB_UNAVAILABLE, INVALID_RECORD_ERROR, READ_ERROR, isIndexedDbAvailable, isValidDocumentRecord } from './idbConfig'
 
 export const DB_NAME = 'tiptap-vue2:lark-doc'
 export const DB_VERSION = 1
@@ -32,20 +35,9 @@ export const DRAFT_KEY = 'draft'
 export const DATABASE_STORES = [META_STORE, CONTENT_STORE, SNAPSHOT_STORE]
 
 export const STORAGE_ERROR = '本地保存失败，可能已禁用存储或空间不足；请导出当前文档'
-export const READ_ERROR = '无法读取本地存储，请导出当前文档'
 export const CORRUPT_ERROR = '本地文档数据损坏，未覆盖现有文档'
 export const SNAPSHOT_CORRUPT_ERROR = '本地快照数据损坏，未覆盖现有文档'
-export const INVALID_RECORD_ERROR = '文档结构无效，未保存'
 export const MISSING_SNAPSHOT_ERROR = '该快照不存在'
-
-const DEFAULT_MAX_SNAPSHOTS = 20
-
-/** 与 `components/lark-doc/workspace.js` 的 `validRecord` 同构：两腿必须判同一件事。 */
-export function isValidDocumentRecord(record) {
-  return Boolean(record) && typeof record.title === 'string' && Boolean(record.json) &&
-    record.json.type === 'doc' && Array.isArray(record.json.content) &&
-    Number.isFinite(record.updatedAt)
-}
 
 function failure(message, cause) {
   const error = new Error(message)
@@ -58,16 +50,10 @@ function failure(message, cause) {
  * 只有它允许上层静默降级到 localStorage —— 读写失败、数据损坏都不许降级，
  * 否则 quota 报错会因为换了个地方存而变成一声不响的数据丢失。
  */
-export const IDB_UNAVAILABLE = 'IDB_UNAVAILABLE'
-
 function unavailable(cause) {
   const error = failure(READ_ERROR, cause)
   error.code = IDB_UNAVAILABLE
   return error
-}
-
-export function isIndexedDbAvailable(factory) {
-  return Boolean(factory) && typeof factory.open === 'function'
 }
 
 /**
@@ -218,6 +204,10 @@ function splitDraft(record) {
   if (record.schemaVersion != null) meta.schemaVersion = record.schemaVersion
   if (record.derived != null) meta.derived = record.derived
   const content = { json: record.json }
+  if (record.scope) {
+    meta.scope = content.scope = record.scope
+    meta.revisionId = record.revisionId
+  }
   if (record.html != null) content.html = record.html
   return { meta, content }
 }
@@ -227,6 +217,10 @@ function mergeDraft(meta, content) {
   if (meta.schemaVersion != null) record.schemaVersion = meta.schemaVersion
   if (meta.derived != null) record.derived = meta.derived
   if (content.html != null) record.html = content.html
+  if (meta.scope) {
+    record.scope = meta.scope
+    record.revisionId = meta.revisionId ?? null
+  }
   return record
 }
 
@@ -292,19 +286,25 @@ export function createIndexedDbWorkspace(options = {}) {
   const configuredMax = Number(options.maxSnapshots)
   const maxSnapshots = Number.isFinite(configuredMax) ? Math.max(0, configuredMax) : DEFAULT_MAX_SNAPSHOTS
   const factory = options.factory
+  const scope = options.scope
+  const draftKey = scope ? `draft:${scope}` : DRAFT_KEY
+  const snapshotKey = id => scope ? JSON.stringify([scope, id]) : id
   let database = null
   let opening = null
+  let generation = 0
   let sequence = 0
 
   function open() {
     if (database) return Promise.resolve(database)
     if (!opening) {
+      const current = generation
       opening = openIndexedDbDatabase({ factory, name, version }).then((db) => {
+        if (current !== generation) { db.close(); throw failure(READ_ERROR) }
         database = db
         return db
       }, (error) => {
         // 允许下一轮重试：隐私模式可能在授权后才放行，卡死在第一次失败没意义。
-        opening = null
+        if (current === generation) opening = null
         throw error
       })
     }
@@ -318,9 +318,30 @@ export function createIndexedDbWorkspace(options = {}) {
       stores.snapshots.getAll((values) => { read.rows = values })
       return read
     })
-    const { list, corruptIds } = pickValidSnapshots(box.rows || [])
-    await purgeCorruptSnapshots(db, corruptIds)
+    const { list, corruptIds } = pickValidSnapshots((box.rows || []).filter(item => item?.scope === scope))
+    await purgeCorruptSnapshots(db, corruptIds.map(snapshotKey))
     return list
+  }
+
+  async function loadDraft(key, expectedScope) {
+    const db = await open()
+    const box = await runTransaction(db, [META_STORE, CONTENT_STORE], 'readonly', (stores) => {
+      const read = {}
+      stores.meta.get(key, (value) => { read.meta = value })
+      stores.content.get(key, (value) => { read.content = value })
+      return read
+    })
+    if (box.meta === undefined && box.content === undefined) return null
+    if (!box.meta || !box.content || box.meta.scope !== expectedScope || box.content.scope !== expectedScope) throw failure(CORRUPT_ERROR)
+    const record = mergeDraft(box.meta, box.content)
+    if (!isValidDocumentRecord(record)) throw failure(CORRUPT_ERROR)
+    return record
+  }
+
+  function scopedRecord(value) {
+    const record = normalizeRecord(value)
+    if (scope) Object.assign(record, { scope, schemaVersion: value.schemaVersion ?? options.schemaVersion, revisionId: value.revisionId ?? null })
+    return record
   }
 
   return {
@@ -329,35 +350,21 @@ export function createIndexedDbWorkspace(options = {}) {
     degraded: false,
     maxSnapshots,
     close() {
+      generation++
       if (database) database.close()
       database = null
       opening = null
     },
-    async load() {
-      const db = await open()
-      const box = await runTransaction(db, [META_STORE, CONTENT_STORE], 'readonly', (stores) => {
-        const read = {}
-        stores.meta.get(DRAFT_KEY, (value) => { read.meta = value })
-        stores.content.get(DRAFT_KEY, (value) => { read.content = value })
-        return read
-      })
-      if (box.meta === undefined && box.content === undefined) return null
-      // 只写了一半（meta 有、content 没有，或反过来）一律判损坏，不返回半截记录。
-      // 与快照不同：草稿是**唯一副本**，没有第二份可退，静默丢掉一半等于丢正文，
-      // 所以这里仍然整份失败（上层据此提示「数据损坏，未覆盖现有文档」）。
-      if (!box.meta || !box.content) throw failure(CORRUPT_ERROR)
-      const record = mergeDraft(box.meta, box.content)
-      if (!isValidDocumentRecord(record)) throw failure(CORRUPT_ERROR)
-      return record
-    },
+    load: () => loadDraft(draftKey, scope),
+    loadLegacy: () => loadDraft(DRAFT_KEY, undefined),
     async save(value) {
       // 校验在开事务之前：结构不合法时不产生任何写入。
-      const record = normalizeRecord(value)
+      const record = scopedRecord(value)
       const { meta, content } = splitDraft(record)
       const db = await open()
       await runTransaction(db, [META_STORE, CONTENT_STORE], 'readwrite', (stores) => {
-        stores.meta.put(meta, DRAFT_KEY)
-        stores.content.put(content, DRAFT_KEY)
+        stores.meta.put(meta, draftKey)
+        stores.content.put(content, draftKey)
         return record
       })
       // runTransaction 只在 oncomplete 之后 resolve：走到这里说明两份都已落盘。
@@ -369,20 +376,20 @@ export function createIndexedDbWorkspace(options = {}) {
       return full.slice(0, maxSnapshots)
     },
     async snapshot(value) {
-      const record = normalizeRecord(value)
+      const record = scopedRecord(value)
       const db = await open()
       // 先读全量再写：单条坏记录在 `readSnapshots` 里已被过滤并按 id 清掉，
       // 这里算出的淘汰名单是干净的，不必在事务里做校验。
       const full = await readSnapshots(db)
-      const entry = { ...record, id: nextSnapshotId(sequence++) }
+      const entry = { ...record, id: nextSnapshotId(sequence++) + (scope ? `-${Math.random().toString(36).slice(2)}` : '') }
       const kept = sortSnapshots([entry, ...full]).slice(0, maxSnapshots)
       const keep = new Set(kept.map((item) => item.id))
       const dropped = full.filter((item) => !keep.has(item.id))
       // 写入与淘汰在同一个事务里：要么「新材料 + 旧材料删除」一起生效，要么都不生效，
       // 不会留下「写进去了但旧的没删」的超额中间态。
       await runTransaction(db, [SNAPSHOT_STORE], 'readwrite', (stores) => {
-        stores.snapshots.put(entry, entry.id)
-        for (const row of dropped) stores.snapshots.delete(row.id)
+        stores.snapshots.put(entry, snapshotKey(entry.id))
+        for (const row of dropped) stores.snapshots.delete(snapshotKey(row.id))
         return entry
       })
       return entry
@@ -391,10 +398,10 @@ export function createIndexedDbWorkspace(options = {}) {
       const db = await open()
       const box = await runTransaction(db, [SNAPSHOT_STORE], 'readonly', (stores) => {
         const read = {}
-        stores.snapshots.get(id, (value) => { read.entry = value })
+        stores.snapshots.get(snapshotKey(id), (value) => { read.entry = value })
         return read
       })
-      if (!box.entry) throw failure(MISSING_SNAPSHOT_ERROR)
+      if (!box.entry || box.entry.scope !== scope) throw failure(MISSING_SNAPSHOT_ERROR)
       if (!isValidDocumentRecord(box.entry) || typeof box.entry.id !== 'string') throw failure(SNAPSHOT_CORRUPT_ERROR)
       return box.entry
     },

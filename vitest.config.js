@@ -38,39 +38,82 @@ function forbidVueImports() {
   }
 }
 
+/**
+ * 跑真 rollup 构建的用例。单独成一套，理由有两层，都是实测出来的：
+ *
+ * 1. 它们是**唯一需要长超时**的文件。构建一支 UMD 要 5~40 秒，默认的 5s
+ *    testTimeout 在机器忙时必然误报；把全局 testTimeout 抬到 100s 又会削弱其余
+ *    4,900 条用例「卡住算失败」的信号。分开之后只给这 3 个文件放宽。
+ * 2. 它们**不能和普通用例同池并发**。实测同跑三支（2 worker）：93s 里 4 条
+ *    5s/30s 超时误报；逐支单跑 69.0 + 27.3 + 21.6 = 118s 全绿。构建是纯 CPU
+ *    密集，和同池用例抢核心只会两边都慢还出假红。
+ *
+ * 于是 `check:unit` 拆成两趟串行：先 `--project unit`（快、并发），再
+ * `--project build`（慢、独占）。日常增量 `test:affected` 只走 unit 那套。
+ */
+const BUILD_TEST_FILES = [
+  'test/unit/build-contract.test.js',
+  'test/unit/export-lazy.test.js',
+  'test/unit/shared-host.test.js',
+]
+
 module.exports = {
   resolve: { alias: { 'lark-doc/mermaid-vendor': mermaidVendor, 'lark-doc/katex.css': katexCss } },
   plugins: [forbidVueImports()],
   test: {
     environment: 'node',
+    // Vitest5默认搜索整个workspace；本项目缓存不能清理其他会话的目录。
+    fsModuleCachePath: path.join(__dirname, 'node_modules/.vitest-cache'),
     setupFiles: ['./test/bootstrap.js'],
-    include: ['test/**/*.test.js'],
+    // include 放在各 project 里，不放这里：根上的 include 会和 project 的 include
+    // 合并（不是覆盖），结果 build 那套又把全部用例收进来。
     // 这条链要进 npm run check，必须输出稳定：失败时立刻退出，避免 watch 卡住 CI。
     watch: false,
     reporters: ['dot'],
     /**
      * 并发上界：默认按 CPU 数起 fork，每个 fork 都要重新 init 环境并 import
-     * 全部依赖（jsdom 用例单个 ~7s 启动）。文件数一多就会把机器打满，
-     * 出现「Timeout waiting for worker to respond」——不是用例失败，是
-     * worker 起不来，表现成整个门禁假红。限制到 4 个后总时长仍在 1 分钟内，
-     * 但不会再因为并发数随测试文件增长而抖。
+     * 全部依赖。文件数一多就会把机器打满，出现「Timeout waiting for worker to respond」
+     * ——不是用例失败，是 **worker 起不来，那批测试文件根本没被执行**。
+     *
+     * 这不是理论风险，实测过：16 核 / load≈11 的机器上 `maxWorkers: 4` 跑一次，
+     * 结果是「57 个文件通过 + 25 个 worker 启动超时」，而这 25 个文件**一条用例都没跑**，
+     * vitest 仍打印「Test Files 57 passed」，只在末尾记 25 条 unhandled error 并以 1 退出。
+     * 换成 2 之后同一份代码 82 个文件 / 1983 条用例全过、0 error、退出码 0。
+     *
+     * 也就是说 2 不是「为了变绿而降并发」，是唯一能让整套用例真的跑完的并发数；
+     * 4 看上去更快（717s vs 838s），但那 717s 里少了 30% 的文件。
+     * 调大之前请先确认整套 82 个文件都在输出里 —— 少跑比跑得慢危险得多。
      */
     /**
-     * 用例现在覆盖真实 DOM、跨产物 feature registry 和浏览器全局桩。
+     * 用例覆盖真实 DOM、跨产物 feature registry、dev 调度回归和浏览器全局桩。
      * 每个文件隔离模块及全局状态，避免复用 worker 时注册器、样式和 DOM realm
      * 污染后续文件，产生「单独跑绿、全量跑红」。
      */
     isolate: true,
     pool: 'forks',
-    maxWorkers: 4,
+    // 缺省仍是最稳的 2；本机想跑快一点用 `VITEST_MAX_WORKERS=6 npx vitest run`。
+    // 上界不要超过「能全部跑完」的那个数：调大前先确认输出里的文件数与总数没少。
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS) || 2,
     minWorkers: 1,
     /**
-     * 默认 5s 对这里不够：用例里有真实 rollup 打包（13 个 PM 入口、产物图）、
-     * 子进程 import 和整段 web-component 动态 import，4 个 worker 满载时会稳定
-     * 超过 5s，表现成随机某个文件假红（单独跑该文件却通过）。放宽等待时间，
-     * 断言内容不变。
+     * 两套用例，共用上面全部选项（`extends: true` 继承根配置）。
+     *
+     *   npm run test:unit    只跑快的（缺省，日常/增量）
+     *   npm run test:build   只跑真构建（单独放宽超时）
+     *   npm run check:unit   两趟串行，等价于原来的全量 `vitest run`
      */
-    testTimeout: 30000,
-    hookTimeout: 30000,
+    projects: [
+      { extends: true, test: { name: 'unit', include: ['test/**/*.test.js'], exclude: BUILD_TEST_FILES } },
+      {
+        extends: true,
+        test: {
+          name: 'build',
+          include: BUILD_TEST_FILES,
+          // 单支 UMD 构建 5~40s；`startTranspile` 那批还要真起子进程。
+          testTimeout: 120000,
+          hookTimeout: 60000,
+        },
+      },
+    ],
   },
 }

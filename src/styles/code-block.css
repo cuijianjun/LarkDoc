@@ -16,9 +16,10 @@
 .lark-doc .lark-doc-code-body { position: relative; overflow-x: auto; }
 .lark-doc .lark-doc-code-body pre { margin: 0; padding: 16px; border: 0; border-radius: 0; background: transparent; font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; min-height: 52px; box-sizing: border-box; }
 .lark-doc .lark-doc-code-body code { font: inherit; padding: 0; background: transparent; border: 0; border-radius: 0; }
-.lark-doc .lark-doc-code-highlight { position: absolute; top: 0; right: 0; bottom: 0; left: 0; inset: 0; color: var(--ld-code-text); pointer-events: none; }
+.lark-doc .lark-doc-code-highlight { position: absolute; inset: 0; color: var(--ld-code-text); pointer-events: none; }
 .lark-doc .lark-doc-code-input { position: relative; color: transparent; caret-color: var(--ld-code-caret); }
 .lark-doc .lark-doc-code-input code { color: transparent; }
+.lark-doc .lark-doc-code.is-loading-controls .lark-doc-code-input { color: var(--ld-code-text); }
 .lark-doc .lark-doc-code-input ::selection { background: var(--ld-code-selection); }
 
 /* Source code controls keep the project's code palette and the measured geometry. */
@@ -69,29 +70,15 @@
 .lark-doc .lark-doc-diagram { border-top: 1px solid var(--ld-diagram-preview-border); background: var(--ld-diagram-preview-bg); padding: 16px; display: flex; justify-content: center; overflow: auto; }
 .lark-doc .lark-doc-diagram-status { color: var(--ld-diagram-status-text); font-size: 13px; padding: 8px; }
 .lark-doc .lark-doc-diagram-error { color: var(--ld-diagram-error); }
-.lark-doc .lark-doc-diagram-svg { width: 100%; min-width: 0; }
-.lark-doc .lark-doc-diagram-svg svg { display: block; margin: 0 auto; max-width: 100%; height: auto; user-select: none; }
+.lark-doc .lark-doc-diagram-svg { max-width: 100%; }
+.lark-doc .lark-doc-diagram-svg svg { max-width: 100%; height: auto; user-select: none; }
 /* 图表标签为 SVG 原生 <text>（diagram.js 关闭 htmlLabels），不经过 foreignObject，
    天然不受宿主 CSS 继承影响；overflow 放开只为边标签的测量误差兜底。 */
 .lark-doc .lark-doc-diagram-svg svg { overflow: visible; }
 /* 普通代码卡片使用浅底文字色，避免深底专用语法色在浅底上失去对比。 */
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-keyword,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-selector-tag,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-title,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-built_in { color: var(--ld-text-link); }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-string,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-attr { color: var(--ld-text-accent); }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-number,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-literal,
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-comment { color: var(--ld-text-secondary); }
-/* 飞书视觉口径（浅底恒定色）：const 紫红 / var 橙 / function 与函数名紫 / 字符串绿。
-   选择器特异性高于上面的主题 token 规则，且不影响图表块的 inherit 降级。 */
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-kw-const { color: #c678dd; }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-kw-var { color: #e5c07b; }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-kw-function { color: #c678dd; }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-title { color: #c678dd; }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-string { color: #98c379; }
-.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .hljs-number { color: #b8860b; }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-keyword, .hljs-selector-tag, .hljs-title, .hljs-built_in) { color: var(--ld-text-link); }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-string, .hljs-attr) { color: var(--ld-text-accent); }
+.lark-doc .lark-doc-code:not(.lark-doc-code-diagram) :is(.hljs-number, .hljs-literal, .hljs-comment) { color: var(--ld-text-secondary); }
 /* 图表块独立外观：白底卡片，去掉代码框的深色 chrome 与高亮配色。 */
 .lark-doc .lark-doc-code-diagram { background: var(--ld-diagram-card-bg); border-color: var(--ld-diagram-border); }
 .lark-doc .lark-doc-code-diagram .lark-doc-code-toolbar { background: var(--ld-diagram-toolbar-bg); color: var(--ld-diagram-toolbar-text); }
@@ -99,3 +86,30 @@
 .lark-doc .lark-doc-code-diagram .lark-doc-code-body pre { color: var(--ld-diagram-source-text); caret-color: var(--ld-diagram-source-caret); }
 .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight { color: var(--ld-diagram-source-text); }
 .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-keyword, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-string, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-attr, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-number, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-comment, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-title, .lark-doc .lark-doc-code-diagram .lark-doc-code-highlight .hljs-built_in { color: inherit; }
+
+/* 手机下标题独占首行，操作区保留完整入口，避免长语言名称挤空标题。 */
+@media (max-width: 760px) {
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) > .lark-doc-code-toolbar,
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram).is-collapsed > .lark-doc-code-toolbar { flex-wrap: wrap; height: auto; min-height: 32px; row-gap: 4px; }
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-caption { flex: 1 0 100%; font-size: 16px; }
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-actions { flex: 0 0 100%; min-width: 0; width: 100%; justify-content: space-between; gap: 8px; margin-left: 0; }
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-actions > .lark-doc-code-language { flex: 1 1 0; min-width: 0; justify-content: flex-start; }
+  .lark-doc .lark-doc-code:not(.lark-doc-code-diagram) .lark-doc-code-language > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram) {
+    border-color: transparent;
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram):is(:hover, :focus-within, :has(.lark-doc-code-actions [aria-expanded="true"])) {
+    border-color: var(--ld-feishu-active-border);
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code:not(.lark-doc-code-diagram, .is-collapsed, :hover, :focus-within, :has(.lark-doc-code-actions [aria-expanded="true"])) {
+    .lark-doc-code-caption::placeholder { color: var(--ld-text-secondary); }
+    :is(.lark-doc-code-fold-wrap, .lark-doc-code-actions) { opacity: 0; pointer-events: none; }
+  }
+  .lark-doc[data-theme-preset="feishu"] .lark-doc-code-language:not([aria-expanded="true"]):is(:hover,:focus-visible)::after {
+    content: '切换代码语言'; position: absolute; top: 100%; z-index: 3; white-space: nowrap;
+    padding: 2px 6px; border-radius: 4px; color: var(--ld-text-inverse); background: var(--ld-bg-tooltip);
+  }
+}

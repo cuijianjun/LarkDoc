@@ -5,7 +5,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'; const results 
 function chromePath() { const root = path.join(process.env.HOME, 'Library/Caches/ms-playwright'); if (!fs.existsSync(root)) return null; for (const d of fs.readdirSync(root).filter(x => /^chromium-\d+$/.test(x)).sort().reverse()) { const p = path.join(root, d, 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'); if (fs.existsSync(p)) return p } return null }
 function rec(name, ok, detail = '') { results.push(!!ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` — ${detail}` : ''}`) }
 async function main() {
-  const browser = await chromium.launch({ headless: true, executablePath: chromePath() }); const page = await browser.newPage({ viewport: { width: 1700, height: 1000 } }); const errors = []; page.on('pageerror', e => errors.push(String(e)))
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || chromePath() || undefined }); const page = await browser.newPage({ viewport: { width: 1700, height: 1000 } }); const errors = []; page.on('pageerror', e => errors.push(String(e)))
   page.setDefaultTimeout(10000)
   try {
     await page.goto(BASE, { waitUntil: 'networkidle', timeout: 60000 }); await page.waitForFunction(() => window.__larkDoc?.getEditor?.(), { timeout: 30000 })

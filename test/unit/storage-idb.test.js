@@ -18,6 +18,7 @@ import {
   createIndexedDbWorkspace, isIndexedDbAvailable, openIndexedDbDatabase,
 } from '../../src/core/storage/idb'
 import { createPersistenceWorkspace } from '../../src/providers/persistence'
+import { createOfflineSnapshot, OFFLINE_MAX_BYTES } from '../../src/collab/policies'
 import { createFakeIndexedDB } from '../helpers/fake-indexeddb'
 
 /* ---------------- 脚手架 ---------------- */
@@ -63,6 +64,32 @@ function createMemoryStorage(initial) {
 }
 
 /* ---------------- 1. schema ---------------- */
+
+describe('离线快照 512KB 边界', () => {
+  function storage() {
+    const values = new Map()
+    return {
+      getItem: (key) => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
+      values,
+    }
+  }
+
+  it('恰好不超过 512KB 时保存，超过 UTF-8 字节上限时拒绝且不截断', () => {
+    const exact = storage()
+    const exactSnapshot = createOfflineSnapshot({ documentId: 'exact', storage: exact, snapshot: () => ({ value: 'x'.repeat(OFFLINE_MAX_BYTES - 14) }), schedule: () => 1, cancel: () => {} })
+    exactSnapshot.start()
+    expect(exactSnapshot.skipped).toBe(false)
+    expect(exact.values.size).toBe(1)
+
+    const tooLarge = storage()
+    const largeSnapshot = createOfflineSnapshot({ documentId: 'large', storage: tooLarge, snapshot: () => ({ value: '中'.repeat(Math.ceil(OFFLINE_MAX_BYTES / 3)) }), schedule: () => 1, cancel: () => {} })
+    largeSnapshot.start()
+    expect(largeSnapshot.skipped).toBe(true)
+    expect(tooLarge.values.size).toBe(0)
+  })
+})
 
 describe('建库与 schema', () => {
   it('首次打开创建 meta / content / snapshots 三个 store', async () => {
@@ -198,6 +225,23 @@ describe('建库与 schema', () => {
 /* ---------------- 2. 草稿存读 ---------------- */
 
 describe('草稿存读', () => {
+  it.each(['indexeddb', 'localstorage'])('同源作用域隔离草稿、归属字段和快照（%s）', async kind => {
+    const indexedDb = kind === 'indexeddb' ? createFakeIndexedDB() : undefined
+    const storage = createMemoryStorage()
+    const open = (account, id) => createPersistenceWorkspace({ indexedDb, storage, schemaVersion: 2,
+      scope: JSON.stringify(['tenant', 'test-tenant', account, id]) })
+    const a = open('alice', 'A'), b = open('alice', 'B'), other = open('bob', 'A')
+    const record = { title: 'A only', json: JSON_ONE_BLOCK, revisionId: 'r12' }
+    const snapshot = await a.snapshot(record)
+    await a.save(record)
+    expect(await open('alice', 'A').load()).toMatchObject({ title: 'A only', revisionId: 'r12', schemaVersion: 2, scope: snapshot.scope })
+    expect(await b.load()).toBeNull()
+    expect(await other.load()).toBeNull()
+    expect(await other.snapshots()).toEqual([])
+    await expect(Promise.resolve().then(() => b.restore(snapshot.id))).rejects.toThrow('快照不存在')
+    expect(await a.restore(snapshot.id)).toMatchObject({ title: 'A only' })
+  })
+
   it('save 后 load 拿回同一份记录，且 meta 与 content 分开存', async () => {
     const { fake, workspace } = setup()
     await workspace.save({ title: '周报', json: JSON_ONE_BLOCK, schemaVersion: 2, html: '<p>草稿</p>' })
@@ -375,6 +419,43 @@ describe('写入量：O(1) 而不是 O(20)', () => {
 /* ---------------- 6. 降级 ---------------- */
 
 describe('三级降级：IndexedDB → localStorage → 内存', () => {
+  it('冷加载时保留提交时的草稿字段，关闭工作区会阻止尚未打开的写入', async () => {
+    const indexedDb = createFakeIndexedDB()
+    const workspace = createPersistenceWorkspace({ indexedDb })
+    expect(workspace.maxSnapshots).toBe(20)
+    const invalid = { type: 'paragraph', content: [] }
+    const rejected = workspace.save({ title: '错误结构', json: invalid })
+    invalid.type = 'doc'
+    await expect(rejected).rejects.toThrow(INVALID_RECORD_ERROR)
+    const value = { title: '旧工作区', json: JSON_ONE_BLOCK }
+    const cancelled = workspace.save(value)
+    workspace.close()
+    await expect(cancelled).rejects.toThrow(READ_ERROR)
+    expect(indexedDb.metrics.opens).toBe(0)
+    value.title = '提交时标题'
+    const saved = workspace.save(value)
+    value.title = '随后修改'
+    await expect(saved).resolves.toMatchObject({ title: '提交时标题' })
+    await expect(workspace.load()).resolves.toMatchObject({ title: '提交时标题' })
+    workspace.close()
+  })
+
+  it('打开失败晚于关闭时不向降级工作区写入', async () => {
+    let didOpen
+    const started = new Promise(resolve => { didOpen = resolve })
+    const request = {}
+    const storage = createMemoryStorage()
+    const indexedDb = { open() { didOpen(); return request } }
+    const workspace = createPersistenceWorkspace({ indexedDb, storage })
+    const pending = workspace.save({ title: '旧工作区', json: JSON_ONE_BLOCK })
+    await started
+    workspace.close()
+    request.onerror()
+    expect(await rejection(pending)).toMatchObject({ code: IDB_UNAVAILABLE })
+    expect(workspace.kind).toBe('indexeddb')
+    expect(storage.values.size).toBe(0)
+  })
+
   it('有 IndexedDB 时选它，且不标记降级', async () => {
     const fake = createFakeIndexedDB()
     const storage = createMemoryStorage()

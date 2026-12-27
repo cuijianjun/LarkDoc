@@ -1,9 +1,10 @@
-import { replaceChildren } from '../utils/replaceChildren'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { getTextBetween, getTextSerializersFromSchema } from '@tiptap/core'
 import { createDocumentJSONCodec } from '../core/documentJSON'
+import { replaceChildren } from '../utils/replaceChildren'
 import { applyMediaHtmlMode, protectDiagramWhitespace } from '../core/media/htmlMode'
-import { iterateHeadingNumbers, headingOutlineText, HEADING_NUMBER_CONTAINERS } from '../core/documentOperations'
+import { headingOutlineText } from '../core/documentTextEdits'
+import { iterateHeadingNumbers, HEADING_NUMBER_CONTAINERS, isolatedHeadingContainers } from '../core/headingNumbering'
 
 export { LARGE_DOCUMENT_SIZE } from './documentStats'
 
@@ -156,9 +157,6 @@ export function createDocumentSnapshotReader({ workerFactory = createJSONWorker 
   }
 }
 
-const isolated = new Set(['callout', 'blockquote', 'detailsContent', 'column', 'tableCell', 'tableHeader'])
-
-
 /** A cooperative, cached walk; a giant list/table is traversed leaf by leaf. */
 export function createDocumentStatsReader() {
   const cache = new WeakMap()
@@ -194,7 +192,7 @@ export function createDocumentStatsReader() {
         if (stats.last) last = stats.last
         for (let heading = 0; heading < stats.headings.length; heading += 1) {
           const item = stats.headings[heading]
-          headings.push({ ...item, pos: pos + item.pos, hidden: item.hidden || isolated.has(node.type.name), scope: item.scope || (HEADING_NUMBER_CONTAINERS.has(node.type.name) ? node : null) })
+          headings.push({ ...item, pos: pos + item.pos, hidden: item.hidden || isolatedHeadingContainers.has(node.type.name), scope: item.scope || (HEADING_NUMBER_CONTAINERS.has(node.type.name) ? node : null) })
           if (heading % 128 === 127) yield
         }
         pos += child.nodeSize
@@ -219,7 +217,7 @@ export function createDocumentStatsReader() {
       const item = stats.headings[index]
       maxHeadingLevel = Math.max(maxHeadingLevel, item.level)
       const label = numbers.get(item.pos)
-      if (!item.hidden) outline.push({ pos: item.pos, level: item.level, text: label ? `${label} ${item.text || '无标题'}` : item.text })
+      if (!item.hidden && item.text.trim()) outline.push({ pos: item.pos, level: item.level, text: label ? `${label} ${item.text}` : item.text })
       if (index % 128 === 0) yield
     }
     return { characters: stats.characters, outline, maxHeadingLevel, first: stats.first, last: stats.last }

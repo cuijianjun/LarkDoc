@@ -11,7 +11,7 @@ npm install lark-doc@latest --save-exact
 npm ls lark-doc
 ```
 
-本页功能示例对应 `0.14.15`。请用 `npm ls lark-doc` 核对实际安装版本。升级到本版前，使用旧协同子入口的项目请先阅读[兼容性说明](/guide/collaboration)。
+本站对应 master 的源码构建。清单版本 `0.14.15` 与同号 npm 包可能有差异。请用 `npm ls lark-doc` 核对实际安装版。需要本次整合功能时，按[开发步骤](/guide/development)构建后运行 `npm pack` 并安装生成的 tgz。多人编辑请查[协同与权限](/guide/collaboration)。
 
 提交应用的锁文件，让本地和 CI 安装同一版本。Node 版本按应用的 Vite、Webpack 或 Vue CLI 要求选择。
 

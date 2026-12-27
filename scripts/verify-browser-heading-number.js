@@ -24,6 +24,7 @@ const LARK_DOC_PRIMARY = 'rgb(20, 86, 240)'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
   if (!fs.existsSync(cache)) return null
   const dirs = fs.readdirSync(cache).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
@@ -263,10 +264,12 @@ async function main() {
   record('[自动更新] 删掉「第二节」后不留空号', JSON.stringify(afterDelete.labels) === JSON.stringify(['1.', '1.1', '2.']), afterDelete.labels.join(' '))
 
   // 6. 块菜单「有序列表」作用在标题上 = 开启编号
+  await page.evaluate(() => window.__larkDoc.getEditor().commands.setContent('<h2>块菜单标题</h2><p>块菜单正文</p>'))
+  await page.locator('.ProseMirror h2').hover()
+  await page.locator('.lark-doc-block-handle-main').hover()
+  await page.locator('.lark-doc-block-menu').waitFor()
   const blockMenu = await page.evaluate(async () => {
     const editor = window.__larkDoc.getEditor()
-    editor.commands.setContent('<h2>块菜单标题</h2><p>块菜单正文</p>')
-    await new Promise((resolve) => setTimeout(resolve, 400))
     const vm = (window.__larkDoc._handle?.nativeHost?.host || window.__larkDoc.getWorkspace().$refs.document)
     editor.commands.setTextSelection(1)
     vm.handleRange = { from: 0, to: editor.state.doc.firstChild.nodeSize }

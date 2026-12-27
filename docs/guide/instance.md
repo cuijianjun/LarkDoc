@@ -60,6 +60,8 @@ doc.destroy()
 | `isReadonly()` | `boolean` | 当前是否只读。 |
 | `setReadonly(v)` | `void` | 切换只读。 |
 | `save()` | `Promise` | 触发一次保存流程。 |
+| `readLocalDraft(options?)` | `Promise` | 读取当前作用域的草稿。传 `{ legacy: true }` 可查看旧固定键，支持 `source: 'localstorage'`。 |
+| `restoreLocalDraft(options?)` | `Promise<boolean>` | 用户确认后将草稿恢复到当前文档并保存。 |
 | `setAutoSave(patch)` | `object` / `null` | 运行时改 `{ enabled?, delay? }`，同步 `options` / `config`，重排已排队定时器；销毁后返回 `null`。 |
 | `getAutoSave()` | `object` / `null` | `{ enabled, delay, effective }`；`effective` 叠加了持久化总闸。销毁后返回 `null`。 |
 | `getEditor()` | `Editor` | 底层 Tiptap 实例，用于高级扩展。 |

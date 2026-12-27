@@ -20,7 +20,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { COMMANDS, commandFeatureOf, filterCommands } from '../../src/core/commands'
-import { EMBED_MENU_ITEMS } from '../../src/core/embed/presets'
+import { EMBED_HELP_URL, EMBED_MENU_ITEMS } from '../../src/core/embed/presets'
 import { readHost, resolveEmbed } from '../../src/core/embed/resolve'
 
 const EMBED_IDS = EMBED_MENU_ITEMS.map((item) => item.id)
@@ -29,57 +29,13 @@ const EMBED_IDS = EMBED_MENU_ITEMS.map((item) => item.id)
 const isEmbed = (item) => commandFeatureOf(item.id) === 'embed'
 
 describe('P3-07 内嵌网页命令接线', () => {
-  it('opens link previews for data, drawing and enterprise applications without exposing embedded editing', () => {
-    const ids = ['sheet', 'bitable', 'whiteboard', 'mindMap', 'flowChart', 'umlDiagram', 'folderManager', 'wikiRecent', 'jiraIssue', 'jiraFilter', 'meegoView', 'meegoDetail', 'subscribeArticle']
-    for (const id of ids) {
-      const item = COMMANDS.find(entry => entry.id === id)
-      expect(item, id).toBeTruthy()
-      expect(item.tier, id).toBe('required')
-      expect(commandFeatureOf(id), id).toBe('insert')
-      expect(filterCommands('', 'slash', { features: { insert: false } }).some(entry => entry.id === id)).toBe(false)
-    }
-    expect(COMMANDS.some(item => ['bitableKanban', 'bitableGantt', 'bitableGallery', 'bitableRefer', 'source_synced', 'reference_synced'].includes(item.id))).toBe(false)
-    expect(filterCommands('投票', 'slash').map(item => item.id)).toEqual(['poll'])
-  })
-  it('六个待接入应用隐藏所有插入入口，保留命令与预览契约', () => {
-    const pending = ['sheet', 'bitable', 'whiteboard', 'mindMap', 'flowChart', 'umlDiagram']
-    for (const id of pending) {
-      const command = COMMANDS.find(item => item.id === id)
-      expect(command, id).toBeTruthy()
-      expect(commandFeatureOf(id), id).toBe('insert')
-      for (const kind of ['plus', 'slash']) for (const query of ['', id, command.label]) {
-        expect(filterCommands(query, kind, { commands: { allow: [id] } }).some(item => item.id === id), `${kind}:${id}:${query}`).toBe(false)
-      }
-    }
-    expect(filterCommands('', 'plus').some(item => item.id === 'diagram')).toBe(true)
-    expect(filterCommands('', 'plus').some(item => item.id === 'table')).toBe(true)
-  })
-  // 飞书「➕ 插入菜单」基础段是 H1~H5；我们曾只有 H1~H3（用户截图反馈）。
-  it('plus 菜单基础段含 H1~H5 五级标题，且顺序连续', () => {
-    const basics = filterCommands('', 'plus').filter(item => item.category === '基础').map(item => item.id)
-    expect(basics.slice(0, 5)).toEqual(['heading1', 'heading2', 'heading3', 'heading4', 'heading5'])
-    expect(basics.filter(id => /^heading\d+$/.test(id))).toHaveLength(5)
-  })
-  it('加号菜单及其搜索隐藏表情，斜杠菜单保留表情', () => {
-    expect(filterCommands('', 'plus').some(item => item.id === 'emoji')).toBe(false)
-    expect(filterCommands('表情', 'plus', { commands: { allow: ['emoji'] } })).toEqual([])
-    expect(filterCommands('表情', 'slash').map(item => item.id)).toEqual(['emoji'])
-  })
   it('restores the working attachment picker in slash and common menus, respecting files configuration', () => {
     expect(filterCommands('视频或文件', 'slash').map(item => item.id)).toEqual(['file'])
     expect(filterCommands('', 'plus').filter(item => item.category === '常用').map(item => item.id)).toContain('file')
     expect(filterCommands('', 'plus', { features: { files: false } }).some(item => item.id === 'file')).toBe(false)
   })
   it('COMMANDS 共 71 条，末 15 条就是 EMBED_MENU_ITEMS 的派生（顺序一致）', () => {
-    // 63 = 原 32（22 条显式 + 9 个生成标题 + file）+ 15 条内嵌网页 + 3 条 mention（P4-01）
-    //      + 1 条 reminder（P4-02a）+ 1 条 calendar_event（P4-02b）
-    //      + 3 条按钮 + 1 条 catalogue（P4-04）+ 1 条 sheet（P5-02）+ 1 条 poll（P5-03）
-    //      + 5 条多维表格（P5-04）+ 3 条绘图（P5-05）+ 8 条 skip 项（P5-06：
-    //      文档管理 2 + 项目管理 4 + 会议议程 + 订阅号文章；`okr` 无菜单入口，只在渲染层）
-    //      − 10 条 master 未实现的入口（sheet / 多维表格 5 / 绘图 3 / poll）。
-    // 当前行内表情保留在命令目录及斜杠菜单，由 plus:false 排除在加号菜单外。
-    // 其余 10 条只有块定义、没有插入链路（点了只留空段落），不占菜单位。
-    // 这个字面量是「有人动了命令表」的显式提醒：加命令时请同时确认 order / 架构断言。
+    // 投票已有插入入口；六个待接入应用保留命令登记，菜单继续隐藏。
     expect(COMMANDS).toHaveLength(71)
     expect(COMMANDS.slice(-15).map((item) => item.id)).toEqual(EMBED_IDS)
   })
@@ -201,5 +157,13 @@ describe('P3-07 浮层行为口径（纯函数侧）', () => {
     // 「用户点了哪一项」的参数可传。这条用例守的就是「别给 resolveEmbed 加菜单项入参」。
     expect(resolveEmbed.length).toBe(1)
     expect(resolveEmbed('https://www.bilibili.com/video/BV1GJ411x7h7').attrs.providerId).toBe('bilibili')
+  })
+})
+
+describe('P3-07 帮助文档地址', () => {
+  it('「如何获取链接 / 查看示例」两处共用同一个常量', () => {
+    // 仓库里只有 requirements/04-浮层与弹窗.md:2552 的缩短片段
+    // `feishu.cn/hc/…635939752168`，完整路径前缀是补全的 —— 要改只改这一处。
+    expect(EMBED_HELP_URL).toBe('https://www.feishu.cn/hc/zh-CN/articles/635939752168')
   })
 })

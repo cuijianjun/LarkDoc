@@ -29,8 +29,9 @@ export const LARK_DOC_FEATURES = Object.freeze([
 export const LARK_DOC_IMPORT_FORMATS = Object.freeze([
   Object.freeze({ value: 'html', extensions: Object.freeze(['html', 'htm']), label: 'HTML' }),
   Object.freeze({ value: 'json', extensions: Object.freeze(['json']), label: 'JSON' }),
-  Object.freeze({ value: 'md', extensions: Object.freeze(['md', 'markdown']), label: 'Markdown' }),
-  Object.freeze({ value: 'docx', extensions: Object.freeze(['docx']), label: 'Word（.docx）' }),
+  Object.freeze({ value: 'md', extensions: Object.freeze(['md', 'markdown', 'mark', 'txt']), label: 'Markdown' }),
+  Object.freeze({ value: 'confluence', extensions: Object.freeze(['zip']), label: 'Confluence HTML' }),
+  Object.freeze({ value: 'docx', extensions: Object.freeze(['doc', 'docx']), label: 'Word' }),
 ])
 
 /** 导出格式目录：`label` 进下拉菜单文案，`hint` 进 `title` 气泡（降级说明）。 */
@@ -60,8 +61,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     templates: true, callouts: true, columns: true, search: true, outline: true,
     folding: true, blockHandle: true, blockDrag: true, ai: true, translation: true, viewModes: true,
     shortcuts: true, shortcutHelp: false, insert: true,
-    // 新建提及已停用，保留键用于兼容旧宿主配置。
-    mention: false,
+    mention: true,
     persistence: true, importExport: true,
     // 图表预览（mermaid）：关闭后代码块保持纯源码形态，渲染器不会加载。
     diagram: true,
@@ -69,10 +69,9 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     files: true,
     // 内嵌网页 15 项：关闭后斜杠菜单不再出现「内嵌网页」组。
     embed: true,
-    // 分享入口：**暂时默认关闭**（产品口径：分享服务未接入前，所有分享按钮一律隐藏 UI）。
-    // 置 true 后选区尾按钮、表格工具「分享」、块菜单「分享」、链接浮窗与顶栏分享一起恢复；
-    // 关闭时不留分隔符、不留空位。图片工具条的分享走 `image.js` 的 SHOW_SHARE 同步开关。
-    share: false,
+    // 分享入口：默认 true = 与历史行为一致；置 false 后选区尾按钮、表格工具
+    // 「分享」与链接浮窗分享一起消失，且不留分隔符。
+    share: true,
   },
   toolbar: {
     history: true, headings: true, marks: true, textStyle: true, blockStyle: true,
@@ -93,12 +92,15 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
   layout: {
     // 标题栏默认跟随文档滚动，宿主可按页面场景开启顶端吸附。
     titleBarFixed: false,
-    // 工具栏吸附顶端：开启后滚动时格式工具栏固定在标题栏下方。
+    // 桌面默认显示格式工具栏，吸顶由 toolbarFixed 单独控制。
+    toolbarVisible: true,
     toolbarFixed: false,
-    // 顶部标题栏可见性：置 false 时整行隐藏，原有 header-actions 插槽内容
-    // 直接显示在工具栏「更多」中。各项可在 headerActionsInMore 中单独关闭。
+    // 标题栏隐藏时，header-actions 由兼容工具栏的「⋯」或独立操作行承接。
     headerVisible: true,
+    documentActions: 'more',
     headerActionsInMore: { localBadge: false, maxLength: false, saveStatus: false },
+    compactHeader: false,
+    aiToolbarOpensChat: false,
   },
   /**
    * 文档三态（编辑 / 修订 / 阅读）—— 顶栏「编辑」下拉、工具栏「阅读模式」按钮、
@@ -149,6 +151,7 @@ export const DEFAULT_LARK_DOC_CONFIG = Object.freeze({
     // 两个入口分别显隐：只留导出（`importEnabled:false`）或只留导入都可以。
     importEnabled: true,
     exportEnabled: true,
+    browserOnlyExport: false,
     // 按钮文案，可整体改写（多语言 / 业务口径）。
     importLabel: '导入',
     exportLabel: '导出',
@@ -218,7 +221,7 @@ export function createLarkDocConfig(overrides = {}) {
   const source = isPlainObject(overrides) ? overrides : {}
   const config = {
     ...DEFAULT_LARK_DOC_CONFIG,
-    features: { ...mergeSection(DEFAULT_LARK_DOC_CONFIG.features, source.features), mention: false },
+    features: mergeSection(DEFAULT_LARK_DOC_CONFIG.features, source.features),
     toolbar: mergeSection(DEFAULT_LARK_DOC_CONFIG.toolbar, source.toolbar),
     commands: mergeSection(DEFAULT_LARK_DOC_CONFIG.commands, source.commands),
     blockMenu: mergeSection(DEFAULT_LARK_DOC_CONFIG.blockMenu, source.blockMenu),
@@ -245,8 +248,11 @@ export function createLarkDocConfig(overrides = {}) {
   config.help.onAction = typeof config.help.onAction === 'function' ? config.help.onAction : null
   config.layout.titleBarFixed = config.layout.titleBarFixed === true
   config.layout.toolbarFixed = config.layout.toolbarFixed === true
+  config.layout.toolbarVisible = config.layout.toolbarVisible !== false
   config.layout.headerVisible = config.layout.headerVisible !== false
   config.layout.headerActionsInMore = mergeSection(DEFAULT_LARK_DOC_CONFIG.layout.headerActionsInMore, config.layout.headerActionsInMore)
+  config.layout.compactHeader = config.layout.headerVisible && config.layout.compactHeader === true
+  config.layout.aiToolbarOpensChat = config.layout.aiToolbarOpensChat === true
   config.toolbar.marksAllow = Array.isArray(config.toolbar.marksAllow) ? config.toolbar.marksAllow.filter((id) => typeof id === 'string') : null
   config.network.mode = ['offline', 'allowlist', 'open'].includes(config.network.mode) ? config.network.mode : DEFAULT_LARK_DOC_CONFIG.network.mode
   config.network.allowlist = Array.isArray(config.network.allowlist)
@@ -276,6 +282,7 @@ export function createLarkDocConfig(overrides = {}) {
   /* —— 导入 / 导出 —— */
   config.importExport.importEnabled = config.importExport.importEnabled !== false
   config.importExport.exportEnabled = config.importExport.exportEnabled !== false
+  config.importExport.browserOnlyExport = config.importExport.browserOnlyExport === true
   config.importExport.importLabel = normalizeLabel(config.importExport.importLabel, DEFAULT_LARK_DOC_CONFIG.importExport.importLabel)
   config.importExport.exportLabel = normalizeLabel(config.importExport.exportLabel, DEFAULT_LARK_DOC_CONFIG.importExport.exportLabel)
   config.importExport.importFormats = normalizeFormatList(config.importExport.importFormats, LARK_DOC_IMPORT_FORMATS, DEFAULT_LARK_DOC_CONFIG.importExport.importFormats)
@@ -310,7 +317,7 @@ function normalizeFormatList(value, catalog, fallback) {
 }
 
 export function isConfigEnabled(config, feature) {
-  return feature !== 'mention' && (!config || !config.features || config.features[feature] !== false)
+  return !config || !config.features || config.features[feature] !== false
 }
 
 /* ------------------------------------------------------------------

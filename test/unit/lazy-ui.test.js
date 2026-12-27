@@ -3,10 +3,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { createLazyUi } from '../../src/ui/lazy'
 import { createOverlays } from '../../src/ui/overlays'
 import { LarkDoc } from '../../src/LarkDoc'
+import blockMenuMixin from '../../src/components/lark-doc/editor/blockMenuMixin'
+import { registerFeature } from '../../src/core/features/registry'
 
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 
 describe('lazy UI lifecycle', () => {
+  it('forwards table focus on the first click and after the picker has mounted', async () => {
+    const view = { update: vi.fn(), focusTableGrid: vi.fn(), destroy: vi.fn() }
+    const ui = createLazyUi({ load: async () => ({}), create: () => view })
+    ui.update({ open: true })
+    ui.focusTableGrid()
+    await settle()
+    expect(view.focusTableGrid).toHaveBeenCalledOnce()
+    ui.focusTableGrid()
+    expect(view.focusTableGrid).toHaveBeenCalledTimes(2)
+    ui.destroy()
+  })
   it('keeps closed panels cold and applies the latest state and focus once loaded', async () => {
     let resolve
     const load = vi.fn(() => new Promise(done => { resolve = done }))
@@ -105,7 +118,7 @@ describe('lazy UI lifecycle', () => {
     ui.destroy()
   })
 
-  it('allows pointer dismissal and link leave while no lazy DOM exists', async () => {
+  it('dismisses source link and dialog views through their actual host lifecycle', async () => {
     const element = document.createElement('div')
     document.body.appendChild(element)
     const doc = new LarkDoc({ element, storage: 'none', content: '<p>正文</p>' })
@@ -114,10 +127,14 @@ describe('lazy UI lifecycle', () => {
     window.addEventListener('error', onError)
     try {
       const host = doc._handle.nativeHost.host
-      expect(host._linkToolsUi.el).toBeNull()
+      expect(host._linkToolsUi.el).toBeInstanceOf(HTMLElement)
+      expect(host._linkToolsUi.el.isConnected).toBe(false)
       expect(() => host.onLinkMouseOut({ relatedTarget: document.body })).not.toThrow()
-      host.linkDialog = true
-      expect(host._dialogsUi.link.el).toBeNull()
+      host.openLinkDialog()
+      host.refreshDialogs()
+      await vi.dynamicImportSettled()
+      expect(host._dialogsUi.link.el).toBeInstanceOf(HTMLElement)
+      expect(element.querySelector('.lark-doc-link-dialog')).not.toBeNull()
       document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
       expect(host.linkDialog).toBe(false)
       await vi.dynamicImportSettled()
@@ -130,7 +147,7 @@ describe('lazy UI lifecycle', () => {
     }
   })
 
-  it('cancels a cold bubble, then renders the current controls when selected again', async () => {
+  it('synchronously shows and hides the source bubble, reuses it, and retires it on readonly', async () => {
     const element = document.createElement('div')
     document.body.appendChild(element)
     const doc = new LarkDoc({ element, storage: 'none', content: '<p>可选择的正文</p>' })
@@ -138,7 +155,9 @@ describe('lazy UI lifecycle', () => {
       const host = doc._handle.nativeHost.host
       host.bubbleVisible = true
       host.refreshBubbleBar()
-      expect(host._bubbleUi.el).toBeNull()
+      const bubble = host._bubbleUi.el
+      expect(bubble).toBeInstanceOf(HTMLElement)
+      expect(element.querySelector('.lark-doc-bubble')).toBe(bubble)
       host.bubbleVisible = false
       host.refreshBubbleBar()
       await vi.dynamicImportSettled()
@@ -146,26 +165,81 @@ describe('lazy UI lifecycle', () => {
       host.bubbleVisible = true
       host.refreshBubbleBar()
       await vi.dynamicImportSettled()
+      expect(host._bubbleUi.el).toBe(bubble)
       expect(element.querySelector('.lark-doc-bubble button')).not.toBeNull()
       doc.setReadonly(true)
       await vi.waitFor(() => expect(element.querySelector('.lark-doc-bubble')).toBeNull())
     } finally { doc.destroy(); element.remove() }
   })
 
-  it('renders permission masking and the share entry synchronously before any overlay loads', () => {
+  it('renders connected permission masking and the share entry synchronously before any overlay opens', () => {
     const host = document.createElement('div')
+    document.body.appendChild(host)
     const onRequestAccess = vi.fn()
     const ui = createOverlays({ host, handlers: { onRequestAccess } })
-    ui.update({ shareViewMaskVisible: true, shareEntryVisible: false, shareEntryLabel: '分享' })
-    expect(host.querySelector('[aria-label="你没有查看权限"]')).not.toBeNull()
-    expect(host.querySelector('.lark-doc-share-entry')).toBeNull()
-    host.querySelector('.lark-doc-share-mask button').click()
-    expect(onRequestAccess).toHaveBeenCalledOnce()
-    ui.update({ shareViewMaskVisible: false, shareEntryVisible: true, shareEntryLabel: '分享只读链接' })
-    expect(host.querySelector('.lark-doc-share-mask')).toBeNull()
-    expect(host.querySelector('button').textContent).toBe('分享只读链接')
-    expect(host.querySelector('.lark-doc-share-popover')).toBeNull()
-    ui.destroy()
-    expect(host.children).toHaveLength(0)
+    try {
+      ui.update({ shareViewMaskVisible: true, shareEntryVisible: false, shareEntryLabel: '分享' })
+      expect(host.querySelector('[aria-label="你没有查看权限"]')).not.toBeNull()
+      expect(host.querySelector('.lark-doc-share-entry')).toBeNull()
+      const request = host.querySelector('.lark-doc-share-mask button')
+      request.click()
+      expect(onRequestAccess).toHaveBeenCalledOnce()
+      ui.update({ shareViewMaskVisible: false, shareEntryVisible: true, shareEntryLabel: '分享只读链接' })
+      expect(host.querySelector('.lark-doc-share-mask')).toBeNull()
+      expect(host.querySelector('button').textContent).toBe('分享只读链接')
+      expect(host.querySelector('.lark-doc-share-popover')).toBeNull()
+      request.click()
+      expect(onRequestAccess).toHaveBeenCalledOnce()
+      ui.destroy()
+      expect(host.children).toHaveLength(0)
+    } finally { ui.destroy(); host.remove() }
   })
+})
+
+
+describe('template cold request ownership', () => {
+  async function pendingRequest(run) {
+    const prior = globalThis.__LARK_DOC_FEATURES__
+    globalThis.__LARK_DOC_FEATURES__ = new Map()
+    let ready
+    registerFeature('ui', () => new Promise(resolve => { ready = resolve }))
+    const module = await import('../../src/editor/templateSave')
+    const open = vi.spyOn(module, 'openTemplateSave').mockReturnValue({ destroy: vi.fn() })
+    const root = document.createElement('div'); root.className = 'lark-doc'; document.body.appendChild(root)
+    const host = {
+      editor: { state: { doc: {} }, view: { dom: root }, on: vi.fn(), off: vi.fn() },
+      session: { documentId: 'doc-a', user: { id: 'actor-a' }, _identityGeneration: 0, _privateIdentityGeneration: 0, _authorizationGeneration: 0 },
+      documentId: 'doc-a', onSaveTemplate: vi.fn(), $refs: { root }, templateSaveAllowed: () => true,
+      closeBlockTemplateSave: blockMenuMixin.methods.closeBlockTemplateSave,
+      openBlockTemplateSave: blockMenuMixin.methods.openBlockTemplateSave,
+    }
+    try {
+      expect(host.openBlockTemplateSave({ from: 0, to: 1 })).toBe(true)
+      await settle(); expect(ready).toBeTypeOf('function')
+      await run({ host, root, open, ready })
+    } finally {
+      ready?.({ createTemplateSaveDialog: vi.fn() }); await settle(); await vi.dynamicImportSettled()
+      host.closeBlockTemplateSave(); open.mockRestore(); root.remove()
+      if (prior === undefined) delete globalThis.__LARK_DOC_FEATURES__
+      else globalThis.__LARK_DOC_FEATURES__ = prior
+    }
+  }
+  it('rejects the old actor after a same-Session identity change during loading', () => pendingRequest(async ({ host, open, ready }) => {
+    host.session.user = { id: 'actor-b' }
+    host.session._identityGeneration += 1
+    host.session._privateIdentityGeneration += 1
+    ready({ createTemplateSaveDialog: vi.fn() }); await settle(); await vi.dynamicImportSettled()
+    expect(open).not.toHaveBeenCalled()
+  }))
+  it('cancels pending Escape without consuming it and preserves composition', () => pendingRequest(async ({ host, root, open, ready }) => {
+    const request = host._templateSaveRequest
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }))
+    expect(host._templateSaveRequest).toBe(request)
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    root.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(false)
+    expect(host._templateSaveRequest).toBeNull()
+    ready({ createTemplateSaveDialog: vi.fn() }); await settle(); await vi.dynamicImportSettled()
+    expect(open).not.toHaveBeenCalled()
+  }))
 })

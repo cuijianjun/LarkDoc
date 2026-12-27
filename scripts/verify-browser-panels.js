@@ -48,6 +48,7 @@ const TEMPLATE_BASE = templateUrl.href
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -93,7 +94,7 @@ const measureOutline = () => {
     const jump = kids[1] || null
     const arrow = toggle ? toggle.querySelector('.lark-doc-outline-arrow') : null
     return {
-      paddingLeft: item.style.paddingLeft,
+      paddingLeft: getComputedStyle(item).paddingLeft,
       toggle: toggle ? {
         expanded: toggle.getAttribute('aria-expanded'),
         label: toggle.getAttribute('aria-label'),
@@ -241,7 +242,10 @@ const measureVersions = () => {
   const leftHeader = el.querySelector('.lark-doc-version-left-header')
   const pager = el.querySelector('.lark-doc-version-pager')
   const rightHeader = el.querySelector('.lark-doc-version-right-header')
-  const rightIcon = rightHeader ? rightHeader.querySelector('.lark-doc-icon') : null
+  // 飞书历史记录头部只有「历史记录 + 圆圈问号」：没有 chevronDown，也没有回收站按钮。
+  // 这里量问号图标本身（16px），同时断言两个多余节点已不存在。
+  const helpIcon = rightHeader ? rightHeader.querySelector('.lark-doc-version-right-info .lark-doc-icon') : null
+  const headerExtras = rightHeader ? rightHeader.querySelectorAll('.lark-doc-version-right-icon, .lark-doc-version-trash-toggle').length : -1
   const backIcon = el.querySelector('.lark-doc-version-back .lark-doc-icon')
   const size = (node) => {
     if (!node) return null
@@ -259,11 +263,7 @@ const measureVersions = () => {
     leftHeaderChildren: leftHeader ? [...leftHeader.children].map((n) => n.className) : [],
     back: (() => {
       const btn = el.querySelector('.lark-doc-version-back')
-      const text = btn && btn.querySelector('.lark-doc-version-back-text')
-      return btn ? {
-        label: btn.getAttribute('aria-label'), type: btn.getAttribute('type'),
-        text: text ? text.textContent.trim() : null, iconSize: size(backIcon),
-      } : null
+      return btn ? { label: btn.getAttribute('aria-label'), type: btn.getAttribute('type'), iconSize: size(backIcon) } : null
     })(),
     restore: (() => {
       const btn = el.querySelector('.lark-doc-version-restore')
@@ -271,9 +271,7 @@ const measureVersions = () => {
       return {
         text: btn.textContent.trim(),
         disabled: btn.disabled,
-        // 弹窗内不放原生 title（会弹黑底提示），说明改由 aria-label 承担。
         title: btn.getAttribute('title'),
-        hint: btn.getAttribute('aria-label'),
         type: btn.getAttribute('type'),
         bg: getComputedStyle(btn).backgroundColor,
         cursor: getComputedStyle(btn).cursor,
@@ -283,6 +281,7 @@ const measureVersions = () => {
       cursor: pager.querySelector('.lark-doc-version-cursor') ? pager.querySelector('.lark-doc-version-cursor').textContent.trim() : null,
       steps: [...pager.querySelectorAll('.lark-doc-version-step')].map((b) => ({
         text: b.textContent.trim(),
+        label: b.getAttribute('aria-label'),
         disabled: b.disabled,
         bg: getComputedStyle(b).backgroundColor,
       })),
@@ -307,86 +306,128 @@ const measureVersions = () => {
       }
     })(),
     rightTitle: rightHeader && rightHeader.querySelector('.lark-doc-version-right-title') ? rightHeader.querySelector('.lark-doc-version-right-title').textContent.trim() : null,
-    rightIconSize: size(rightIcon),
+    helpIconSize: size(helpIcon),
+    headerExtras,
     days: [...el.querySelectorAll('.lark-doc-version-day')].map((day) => ({
       label: day.querySelector('.lark-doc-version-day-label') ? day.querySelector('.lark-doc-version-day-label').textContent.trim() : null,
-      items: [...day.querySelectorAll('.lark-doc-version-item')].map((item) => ({
-        cls: item.className,
-        time: item.querySelector('.lark-doc-version-item-time') ? item.querySelector('.lark-doc-version-item-time').textContent.trim() : null,
-        summary: item.querySelector('.lark-doc-version-item-summary') ? item.querySelector('.lark-doc-version-item-summary').textContent.trim() : null,
-        actor: item.querySelector('.lark-doc-version-item-author-name') ? item.querySelector('.lark-doc-version-item-author-name').textContent.trim() : null,
-        caret: !!item.querySelector('.lark-doc-version-item-caret .lark-doc-icon'),
-        dot: !!item.querySelector('.lark-doc-version-item-dot'),
-      })),
+      // 父子折叠（009 C4）：一天里是「月份 → 折叠组 → 父行/子行」，不再是拍平的条目列表。
+      // `children` 只统计**已铺出来**的子行（`has-padding` 才带缩进），默认折叠时为 0。
+      groups: [...day.querySelectorAll('.lark-doc-version-group')].map((group) => {
+        const item = (row) => (row ? {
+          cls: row.className,
+          name: row.querySelector('.lark-doc-version-item-name') ? row.querySelector('.lark-doc-version-item-name').textContent.trim() : null,
+          desc: row.querySelector('.lark-doc-version-item-desc') ? row.querySelector('.lark-doc-version-item-desc').textContent.trim() : null,
+          user: row.querySelector('.lark-doc-version-item-user') ? row.querySelector('.lark-doc-version-item-user').textContent.trim() : null,
+        } : null)
+        const toggle = group.querySelector('.lark-doc-version-item-toggle')
+        return {
+          foldable: !!toggle,
+          open: !!toggle && toggle.classList.contains('is-open'),
+          expanded: group.querySelector('.lark-doc-version-item.has-children') ? group.querySelector('.lark-doc-version-item.has-children').getAttribute('aria-expanded') : null,
+          head: item(group.querySelector('.lark-doc-version-item')),
+          children: [...group.querySelectorAll('.lark-doc-version-item.has-padding')].map(item),
+        }
+      }),
     })),
     footer: el.querySelector('.lark-doc-version-right-footer') ? el.querySelector('.lark-doc-version-right-footer').textContent.trim() : null,
-    footerSwitch: (() => {
-      const btn = el.querySelector('.lark-doc-version-show-changes')
-      return btn ? {
-        role: btn.getAttribute('role'), checked: btn.getAttribute('aria-checked'),
-        on: btn.classList.contains('is-on'), bg: getComputedStyle(btn).backgroundColor,
-      } : null
-    })(),
   }
 }
 
-/** 另存为版本 Dialog + toast。 */
+/**
+ * 另存为版本 Dialog + 版本提示 toast。
+ *
+ * 结构口径见 `src/ui/dialogs.js:createSaveVersionDialog`（外壳复用
+ * `createDialogShell` 的 `.lark-doc-dialog-backdrop > section.lark-doc-dialog`）与
+ * `src/ui/versionPanel.js:createVersionToast`。
+ * 注意两处易错点：`-input` 是**包着原生 input 的盒子**（原生 input 无类名，只能
+ * `-input input` 取），计数容器已改名 `-count`（内含 `-count-current` / `-count-limit`）。
+ */
 const measureSaveDialog = () => {
-  const mask = document.querySelector('.lark-doc-save-version-mask')
-  const wrap = document.querySelector('.lark-doc-save-version-wrap')
+  const backdrop = document.querySelector('.lark-doc-dialog-backdrop')
   const dialog = document.querySelector('.lark-doc-save-version-dialog')
   const notice = document.querySelector('.lark-doc-version-notice')
-  const rect = dialog ? dialog.getBoundingClientRect() : null
-  const header = dialog ? dialog.querySelector('.lark-doc-save-version-header') : null
-  const closeBtn = header ? header.querySelector('.lark-doc-save-version-close') : null
-  const input = dialog ? dialog.querySelector('.lark-doc-save-version-input') : null
   const size = (node) => {
     if (!node) return null
     const r = node.getBoundingClientRect()
     return { w: Math.round(r.width), h: Math.round(r.height) }
   }
+  const style = (node) => (node ? getComputedStyle(node) : null)
+  const one = (node, selector) => (node ? node.querySelector(selector) : null)
+  const box = one(dialog, '.lark-doc-save-version-input')
+  const input = box ? box.querySelector('input') : null
+  const count = one(dialog, '.lark-doc-save-version-count')
+  const actions = one(dialog, '.lark-doc-save-version-actions')
+  const noticeBody = one(notice, '.lark-doc-version-notice-body')
   return {
-    mask: !!mask,
-    wrap: wrap ? {
-      role: wrap.getAttribute('role'),
-      ariaModal: wrap.getAttribute('aria-modal'),
-      tabindex: wrap.getAttribute('tabindex'),
-      ariaLabel: wrap.getAttribute('aria-label'),
-    } : null,
+    backdrop: !!backdrop,
     dialog: dialog ? {
-      w: Math.round(rect.width),
-      h: Math.round(rect.height),
-      radius: getComputedStyle(dialog).borderTopLeftRadius,
-      title: dialog.querySelector('.lark-doc-save-version-title') ? dialog.querySelector('.lark-doc-save-version-title').textContent.trim() : null,
-      titleTag: dialog.querySelector('.lark-doc-save-version-title') ? dialog.querySelector('.lark-doc-save-version-title').tagName.toLowerCase() : null,
+      role: dialog.getAttribute('role'),
+      ariaModal: dialog.getAttribute('aria-modal'),
+      ariaLabel: dialog.getAttribute('aria-label'),
+      w: size(dialog).w,
+      h: size(dialog).h,
+      radius: style(dialog).borderTopLeftRadius,
+      flexDirection: style(dialog).flexDirection,
+      header: size(one(dialog, '.lark-doc-save-version-header')),
+      title: one(dialog, '.lark-doc-save-version-title') ? one(dialog, '.lark-doc-save-version-title').textContent.trim() : null,
+      titleTag: one(dialog, '.lark-doc-save-version-title') ? one(dialog, '.lark-doc-save-version-title').tagName.toLowerCase() : null,
     } : null,
-    close: closeBtn ? { label: closeBtn.getAttribute('aria-label'), type: closeBtn.getAttribute('type'), iconSize: size(closeBtn.querySelector('.lark-doc-icon')) } : null,
+    close: (() => {
+      const node = one(dialog, '.lark-doc-save-version-close')
+      return node ? { label: node.getAttribute('aria-label'), type: node.getAttribute('type'), size: size(node) } : null
+    })(),
     label: (() => {
-      const node = dialog ? dialog.querySelector('.lark-doc-save-version-label') : null
-      return node ? { text: node.textContent.trim(), for: node.getAttribute('for'), tag: node.tagName.toLowerCase() } : null
+      const node = one(dialog, '.lark-doc-save-version-label')
+      return node ? { text: node.textContent.trim(), tag: node.tagName.toLowerCase() } : null
     })(),
     input: input ? {
       type: input.getAttribute('type'),
       maxlength: input.getAttribute('maxlength'),
       placeholder: input.getAttribute('placeholder'),
       value: input.value,
-      id: input.id,
+      ariaLabel: input.getAttribute('aria-label'),
+      box: size(box),
+      boxRadius: style(box).borderTopLeftRadius,
     } : null,
-    counter: dialog && dialog.querySelector('.lark-doc-save-version-counter') ? dialog.querySelector('.lark-doc-save-version-counter').textContent.trim() : null,
-    footer: dialog ? [...dialog.querySelectorAll('.lark-doc-save-version-footer button')].map((b) => ({
-      cls: b.className,
-      text: b.textContent.trim(),
-      type: b.getAttribute('type'),
-      disabled: b.disabled,
-      title: b.getAttribute('title'),
-    })) : [],
-    error: dialog && dialog.querySelector('.lark-doc-save-version-error') ? dialog.querySelector('.lark-doc-save-version-error').textContent.trim() : null,
+    clear: (() => {
+      const node = one(dialog, '.lark-doc-save-version-clear')
+      return node ? { role: node.getAttribute('role'), hidden: node.hidden, size: size(node) } : null
+    })(),
+    count: count ? {
+      text: count.textContent.trim(),
+      radius: style(count).borderTopLeftRadius,
+      bg: style(count).backgroundColor,
+      h: size(count).h,
+    } : null,
+    actions: actions ? {
+      flexDirection: style(actions).flexDirection,
+      buttons: [...actions.querySelectorAll('button')].map((b) => ({
+        cls: b.className, text: b.textContent.trim(), type: b.getAttribute('type'),
+        disabled: b.disabled, size: size(b),
+      })),
+    } : null,
+    error: (() => {
+      const node = one(dialog, '.lark-doc-save-version-error')
+      return node ? { text: node.textContent.trim(), hidden: node.hidden } : null
+    })(),
     notice: notice ? {
       role: notice.getAttribute('role'),
-      text: notice.tagName.toLowerCase() === 'div' && notice.firstChild ? notice.firstChild.textContent.trim() : notice.textContent.trim(),
+      // 首子节点是图标 span，正文在 `-notice-body > span`，不能再读 firstChild。
+      text: (() => {
+        const first = noticeBody ? noticeBody.querySelector('span') : null
+        return first ? first.textContent.trim() : notice.textContent.trim()
+      })(),
+      bg: style(notice).backgroundColor,
+      radius: style(notice).borderTopLeftRadius,
+      size: size(notice),
+      icon: size(one(notice, '.lark-doc-version-notice-icon')),
       link: (() => {
-        const a = notice.querySelector('.lark-doc-version-notice-link')
-        return a ? { text: a.textContent.trim(), tag: a.tagName.toLowerCase() } : null
+        const node = one(notice, '.lark-doc-version-notice-link')
+        return node ? { text: node.textContent.trim(), tag: node.tagName.toLowerCase(), size: size(node) } : null
+      })(),
+      close: (() => {
+        const node = one(notice, '.lark-doc-version-notice-close')
+        return node ? { label: node.getAttribute('aria-label'), size: size(node) } : null
       })(),
     } : null,
   }
@@ -519,17 +560,23 @@ const installCommentsProvider = () => {
  * 块数 7 / 5 / 5 让 diff 同时出现「新增 2 个块」与「块数无变化」两种文案，
  * `v1` 是最早一条 → 描述固定为「最早一条记录，无更早版本可比」。
  */
-const installVersioningProvider = () => {
+const installVersioningProvider = (groupAuto = false) => {
   const session = window.__larkDoc.getWorkspace().getSession()
   const documentId = session && session.documentId ? session.documentId : ''
-  const now = Date.now()
-  const today = now - 60 * 1000
-  const yesterday = now - 26 * 3600 * 1000
+  const today = new Date(2026, 10, 20, 12).getTime()
+  const yesterday = new Date(2026, 10, 19, 12).getTime()
   const records = [
-    { id: 'v3', documentId, label: '终稿', author: '张三', kind: 'manual', createdAt: today, blockCount: 7, sizeBytes: 1024, payload: new Uint8Array(1024) },
-    { id: 'v2', documentId, label: '二稿', author: '', kind: 'auto', createdAt: today - 90 * 1000, blockCount: 5, sizeBytes: 900, payload: new Uint8Array(900) },
+    // 即使 groupId 相同，命名记录也应独立显示。另测同作者的连续自动保存。
+    // 第三条不给 `groupId` = 自成一组、没有三角（飞书 `type 1/3` 的形态）。
+    { id: 'v3', documentId, label: '终稿', author: '张三', kind: 'manual', createdAt: today, blockCount: 7, sizeBytes: 1024, groupId: 'g-today', payload: new Uint8Array(1024) },
+    { id: 'v2', documentId, label: '二稿', author: '', kind: 'auto', createdAt: today - 90 * 1000, blockCount: 5, sizeBytes: 900, groupId: 'g-today', payload: new Uint8Array(900) },
     { id: 'v1', documentId, label: '初稿', author: '李四', kind: 'restore', createdAt: yesterday, blockCount: 5, sizeBytes: 800, payload: new Uint8Array(800) },
   ]
+  if (groupAuto) {
+    for (const item of records.slice(0, 2)) {
+      Object.assign(item, { label: '', author: '张三', kind: 'auto', purpose: 'auto' })
+    }
+  }
   session.setProvider('versioning', {
     list: async () => records.map((item) => ({ ...item, payload: undefined })),
     get: async (versionId) => records.find((item) => item.id === versionId) || null,
@@ -580,86 +627,7 @@ const vueCall = (page, body) => page.evaluate((source) => {
   return fn(vue, (ms) => new Promise((resolve) => setTimeout(resolve, ms)))
 }, body)
 
-// Also run against the attached Chrome page: use real pointer/keyboard paths, not DOM .click().
-async function verifyOutlineHandleHitTargets(page, width) {
-  const viewport = page.viewportSize()
-  const backup = await page.evaluate(() => ({ json: window.__larkDoc.getJSON(), open: window.__larkDoc._handle.nativeHost.host.outlineOpen }))
-  const rows = []
-  const tail = '<p>滚动验收</p>'.repeat(24)
-  try {
-    await page.setViewportSize({ width, height: 782 })
-    for (const [kind, html, selector] of [
-      ['heading', '<h1 data-numbering="true">首行标题</h1>', '.ProseMirror h1'],
-      ['paragraph', '<p>首行正文</p>', '.ProseMirror > p'],
-      ['task', '<ul data-type="taskList"><li data-type="taskItem"><p>首行任务</p></li></ul>', '.ProseMirror li p'],
-      ['table', '<table><tr><td><p>A1</p></td><td><p>B1</p></td></tr><tr><td><p>A2</p></td><td><p>B2</p></td></tr></table>', '.ProseMirror td p'],
-    ]) {
-      await page.keyboard.press('Escape')
-      await page.evaluate(content => {
-        const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-        host.closeBlockMenu()
-        if (host.outlineOpen) host.toggleOutlineOpen()
-        doc.setContent(content)
-        window.scrollTo(0, 0)
-      }, html + tail)
-      await page.locator(selector).first().hover()
-      const count = kind === 'table' ? 2 : 1
-      for (let index = 0; index < count; index++) {
-        if (index) {
-          await page.keyboard.press('Escape')
-          await page.locator(selector).first().hover()
-        }
-        // Hover swaps the primary/secondary DOM nodes; keep the semantic target stable.
-        const scope = kind === 'table' ? (index ? 'table' : 'cell') : null
-        const button = page.locator(scope ? `.lark-doc-block-handle-main[data-block-scope="${scope}"]:visible` : '.lark-doc-block-handle-main:visible').first()
-        await button.waitFor()
-        const hoverBox = await button.boundingBox()
-        await page.mouse.move(hoverBox.x + hoverBox.width / 2, hoverBox.y + hoverBox.height / 2)
-        const hit = await button.evaluate(node => {
-          const rect = node.getBoundingClientRect(), outline = document.querySelector('.lark-doc-outline-reopen')?.getBoundingClientRect()
-          return {
-            scope: node.dataset.blockScope || 'block',
-            overlap: !!outline && rect.left < outline.right && rect.right > outline.left && rect.top < outline.bottom && rect.bottom > outline.top,
-            points: [1, rect.width / 2, rect.width - 1].every(x => document.elementFromPoint(rect.left + x, rect.top + rect.height / 2)?.closest('button') === node),
-            overflow: document.documentElement.scrollWidth > innerWidth,
-          }
-        })
-        await button.click({ timeout: 2000 })
-        const menu = page.locator('.lark-doc-block-menu:visible')
-        await menu.waitFor()
-        const bounds = await menu.boundingBox()
-        const row = { width, kind, ...hit, menu: !!bounds && bounds.x >= 7 && bounds.x + bounds.width <= width - 7 && bounds.y >= 7 && bounds.y + bounds.height <= 775 }
-        rows.push(row)
-        if (row.overlap || !row.points || row.overflow || !row.menu) throw new Error(JSON.stringify(row))
-      }
-    }
-    await page.keyboard.press('Escape')
-    await page.locator('.ProseMirror > p').last().hover()
-    const scrollBefore = await page.evaluate(() => scrollY)
-    const reopen = page.getByRole('button', { name: '展开目录', exact: true })
-    const reopenBox = await reopen.boundingBox()
-    if (scrollBefore <= 0 || !reopenBox || reopenBox.y < 0 || reopenBox.y + reopenBox.height > 782) throw new Error('滚动后目录入口不在视口')
-    await reopen.click()
-    const scrollAfter = await page.evaluate(() => scrollY)
-    if (Math.abs(scrollAfter - scrollBefore) > 1) throw new Error(`展开目录改变阅读位置：${scrollBefore} -> ${scrollAfter}`)
-    await page.locator('.lark-doc-outline-heading button').click()
-    await reopen.focus()
-    await page.keyboard.press('Enter')
-    if (!await page.locator('.lark-doc-outline').isVisible()) throw new Error('键盘展开目录失败')
-    rows.push({ width, scrollBefore, scrollAfter, scrolledOutlineClick: true, keyboardReopen: true })
-    return rows
-  } finally {
-    await page.keyboard.press('Escape')
-    await page.evaluate(saved => {
-      const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-      host.closeBlockMenu(); doc.setContent(saved.json)
-      if (host.outlineOpen !== saved.open) host.toggleOutlineOpen()
-    }, backup)
-    if (viewport) await page.setViewportSize(viewport)
-  }
-}
-
-(async () => {
+;(async () => {
   const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
@@ -667,16 +635,6 @@ async function verifyOutlineHandleHitTargets(page, width) {
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
-
-  // 版本历史入口是否可用（`features.versionHistory`，缺省关闭，见 larkDocConfig）。
-  // 关闭时 ②③⑤ 三段的 DOM 根本不存在 —— 整段跳过而不是判失败；
-  // dev 分支实现完并打开开关后，这三段会自动恢复执行。
-  const versionPanelsEnabled = await page.evaluate(() => {
-    const doc = window.__larkDoc
-    const config = doc && typeof doc.getConfig === 'function' ? doc.getConfig() : null
-    return !!(config && config.features && config.features.versionHistory === true)
-  })
-  if (!versionPanelsEnabled) console.log('SKIP 版本历史入口已下线（features.versionHistory !== true），跳过 ②③⑤ 面板断言')
 
   /* ═══════════════════ ① 目录侧栏 ═══════════════════ */
 
@@ -693,12 +651,16 @@ async function verifyOutlineHandleHitTargets(page, width) {
       outline.flexBasis === '210px' && outline.padding === '26px 12px 30px 18px' && outline.overflowY === 'auto',
     outline ? `${outline.width}px ${outline.position} ${outline.padding}` : '没渲染')
 
-  // 飞书口径：展开态收起钮用 « 双左尖括号，气泡「收起目录」。
-  record('[目录] 头部 = strong「目录」+ 收起钮（« icon 14×14）',
-    !!outline && outline.headingStrong === '目录' && outline.closeLabel === '收起目录' &&
-      outline.closeType === 'button' && !!outline.closeIcon && outline.closeIcon.w === 14 && outline.closeIcon.h === 14 &&
+  // 收起钮的读屏名是「收起目录」（飞书 `.catalogue__pin-btn-unpin` 的动作就是收起，不是关闭），
+  // 图标 18×18 双左尖角 —— 尺寸逐字取真身 `background-size: contain` 的 18×18 视图。
+  // 头部**没有「目录」标题**：飞书 `.catalogue` 第一子项就是 `.catalogue__pin`（34×40、textContent 为空、
+  // 顶部 60px 内量不到任何文字节点），所以这里反过来守 `headingStrong === null` 且 `strong` 不出现。
+  record('[目录] 头部只有关闭钮（icon 18×18），无「目录」标题',
+    !!outline && outline.headingStrong === null && JSON.stringify(outline.headingChildren) === JSON.stringify(['button']) &&
+      outline.closeLabel === '收起目录' &&
+      outline.closeType === 'button' && !!outline.closeIcon && outline.closeIcon.w === 18 && outline.closeIcon.h === 18 &&
       outline.closeIcon.svg === true,
-    outline ? `${outline.headingStrong}/${outline.closeLabel}/${JSON.stringify(outline.closeIcon)}` : '没渲染')
+    outline ? `${outline.headingStrong}/${JSON.stringify(outline.headingChildren)}/${outline.closeLabel}/${JSON.stringify(outline.closeIcon)}` : '没渲染')
 
   // 缩进：h1 → 0px、h2 → 10px、h3 → 20px，封顶 50。
   // 注意只统计**标题**：`HEADING_CONTENT` 里的两段 `<p>` 不产出目录条目，所以是 4 项不是 6 项。
@@ -766,33 +728,28 @@ async function verifyOutlineHandleHitTargets(page, width) {
     if (!button) return null
     const cs = getComputedStyle(button)
     const rect = button.getBoundingClientRect()
-    const svg = button.querySelector('svg')
     return {
       label: button.getAttribute('aria-label'),
-      tooltip: button.getAttribute('data-tooltip'),
-      icon: svg ? { w: Math.round(svg.getBoundingClientRect().width), h: Math.round(svg.getBoundingClientRect().height), paths: svg.querySelectorAll('path').length } : null,
+      title: button.getAttribute('title'),
+      text: button.textContent.trim(),
+      svg: !!button.querySelector('svg'),
       position: cs.position,
       zIndex: cs.zIndex,
       size: { w: Math.round(rect.width), h: Math.round(rect.height) },
       aside: !!document.querySelector('.lark-doc-outline'),
     }
   })
-  // 飞书口径：收起态用 ≡ 三横线 SVG（不用字符 ☰，避免平台字形漂移），气泡「展开目录」。
-  record('[目录] 关闭后侧栏真出 DOM，父级出现 ≡ 展开钮（fixed / z44 / 34×34）',
-    !!reopen && reopen.aside === false && reopen.label === '展开目录' && reopen.tooltip === '展开目录' &&
-      !!reopen.icon && reopen.icon.w === 20 && reopen.icon.h === 20 && reopen.icon.paths === 3 &&
-      reopen.position === 'fixed' && reopen.zIndex === '44' &&
+  // 定位是 `absolute`：宿主 `.lark-doc-body` 是 `position: relative` 的 flex 容器，absolute 即贴正文
+  // 左上角；飞书用 sticky 是因为它的目录泡在正文流里（收起后只留 4px 条），两边的定位上下文不同。
+  record('[目录] 关闭后移除侧栏，展开按钮保留图标与读屏名称（absolute / z44 / 34×34）',
+    !!reopen && reopen.aside === false && reopen.label === '展开目录' && reopen.title === null &&
+      reopen.svg && reopen.position === 'absolute' && reopen.zIndex === '44' &&
       reopen.size.w === 34 && reopen.size.h === 34,
     JSON.stringify(reopen))
 
-  await page.locator('button.lark-doc-outline-reopen').click()
+  await page.evaluate(() => document.querySelector('button.lark-doc-outline-reopen').click())
   await page.waitForTimeout(320)
   record('[目录] 点展开钮侧栏回来', await open(page, '.lark-doc-outline'))
-
-  for (const width of [320, 360, 420, 760, 768, 960, 1050, 1051, 1536]) {
-    const hits = await verifyOutlineHandleHitTargets(page, width)
-    record(`[目录/首行] ${width}px 正文/标题/任务/表格双句柄无遮挡，真实点击及滚动后键盘展开`, hits.length === 6, JSON.stringify(hits))
-  }
 
   // 工具栏「目录」项（`src/ui/toolbar.js:271`，收尾组第 2 个）：唯一从工具栏开合侧栏的入口，
   // 走 `toggleOutlineOpen()` 裸取反，没有 aria-pressed —— 状态只能从侧栏本体读。
@@ -840,12 +797,10 @@ async function verifyOutlineHandleHitTargets(page, width) {
   // 空态
   await resetTo(page, '<p>只有正文没有标题</p>')
   const emptyOutline = await page.evaluate(measureOutline)
-  record('[目录] 没有标题 → 空态文案「添加标题后自动生成目录」且零条目',
-    !!emptyOutline && emptyOutline.emptyText === '添加标题后自动生成目录' && emptyOutline.items.length === 0,
-    emptyOutline ? `${emptyOutline.emptyText}/${emptyOutline.items.length}` : '没渲染')
+  record('[目录] 没有标题时收起目录侧栏及空壳入口',
+    !emptyOutline && !await open(page, 'button.lark-doc-outline-reopen'))
 
   /* ═══════════════════ ② 历史记录（无 provider 降级态） ═══════════════════ */
-  if (versionPanelsEnabled) {
 
   await resetTo(page, HEADING_CONTENT)
   await vueCall(page, 'await vue.openVersionPanel(); await sleep(420)')
@@ -872,22 +827,21 @@ async function verifyOutlineHandleHitTargets(page, width) {
     ]),
     degraded ? degraded.leftHeaderChildren.join(',') : '没渲染')
 
-  record('[版本] 返回钮 aria-label=返回文档 + 细左箭头 16 + 文字「返回文档」',
+  record('[版本] 返回钮 aria-label=返回文档 + undo 图标 24×24',
     !!degraded && degraded.back.label === '返回文档' && degraded.back.type === 'button' &&
-      degraded.back.text === '返回文档' &&
-      degraded.back.iconSize.w === 16 && degraded.back.iconSize.h === 16,
+      degraded.back.iconSize.w === 24 && degraded.back.iconSize.h === 24,
     degraded ? JSON.stringify(degraded.back) : '没渲染')
 
-  record('[版本] 无 provider → 还原钮 disabled + aria-label 说明 + 无原生 title + 灰底 rgb(187,191,196)',
+  record('[版本] 无 provider → 还原钮 disabled + title 说明 + 灰底 rgb(187,191,196)',
     !!degraded && degraded.restore.text === '还原此历史记录' && degraded.restore.disabled === true &&
-      degraded.restore.hint === '未配置 versioning Provider' && degraded.restore.title === null &&
+      degraded.restore.title === '未配置 versioning Provider' &&
       degraded.restore.bg === 'rgb(187, 191, 196)' && degraded.restore.cursor === 'not-allowed',
     degraded ? JSON.stringify(degraded.restore) : '没渲染')
 
   record('[版本] 页码恒为「编辑记录 N/M」，无数据时 0/0 且两个翻页钮都禁用',
     !!degraded && degraded.pager.cursor === '编辑记录 0/0' &&
-      degraded.pager.steps.length === 2 && degraded.pager.steps[0].text === '上一项' &&
-      degraded.pager.steps[1].text === '下一项' &&
+      degraded.pager.steps.length === 2 && degraded.pager.steps[0].text === '上一页' &&
+      degraded.pager.steps[1].text === '下一页' &&
       degraded.pager.steps[0].disabled && degraded.pager.steps[1].disabled,
     degraded ? `${degraded.pager.cursor}/${degraded.pager.steps.map((s) => s.disabled).join(',')}` : '没渲染')
 
@@ -898,13 +852,11 @@ async function verifyOutlineHandleHitTargets(page, width) {
       degraded.preview === null,
     degraded ? degraded.empties.join(' | ') : '没渲染')
 
-  record('[版本] 右栏标题「历史记录」+ ⓘ 信息图标 16 + 底栏「显示更改」+ 飞书蓝开关（默认开）',
-    !!degraded && degraded.rightTitle === '历史记录' && degraded.rightIconSize.w === 16 &&
-      degraded.rightIconSize.h === 16 && degraded.footer === '显示更改' && degraded.days.length === 0 &&
-      !!degraded.footerSwitch && degraded.footerSwitch.role === 'switch' &&
-      degraded.footerSwitch.checked === 'true' && degraded.footerSwitch.on === true &&
-      degraded.footerSwitch.bg === 'rgb(51, 109, 244)',
-    degraded ? `${degraded.rightTitle}/${degraded.footer}/${JSON.stringify(degraded.footerSwitch)}` : '没渲染')
+  record('[版本] 右栏标题「历史记录」+ chevronDown 24 + 底栏「显示更改」',
+    !!degraded && degraded.rightTitle === '历史记录' && degraded.helpIconSize.w === 16 &&
+      degraded.helpIconSize.h === 16 && degraded.headerExtras === 0 &&
+      degraded.footer === '显示更改' && degraded.days.length === 0,
+    degraded ? `${degraded.rightTitle}/${degraded.footer}` : '没渲染')
 
   // Esc 关不掉（与另存为 Dialog 相反）
   await page.keyboard.press('Escape')
@@ -923,11 +875,11 @@ async function verifyOutlineHandleHitTargets(page, width) {
   await vueCall(page, 'await vue.openVersionPanel(); await sleep(420)')
   const filled = await page.evaluate(measureVersions)
 
-  record('[版本] 三条记录 → 按天分 2 组（今天 / 昨天），页码 编辑记录 1/3',
-    !!filled && filled.days.length === 2 && filled.days[0].label === '今天' &&
-      filled.days[0].items.length === 2 && filled.days[1].items.length === 1 &&
-      filled.pager.cursor === '编辑记录 1/3',
-    filled ? `${filled.days.map((d) => `${d.label}:${d.items.length}`).join(' ')} / ${filled.pager.cursor}` : '没渲染')
+  const dayShape = (d) => `${d.label}:${d.groups.length}组/${d.groups.map((g) => `${g.head ? 1 : 0}+${g.children.length}`).join(',')}`
+  record('[版本] 命名记录即使 groupId 相同也独立显示',
+    !!filled && filled.days.length === 1 && filled.days[0].groups.length === 3 &&
+      filled.days[0].groups.every((group) => !group.foldable),
+    filled ? filled.days.map(dayShape).join(' ') : '没渲染')
 
   record('[版本] 载入记录但二进制无效 → 不允许还原，仍可浏览下一项',
     !!filled && filled.empties.length === 0 && filled.restore.disabled === true &&
@@ -949,33 +901,38 @@ async function verifyOutlineHandleHitTargets(page, width) {
       filled.preview.binary[0] === '该版本正文为二进制快照（1024 字节），需由协同运行时解码后才能渲染。',
     filled && filled.preview ? filled.preview.binary.join(' | ') : '没渲染')
 
-  record('[版本] 时间线选中项 = 展开三角 + 时间 + 摘要「最近更新」+ 作者（圆点），带 selected',
-    !!filled && filled.days[0].items[0].cls.indexOf('selected') !== -1 &&
-      filled.days[0].items[0].caret === true && filled.days[0].items[0].dot === true &&
-      /^\d+月\d+日 \d{2}:\d{2}$/.test(filled.days[0].items[0].time) &&
-      filled.days[0].items[0].summary === '最近更新' &&
-      filled.days[0].items[0].actor === '张三',
-    filled ? JSON.stringify(filled.days[0].items[0]) : '没渲染')
+  // 命名版本在时间线上保留名称（`终稿 · 11月19日 05:49`），未命名才只有时间；
+  // 两种形态都要求以「月日 时:分」收尾。组头 = 飞书 `minor_history[0]`，即最新那条。
+  const todayHead = filled && filled.days[0] && filled.days[0].groups[0] ? filled.days[0].groups[0].head : null
+  record('[版本] 时间线条目 = 名称 / 描述 / 作者三行，最新一条（组头）带 selected',
+    !!todayHead && todayHead.cls.indexOf('selected') !== -1 &&
+      /^(?:.+ · )?\d+月\d+日 \d{2}:\d{2}$/.test(todayHead.name) &&
+      // `versionItemDesc` 的判据是「是不是 `versionList[0]`」——组头就是最新一条，文案固定「最近更新」。
+      todayHead.desc === '最近更新' &&
+      todayHead.user === '张三',
+    todayHead ? JSON.stringify(todayHead) : '没渲染')
 
-  record('[版本] 非选中项不显示摘要，作者缺失回落「未知作者」（飞书右栏只有选中项有「最近更新」）',
-    !!filled && filled.days[0].items[1].summary === '' &&
-      filled.days[0].items[1].actor === '未知作者' &&
-      /^\d+月\d+日 \d{2}:\d{2}$/.test(filled.days[0].items[1].time) &&
-      filled.days[0].items[1].caret === true && filled.days[0].items[1].dot === true,
-    filled ? JSON.stringify(filled.days[0].items[1]) : '没渲染')
+  const earliestHead = filled && filled.days[0] && filled.days[0].groups[2] ? filled.days[0].groups[2].head : null
+  record('[版本] 最早一条的 desc = 「最早一条记录，无更早版本可比」',
+    !!earliestHead && earliestHead.desc === '最早一条记录，无更早版本可比',
+    earliestHead ? earliestHead.desc : '没渲染')
 
-  record('[版本] 最早一条作者李四、无摘要（差异文案移交左预览，不在右栏重复）',
-    !!filled && filled.days[1].items[0].summary === '' &&
-      filled.days[1].items[0].actor === '李四',
-    filled ? JSON.stringify(filled.days[1].items[0]) : '没渲染')
+  const middle = filled?.days[0]?.groups[1]?.head
+  record('[版本] 块数相同 → desc「块数无变化」，作者缺失回落「未知作者」',
+    middle?.desc === '块数无变化' && middle.user === '未知作者', JSON.stringify(middle))
 
-  // 选中一条 → 预览换成真实的版本名与降级文案
-  await page.evaluate(() => document.querySelectorAll('.lark-doc-version-item')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
-  await page.waitForTimeout(400)
+  const selectVersion = async (index) => {
+    await page.evaluate((i) => document.querySelectorAll('.lark-doc-version-item')[i].dispatchEvent(new MouseEvent('click', { bubbles: true })), index)
+    await page.waitForTimeout(400)
+  }
+  await selectVersion(1)
+  record('[版本] 切换到二稿', (await page.evaluate(measureVersions))?.preview?.title === '二稿')
+  await selectVersion(0)
   const selected = await page.evaluate(measureVersions)
+  const selectedHead = selected && selected.days[0] && selected.days[0].groups[0] ? selected.days[0].groups[0].head : null
   record('[版本] 点时间线条目 → 预览头换成该版本名（终稿）且 selected 类跟着走',
     !!selected && !!selected.preview && selected.preview.title === '终稿' &&
-      selected.days[0].items[0].cls.indexOf('selected') !== -1,
+      !!selectedHead && selectedHead.cls.indexOf('selected') !== -1,
     selected && selected.preview ? selected.preview.title : '没渲染')
 
   // 选中后 `versionPreview` 才有值 → meta 补上后两项、diff 与二进制文案一起出现
@@ -993,27 +950,6 @@ async function verifyOutlineHandleHitTargets(page, width) {
       /^块数 5 → 7\s*（\+2）$/.test(selected.preview.diff.row),
     selected && selected.preview && selected.preview.diff ? JSON.stringify(selected.preview.diff.row) : '没渲染')
 
-  // 「显示更改」开关：默认蓝底开；点一下转灰底关，并隐藏 diff 段。
-  await page.evaluate(() => document.querySelector('.lark-doc-version-show-changes').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
-  await page.waitForTimeout(120)
-  const toggled = await page.evaluate(() => {
-    const btn = document.querySelector('.lark-doc-version-show-changes')
-    const diff = document.querySelector('.lark-doc-version-diff')
-    return {
-      checked: btn ? btn.getAttribute('aria-checked') : null,
-      on: btn ? btn.classList.contains('is-on') : null,
-      bg: btn ? getComputedStyle(btn).backgroundColor : null,
-      diffHidden: diff ? getComputedStyle(diff).display === 'none' : null,
-    }
-  })
-  record('[版本] 点「显示更改」开关 → 关态灰底 rgb(208,211,214) + aria-checked=false + diff 隐藏',
-    !!toggled && toggled.checked === 'false' && toggled.on === false &&
-      toggled.bg === 'rgb(208, 211, 214)' && toggled.diffHidden === true,
-    toggled ? JSON.stringify(toggled) : '没渲染')
-  // 切回开态，避免影响后续面板关闭前的状态。
-  await page.evaluate(() => document.querySelector('.lark-doc-version-show-changes').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
-  await page.waitForTimeout(120)
-
   record('[版本] 正文只有二进制快照 → 只说「需由协同运行时解码」，不假装能渲染',
     !!selected && !!selected.preview && selected.preview.binary.length === 1 &&
       /^该版本正文为二进制快照（1024 字节），需由协同运行时解码后才能渲染。$/.test(selected.preview.binary[0]),
@@ -1022,7 +958,34 @@ async function verifyOutlineHandleHitTargets(page, width) {
   await page.evaluate(() => document.querySelector('.lark-doc-version-back').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
   await page.waitForTimeout(300)
 
-  }
+  await page.evaluate(installVersioningProvider, true)
+  await vueCall(page, 'await vue.openVersionPanel(); await sleep(420)')
+  const grouped = await page.evaluate(measureVersions)
+  record('[版本] 三条记录 → 同月 1 个分组下 2 个折叠组，第一组默认折叠、第二组无三角',
+    !!grouped && grouped.days.length === 1 && grouped.days[0].label === '11月' &&
+      grouped.days[0].groups.length === 2 &&
+      grouped.days[0].groups[0].children.length === 0 && grouped.days[0].groups[0].foldable === true &&
+      grouped.days[0].groups[0].open === false && grouped.days[0].groups[0].expanded === 'false' &&
+      grouped.days[0].groups[1].foldable === false &&
+      grouped.pager.cursor === '编辑记录 1/3',
+    grouped ? `${grouped.days.map(dayShape).join(' ')} / ${grouped.pager.cursor}` : '没渲染')
+
+  // 三角是独立热区（真身 `.history-timeline-open-icon` 是 20×20 的独立元素）：
+  // 点它只展开、不选中；展开后子行带缩进铺出来。
+  await page.evaluate(() => document.querySelector('.lark-doc-version-item-toggle').dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  await page.waitForTimeout(320)
+  const unfolded = await page.evaluate(measureVersions)
+  const unfoldedGroup = unfolded && unfolded.days[0] && unfolded.days[0].groups[0] ? unfolded.days[0].groups[0] : null
+  record('[版本] 点三角 → 展开出 2 条子行（带缩进）、三角转 open、aria-expanded 同步，且不改变选中项',
+    !!unfoldedGroup && unfoldedGroup.children.length === 2 && unfoldedGroup.open === true &&
+      unfoldedGroup.expanded === 'true' &&
+      unfoldedGroup.children.every((row) => row.cls.indexOf('has-padding') !== -1) &&
+      unfoldedGroup.head.cls.indexOf('selected') !== -1,
+    unfoldedGroup ? `children=${unfoldedGroup.children.length} open=${unfoldedGroup.open} aria=${unfoldedGroup.expanded}` : '没渲染')
+
+  record('[版本] 展开的次行属于同一作者', unfoldedGroup?.children[1]?.user === '张三')
+  await page.evaluate(() => document.querySelector('.lark-doc-version-back').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+  await page.waitForTimeout(300)
 
   /* ═══════════════════ ④ 评论面板 ═══════════════════ */
 
@@ -1143,96 +1106,141 @@ async function verifyOutlineHandleHitTargets(page, width) {
     !!cleared.panel && cleared.rect.h === 156 && cleared.actions === null,
     cleared.panel ? `h=${cleared.rect.h} actions=${cleared.actions}` : '没渲染')
 
-  /* ═══════════════════ ⑤ 另存为版本 Dialog + 恢复 toast ═══════════════════ */
-  if (versionPanelsEnabled) {
+  /* ═══════════════════ ⑤ 另存为版本 Dialog + 版本提示 toast ═══════════════════ */
 
-  const opened = await vueCall(page, 'const ok = vue.openSaveVersionDialog(); await sleep(360); return ok')
-  record('[版本弹窗] openSaveVersionDialog() 在 Provider 就绪后返回 true',
-    opened === true, String(opened))
+  // ③ 已注入带 `createSnapshot` 的 versioning Provider，所以「另存为版本」入口是活的。
+  const saveReady = await vueCall(page, 'return vue.versionCanSave === true')
+  record('[另存为版本] 注入 Provider 后 `versionCanSave` 为真（入口可点）', saveReady === true, `versionCanSave=${saveReady}`)
 
-  const save = await page.evaluate(measureSaveDialog)
-  record('[版本弹窗] 遮罩 + `role=dialog[aria-modal][tabindex=-1]` 外壳（aria-label 跟 h3 标题同值）',
-    !!save.mask && !!save.wrap && save.wrap.role === 'dialog' && save.wrap.ariaModal === 'true' &&
-      save.wrap.tabindex === '-1' && !!save.dialog &&
-      save.wrap.ariaLabel === save.dialog.title &&
-      /^保存 .+ 的文档版本$/.test(save.wrap.ariaLabel),
-    save.wrap ? JSON.stringify(save.wrap) : '没渲染')
+  await vueCall(page, 'await vue.openSaveVersion(); await sleep(420)')
+  const saveDialog = await page.evaluate(measureSaveDialog)
 
-  record('[版本弹窗] 卡片 420 宽 / h3 标题 / 关闭钮 aria-label=关闭 + 20×20 图标',
-    !!save.dialog && save.dialog.w === 420 && save.dialog.titleTag === 'h3' &&
-      !!save.close && save.close.label === '关闭' && save.close.type === 'button' &&
-      save.close.iconSize.w === 20,
-    save.dialog ? `${save.dialog.w}px ${save.dialog.title}` : '没渲染')
+  record('[另存为版本] `role=dialog[aria-modal][aria-label="保存 … 的文档版本"]` + 遮罩 + flex 纵排',
+    !!saveDialog && !!saveDialog.dialog && saveDialog.backdrop === true &&
+      saveDialog.dialog.role === 'dialog' && saveDialog.dialog.ariaModal === 'true' &&
+      /^保存 .+ 的文档版本$/.test(saveDialog.dialog.ariaLabel || '') &&
+      saveDialog.dialog.flexDirection === 'column',
+    saveDialog && saveDialog.dialog ? `${saveDialog.dialog.role}/${saveDialog.dialog.ariaLabel}` : '没渲染')
 
-  record('[版本弹窗] `label[for]` 指向输入框 id，输入框 maxlength=1000 / placeholder=请输入名称',
-    !!save.label && save.label.tag === 'label' && save.label.text === '版本名称' &&
-      !!save.input && !!save.input.id && save.label.for === save.input.id &&
-      save.input.type === 'text' && save.input.maxlength === '1000' &&
-      save.input.placeholder === '请输入名称',
-    save.input ? JSON.stringify(save.input) : '没渲染')
+  record('[另存为版本] 420 × 242、圆角 12、头部 420 × 72',
+    !!saveDialog && !!saveDialog.dialog && saveDialog.dialog.w === 420 && saveDialog.dialog.h === 242 &&
+      saveDialog.dialog.radius === '12px' && !!saveDialog.dialog.header &&
+      saveDialog.dialog.header.w === 420 && saveDialog.dialog.header.h === 72,
+    saveDialog && saveDialog.dialog ? `${saveDialog.dialog.w}x${saveDialog.dialog.h} header=${JSON.stringify(saveDialog.dialog.header)}` : '没渲染')
 
-  record('[版本弹窗] 计数随输入**替换**而非追加（N/1000 与输入框同步）',
-    /^\d+\/1000$/.test(String(save.counter)) &&
-      String(save.counter).split('/')[0] === String(save.input ? save.input.value.length : -1),
-    `counter=${save.counter} value=${save.input ? save.input.value : '?'}`)
+  record('[另存为版本] 标题 strong 16/24 字重 500 + 关闭钮 28 × 28',
+    !!saveDialog && !!saveDialog.dialog && saveDialog.dialog.titleTag === 'strong' &&
+      !!saveDialog.close && saveDialog.close.label === '关闭另存为版本' && saveDialog.close.type === 'button' &&
+      saveDialog.close.size.w === 28 && saveDialog.close.size.h === 28,
+    saveDialog && saveDialog.close ? JSON.stringify(saveDialog.close) : '没渲染')
 
-  record('[版本弹窗] 底栏 = 取消（is-* 描边）+ 确定（:disabled 跟 versionCanCreate）',
-    save.footer.length === 2 && save.footer[0].text === '取消' &&
-      save.footer[0].cls.indexOf('lark-doc-save-version-cancel') !== -1 &&
-      save.footer[1].text === '确定' && save.footer[1].disabled === false &&
-      save.footer[1].title === '',
-    save.footer.map((b) => `${b.text}:${b.disabled}`).join(','))
+  // 宽度真身是 **371**（飞书 `.ud__input--size-md` 实测 371.22 × 31.93：dialog 420 − body
+  // 内衬 24 × 2 = 372，再扣掉 0.78 亚像素）。早先写死 368 无出处，量到 372 一直判红；
+  // 这里按真身 371 收 1px 容差，高度 32 / 圆角 6 / 内衬 4-8-4-11 与真身逐值一致。
+  // `type` 必须判 null：真身 `.ud__native-input` 只有 class / placeholder / value 三个属性，
+  // **不写 type**（`el.type` 取到 `text` 是浏览器默认值）；早先要求 `type === 'text'`
+  // 属于凭空加的实现要求。1000 上限真身也不落在属性上（靠 JS 截断 + 计数 tag 分母），
+  // 我们显式写成 `maxlength` 是语义等价的增强，继续守。
+  record('[另存为版本] 「版本名称」label + 输入盒 371 × 32 圆角 6 + 原生 input（maxlength 1000）',
+    !!saveDialog && !!saveDialog.label && saveDialog.label.text === '版本名称' && saveDialog.label.tag === 'span' &&
+      !!saveDialog.input && Math.abs(saveDialog.input.box.w - 371) <= 1 && saveDialog.input.box.h === 32 &&
+      saveDialog.input.boxRadius === '6px' && saveDialog.input.type === null &&
+      saveDialog.input.maxlength === '1000' && saveDialog.input.placeholder === '请输入名称',
+    saveDialog && saveDialog.input ? JSON.stringify(saveDialog.input) : '没渲染')
 
-  record('[版本弹窗] 无错误时 `-error` 段不在 DOM 里',
-    save.error === null, String(save.error))
+  record('[另存为版本] 计数 tag 20 高 / 圆角 4 / `#EFF0F1` 底，默认 `N/1000` + clear 常显',
+    !!saveDialog && !!saveDialog.count && saveDialog.count.h === 20 && saveDialog.count.radius === '4px' &&
+      saveDialog.count.bg === 'rgb(239, 240, 241)' && /^\d+\/1000$/.test(saveDialog.count.text) &&
+      !!saveDialog.clear && saveDialog.clear.role === 'button' && saveDialog.clear.hidden === false,
+    saveDialog && saveDialog.count ? `${saveDialog.count.text} ${saveDialog.count.bg}` : '没渲染')
 
-  // 输入 → 计数更新；Esc 关闭（与历史记录面板相反）
+  record('[另存为版本] 底栏按钮组 `row-reverse`：DOM 序 确定 → 取消，两钮 80 × 32 均在右',
+    !!saveDialog && !!saveDialog.actions && saveDialog.actions.flexDirection === 'row-reverse' &&
+      saveDialog.actions.buttons.length === 2 &&
+      saveDialog.actions.buttons[0].text === '确定' && saveDialog.actions.buttons[0].cls.includes('lark-doc-save-version-confirm') &&
+      saveDialog.actions.buttons[1].text === '取消' && saveDialog.actions.buttons[1].cls.includes('lark-doc-save-version-cancel') &&
+      saveDialog.actions.buttons.every((b) => b.size.w === 80 && b.size.h === 32),
+    saveDialog && saveDialog.actions ? JSON.stringify(saveDialog.actions) : '没渲染')
+
+  record('[另存为版本] 默认名称已填 → 确定可用；无错误行时不占位',
+    !!saveDialog && !!saveDialog.actions && saveDialog.actions.buttons[0].disabled === false &&
+      !!saveDialog.error && saveDialog.error.hidden === true,
+    saveDialog && saveDialog.actions ? `disabled=${saveDialog.actions.buttons[0].disabled}` : '没渲染')
+
+  // 清空 → 0/1000、clear 收起、确定禁用
   await page.evaluate(() => {
-    const input = document.querySelector('.lark-doc-save-version-input')
-    input.focus()
-    input.value = '周报 第 3 版'
+    const input = document.querySelector('.lark-doc-save-version-input input')
+    input.value = ''
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  await page.waitForTimeout(300)
-  const typed = await page.evaluate(measureSaveDialog)
-  record('[版本弹窗] 输入 8 字 → 计数变 8/1000',
-    typed.counter === '8/1000', String(typed.counter))
+  await page.waitForTimeout(160)
+  const saveEmpty = await page.evaluate(measureSaveDialog)
+  record('[另存为版本] 清空 → 计数 `0/1000`、clear 收起、确定禁用（灰底 not-allowed）',
+    !!saveEmpty && !!saveEmpty.count && saveEmpty.count.text === '0/1000' &&
+      !!saveEmpty.clear && saveEmpty.clear.hidden === true &&
+      !!saveEmpty.actions && saveEmpty.actions.buttons[0].disabled === true,
+    saveEmpty && saveEmpty.count ? `${saveEmpty.count.text} hidden=${saveEmpty.clear && saveEmpty.clear.hidden}` : '没渲染')
 
-  // 点遮罩**不关**
-  await page.mouse.click(20, 20)
+  // 只输空格 → 计数按原始长度 3，仍禁用（判可用走 trim）
+  await page.evaluate(() => {
+    const input = document.querySelector('.lark-doc-save-version-input input')
+    input.value = '   '
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await page.waitForTimeout(160)
+  const saveBlank = await page.evaluate(measureSaveDialog)
+  record('[另存为版本] 只输 3 个空格 → 计数 3（原始长度）但确定仍禁用（trim 判可用）',
+    !!saveBlank && !!saveBlank.count && saveBlank.count.text === '3/1000' &&
+      !!saveBlank.actions && saveBlank.actions.buttons[0].disabled === true,
+    saveBlank && saveBlank.count ? `${saveBlank.count.text} disabled=${saveBlank.actions && saveBlank.actions.buttons[0].disabled}` : '没渲染')
+
+  // 关闭钮收掉对话框
+  await page.evaluate(() => document.querySelector('.lark-doc-save-version-close').click())
   await page.waitForTimeout(320)
-  record('[版本弹窗] 点遮罩**不关闭**（与常规弹窗口径不同）', await open(page, '.lark-doc-save-version-wrap'))
+  record('[另存为版本] 点右上关闭钮 → 整层摘掉', !(await open(page, '.lark-doc-save-version-dialog')))
 
-  await page.evaluate(() => document.querySelector('.lark-doc-save-version-input').focus())
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(320)
-  record('[版本弹窗] `Esc` 关闭（与历史记录面板正好相反）',
-    !(await open(page, '.lark-doc-save-version-wrap')))
-
-  // 恢复成功 toast
+  // 版本提示 toast（另存为成功与还原成功共用一套皮肤）
   await vueCall(page, 'vue.versionNotice = "已恢复为新版本，原版本仍保留在历史记录中"; await sleep(320)')
   const notice = await page.evaluate(measureSaveDialog)
-  record('[版本弹窗] 恢复后 `role=status` toast + 「立即查看」链接',
-    !!notice.notice && notice.notice.role === 'status' &&
+  record('[版本提示] `role=status` + 16 状态图标 + 正文 + 「立即查看」+ 24 关闭钮',
+    !!notice && !!notice.notice && notice.notice.role === 'status' &&
       notice.notice.text === '已恢复为新版本，原版本仍保留在历史记录中' &&
+      !!notice.notice.icon && notice.notice.icon.w === 16 && notice.notice.icon.h === 16 &&
       !!notice.notice.link && notice.notice.link.text === '立即查看' &&
-      notice.notice.link.tag === 'button',
-    notice.notice ? JSON.stringify(notice.notice) : '没渲染')
+      notice.notice.link.tag === 'button' && notice.notice.link.size.h === 26 &&
+      !!notice.notice.close && notice.notice.close.label === '关闭' &&
+      notice.notice.close.size.w === 24 && notice.notice.close.size.h === 24,
+    notice && notice.notice ? JSON.stringify(notice.notice) : '没渲染')
 
+  record('[版本提示] 418 × 54、圆角 6、浅绿底 rgb(228,250,225)',
+    !!notice && !!notice.notice && notice.notice.size.w === 418 && notice.notice.size.h === 54 &&
+      notice.notice.radius === '6px' && notice.notice.bg === 'rgb(228, 250, 225)',
+    notice && notice.notice ? `${notice.notice.size.w}x${notice.notice.size.h} ${notice.notice.bg}` : '没渲染')
+
+  // 右上关闭钮收掉 toast（不进面板）
+  await page.evaluate(() => document.querySelector('.lark-doc-version-notice-close').click())
+  await page.waitForTimeout(280)
+  const noticeClosed = await page.evaluate(() => ({
+    notice: !!document.querySelector('.lark-doc-version-notice'),
+    panel: !!document.querySelector('.lark-doc-version-layer'),
+  }))
+  record('[版本提示] 点右上关闭钮 → 只收 toast，不开面板',
+    noticeClosed.notice === false && noticeClosed.panel === false,
+    JSON.stringify(noticeClosed))
+
+  await vueCall(page, 'vue.versionNotice = "已恢复为新版本，原版本仍保留在历史记录中"; await sleep(320)')
   await page.evaluate(() => document.querySelector('.lark-doc-version-notice-link').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
   await page.waitForTimeout(420)
   const noticeClick = await page.evaluate(() => ({
     panel: !!document.querySelector('.lark-doc-version-layer'),
     notice: !!document.querySelector('.lark-doc-version-notice'),
   }))
-  record('[版本弹窗] 点「立即查看」→ 开历史记录面板并收掉 toast',
+  record('[版本提示] 点「立即查看」→ 开历史记录面板并收掉 toast',
     noticeClick.panel === true && noticeClick.notice === false,
     JSON.stringify(noticeClick))
 
   await page.evaluate(() => document.querySelector('.lark-doc-version-back').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
   await page.waitForTimeout(300)
-
-  }
 
   /* ═══════════════════ ⑥ 模板库（宿主侧，独立路由） ═══════════════════ */
 

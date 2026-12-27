@@ -12,13 +12,17 @@ const results = []
 
 async function main() {
   assert(fs.existsSync(fixture), 'Provide the valid 323×275 PNG test fixture in the evidence directory')
-  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: true, headless: true })
+  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: false, headless: true })
   const context = await browser.newContext({ viewport: { width: 1680, height: 1050 }, acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
   const errors = []
+  const viewerRequests = []
   let diagnostic = null
   page.on('pageerror', error => errors.push(error.message))
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/lark-doc-element.umd.min.mediaViewer.js')) viewerRequests.push(request.url())
+  })
   const check = (name, passed, detail) => { results.push({ name, passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`); assert(passed, name) }
   const image = () => page.locator('.lark-doc-image').first()
   const attrs = () => page.evaluate(() => window.__imageDoc.getJSON().content.find(node => node.type === 'image').attrs)
@@ -35,6 +39,7 @@ async function main() {
   try {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
+    const classic = await page.evaluate(() => Array.from(document.scripts).some(script => script.src.endsWith('/lark-doc-element.umd.min.js')))
     await page.evaluate(() => {
       const Facade = window.__larkDoc.document?.constructor || window.__larkDoc.constructor
       window.__larkDoc.destroy()
@@ -214,7 +219,8 @@ async function main() {
     await panel.locator('.lark-doc-comment-reply').first().hover()
     await click(panel.getByRole('button', { name: '更多菜单' }).first())
     await click(panel.getByText('编辑', { exact: true }))
-    await panel.getByRole('textbox', { name: '编辑评论' }).fill('图片评论已编辑')
+    await panel.getByRole('textbox', { name: '编辑评论' }).press('ControlOrMeta+a')
+    await page.keyboard.insertText('图片评论已编辑')
     await click(panel.getByRole('button', { name: '确定', exact: true }))
     await panel.locator('.lark-doc-comment-edited').waitFor()
     threads = await page.evaluate(() => window.__imageComments.list())
@@ -226,17 +232,21 @@ async function main() {
     await panel.locator('.lark-doc-comment-reply').first().hover()
     await click(panel.getByRole('button', { name: '更多菜单' }).first())
     await click(panel.getByText('删除', { exact: true }))
-    await page.waitForFunction(async () => (await window.__imageComments.list())[0]?.replies.length === 1)
-    check('Deleting the first image comment preserves the later reply', (await page.evaluate(() => window.__imageComments.list()))[0].replies[0].content === '图片回复闭环核验')
+    await panel.locator('.lark-doc-comment-body').filter({ hasText: '图片评论已编辑' }).waitFor({ state: 'detached' })
+    const remaining = (await page.evaluate(() => window.__imageComments.list()))[0].replies
+    check('Deleting the first image comment preserves the later reply', remaining.length === 1 && remaining[0].content === '图片回复闭环核验')
     await panel.locator('.lark-doc-comment-reply').first().hover()
     await click(panel.getByRole('button', { name: '更多菜单' }).first())
     await click(panel.getByText('删除', { exact: true }))
     await panel.waitFor({ state: 'detached' })
     check('Deleting the final image reply removes the thread from provider storage', (await page.evaluate(() => window.__imageComments.list())).length === 0)
     await page.evaluate(() => window.__imageDoc.setReadonly(true))
+    if (classic) check('Classic Element does not fetch the viewer during inline image and comment work', viewerRequests.length === 0, viewerRequests.slice())
     await click(image().locator('.lark-doc-image-img'))
     const viewer = page.locator('.lark-doc-image-viewer-shell')
     await viewer.waitFor()
+    if (classic) check('First preview loads exactly one viewer script from the current origin', viewerRequests.length === 1 &&
+      new URL(viewerRequests[0]).origin === new URL(baseUrl).origin, viewerRequests.slice())
     check('Read mode image click opens viewer without mutation controls', await image().locator('.lark-doc-image-toolbar').count() === 0 && await viewer.getAttribute('role') === 'dialog')
     const projection = await viewer.locator('.lark-doc-image-viewer-projection').boundingBox()
     check('Viewer projects the saved cropped region rather than exposing full image', Math.abs(projection.width - (323 * (1 - saved.content.find(node => node.type === 'image').attrs.crop[0]) * 2.55)) < 1)
@@ -514,7 +524,7 @@ async function main() {
     const aiSend = () => ai.getByRole('button', { name: '发送图片问答', exact: true })
     check('Image AI opens with a reference and focused composer, without any provider call', await ai.locator('.lark-doc-ai-reference').isVisible() && await aiPrompt.evaluate(node => document.activeElement === node) && await aiSend().isDisabled() && await page.evaluate(() => window.__imageAiRequests.length) === 0)
     const aiLayout = await ai.evaluate(node => ({ panel: node.closest('.lark-doc-external-panel').getBoundingClientRect().toJSON(), reference: node.querySelector('.lark-doc-ai-reference').getBoundingClientRect().toJSON() }))
-    check('Image chat matches the source 400px side panel and 32px reference row', aiLayout.panel.width === 400 && aiLayout.reference.height === 32, aiLayout)
+    check('Image chat uses the master 270px side panel and preserves the 32px reference row', aiLayout.panel.width === 270 && aiLayout.reference.height === 32, aiLayout)
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-image-ai-entry.png') })
     await page.keyboard.type('描述图片')
     await page.keyboard.press('Shift+Enter')
@@ -574,7 +584,7 @@ async function main() {
     await page.evaluate(() => { window.__imageDoc.setReadonly(false); window.__imageDoc.patchProps({ config: { features: { ai: false } } }) })
     await image().locator('.lark-doc-image-img').hover()
     check('Feature-disabled image toolbar has no AI entry', await image().locator('[data-action="ai"]').count() === 0)
-    // Text/table chat goes through the same visible composer; only a configured local provider responds.
+    // 文字气泡直接改写，表格工具条先开问答。两条都用同一个受控宿主验证实际请求。
     await page.evaluate(() => {
       window.__imageAiRequests = []
       window.__imageDoc.patchProps({ config: { features: { ai: true, tables: true } }, aiProvider: {
@@ -601,16 +611,16 @@ async function main() {
       await page.mouse.move(points.to, points.y, { steps: 12 }); await page.mouse.up()
     }
     await selectText(page.locator('.tiptap p').filter({ hasText: '需要改写的文字' }))
-    await click(page.getByRole('button', { name: '问问AI', exact: true }))
-    const selectionAI = page.getByRole('region', { name: 'AI 问答', exact: true })
-    await selectionAI.waitFor()
-    const chatPrompt = selectionAI.locator('#lark-doc-ai-prompt')
-    check('Text AI first captures the selected reference without sending', await page.evaluate(() => window.__imageAiRequests.length === 0) && (await selectionAI.locator('.lark-doc-ai-reference').innerText()).includes('需要改写的文字'))
-    await chatPrompt.fill('简短改写'); await page.keyboard.press('Enter')
+    await click(page.locator('.lark-doc-bubble').getByRole('button', { name: '问问豆包', exact: true }))
+    const rewriteAI = page.getByRole('region', { name: 'AI 助手', exact: true })
+    await rewriteAI.waitFor()
     await page.waitForFunction(() => window.__imageAiRequests.length === 1)
-    check('Text provider receives the selected content only', await page.evaluate(() => window.__imageAiRequests[0].args.text === '需要改写的文字'))
+    check('The text bubble requests a rewrite of only the selected content', await page.evaluate(() => {
+      const { action, text } = window.__imageAiRequests[0].args
+      return action === 'rewrite' && text === '需要改写的文字'
+    }))
     await page.evaluate(() => { const args = window.__imageAiRequests[0].args; args.onChunk('改写完成'); args.onDone() })
-    await click(selectionAI.getByRole('button', { name: '替换范围', exact: true }))
+    await click(rewriteAI.getByRole('button', { name: '替换范围', exact: true }))
     check('Text answer replaces only the selected text and keeps neighboring paragraphs', await page.evaluate(() => window.__imageDoc.getText().includes('AI前文') && window.__imageDoc.getText().includes('改写完成') && window.__imageDoc.getText().includes('AI后文')))
     await page.locator('.tiptap').click(); await page.keyboard.press('ControlOrMeta+z')
     check('Text answer replacement can be undone', await page.evaluate(() => window.__imageDoc.getText().includes('需要改写的文字') && !window.__imageDoc.getText().includes('改写完成')))
@@ -623,7 +633,9 @@ async function main() {
     await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2)
     await page.mouse.down(); await page.mouse.move(fourth.x + fourth.width / 2, fourth.y + fourth.height / 2, { steps: 18 }); await page.mouse.up()
     await click(page.locator('.lark-doc-table-tools [data-cmd="ask-ai"]'))
+    const selectionAI = page.getByRole('region', { name: 'AI 问答', exact: true })
     await selectionAI.waitFor()
+    const chatPrompt = selectionAI.locator('#lark-doc-ai-prompt')
     check('Table toolbar opens the reference chat without automatic generation', await page.evaluate(() => window.__imageAiRequests.length === 1) && (await selectionAI.locator('.lark-doc-ai-reference').innerText()).includes('[表格选区]'))
     await chatPrompt.fill('分析表格'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => window.__imageAiRequests.length === 2)

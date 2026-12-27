@@ -35,7 +35,6 @@ const Callout = Node.create({
       icon.setAttribute('aria-label', '更换块内表情')
       icon.setAttribute('aria-haspopup', 'menu')
       icon.setAttribute('aria-expanded', 'false')
-      icon.__ldCalloutPosition = getPos
       icon.addEventListener('mousedown', event => event.preventDefault())
       icon.addEventListener('click', () => onEmojiClick(icon, getPos))
       const contentDOM = owner.createElement('div')

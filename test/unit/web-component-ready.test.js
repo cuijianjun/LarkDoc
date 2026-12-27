@@ -110,10 +110,11 @@ describe('Web Component 的 ready 初始化边界', () => {
   })
 
   it.each([
-    ['none', ['重建时的初始正文', '重建时的初始正文']],
-    ['local', ['重建时的初始正文', '第 1 次 ready 写入']],
-  ])('移除再插入后重新就绪（storage=%s），slot或草稿恢复后ready写入持续有效', async (storage, expectedTexts) => {
-    const element = createElement({ storage }, '<p>重建时的初始正文</p>')
+    ['none', '<p>重建时的初始正文</p>', ['重建时的初始正文', '重建时的初始正文']],
+    ['local', '<p>重建时的初始正文</p>', ['重建时的初始正文', '重建时的初始正文']],
+    ['local', '', ['', '第 1 次 ready 写入']],
+  ])('移除再插入后重新就绪（storage=%s，slot=%s），ready 写入持续有效', async (storage, html, expectedTexts) => {
+    const element = createElement({ storage, storageNamespace: 'ready-test', documentId: 'ready-reload' }, html)
     const initialTexts = []
     const ready = vi.fn(() => {
       initialTexts.push(element.getText())
@@ -124,6 +125,8 @@ describe('Web Component 的 ready 初始化边界', () => {
     await vi.advanceTimersByTimeAsync(100)
     const firstInstance = element.getInstance()
     expect(element.getText()).toBe('第 1 次 ready 写入')
+    element.setTitle('应随草稿恢复的标题')
+    await element.save()
 
     element.remove()
     await vi.advanceTimersByTimeAsync(100)
@@ -134,10 +137,77 @@ describe('Web Component 的 ready 初始化边界', () => {
     expect(ready).toHaveBeenCalledTimes(2)
     expect(element.getInstance()).not.toBe(firstInstance)
     expect(initialTexts).toEqual(expectedTexts)
+    if (storage === 'local' && !html) expect(element.getTitle()).toBe('应随草稿恢复的标题')
     expect(element.getText()).toBe('第 2 次 ready 写入')
     await vi.advanceTimersByTimeAsync(1000)
     expect(element.getText()).toBe('第 2 次 ready 写入')
     expect(ready).toHaveBeenCalledTimes(2)
+  })
+
+  it('关闭持久化时，属性重建保留当前正文，断开重连从原始 slot 初始化', async () => {
+    const element = createElement({ storage: 'none' }, '<p>缓存的声明正文</p>')
+    const initialTexts = []
+    const ready = vi.fn(() => {
+      initialTexts.push(element.getText())
+      expect(element.setContent(`<p>第 ${initialTexts.length} 轮覆写</p>`)).toBe(true)
+    })
+    element.addEventListener('lark-doc-ready', ready)
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+    const firstInstance = element.getInstance()
+
+    element.setAttribute('placeholder', '触发非 live 属性重建')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(element.getInstance()).not.toBe(firstInstance)
+    expect(element.getText()).toBe('第 2 轮覆写')
+
+    element.remove()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(element.getInstance()).toBeNull()
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(initialTexts).toEqual(['缓存的声明正文', '第 1 轮覆写', '缓存的声明正文'])
+    expect(element.getText()).toBe('第 3 轮覆写')
+    expect(element.querySelectorAll('.ProseMirror')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(element.getText()).toBe('第 3 轮覆写')
+    expect(ready).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['attribute', 'options'])('显式 %s content 在重连时仍优先于 slot 兜底', async source => {
+    const element = createElement({ storage: 'none' }, '<p>不应采用的 slot 正文</p>')
+    element.setAttribute('content', '<p>属性正文</p>')
+    if (source === 'options') element.options = { storage: 'none', content: '<p>选项正文</p>' }
+    const expected = source === 'options' ? '选项正文' : '属性正文'
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(element.getText()).toBe(expected)
+    element.setContent('<p>临时覆写</p>')
+
+    element.remove()
+    await vi.advanceTimersByTimeAsync(100)
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(element.getText()).toBe(expected)
+  })
+
+  it('同一 tick 内移动元素保留实例与当前正文，不重复派发 ready', async () => {
+    const element = createElement({ storage: 'none' }, '<p>移动前的初始正文</p>')
+    const ready = vi.fn()
+    element.addEventListener('lark-doc-ready', ready)
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+    const instance = element.getInstance()
+    element.setContent('<p>移动时保留的正文</p>')
+
+    element.remove()
+    document.body.appendChild(element)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(element.getInstance()).toBe(instance)
+    expect(element.getText()).toBe('移动时保留的正文')
+    expect(ready).toHaveBeenCalledTimes(1)
   })
 
   it('异步恢复草稿完成后才派发一次 ready，回调写入优先于草稿', async () => {
@@ -204,6 +274,7 @@ describe('Web Component 的 ready 初始化边界', () => {
     element.setTitle('尚未自动保存的标题')
     const latestJSON = element.getJSON()
     expect(persistence.save).not.toHaveBeenCalled()
+    void element.save()
 
     element.options = { ...options, placeholder: '新占位文字' }
     await vi.advanceTimersByTimeAsync(31)

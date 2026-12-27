@@ -1,3 +1,9 @@
+import { downloadBlob } from './download'
+
+// 落盘实现搬去了 utils/download.js（见那边的文件头：这两个函数不该背 turndown 的体积）。
+// 这里**转出**一份，是为了不破坏既有调用契约 ——
+// LarkDocWorkspace.vue 的 `await import('../../utils/importExport')` 仍在解构 downloadText。
+export { downloadBlob, downloadText } from './download'
 /**
  * 导入 / 导出的公共工具（Markdown 转换、文件下载、纯文本 Word 导出）。
  *
@@ -14,7 +20,6 @@
  * WorkspaceController 已使用 await）。
  */
 import { loadFeature } from '../core/features/registry'
-import { logger } from './logger'
 
 let markdownApiPromise
 let turndownInstance
@@ -60,20 +65,6 @@ export function htmlToMarkdown(html) {
     }
     return turndownInstance.turndown(html)
   })
-}
-
-export function downloadBlob(blob, fileName) {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = fileName
-  anchor.click()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-  logger.info('export', 'file.downloaded', { format: fileName.split('.').pop() || 'unknown' })
-}
-
-export function downloadText(value, fileName, type) {
-  downloadBlob(new Blob([value], { type }), fileName)
 }
 
 export async function exportDocx(title, plainText) {

@@ -17,7 +17,7 @@
  * ⚠️ `blockHeight` / `byteLength` / `cleanText` 与 poll 同名，`registry/blocks.js` 只导了 poll 那份
  * （ESM 不允许重名再导出）。要测 bitable 的几何与块高，必须直接从 `core/blocks/bitable` 取名。
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import {
@@ -75,6 +75,14 @@ function mountBitable(data = null, options = {}) {
   if (!nodeView || !nodeView.dom) throw new Error('bitable 块没有挂上 NodeView')
   return { editor, view: editor.view, nodeView, dom: nodeView.dom }
 }
+
+beforeAll(async () => {
+  const { dom } = mountBitable()
+  try {
+    await vi.dynamicImportSettled()
+    expect(dom.querySelector('.lark-doc-bitable-toolbar')).not.toBeNull()
+  } finally { mounted.pop().cleanup() }
+})
 
 function freshEditor(content) {
   const editor = new Editor({ extensions: createLarkDocExtensions({}), content })

@@ -1,102 +1,90 @@
-# lark-doc
+# LarkDoc
 
-> 本项目用于个人学习与技术研究，界面与交互参考飞书文档；与飞书、Lark、字节跳动无隶属、合作或授权关系。使用前请阅读本文末尾的背景、免责声明与协议。
+基于 Tiptap 3 和 ProseMirror 的块编辑器。核心用原生 DOM 渲染，可直接调用 JavaScript API，也可在 Vue 2、Vue 3、React 或 Web Component 中使用。
 
-基于 Tiptap 3 和原生 DOM 的文档编辑器，支持 Vue2、Vue3、React、普通 HTML 和 Web Component。
+[在线试用](https://cuijianjun.github.io/LarkDoc/demo/) · [接入示例](https://cuijianjun.github.io/LarkDoc/examples/) · [配置](docs/guide/configuration.md) · [实例与事件](docs/guide/instance.md) · [开发与部署](DEVELOPMENT.md)
 
-## 从你的环境开始
+## 版本与安装
 
-[打开统一示例中心](https://cuijianjun.github.io/LarkDoc/examples/)。每个页面都有完整的**安装、引入、配置、最小工程代码和可运行预览**，照着一个页面即可跑起来。
-
-| 你的环境 | 完整接入页面 |
+| 需要的代码 | 取得方式 |
 | --- | --- |
-| Vue2 + Webpack5 | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/vue2-webpack5.html) |
-| Vue2 + Webpack4 | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/vue2-webpack4.html) |
-| Vue3 + Vite | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/vue3-vite.html) |
-| React + Vite | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/react-vite.html) |
-| 原生 HTML / CDN | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/html-cdn.html) |
-| Web Component | [安装、配置与 demo](https://cuijianjun.github.io/LarkDoc/examples/web-component.html) |
+| 合并后的实现 | 检出 `master` 并构建，交付时记录 Git SHA |
+| 合并前的 master | Git 标签 `1.0.0`，对应 `2372e24` |
+| 已发布的 npm 版 | `npm install lark-doc@latest --save-exact`，以实际安装的版本为准 |
+| Windows 隔离网络 | [内网迁移](docs/guide/intranet-migration.md)，使用带独立修订号和 SHA256 的离线包 |
 
-已有应用先安装 SDK，再按对应环境页检查构建配置；原有框架和打包器保持不变：
+源码清单仍为 `0.14.15`。Git 标签、Pages 部署和 npm 发布各自独立。需要本次合并的功能时，请从源码构建。
 
 ```bash
-npm install lark-doc@latest --save-exact
+git clone --branch master https://github.com/cuijianjun/LarkDoc.git
+cd LarkDoc
+nvm use 22
+npm ci
+nvm use 14.21.3
+NODE_OPTIONS=--max-old-space-size=8192 npm run build:all
+python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
-各示例的锁定版本见示例中心。库由 Rollup 构建，不携带 Vue 或 Webpack 运行时；Vue/React 由应用提供。
+打开 [Element 示例](http://127.0.0.1:8080/examples/element-demo.html)，在正文输入 `/` 插入表格或图表。需要在业务项目安装同一份代码时，在构建通过后运行 `npm pack`，将输出的 tgz 交给宿主安装。
 
-## 跑起来之后
+## 最小示例
 
-- **保存正文**：监听 `onUpdate`，读取 `doc.getJSON()`；页面卸载时调用 `doc.destroy()`。示例显式使用 `storage: 'none'`，由应用保存内容；默认 `local` 使用浏览器草稿。
-- **图片上传**：未配置上传接口时本地转 base64。配置 `uploader.action` 和 `response` 后，SDK 先上传、等待地址、再插图；各环境页面都附有服务器配置与完整回调。
-- **帮助菜单**：`help: { enabled: false }` 关闭右下角问号；`items` 选择菜单，`onAction` 接入应用行为，见[帮助菜单配置](https://cuijianjun.github.io/LarkDoc/guide/configuration.html#help)。
-- **图表与公式**：工具栏、插入「＋」和斜杠菜单提供同一套六类型图表选择与图标；默认按需加载实现。需要全量或 lite 时再看[产物与按需加载](https://cuijianjun.github.io/LarkDoc/guide/build-artifacts.html)。
-
-GitHub Pages 托管静态页面，服务器上传需要填写你自己的接口。
-
-## 保存和重开图表
-
-流程图、时序图、甘特图、饼图、状态图和类图都保存在正文中。编辑源码后可直接保存，无需先点「预览图表」。宿主用 `doc.getJSON()` 保存正文，下次将原对象传给 `content`。如果保存 HTML，请保留代码块的换行、缩进和转义字符。
-
-本次图表修复已包含在 Windows 内网包 `0.14.15-intranet.3` 中。公开 npm 版 `0.14.15` 尚未包含这次修复。
-
-## 配置导入和导出格式
-
-以下示例适用于当前仓库源码和 Windows 内网包 `0.14.15-intranet.3`。使用 npm 版 `0.14.6` 时，请将 `pdf` 写为 `print`，该版本按内置顺序显示格式。
-
-在 `new LarkDoc({ ... })` 中加入以下配置，可只允许导入 Word 和 Markdown，按顺序提供 PDF、Word 和 JSON 导出。
+准备一个独立的 `<div id="editor"></div>`，等容器挂载后初始化。
 
 ```js
-importExport: {
-  importFormats: ['docx', 'md'],
-  exportFormats: ['pdf', 'docx', 'json'],
-},
+import { LarkDoc } from 'lark-doc'
+import 'lark-doc/style.css'
+
+const doc = new LarkDoc({
+  element: '#editor',
+  title: '项目周报',
+  content: '<p>本周进展</p>',
+  storage: 'none',
+  config: {
+    modes: { visible: true, allow: ['edit', 'suggest', 'read'] },
+    importExport: {
+      importFormats: ['docx', 'md', 'html', 'json'],
+      exportFormats: ['pdf', 'docx', 'json', 'md', 'txt', 'html'],
+    },
+  },
+})
+
+function readDocument() {
+  return { title: doc.getTitle(), content: doc.getJSON() }
+}
+
+function unmountEditor() {
+  doc.destroy()
+}
 ```
 
-导入支持 `docx`、`md`、`html`、`json`，导出还支持 `txt` 和 `pdf`（兼容 `print`）。PDF 只打印当前正文。空数组会恢复默认格式，隐藏入口请用 `importEnabled: false` 或 `exportEnabled: false`。详见[格式对照和运行时更新](docs/blocks/import-export.md)。
+保存时将 `readDocument()` 的结果和业务文档 ID 提交到后端。重开时分别传回 `title` 与 `content`。示例关闭了内置草稿，刷新前请先保存。组件卸载时调用 `unmountEditor()`。正文 JSON 用于继续编辑，`getHTML()` 用于展示，`getText()` 用于索引。评论、附件、历史版本和协同状态需要分别持久化。
 
-## 打包 Windows 内网交付
+## 接入路线
 
-在可联网的 macOS 或 Linux 上，先用 Node 22.13+ 在仓库根目录执行 `npm ci`。打包机还需 Python 3，以及供 SDK 构建的 Node 14.21.3（见 `.nvmrc`）和 npm 8.19.4。准备好后，用 Node 22.13+ 执行以下命令。
-
-```bash
-npm run pack:intranet:windows -- --revision 3
-```
-
-产物位于 `dist-intranet/windows-<当前版本>-intranet.3/`，包含一份共用 SDK、Vue 2 + Webpack 4 和 Vue 3 + Vite 的 Windows x64 ZIP、安装说明和 SHA256 清单。两个 ZIP 都带 Node、npm、锁定的依赖缓存和 demo。内网机器解压后按随包说明运行 `npm i` 和 `npm run dev`。已有项目还需备齐自身的依赖和缓存。
-
-Windows 已有项目首次安装或升级时，将新 tgz 复制到项目的 `vendor/`，保留原锁文件和依赖目录，在项目根目录使用 npm 6.14.18 执行以下命令。
-
-```bash
-npm i 'lark-doc@file:./vendor/lark-doc-0.14.15-intranet.3.tgz' --save-exact --offline --no-audit --no-fund
-```
-
-如果构建用 Node 14 装在其他位置，可提前设置 `LARK_DOC_NODE14` 为可执行文件路径，也可以追加 `-- --node14 /绝对路径/bin/node`。同一 SDK 版本需要发新版内网包时，用 `-- --revision 4` 递增内网修订号。输出目录已存在时会停止。
-
-## 文档怎么查
-
-| 你要做什么 | 阅读入口 |
+| 场景 | 说明 |
 | --- | --- |
-| 首次接入、运行最小 demo | [统一示例中心](https://cuijianjun.github.io/LarkDoc/examples/) |
-| 查询上传参数和回调时序 | [上传器参考](https://cuijianjun.github.io/LarkDoc/blocks/uploader.html) |
-| 查询工具栏、功能和实例 API | [配置参考](https://cuijianjun.github.io/LarkDoc/guide/configuration.html) · [实例与事件](https://cuijianjun.github.io/LarkDoc/guide/instance.html) |
-| 修改编辑器源码、测试或发布 | [仓库开发入口](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md) |
-| 业务保存、Provider 与协同 | [业务接入指南](https://cuijianjun.github.io/LarkDoc/guide/view-integration.html) |
-| 查询新增功能、问题修复和上线状态 | [变更与上线记录](./DEVELOPMENT.md#release-history) |
-| Windows 内网安装、Linux 文档部署 | [两环境内网迁移](https://cuijianjun.github.io/LarkDoc/guide/intranet-migration.html) |
+| 框架示例 | [Vue 2 + Webpack 4](docs/examples/vue2-webpack4.md)、[Vue 2 + Webpack 5](docs/examples/vue2-webpack5.md)、[Vue 3 + Vite](docs/examples/vue3-vite.md)、[React + Vite](docs/examples/react-vite.md)、[原生 HTML](docs/examples/html-cdn.md)、[Web Component](docs/examples/web-component.md) |
+| 编辑与排版 | [标题](docs/blocks/heading.md)、[列表](docs/blocks/lists.md)、[表格](docs/blocks/table.md)、[分栏](docs/blocks/columns.md)、公式、图表与高亮块。支持块句柄、文本气泡、目录、查找和替换 |
+| 文件与图片 | [上传器](docs/blocks/uploader.md)连接宿主存储。导入先确认再替换正文。支持 Word、Markdown、HTML、JSON 和显式启用的 Confluence HTML ZIP。PDF 调用浏览器打印 |
+| 包体与大文档 | [产物表](docs/guide/build-artifacts.md)说明默认、full、lite、features 和 Element 入口。大文件见[分页处理](docs/guide/large-documents.md) |
+| 多人编辑 | [协同与权限](docs/guide/collaboration.md)说明会话、身份和访问控制。`lark-doc/collab` 与 `lark-doc/collab/anchors` 按需接入。多人同步还要部署[协同服务](docs/guide/collab-server.md) |
+| 业务服务 | `/providers`、`/comments`、`/versioning`、`/templates`、`/migrations` 按需引入。搜索、提及、通知、分享、AI 和翻译依赖各自的数据源和权限。示例数据仅供本地演示 |
 
-[配置 Playground](https://cuijianjun.github.io/LarkDoc/demo/)用于在线修改初始化代码。
-源码构建、历史性能验收和文档站部署资料保留在[仓库开发导航](https://github.com/cuijianjun/LarkDoc/blob/master/dev/00-INDEX.md)，由维护者继续更新。
+## 常用调整
 
-## 背景
+- 设置 `config.layout.headerVisible: false` 后，文件和版本操作进入工具栏“更多”。使用 `layout.headerActionsInMore` 控制单项，或设置 `layout.documentActions: 'separate'` 恢复独立“文档操作”按钮。
+- `config.help.enabled`、`config.features.shortcutHelp`、`config.modes.visible` 分别开启帮助菜单、快捷键帮助和模式选择。`features.mention` 与 `features.translation` 可分别关闭。服务端仍须复核读写、复制和导出权限。
+- [导入导出](docs/blocks/import-export.md)按配置顺序显示。`pdf` 与 `print` 合并为一个打印操作。空数组回退到默认格式，单独关闭请设 `importEnabled` 或 `exportEnabled` 为 `false`。
+- 流程图、时序图、甘特图、饼图、状态图和类图均保存在正文。编辑源码后可以直接保存，重开确认可继续编辑。保存 HTML 时需保留换行、缩进和转义字符。
 
-- **为什么写**：用于个人学习与技术研究的练习项目，目的是吃透富文本编辑器的工程实现 —— ProseMirror 文档模型、
-  Tiptap 3 扩展机制、原生 DOM 渲染层，以及块级结构、折叠/高亮、标题自动编号、列表缩进、气泡菜单、表格交互等
-  具体问题的解法。仓库里大量注释与 `DEVELOPMENT.md` 的踩坑清单，本质上是学习笔记，不是产品交付物。
-- **为什么长这样**：把「飞书文档」作为还原目标，是为了有一个明确、可对照的高标准参照物 —— 排版数值、菜单层级、
-  图标位置都去真飞书里量过。这是**模仿练习**（类似临摹），不是复刻其实现：所有代码、图标、样式均为本仓库自写，
-  未使用飞书的任何代码、接口、设计源文件、商标或 Logo。
-- **为什么开源**：方便自己回溯和与他人交流编辑器实现细节；顺带给同样在研究 Tiptap / Vue2 编辑器的人一个可跑的样本。
+## 离线与维护
+
+静态部署时复制整套 `dist/`，保留动态区块、PM 模块、字体和资源的相对路径。外部链接、上传和远端服务需单独配置，详见[离线说明](docs/guide/offline.md)。
+
+在联网的 macOS 或 Linux 上使用 Node 22.13+ 执行 `npm run pack:intranet:windows -- --revision 4`。打包机还需 Python 3 和 Node 14.21.3。示例修订号为 4，已有同名目录时换用新编号。`dist-intranet/` 下提供 SDK、Vue 2 + Webpack 4 和 Vue 3 + Vite 示例、安装说明及校验清单。已有项目须备齐自身的依赖缓存。
+
+修改源码请从[维护手册](DEVELOPMENT.md)选择检查命令，按[专题索引](dev/00-INDEX.md)定位具体实现。复现问题请附提交号、入口、浏览器、配置和脱敏正文。
 
 ## 免责声明
 

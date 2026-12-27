@@ -37,6 +37,10 @@ export function uiStateKey(documentId) {
   return `${UI_STATE_PREFIX}${String(documentId || '')}`
 }
 
+function readStorage(storage, key) {
+  try { return storage ? storage.getItem(key) : null } catch (error) { return null }
+}
+
 export function offlineKey(documentId) {
   return `${OFFLINE_PREFIX}${String(documentId || '')}`
 }
@@ -59,78 +63,61 @@ export function normalizeUiState(raw) {
     try { input = JSON.parse(raw) } catch (error) { return base }
   }
   if (!input || typeof input !== 'object') return base
-  const collapsed = Array.isArray(input.collapsed)
-    ? input.collapsed.filter((id) => typeof id === 'string' && id).slice(-UI_STATE_COLLAPSED_LIMIT)
-    : base.collapsed
-  return {
-    // 只留最后 500 条：数组顺序即写入顺序，越靠前越旧。
-    collapsed,
-    outlineOpen: typeof input.outlineOpen === 'boolean' ? input.outlineOpen : base.outlineOpen,
-    sidebarWidth: Number.isFinite(input.sidebarWidth) && input.sidebarWidth >= 0 ? input.sidebarWidth : base.sidebarWidth,
-    updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : base.updatedAt,
-  }
+  // 只留最后 500 条：数组顺序即写入顺序，越靠前越旧。
+  if (Array.isArray(input.collapsed)) base.collapsed = input.collapsed.filter((id) => typeof id === 'string' && id).slice(-UI_STATE_COLLAPSED_LIMIT)
+  if (typeof input.outlineOpen === 'boolean') base.outlineOpen = input.outlineOpen
+  if (Number.isFinite(input.sidebarWidth) && input.sidebarWidth >= 0) base.sidebarWidth = input.sidebarWidth
+  if (Number.isFinite(input.updatedAt)) base.updatedAt = input.updatedAt
+  return base
 }
 
 /** 折叠集合的写入口：加/删一个 id，顺带守住 500 上限。 */
 export function toggleCollapsed(collapsed, blockId, folded) {
   const id = typeof blockId === 'string' ? blockId : ''
   const list = Array.isArray(collapsed) ? collapsed.filter((item) => item !== id) : []
-  if (!id) return list.slice(-UI_STATE_COLLAPSED_LIMIT)
-  if (folded) list.push(id)
+  if (id && folded) list.push(id)
   return list.slice(-UI_STATE_COLLAPSED_LIMIT)
 }
 
 /**
  * UI 状态仓库（B22）。
  *
- * storage 不可用（隐私模式 / 配额满 / 单测里没有 localStorage）时退回**内存 Map**：
+ * storage 不可用（隐私模式 / 配额满 / 单测里没有 localStorage）时保留内存副本：
  * 本次会话有效，不报错、不提示 —— 折叠状态丢了不值得打扰用户。
  *
  * `schedule` 默认 setTimeout，测试里换成手动触发器就不用等 300ms。
  */
 export function createUiStateStore(options = {}) {
-  const documentId = options.documentId
+  const key = uiStateKey(options.documentId)
   const now = options.now || (() => Date.now())
   const schedule = options.schedule || ((fn, ms) => setTimeout(fn, ms))
   const cancel = options.cancel || ((handle) => clearTimeout(handle))
-  const memory = new Map()
   const storage = resolveStorage(options.storage)
-  let timer = null
+  let timer = null, memory
   let state = read()
 
   function read() {
-    const key = uiStateKey(documentId)
-    if (memory.has(key)) return normalizeUiState(memory.get(key))
-    try {
-      return normalizeUiState(storage ? storage.getItem(key) : null)
-    } catch (error) {
-      return defaultUiState()
-    }
+    return normalizeUiState(memory === undefined ? readStorage(storage, key) : memory)
   }
 
   function flush() {
     timer = null
-    const key = uiStateKey(documentId)
-    const payload = JSON.stringify(state)
-    memory.set(key, payload)
-    try { if (storage) storage.setItem(key, payload) } catch (error) { /* 配额满：内存那份还在 */ }
+    memory = JSON.stringify(state)
+    try { if (storage) storage.setItem(key, memory) } catch (error) { /* 配额满：内存那份还在 */ }
   }
 
   function write(patch, immediate) {
     state = normalizeUiState({ ...state, ...(patch || {}), updatedAt: now() })
-    if (immediate) {
-      if (timer) cancel(timer)
-      flush()
-      return state
-    }
     if (timer) cancel(timer)
-    timer = schedule(flush, UI_STATE_DEBOUNCE_MS)
+    if (immediate) {
+      flush()
+    } else timer = schedule(flush, UI_STATE_DEBOUNCE_MS)
     return state
   }
 
   return {
     get state() { return state },
-    read() { return read() },
+    read,
     write,
     /** 折叠开关：一次调用同时更新内存态并排队落盘。 */
     setCollapsed(blockId, folded) {
@@ -157,11 +144,11 @@ export function createUiStateStore(options = {}) {
  *   3. 序列化后超 512KB **放弃本次写入**并置 `skipped`，不截断。
  */
 export function createOfflineSnapshot(options = {}) {
-  const documentId = options.documentId
+  const key = offlineKey(options.documentId)
   const now = options.now || (() => Date.now())
   const schedule = options.schedule || ((fn, ms) => setInterval(fn, ms))
   const cancel = options.cancel || ((handle) => clearInterval(handle))
-  const serialize = options.serialize || ((value) => JSON.stringify(value))
+  const serialize = options.serialize || JSON.stringify
   const storage = resolveStorage(options.storage)
   /** 现序列化的来源：宿主传 `() => editor.getJSON()`，不在本模块里缓存整份 JSON。 */
   const snapshot = options.snapshot || (() => null)
@@ -188,7 +175,7 @@ export function createOfflineSnapshot(options = {}) {
       return false
     }
     try {
-      if (storage) storage.setItem(offlineKey(documentId), text)
+      if (storage) storage.setItem(key, text)
       lastWriteAt = now()
       return true
     } catch (error) {
@@ -200,7 +187,6 @@ export function createOfflineSnapshot(options = {}) {
     /** 进入 disconnected：立刻写一次，然后开表。 */
     start() {
       if (timer) return
-      changed = true
       writeOnce()
       changed = false
       timer = schedule(() => {
@@ -217,14 +203,12 @@ export function createOfflineSnapshot(options = {}) {
       timer = null
       changed = false
       skipped = false
-      try { if (storage) storage.removeItem(offlineKey(documentId)) } catch (error) { /* 清不掉也不致命 */ }
+      try { if (storage) storage.removeItem(key) } catch (error) { /* 清不掉也不致命 */ }
     },
     /** 供 UI 提示条：「本次离线改动过大，未保存草稿」。 */
     get skipped() { return skipped },
     /** 重连后读一次：**不自动合并**，只给宿主提供「下载离线副本」。 */
-    read() {
-      try { return storage ? storage.getItem(offlineKey(documentId)) : null } catch (error) { return null }
-    },
+    read: () => readStorage(storage, key),
     write: writeOnce,
     get active() { return timer !== null },
     get lastWriteAt() { return lastWriteAt },
@@ -241,13 +225,11 @@ export function resolveCapabilities(clientCapabilities, serverCapabilities) {
   const out = {}
   const a = clientCapabilities || {}
   const b = serverCapabilities || {}
-  new Set([...Object.keys(a), ...Object.keys(b)]).forEach((key) => {
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
     const left = a[key]
     const right = b[key]
-    if (typeof left === 'boolean' && typeof right === 'boolean') out[key] = left && right
-    else if (typeof left === 'boolean') out[key] = left
-    else if (typeof right === 'boolean') out[key] = right
-  })
+    if (typeof left === 'boolean' || typeof right === 'boolean') out[key] = left !== false && right !== false
+  }
   return out
 }
 

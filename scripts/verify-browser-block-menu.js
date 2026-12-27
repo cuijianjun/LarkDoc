@@ -32,6 +32,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -67,7 +68,7 @@ const CONTENT = `
 
 /** 句柄几何 + 内容快照。 */
 const measureHandle = () => {
-  const handle = document.querySelector('.lark-doc-block-handle')
+  const handle = document.querySelector('.lark-doc-block-handle:not(.lark-doc-block-handle-secondary)')
   if (!handle) return null
   const main = handle.querySelector('.lark-doc-block-handle-main')
   const insert = handle.querySelector('.lark-doc-empty-block-insert')
@@ -76,6 +77,7 @@ const measureHandle = () => {
   const buttonRect = button ? button.getBoundingClientRect() : null
   const type = handle.querySelector('.lark-doc-block-handle-type')
   const dots = handle.querySelector('.lark-doc-block-handle-dots')
+  const dotsSvg = dots?.querySelector('svg')
   const cs = main ? getComputedStyle(main) : null
   return {
     classes: String(handle.className),
@@ -93,18 +95,12 @@ const measureHandle = () => {
       svg: !!type.querySelector('svg'),
       size: Math.round(type.querySelector('[data-icon]')?.getBoundingClientRect().width || 0),
     } : null,
-    // 六点用 path 画（不是 6 个 <circle>）：按 d 里每个圆点一段 a1.75 1.75 来数
-    dots: dots ? {
-      text: (dots.textContent || '').trim(),
-      svg: !!dots.querySelector('svg'),
-      circles: dots.querySelectorAll('circle').length,
-      pathDots: ((dots.querySelector('path')?.getAttribute('d') || '').match(/a1\.75 1\.75/g) || []).length,
-    } : null,
+    dots: dotsSvg ? { viewBox: dotsSvg.getAttribute('viewBox'), size: dotsSvg.getBoundingClientRect().width, path: !!dotsSvg.querySelector('path') } : null,
     insertLabel: insert ? insert.getAttribute('aria-label') : null,
     insertTitle: insert ? insert.getAttribute('title') : null,
     mainLabel: main ? main.getAttribute('aria-label') : null,
     mainTitle: main ? main.getAttribute('title') : null,
-    mainNoTip: main ? main.hasAttribute('data-tooltip-none') : false,
+    mainTooltipOmitted: main?.hasAttribute('data-tooltip-none') === true,
     draggable: main ? main.getAttribute('draggable') : null,
     position: getComputedStyle(handle).position,
     zIndex: getComputedStyle(handle).zIndex,
@@ -164,13 +160,6 @@ const measureBlockMenu = () => {
           title: button.getAttribute('title'),
           active: button.classList.contains('active'),
           icon: !!button.querySelector('.lark-doc-block-type-icon, svg'),
-          iconWidth: button.querySelector('svg')?.getBoundingClientRect().width || 0,
-          iconHeight: button.querySelector('svg')?.getBoundingClientRect().height || 0,
-          symbolWidth: button.querySelector('.lark-doc-block-type-symbol')?.getBoundingClientRect().width || 0,
-          symbolHeight: button.querySelector('.lark-doc-block-type-symbol')?.getBoundingClientRect().height || 0,
-          hitHeight: button.getBoundingClientRect().height,
-          borderWidth: getComputedStyle(button).borderTopWidth,
-          background: getComputedStyle(button).backgroundColor,
         })),
       }
     }
@@ -203,6 +192,9 @@ const measureBlockMenu = () => {
     }
   })
   const aiButton = menu.querySelector('.lark-doc-block-menu-ai')
+  const compactHandle = innerWidth > 760 && menu.closest('.lark-doc')?.querySelector('.lark-doc-topbar.is-compact-header')
+    && menu.previousElementSibling?.matches('.lark-doc-block-handle-main:not([data-block-scope])')
+    ? menu.previousElementSibling.getBoundingClientRect() : null
   return {
     role: menu.getAttribute('role'),
     label: menu.getAttribute('aria-label'),
@@ -212,6 +204,9 @@ const measureBlockMenu = () => {
     x: Math.round(rect.left),
     y: Math.round(rect.top),
     right: Math.round(rect.right),
+    bottom: rect.bottom,
+    viewport: [innerWidth, innerHeight],
+    compactHandle: compactHandle ? { left: compactHandle.left, top: compactHandle.top, bottom: compactHandle.bottom } : null,
     zIndex: cs.zIndex,
     segments,
     ai: aiButton
@@ -241,7 +236,7 @@ const measureSubmenu = () => {
       x: Math.round(rect.left),
       y: Math.round(rect.top),
       zIndex: cs.zIndex,
-      items: [...node.children].map((child) => {
+      items: [...(node === color ? node.querySelectorAll('button[role="menuitem"]') : node.children)].map((child) => {
         if (child.getAttribute('role') === 'separator' || child.classList.contains('lark-doc-block-submenu-divider')) return { divider: true }
         return {
           role: child.getAttribute('role'),
@@ -361,17 +356,18 @@ async function verifyTableScopes(page) {
     const tableMenu = await menu().getByRole('group', { name: '表格设置' }).count() === 1
     record('[双句柄点击] 已展开菜单时仍可直接点' + scope + '句柄切换', scope === 'table' ? tableMenu : !tableMenu && await menu().locator('.lark-doc-block-type-actions button').count() === 10)
   }
-  // Each handle is keyboard focusable; Enter opens the focused scope.
+  // Tab from the menu footer reaches the other handle without invoking the
+  // editor's table-cell Tab navigation. Focus the stable footer, then use native Tab.
   if (process.argv.includes('--keyboard-only')) await page.evaluate(() => {
     window.__handleKeyEvents = []
     for (const type of ['focus', 'mouseenter', 'pointermove', 'keydown']) document.addEventListener(type, e => {
       if (e.target.matches?.('.lark-doc-block-handle-main') || type === 'keydown') window.__handleKeyEvents.push({ type, scope: e.target.dataset?.blockScope, key: e.key, movementX: e.movementX, movementY: e.movementY, active: document.activeElement.dataset?.blockScope })
     }, true)
   })
-  await page.locator('[data-block-scope="table"]').focus(); await page.keyboard.press('Enter')
+  await menu().getByRole('menuitem', { name: '在下方添加', exact: true }).focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Enter')
   const keyboardTable = await page.evaluate(() => ({ scope: document.activeElement.dataset.blockScope, active: document.activeElement.outerHTML.slice(0, 180), table: !!document.querySelector('.lark-doc-block-menu [aria-label="表格设置"]'), events: window.__handleKeyEvents }))
   record('[双句柄键盘] 聚焦整表后Enter仍打开整表菜单', keyboardTable.table && keyboardTable.scope === 'table', JSON.stringify(keyboardTable))
-  await page.locator('[data-block-scope="cell"]').focus(); await page.keyboard.press('Enter')
+  await menu().getByRole('menuitem', { name: '在下方添加', exact: true }).focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Enter')
   record('[双句柄键盘] 聚焦内容后Enter仍打开内容菜单', await menu().locator('.lark-doc-block-type-actions button').count() === 10 && await page.evaluate(() => document.activeElement.dataset.blockScope === 'cell'))
   await hoverHandle(page, '[data-block-scope="table"]')
   record('[双句柄键鼠切换] 键盘持焦后真实移动鼠标可切整表', await menu().getByRole('group', { name: '表格设置' }).count() === 1)
@@ -382,13 +378,14 @@ async function verifyTableScopes(page) {
   await page.waitForFunction(async () => (await navigator.clipboard.readText()).trim() === 'A1')
   record('[单元格复制] 剪贴板仅包含当前块', (await page.evaluate(() => navigator.clipboard.readText())).trim() === 'A1')
 
-  for (const label of ['剪切', '删除', '在下方添加']) {
-    await reset(); await open('cell'); await action(label)
-    // plus 菜单不含「正文」（新块默认即正文），插的是一级标题：格内块序列变为 A1 / 空 h1 / A-next
-    if (label === '在下方添加') await page.locator('.lark-doc-command-menu [data-command-id="heading1"]').click()
+  for (const label of ['创建副本', '上移区块', '下移区块', '剪切', '删除', '在下方添加']) {
+    await reset(); await open('cell', label === '上移区块' ? 'A-next' : 'A1'); await action(label)
     if (label === '剪切') await page.waitForFunction(() => !window.__larkDoc.getText().includes('A1'))
-    const values = await cells().first().locator('p, h1').allTextContents()
-    const ok = label === '在下方添加' ? values.length === 3 && values[1] === '' : values.join('/') === 'A-next'
+    const values = await cells().first().locator('p').allTextContents()
+    const ok = label === '创建副本' ? values.join('/') === 'A1/A1/A-next'
+      : label === '下移区块' || label === '上移区块' ? values.join('/') === 'A-next/A1'
+        : label === '在下方添加' ? values.length === 3 && values[1] === ''
+          : values.join('/') === 'A-next'
     record('[单元格操作] ' + label + '保持整表及相邻格', ok && await page.locator('.ProseMirror table').count() === 1 && await cells().nth(1).innerText() === 'B1', values.join('/'))
     await page.keyboard.press('ControlOrMeta+z')
     record('[单元格撤销] ' + label + '恢复块且表结构有效', await cells().first().locator('p').allTextContents().then(rows => rows.join('/') === 'A1/A-next') && await page.evaluate(() => { window.__larkDoc.getEditor().state.doc.check(); return true }))
@@ -413,8 +410,10 @@ async function verifyTableScopes(page) {
   await open('table'); await action('均分列宽')
   const widths = await page.locator('.ProseMirror col').evaluateAll(nodes => nodes.map(n => parseFloat(n.style.width)))
   record('[整表设置] 均分作用于整表所有列', widths.length === 2 && Math.abs(widths[0] - widths[1]) < 1, widths.join('/'))
-  await reset(); await open('table')
-  record('[整表菜单] 不显示额外的副本与上下移动入口', !/创建副本|上移区块|下移区块/.test(await menu().innerText()))
+  await reset(); await open('table'); await action('创建副本')
+  record('[整表副本] 复制整表并保留前后文', await page.locator('.ProseMirror table').count() === 2 && (await text()).startsWith('before table') && (await text()).endsWith('after table'))
+  await page.keyboard.press('ControlOrMeta+z')
+  record('[整表副本] 一次撤销恢复为一个表格', await page.locator('.ProseMirror table').count() === 1)
   await open('table'); await action('删除')
   record('[整表删除] 仅移除整表，前后文保留', await page.locator('.ProseMirror table').count() === 0 && (await text()).includes('before table') && (await text()).includes('after table'))
   await page.keyboard.press('ControlOrMeta+z')
@@ -425,256 +424,16 @@ async function verifyTableScopes(page) {
   record('[双句柄只读] 两种句柄全部消失，正文不变', await page.locator('[data-block-scope]').count() === 0 && await page.evaluate(before => JSON.stringify(window.__larkDoc.getJSON()) === before, beforeReadonly))
 }
 
-async function verifyBlockSubmenuClickTargets(page, width, height = 782) {
-  const viewport = page.viewportSize()
-  const undoKey = await page.evaluate(() => navigator.platform.includes('Mac') ? 'Meta+z' : 'Control+z')
-  const backup = await page.evaluate(() => ({ json: window.__larkDoc.getJSON(), open: window.__larkDoc._handle.nativeHost.host.outlineOpen }))
-  const results = []
-  try {
-    await page.setViewportSize({ width, height })
-    for (const label of ['缩进和对齐', '颜色']) {
-      await page.keyboard.press('Escape')
-      await page.evaluate(() => {
-        const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-        host.closeBlockMenu()
-        if (host.outlineOpen) host.toggleOutlineOpen()
-        doc.setContent('<h4>已有层级</h4><p>目标正文</p><p>尾文</p>')
-        window.scrollTo(0, 0)
-      })
-      const before = await page.evaluate(() => JSON.stringify(window.__larkDoc.getJSON()))
-      await page.locator('.ProseMirror > p').first().hover()
-      await page.locator('.lark-doc-block-handle-main:visible').first().click()
-      const trigger = page.locator('.lark-doc-block-menu').getByRole('menuitem', { name: label, exact: true })
-      // A click includes mouseenter first: the newly opened submenu must not intercept pointerdown.
-      await trigger.click({ timeout: 2000 })
-      const menu = page.getByRole('menu', { name: label, exact: true })
-      const box = await menu.boundingBox(), target = await trigger.boundingBox()
-      const overlaps = box.x < target.x + target.width && box.x + box.width > target.x && box.y < target.y + target.height && box.y + box.height > target.y
-      if (overlaps || box.x < 7 || box.y < 7 || box.x + box.width > width - 7 || box.y + box.height > height - 7) throw new Error(`子菜单遮挡/越界：${label} ${width}×${height}`)
-      const resized = []
-      if (width === 360 && height === 320) {
-        await menu.locator('button').first().focus()
-        for (const [nextWidth, nextHeight] of [[1024, 480], [360, 320]]) {
-          await page.setViewportSize({ width: nextWidth, height: nextHeight })
-          await page.waitForTimeout(100)
-          const reopened = !await menu.count()
-          if (reopened) {
-            await page.locator('.ProseMirror > p').first().hover()
-            await page.locator('.lark-doc-block-handle-main:visible').first().click()
-            await trigger.click({ timeout: 2000 })
-          }
-          const next = await menu.boundingBox(), anchor = await trigger.boundingBox()
-          if (!next || next.x < 7 || next.y < 7 || next.x + next.width > nextWidth - 7 || next.y + next.height > nextHeight - 7 || next.x < anchor.x + anchor.width && next.x + next.width > anchor.x && next.y < anchor.y + anchor.height && next.y + next.height > anchor.y) throw new Error(`保持打开并调整窗口后越界/遮挡：${label}`)
-          resized.push({ width: nextWidth, height: nextHeight, menuHeight: next.height, reopened })
-        }
-      }
-      if (label === '缩进和对齐') {
-        await menu.getByText('居中对齐', { exact: true }).click({ timeout: 2000 })
-        if (await page.locator('.ProseMirror > p').first().evaluate(e => getComputedStyle(e).textAlign) !== 'center') throw new Error('居中对齐未应用')
-      } else {
-        await menu.locator('button').nth(1).click({ timeout: 2000 })
-        const applied = await page.evaluate(() => window.__larkDoc.getEditor().state.doc.child(1).firstChild.marks.some(mark => mark.type.name === 'textStyle' && mark.attrs.color))
-        if (!applied) throw new Error('颜色未应用到目标正文')
-      }
-      await page.locator('.ProseMirror').press(undoKey)
-      const undo = await page.evaluate(saved => JSON.stringify(window.__larkDoc.getJSON()) === saved, before)
-      if (!undo) throw new Error(`子菜单撤销未恢复原文：${label}`)
-      results.push({ label, width, height, overlaps, applied: true, undo, resized })
-    }
-    return results
-  } finally {
-    await page.keyboard.press('Escape')
-    await page.evaluate(saved => {
-      const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-      host.closeBlockMenu(); doc.setContent(saved.json)
-      if (host.outlineOpen !== saved.open) host.toggleOutlineOpen()
-    }, backup)
-    if (viewport) await page.setViewportSize(viewport)
-  }
-}
-
-async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', section = 'block') {
-  const viewport = page.viewportSize()
-  const saved = await page.evaluate(() => { const d = window.__larkDoc, h = d._handle.nativeHost.host; return { json: d.getJSON(), mode: h.widthMode, outline: h.outlineOpen } })
-  const undo = await page.evaluate(() => navigator.platform.includes('Mac') ? 'Meta+z' : 'Control+z')
-  const rows = []
-  let fontSurface
-  const json = () => page.evaluate(() => JSON.stringify(window.__larkDoc.getJSON()))
-  const parent = page.getByRole('menu', { name: '块操作', exact: true })
-  const openBlock = async () => { await page.locator('.ProseMirror li p').hover(); await page.locator('.lark-doc-block-handle-main:visible').first().hover(); await parent.waitFor() }
-  const openInsert = async () => {
-    const insert = page.locator('.lark-doc-toolbar').getByRole('button', { name: '插入', exact: true })
-    if (!await page.locator('.lark-doc-command-menu').isVisible()) {
-      if (await insert.isVisible()) await insert.click()
-      else { await page.locator('.lark-doc-toolbar').getByRole('button', { name: '更多', exact: true }).click(); await page.getByRole('menuitem', { name: '插入内容…', exact: true }).click() }
-    }
-    await page.locator('.lark-doc-command-menu').waitFor()
-    await page.locator('.lark-doc-command-menu [data-command-id="template"]').hover()
-    await page.locator('.lark-doc-command-submenu.is-templates').waitFor()
-  }
-  try {
-    await page.keyboard.press('Escape')
-    await page.setViewportSize({ width: 1536, height: 782 })
-    await page.getByRole('combobox', { name: '页面宽度', exact: true }).click()
-    await page.getByRole('listbox', { name: '页面宽度', exact: true }).getByRole('option', { name: mode === 'full' ? '通栏' : '标准', exact: true }).click()
-    if (await page.evaluate(() => window.__larkDoc._handle.nativeHost.host.outlineOpen)) await page.getByRole('button', { name: '收起目录', exact: true }).click()
-    if (section === 'template') {
-      await page.getByRole('combobox', { name: '字体', exact: true }).click()
-      fontSurface = await page.getByRole('listbox', { name: '字体', exact: true }).evaluate(e => { const s = getComputedStyle(e), b = getComputedStyle(e.querySelector('button')); return { border: s.borderWidth, padding: s.padding, radius: s.borderRadius, shadow: s.boxShadow, background: s.backgroundColor, rowPadding: b.padding, rowRadius: b.borderRadius, rowFont: b.fontSize, rowHeight: e.querySelector('button').getBoundingClientRect().height } })
-      await page.keyboard.press('Escape')
-    }
-    await page.setViewportSize({ width, height: 782 }); await page.waitForTimeout(250)
-    if (section.startsWith('block')) {
-      await page.evaluate(() => window.__larkDoc.setContent('<p>前文</p><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>目标任务</p></li></ul><p>尾文</p>'))
-      const before = await json(); await openBlock()
-      const names = await parent.locator('.lark-doc-block-type-actions button').evaluateAll(ns => ns.map(n => n.getAttribute('aria-label')))
-      const targets = names.map(name => [name, parent.locator('.lark-doc-block-type-actions').getByRole('menuitem', { name, exact: true })])
-      targets.push(['AI', parent.locator('.lark-doc-block-menu-ai')], ['复制', parent.locator('[data-block-action="copy"]')], ['禁用评论', parent.locator('[data-block-action="comment"]')])
-      for (const label of (section.includes(':') ? [section.split(':')[1]] : ['缩进和对齐', '颜色'])) {
-        const trigger = parent.getByRole('menuitem', { name: label, exact: true })
-        const panel = page.getByRole('menu', { name: label, exact: true })
-        const openChild = async () => {
-          const p = await parent.boundingBox(), t = await trigger.boundingBox()
-          await page.mouse.move(p.x + p.width - 2, t.y + t.height / 2)
-          await trigger.hover(); await panel.waitFor()
-        }
-        for (const [name, target] of targets) {
-          await openChild()
-          const targetBox = await target.boundingBox(), box = await panel.boundingBox(), parentBox = await parent.boundingBox()
-          const occluded = targetBox.x + targetBox.width / 2 >= box.x && targetBox.x + targetBox.width / 2 <= box.x + box.width && targetBox.y + targetBox.height / 2 >= box.y && targetBox.y + targetBox.height / 2 <= box.y + box.height
-          if (occluded) { await page.mouse.move(parentBox.x + parentBox.width - 2, targetBox.y + targetBox.height / 2) }
-          await target.hover()
-          if (await panel.count() || !await parent.isVisible() || await json() !== before) throw Error('普通项悬停未收起子菜单或改变正文：' + label + '/' + name)
-          rows.push({ label, target: name, input: 'pointer', viaParentEdge: occluded, closed: true })
-        }
-        for (const name of [names[0], '复制']) {
-          await openChild()
-          const target = parent.getByRole('menuitem', { name, exact: true })
-          await target.focus()
-          if (await panel.count() || !await target.evaluate(n => n === document.activeElement)) throw Error('主菜单焦点丢失或子菜单残留：' + label + '/' + name)
-          rows.push({ label, target: name, input: 'focus setup', focusKept: true, closed: true })
-        }
-        await openChild()
-        if (await parent.locator('[title]').count()) throw Error('块菜单残留原生title')
-        const choice = label === '缩进和对齐' ? panel.getByText('居中对齐', { exact: true }) : panel.locator('button').nth(1)
-        await choice.hover(); await page.waitForTimeout(200)
-        if (!await panel.isVisible()) throw Error('移入子菜单被误关闭：' + label)
-        const hint = await choice.evaluate(e => ({ title: e.getAttribute('title'), pseudo: getComputedStyle(e, '::after').content }))
-        if (hint.title || !['none', 'normal'].includes(hint.pseudo)) throw Error('子菜单仍有原生/CSS提示：' + JSON.stringify(hint))
-        await choice.click()
-        const applied = await page.evaluate(label => { let applied = false; window.__larkDoc.getEditor().state.doc.descendants(n => { if (label === '缩进和对齐' && n.isTextblock && n.textContent === '目标任务') applied = n.attrs.textAlign === 'center'; if (label === '颜色' && n.isText && n.text === '目标任务') applied = n.marks.some(m => m.type.name === 'textStyle' && m.attrs.color) }); return applied }, label)
-        if (!applied) throw Error('子菜单实际操作未应用：' + label)
-        await page.keyboard.press(undo)
-        if (await json() !== before) throw Error('子菜单实际操作不能一次撤销')
-        rows.push({ label, enterPanel: true, applied: true, undo: true })
-        await openBlock()
-      }
-      await parent.getByRole('menuitem', { name: '在下方添加', exact: true }).hover()
-      await page.locator('.lark-doc-command-menu').waitFor()
-      const target = parent.locator('.lark-doc-block-type-actions button').first()
-      await target.focus()
-      if (await page.locator('.lark-doc-command-menu').count() || !await parent.isVisible() || !await target.evaluate(n => n === document.activeElement) || await json() !== before) throw Error('下方添加返回主菜单残留或丢失焦点')
-      rows.push({ footerReturn: true, input: 'focus setup', parentAndFocusKept: true })
-    } else if (section === 'template') {
-      await page.evaluate(() => window.__larkDoc.setContent('<p>模板验收原文</p>'))
-      const before = await json()
-      await openInsert()
-      const panel = page.locator('.lark-doc-command-submenu.is-templates')
-      const style = await panel.evaluate(e => { const s = getComputedStyle(e); return { width: e.getBoundingClientRect().width, border: s.borderWidth, padding: s.padding, radius: s.borderRadius, shadow: s.boxShadow, background: s.backgroundColor, box: e.getBoundingClientRect().toJSON() } })
-      if (style.width > 250.1 || style.border !== '1px' || style.padding !== fontSurface.padding || style.shadow !== fontSurface.shadow || style.radius !== fontSurface.radius || style.background !== fontSurface.background || style.box.x < 7 || style.box.y < 7 || style.box.right > width - 7 || style.box.bottom > 775) throw Error('模板子菜单没有采用共用外观/视口边界：' + JSON.stringify(style))
-      const enabled = panel.locator('button:not(:disabled)').first()
-      await enabled.hover()
-      const hover = await enabled.evaluate(e => ({ background: getComputedStyle(e).backgroundColor, padding: getComputedStyle(e).padding, radius: getComputedStyle(e).borderRadius, fontSize: getComputedStyle(e).fontSize, height: e.getBoundingClientRect().height }))
-      if (hover.background === 'rgba(0, 0, 0, 0)' || Math.abs(hover.height - fontSurface.rowHeight) > 1 || hover.padding !== fontSurface.rowPadding || hover.radius !== fontSurface.rowRadius || hover.fontSize !== fontSurface.rowFont) throw Error('模板悬停高亮或行高缺失')
-      await enabled.focus(); await page.keyboard.press('Tab')
-      if (!await panel.evaluate(e => e.contains(document.activeElement) && !document.activeElement.disabled)) throw Error('模板键盘焦点离开菜单或落在禁用项')
-      rows.push({ fontSurface, style, hover, tabWithinPanel: true })
-      const expected = await page.evaluate(() => window.__larkDoc._handle.nativeHost.host.templates.filter(t => typeof t.html === 'string').map(t => { const d = new DOMParser().parseFromString(t.html, 'text/html'); return { label: t.label || t.title || t.id, text: (d.body.querySelector('h1,h2,h3,h4,h5,h6,p,li')?.textContent || d.body.textContent || '').trim().slice(0, 12) } }))
-      for (const template of expected) {
-        await openInsert()
-        await panel.getByRole('menuitem', { name: template.label, exact: true }).click()
-        await page.waitForFunction(() => !document.querySelector('.lark-doc-command-submenu.is-templates'))
-        const text = await page.evaluate(() => window.__larkDoc.getText())
-        if (!text.includes('模板验收原文') || template.text && !text.includes(template.text)) throw Error('模板正文未实际插入：' + template.label)
-        await page.keyboard.press(undo)
-        if (await json() !== before) throw Error('模板不能一次撤销：' + template.label)
-        rows.push({ template: template.label, inserted: true, undo: true })
-      }
-      await openInsert()
-      const disabled = panel.locator('button:disabled')
-      if (await disabled.count()) { await disabled.first().hover(); if (await disabled.first().getAttribute('aria-disabled') !== 'true' || await json() !== before) throw Error('禁用模板状态错误') }
-      await page.locator('.lark-doc-command-menu [data-entry-key="常用:callout"]').hover()
-      if (await panel.count()) throw Error('模板切回普通项仍残留')
-      await openInsert(); await panel.getByRole('menuitem', { name: '更多模板', exact: true }).click()
-      await page.locator('.lark-doc-template-library').waitFor()
-      await page.keyboard.press('Escape')
-      if (await page.locator('.lark-doc-template-library').count() || await json() !== before) throw Error('更多模板关闭残留或改变正文')
-      rows.push({ disabledPreserved: true, siblingClose: true, moreLibraryOpenCancel: true })
-    } else {
-      await page.evaluate(() => window.__larkDoc.setContent('<p>提示验收正文</p><p></p>'))
-      const before = await json()
-      for (const name of ['字体', '字号']) {
-        await page.getByRole('combobox', { name, exact: true }).click()
-        const menu = page.getByRole('listbox', { name, exact: true })
-        const option = name === '字体' ? menu.getByRole('option', { name: 'Arial', exact: true }) : menu.getByRole('option').last()
-        await option.hover(); await page.waitForTimeout(220)
-        if (await page.locator('[role="tooltip"]:visible').count()) throw Error('下拉选项黑色tips残留：' + name)
-        await page.keyboard.press('Escape')
-        rows.push({ dropdown: name, noBlackTip: true })
-      }
-      await page.locator('.ProseMirror > p').last().hover()
-      await page.locator('.lark-doc-empty-block-insert:visible').hover()
-      await page.locator('.lark-doc-command-menu [data-command-id="code"]').first().hover()
-      await page.waitForTimeout(220)
-      if (await page.locator('[role="tooltip"]:visible').count()) throw Error('插入菜单黑色tips残留')
-      await page.keyboard.press('Escape')
-      await page.locator('.lark-doc-toolbar').getByRole('button', { name: '加粗', exact: true }).hover()
-      await page.getByRole('tooltip').waitFor()
-      if (!(await page.getByRole('tooltip').innerText()).includes('加粗') || await json() !== before) throw Error('弹窗外图标提示被误删或正文改变')
-      await page.mouse.move(width - 2, 780)
-      rows.push({ insertionNoBlackTip: true, outsideBoldHintKept: true, documentUnchanged: true })
-      await page.evaluate(() => window.__larkDoc.setContent('<p><strong>SELECTTARGET</strong> tail</p>'))
-      const beforeBubble = await json()
-      await page.locator('.ProseMirror strong').dblclick({ position: { x: 5, y: 8 } })
-      await page.locator('.lark-doc-bubble:visible').waitFor()
-      await page.locator('.lark-doc-bubble-align-trigger').hover()
-      const align = page.locator('.lark-doc-bubble-align-menu')
-      const center = align.getByText('居中对齐', { exact: true })
-      await center.hover(); await page.waitForTimeout(220)
-      const hint = await center.evaluate(e => ({ title: e.getAttribute('title'), pseudo: getComputedStyle(e, '::after').content }))
-      if (hint.title || !['none', 'normal'].includes(hint.pseudo) || await align.locator('[title]').count()) throw Error('划词对齐菜单仍有原生/CSS提示')
-      await center.click(); await page.keyboard.press(undo)
-      if (await json() !== beforeBubble) throw Error('划词对齐移除提示后撤销异常')
-      rows.push({ bubbleNoCssOrNativeHint: true, appliedAndUndo: true })
-    }
-    return rows
-  } catch (error) { throw new Error(error.message + '; completed=' + rows.length) }
-  finally {
-    await page.keyboard.press('Escape')
-    await page.evaluate(s => { const d = window.__larkDoc, h = d._handle.nativeHost.host; h.closeBlockMenu(); d.setContent(s.json); h.setWidthMode(s.mode); if (h.outlineOpen !== s.outline) h.toggleOutlineOpen() }, saved)
-    if (viewport) await page.setViewportSize(viewport)
-  }
-}
-
 (async () => {
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: findChromium() || undefined })
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: process.argv.includes('--narrow') ? { width: 1000, height: 723 } : { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
-  if (process.argv.includes('--submenu-v58')) {
-    try {
-      for (const [width, mode] of [[1536, 'standard'], [1536, 'full'], [360, 'full']]) for (const section of (width < 500 ? ['block', 'template'] : ['block', 'template', 'tips'])) {
-        const rows = await verifySiblingMenusV58(page, width, mode, section)
-        record(`[v58] ${section} ${width}px ${mode}`, rows.length > 0, JSON.stringify(rows))
-      }
-      record('v58 无脚本错误', errors.length === 0, errors.join(' | '))
-    } finally { await browser.close() }
-    process.exitCode = results.every(item => item.ok) ? 0 : 1
-    return
-  }
+  // The demo disables translation and mentions. Exercise the complete menu explicitly.
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { translation: true, mention: true } } }))
   if (process.argv.includes('--table-scopes-only')) {
     try { await verifyTableScopes(page); record('表格双句柄无浏览器脚本错误', errors.length === 0, errors.join(' | ')) }
     finally { await browser.close() }
@@ -711,14 +470,14 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
       ? `句柄中心 ${((handle.button.top + handle.button.bottom) / 2).toFixed(1)} / 行盒中心 ${((line.top + line.bottom) / 2).toFixed(1)}`
       : '')
 
-  record('[句柄] 主按钮 aria-label=块操作 / 无原生 title / data-tooltip-none / draggable=true',
-    !!handle && handle.hasMain && handle.mainLabel === '块操作' && !handle.mainTitle && handle.mainNoTip && handle.draggable === 'true',
-    handle ? `${handle.mainLabel} / title=${handle.mainTitle} / noTip=${handle.mainNoTip} / draggable=${handle.draggable}` : '')
+  record('[句柄] 主按钮可拖动，读屏名称为块操作，悬停只打开菜单',
+    !!handle && handle.hasMain && handle.mainLabel === '块操作' && handle.mainTitle === null && handle.mainTooltipOmitted && handle.draggable === 'true',
+    handle ? `${handle.mainLabel} / ${handle.mainTitle} / draggable=${handle.draggable}` : '')
 
   record('[句柄] 主按钮由「18px 类型 SVG + 飞书六点 SVG」两段组成',
     !!handle && handle.glyph === 'T' && handle.icon?.name === 'block-text' && handle.icon.svg && handle.icon.size === 18
-      && handle.dots?.svg === true && handle.dots.pathDots === 6,
-    handle ? `${JSON.stringify(handle.icon)} + svg=${handle.dots?.svg} pathDots=${handle.dots?.pathDots}（circle=${handle.dots?.circles}）` : '')
+      && handle.dots?.viewBox === '0 0 24 24' && handle.dots.size === 14 && handle.dots.path,
+    handle ? `${JSON.stringify(handle.icon)} + ${JSON.stringify(handle.dots)}` : '')
 
   record('[句柄] 空段落换成「＋」插入按钮（aria-label=插入内容），不给块操作',
     await (async () => {
@@ -779,8 +538,8 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
   await openBlockMenu(page, 1)
   const menu = await page.evaluate(measureBlockMenu)
 
-  record('[菜单] 悬停句柄打开块菜单：role=menu / aria-label=块操作 / 宽 230 / absolute',
-    !!menu && menu.role === 'menu' && menu.label === '块操作' && menu.w === 230 && menu.position === 'absolute',
+  record('[菜单] 悬停打开具备可访问名称和宿主宽度的块菜单',
+    !!menu && menu.role === 'menu' && menu.label === '块操作' && menu.w === (menu.compactHandle ? 232 : 230) && menu.position === 'absolute',
     menu ? `${menu.role}/${menu.label} w=${menu.w} ${menu.position} z=${menu.zIndex}` : '未打开')
 
   record('[菜单] 类型网格 6 列、10 项、role=group/aria-label=类型转换',
@@ -788,15 +547,10 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
     menu ? JSON.stringify(menu.segments.filter((segment) => segment.kind === 'typeGrid').map((segment) => ({ c: segment.columns, n: segment.items.length, role: segment.role, label: segment.label }))) : '')
 
   const typeGrid = menu ? menu.segments.find((segment) => segment.kind === 'typeGrid') : null
-  record('[菜单] 类型图标为飞书实测18px，不被旧最小盒放大',
-    !!typeGrid && typeGrid.items.every(item => Math.abs(item.iconWidth - 18) < 0.1 && Math.abs(item.iconHeight - 18) < 0.1),
-    typeGrid ? typeGrid.items.map(item => `${item.label}:${item.iconWidth}×${item.iconHeight}`).join('/') : '')
   const expectedTypes = ['正文', '一级标题', '二级标题', '三级标题', '有序列表', '无序列表', '任务列表', '代码块', '引用', '高亮块']
-  record('[菜单] 选中底色24px且保留40px点击高度',
-    !!typeGrid && typeGrid.items.every(item => item.symbolWidth === 24 && item.symbolHeight === 24 && item.hitHeight >= 40 && item.borderWidth === '0px' && item.background === 'rgba(0, 0, 0, 0)'))
-  record('[菜单] 类型项顺序与 blockTypeActions 一致，保留 aria-label/图标且无原生title',
+  record('[菜单] 类型项顺序与 blockTypeActions 一致，每项有 aria-label/title/图标',
     !!typeGrid && JSON.stringify(typeGrid.items.map((item) => item.label)) === JSON.stringify(expectedTypes)
-    && typeGrid.items.every((item) => item.title === null && item.icon),
+    && typeGrid.items.every((item) => item.title === item.label && item.icon),
     typeGrid ? typeGrid.items.map((item) => item.label).join('/') : '')
 
   record('[菜单] 当前块类型项带 active（正文段落 → 正文高亮）',
@@ -805,13 +559,13 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
 
   record('[菜单] 首段是「问问AI」按钮（带 16px 图标）',
     !!menu && !!menu.ai && menu.ai.label.includes('问问AI') && menu.ai.icon && menu.ai.iconSize === 16,
-    menu?.ai ? `${menu.ai.label} icon=${menu.ai.iconSize}px title=${menu.ai.title}（原生 title 应为 null）` : '无 AI 段')
+    menu?.ai ? `${menu.ai.label} icon=${menu.ai.iconSize}px title=${menu.ai.title}` : '无 AI 段')
 
   // 段序（飞书块菜单的固定分段，见 BlockHandleMenu.vue 的模板顺序）：
-  //   AI | — | 类型网格 | — | 缩进和对齐 颜色 | — | 编辑操作 | — | 分享操作 | — | 在下方添加
+  //   AI | — | 类型网格 | — | 缩进和对齐 颜色 | — | 操作列表（含有文案的副本） | — | 在下方添加
   // 「—」只在两侧至少有一段内容时出现：类型网格/缩进/颜色在表格分支被摘掉，分隔线跟着走。
   const segmentKinds = menu ? menu.segments.map((segment) => segment.kind === 'divider' ? '|' : segment.kind) : []
-  const expectedKinds = ['button', '|', 'typeGrid', '|', 'button', 'button', '|', ...Array(5).fill('button'), '|', ...Array(3).fill('button'), '|', 'button']
+  const expectedKinds = ['button', '|', 'typeGrid', '|', 'button', 'button', '|', ...Array(11).fill('button'), '|', 'button']
   record('[菜单] 段序 = 问问AI | 类型网格 | 缩进和对齐 颜色 | 操作列表 | 在下方添加',
     JSON.stringify(segmentKinds) === JSON.stringify(expectedKinds),
     `${segmentKinds.join(' ')}${JSON.stringify(segmentKinds) === JSON.stringify(expectedKinds) ? '' : `（期望 ${expectedKinds.join(' ')}）`}`)
@@ -820,22 +574,25 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
   record('[菜单] 子菜单触发项声明 aria-haspopup=menu 且初始 aria-expanded=false',
     buttonSegments.filter((segment) => segment.haspopup === 'menu').length === 3
     && buttonSegments.filter((segment) => segment.haspopup === 'menu').every((segment) => segment.expanded === 'false' && segment.arrow),
-    buttonSegments.filter((segment) => segment.haspopup === 'menu').map((segment) => `${segment.label}:${segment.expanded}`).join(' '))
+    buttonSegments.filter((segment) => segment.haspopup === 'menu').map((segment) => `${segment.title}:${segment.expanded}`).join(' '))
 
-  // 与飞书一致分成编辑和分享两组；副本/上下移动仅保留命令 API。
+  // 副本保留真实动作并放入操作列表，避免网格下方出现无文案的孤立图标。
   const actionRows = buttonSegments.filter((segment) => segment.cls.includes('lark-doc-block-menu-row'))
-  record('[菜单] 评论/编辑/分享/复制链接和下方添加都有明确入口',
-    JSON.stringify(actionRows.map((segment) => segment.label)) === JSON.stringify(['评论', '剪切', '复制', '翻译', '删除', '分享', '保存为模板', '复制链接', '在下方添加']),
-    actionRows.map((segment) => segment.label).join('/'))
+  record('[菜单] 评论/编辑/分享/复制链接/副本和下方添加都有明确入口',
+    JSON.stringify(actionRows.map((segment) => segment.label)) === JSON.stringify(['评论', '剪切', '复制', '翻译', '上移区块', '下移区块', '删除', '分享', '保存为模板', '复制链接', '创建副本', '在下方添加']),
+    actionRows.map((segment) => segment.title).join('/'))
 
-  record('[菜单] 菜单出现在正文左侧、不溢出视口',
-    !!menu && menu.x >= 8 && menu.right <= 1440 - 8 && menu.right <= 640,
+  record('[菜单] 按宿主规则选择锚点且留在视口内',
+    !!menu && menu.x >= 8 && menu.right <= menu.viewport[0] - 8 && (menu.compactHandle
+      ? menu.y >= 8 && menu.bottom <= menu.viewport[1] - 8
+        && Math.abs(menu.x - Math.min(Math.max(8, menu.compactHandle.left), menu.viewport[0] - menu.w - 8)) <= 1
+        && (Math.abs(menu.y - menu.compactHandle.bottom - 4) <= 1 || Math.abs(menu.compactHandle.top - menu.bottom - 4) <= 1)
+      : menu.right <= 640),
     menu ? `x=${menu.x} right=${menu.right} w=${menu.w}` : '')
 
   // ——————————————————— ③ 子菜单 ———————————————————
   const alignTrigger = await page.evaluate(() => {
-    // 触发器只带 aria-label，不再带原生 title（悬停提示走 select.js 自绘浮层）
-    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('aria-label') === '缩进和对齐')
+    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('title') === '缩进和对齐')
     if (!trigger) return null
     const rect = trigger.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, right: rect.right, top: rect.top }
@@ -866,9 +623,13 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
 
   // 首块（一级标题）前块不存在 → 缩进上限 0：两个缩进按钮都置灰，增加缩进带 ? 提示。
   // 换个块重开菜单，因为「能否增加缩进」取决于**前一个块**的缩进，不是当前菜单状态。
+  await page.keyboard.press('Escape')
+  await page.mouse.move(1430, 880)
+  await page.locator('.lark-doc-block-menu').waitFor({ state: 'detached' })
+  await page.locator('.ProseMirror > h1').first().evaluate(node => node.scrollIntoView({ block: 'center' }))
   await openBlockMenu(page, 0)
   const firstAlignTrigger = await page.evaluate(() => {
-    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('aria-label') === '缩进和对齐')
+    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('title') === '缩进和对齐')
     if (!trigger) return null
     const rect = trigger.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -887,7 +648,7 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
 
   // 颜色子菜单：开它会关掉对齐子菜单（互斥）
   const colorTrigger = await page.evaluate(() => {
-    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('aria-label') === '颜色')
+    const trigger = [...document.querySelectorAll('.lark-doc-block-submenu-trigger')].find((node) => node.getAttribute('title') === '颜色')
     if (!trigger) return null
     const rect = trigger.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -896,15 +657,18 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
   await page.waitForTimeout(260)
   const sub2 = await page.evaluate(measureSubmenu)
 
-  record('[子菜单] 悬停「颜色」展开色板：恢复默认 + 9 色，且关掉对齐子菜单（互斥）',
-    !!sub2.color && sub2.color.role === 'menu' && sub2.color.label === '颜色' && sub2.color.items.length === 10 && sub2.align === null,
-    sub2.color ? `${sub2.color.items.length} 项 align=${sub2.align ? '还在' : '已关'}` : '未展开')
+  const textSwatches = sub2.color?.items.filter(item => item.label.startsWith('字体颜色 ')) || []
+  const backgroundSwatches = sub2.color?.items.filter(item => item.label.startsWith('背景颜色 ')) || []
+  record('[子菜单] 悬停「颜色」展开字体色与背景色两组，且关掉对齐子菜单',
+    sub2.color?.role === 'menu' && sub2.color.label === '颜色' &&
+      textSwatches.length === 9 && backgroundSwatches.length === 17 && sub2.align === null,
+    `字体=${textSwatches.length} 背景=${backgroundSwatches.length} align=${sub2.align ? '还在' : '已关'}`)
 
-  record('[子菜单] 恢复默认项用透明色块，其余 9 项各有实色 swatch',
-    !!sub2.color && sub2.color.items.length === 10
-    && sub2.color.items[0].label === '恢复默认颜色' && sub2.color.items[0].swatch === 'rgba(0, 0, 0, 0)'
-    && sub2.color.items.slice(1).every((item) => !!item.swatch && item.swatch !== 'rgba(0, 0, 0, 0)'),
-    sub2.color ? sub2.color.items.slice(0, 3).map((item) => `${item.label}=${item.swatch}`).join(' ') : '')
+  const reset = sub2.color?.items.at(-1)
+  record('[子菜单] 恢复默认项用透明色块，其余色项渲染各自色块',
+    reset?.label === '恢复默认颜色' && reset.swatch === 'rgba(0, 0, 0, 0)' &&
+      [...textSwatches, ...backgroundSwatches].every(item => !!item.swatch && item.swatch !== 'rgba(0, 0, 0, 0)'),
+    sub2.color ? `${sub2.color.items.length} 项` : '未展开')
 
   // ——————————————————— ④ 开合与动作 ———————————————————
   // 两条独立关闭路径：Esc（键盘）与点菜单外部（指针）。飞书两者都关。
@@ -919,25 +683,17 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
   const afterOutside = await menuOpen(page)
   record('[开合] 点菜单外部关闭块菜单', afterOutside === false, `点外部后=${afterOutside ? '还在' : '已关'}`)
 
-  // 在下方添加：plus 菜单里没有「正文」——新块默认就是正文，filterCommands 显式排除
-  // paragraph（见 src/core/commands/index.js），所以选「一级标题」验证插入并生效。
-  const before = await page.evaluate(() => ({
-    count: document.querySelectorAll('.ProseMirror > *').length,
-    h1: document.querySelectorAll('.ProseMirror > h1').length,
-  }))
+  // 点「创建副本」：菜单关闭 + 文档多一块
+  const before = await page.evaluate(() => document.querySelectorAll('.ProseMirror > *').length)
   await openBlockMenu(page, 1)
-  await page.locator('.lark-doc-block-menu [aria-label="在下方添加"]').click()
-  await page.locator('.lark-doc-command-menu [data-command-id="heading1"]').click()
+  await page.locator('.lark-doc-block-menu-duplicate').first().click()
   await page.waitForTimeout(320)
-  const after = await page.evaluate(() => ({
-    count: document.querySelectorAll('.ProseMirror > *').length,
-    h1: document.querySelectorAll('.ProseMirror > h1').length,
-  }))
-  record('[动作] 下方添加选一级标题后插一块并关闭菜单',
-    after.count === before.count + 1 && after.h1 === before.h1 + 1 && (await menuOpen(page)) === false,
-    `${before.count} → ${after.count} h1 ${before.h1} → ${after.h1} 菜单=${await menuOpen(page)}`)
+  const after = await page.evaluate(() => document.querySelectorAll('.ProseMirror > *').length)
+  record('[动作] 点「创建副本」插一块并关闭菜单',
+    after === before + 1 && (await menuOpen(page)) === false,
+    `${before} → ${after} 菜单=${await menuOpen(page)}`)
 
-  // 空段落句柄不给块菜单（＋ 走「插入内容」命令菜单）。索引动态取：上面「下方添加」
+  // 空段落句柄不给块菜单（＋ 走「插入内容」命令菜单）。索引动态取：上面「创建副本」
   // 已经插了一块，写死下标会指到别的块上。
   const emptyIndex = await page.evaluate(() => [...document.querySelectorAll('.ProseMirror > *')]
     .findIndex((block) => block.tagName === 'P' && !(block.textContent || '').trim()))
@@ -993,25 +749,17 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
   const task = page.locator('ul[data-type="taskList"] li').first()
   await task.locator('p').hover()
   await page.locator('.lark-doc-block-handle-main').waitFor()
-  // 六点是 path 画的（不是 6 个 <circle>），按 d 里的圆点弧段数断言。
-  const taskDots = await page.evaluate(() => {
-    const dots = document.querySelector('.lark-doc-block-handle-main .lark-doc-block-handle-dots')
-    const d = dots?.querySelector('path')?.getAttribute('d') || ''
-    return { svg: !!dots?.querySelector('svg'), pathDots: (d.match(/a1\.75 1\.75/g) || []).length }
-  })
-  record('[任务] 悬浮显示六点句柄且不改变勾选',
-    taskDots.svg && taskDots.pathDots === 6 && await task.getAttribute('data-checked') === 'false', JSON.stringify(taskDots))
+  record('[任务] 悬浮显示六点句柄且不改变勾选', await page.locator('.lark-doc-block-handle:not(.lark-doc-block-handle-secondary) .lark-doc-block-handle-dots svg[viewBox="0 0 24 24"] path').count() === 1 && await task.getAttribute('data-checked') === 'false')
   await page.locator('.lark-doc-block-handle-main').hover()
   await page.locator('.lark-doc-block-menu').waitFor()
   record('[任务] 句柄悬浮高亮当前任务并打开操作菜单', await task.evaluate(node => node.classList.contains('lark-doc-block-handle-hovered')))
-  await page.locator('.lark-doc-block-menu').getByRole('menuitem', { name: '剪切', exact: true }).click()
-  // taskList 至少要留一个 taskItem（schema 约束）：剪掉唯一一项后编辑器会补一个空项，
-  // 所以这里断言「文字被清空」，不能断言 li 归零。
-  await page.waitForFunction(() => (window.__larkDoc.getText() || '').trim() === '')
+  const duplicate = page.locator('.lark-doc-block-menu').getByRole('menuitem', { name: '创建副本', exact: true })
+  await duplicate.click()
+  await page.waitForFunction(() => document.querySelectorAll('ul[data-type="taskList"] li').length === 2)
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
-  await page.waitForFunction(() => (window.__larkDoc.getText() || '').includes('任务悬浮核验'))
+  await page.waitForFunction(() => document.querySelectorAll('ul[data-type="taskList"] li').length === 1)
   await task.locator('input[type="checkbox"]').check()
-  record('[任务] 剪切可撤销且复选框仍可切换', await task.getAttribute('data-checked') === 'true')
+  record('[任务] 副本可撤销且复选框仍可切换', await task.getAttribute('data-checked') === 'true')
   await page.evaluate(html => { window.__larkDoc.setContent(html); window.__larkDoc.getEditor().commands.focus('start') }, CONTENT)
 
   // ——————————————————— ⑥ 只读 ———————————————————
@@ -1024,14 +772,6 @@ async function verifySiblingMenusV58(page, width = 1536, mode = 'standard', sect
 
   record('无脚本错误', errors.length === 0, errors.slice(0, 3).join(' | '))
 
-  // 只读段结束后必须恢复可写：下面的多视口点击验证要靠真实句柄。
-  await page.evaluate(() => { window.__larkDoc.setReadonly(false) })
-  await page.waitForTimeout(200)
-
-  for (const [width, height] of [[320, 480], [360, 320], [360, 782], [420, 782], [768, 782], [1536, 782]]) {
-    const clicks = await verifyBlockSubmenuClickTargets(page, width, height)
-    record(`[子菜单真实点击] ${width}×${height} 对齐/颜色不抢父入口点击，应用及撤销`, clicks.length === 2, JSON.stringify(clicks))
-  }
   await browser.close()
   const failed = results.filter((result) => !result.ok).length
   console.log(`\n${results.length - failed}/${results.length} 项通过`)

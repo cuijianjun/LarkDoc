@@ -4,10 +4,16 @@
  * 只验一件事：**并发插入后锚点还指在原词上**。绝对坐标会在别人插字后指偏，
  * 相对位置不会 —— 这条如果退化，评论会静默挂到错误的词上，比报错难查得多。
  */
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
+import { Editor } from '@tiptap/core'
+import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
+import { createBlockApi } from '../../src/core/blockApi'
+import { anchorBinding } from '../../src/core/comments/anchor'
 import * as Y from 'yjs'
 import { createCommentAnchors, createYjsAnchorCodec } from '../../src/collab/anchors'
 import { createAnchorCodec, encodeAnchor, decodeAnchor } from '../../src/core/comments/anchor'
+import { bindThreads } from '../../src/core/comments/binding'
 import { COLLAB_CONTENT_FIELD } from '../../src/collab/protocol'
 
 /**
@@ -40,7 +46,77 @@ function createBody(blocks) {
   return { ydoc, fragment, layout, resolve, locate }
 }
 
+describe('BlockAPI 结构操作的评论与折叠身份', () => {
+  it('移动保留绑定，复制不继承，删除失联，撤销恢复同一 blockId', () => {
+    const editor = new Editor({
+      extensions: createLarkDocExtensions(),
+      content: { type: 'doc', content: [
+        { type: 'heading', attrs: { blockId: 'heading', level: 1 }, content: [{ type: 'text', text: 'Section' }] },
+        { type: 'paragraph', attrs: { blockId: 'body', indent: 1 }, content: [{ type: 'text', text: 'Body' }] },
+        { type: 'paragraph', attrs: { blockId: 'tail' }, content: [{ type: 'text', text: 'Tail' }] },
+      ] },
+    })
+    try {
+      const api = createBlockApi({ editor })
+      const anchor = { blockId: 'heading', offset: 0, length: 7 }
+      const bound = () => anchorBinding(anchor, (id) => Boolean(api.get(id))).bound
+      editor.commands.toggleLarkDocFold(0)
+      expect(editor.storage.larkDoc.folded.has('heading')).toBe(true)
+      const { rootId: copyId } = api.duplicate('heading')
+      expect(copyId).not.toBe('heading')
+      expect(editor.storage.larkDoc.folded.has(copyId)).toBe(false)
+      expect(bound()).toBe(true)
+      api.move('heading', { blockId: 'tail', position: 'after' })
+      expect(bound()).toBe(true)
+      expect(api.get('heading').text).toBe('Section')
+      api.remove('heading')
+      expect(bound()).toBe(false)
+      expect(api.get(copyId)).not.toBeNull()
+      editor.commands.undo()
+      expect(bound()).toBe(true)
+      expect(api.get('heading').text).toBe('Section')
+    } finally {
+      editor.destroy()
+    }
+  })
+})
+
 describe('P6b 评论锚点 · Yjs 相对位置', () => {
+  it('nested anchors retain their real Yjs root and reject foreign or deleted subtrees', () => {
+    const ydoc = new Y.Doc({ gc: false })
+    try {
+      const root = ydoc.getXmlFragment(COLLAB_CONTENT_FIELD)
+      const section = new Y.XmlElement('section'), paragraph = new Y.XmlElement('p'), text = new Y.XmlText()
+      text.insert(0, 'nested text'); paragraph.insert(0, [text]); section.insert(0, [paragraph]); root.insert(0, [section])
+      const anchors = createCommentAnchors({ ydoc, type: text })
+      const encoded = anchors.encode(2)
+      expect(anchors.decode(encoded)).toEqual({ type: text, index: 2 })
+
+      const foreign = new Y.XmlText(); foreign.insert(0, 'other root')
+      ydoc.getXmlFragment('foreign').insert(0, [foreign])
+      const roots = [...ydoc.share.keys()]
+      expect(anchors.decode(anchors.encode(1, foreign))).toBeNull()
+      expect([...ydoc.share.keys()]).toEqual(roots)
+      root.delete(0, 1)
+      expect(anchors.decode(encoded)).toBeNull()
+    } finally { ydoc.destroy() }
+  })
+
+  it('未知根名称相对位置不能通过解码向正文分配新根', () => {
+    const { ydoc } = createBody([{ blockId: 'b1', text: 'hello' }])
+    const anchors = createCommentAnchors({ ydoc })
+    const roots = [...ydoc.share.keys()]
+    const unknown = Y.encodeRelativePosition(Y.createRelativePositionFromJSON({ tname: 'forged-root', assoc: 0 }))
+    expect(anchors.decode(unknown)).toBeNull()
+    expect(ydoc.share.has('forged-root')).toBe(false)
+    expect([...ydoc.share.keys()]).toEqual(roots)
+    const foreign = new Y.XmlText(); foreign.insert(0, 'foreign')
+    ydoc.getXmlFragment('foreign-root').insert(0, [foreign])
+    const knownRoots = [...ydoc.share.keys()]
+    expect(anchors.decode(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(foreign, 1)))).toBeNull()
+    expect([...ydoc.share.keys()]).toEqual(knownRoots)
+    ydoc.destroy()
+  })
   it('字符级 type 上，别人在前面插入后仍解回同一个词', () => {
     const { ydoc, fragment } = createBody([{ blockId: 'b1', text: 'hello world' }])
     const anchors = createCommentAnchors({ ydoc, type: fragment.get(0) })
@@ -56,6 +132,21 @@ describe('P6b 评论锚点 · Yjs 相对位置', () => {
     const codec = createAnchorCodec(createYjsAnchorCodec({ ydoc, resolve, locate }))
     const payload = encodeAnchor({ blockId: 'b1', offset: 6, length: 5 }, codec)
     expect(decodeAnchor(payload, codec)).toEqual({ blockId: 'b1', offset: 6, length: 5 })
+  })
+
+  it('resolver metadata cannot replace the anchor kind or expand its public payload', () => {
+    const { ydoc, resolve, locate } = createBody([{ blockId: 'b1', text: 'hello' }])
+    try {
+      const codec = createYjsAnchorCodec({ ydoc, locate, resolve: anchor => {
+        anchor.kind = 'resolver-debug'
+        anchor.debug = 'private resolver state'
+        return resolve(anchor)
+      } })
+      const payload = codec.encode({ blockId: 'b1', offset: 1, length: 3 })
+      expect(payload.kind).toBe('y')
+      expect(Object.keys(payload).sort()).toEqual(['blockId', 'from', 'kind', 'length', 'offset', 'to'])
+      expect(codec.decode(payload)).toEqual({ blockId: 'b1', offset: 1, length: 3 })
+    } finally { ydoc.destroy() }
   })
 
   it('块内并发插入后，offset 跟着内容走而不是停在旧数字上', () => {
@@ -125,5 +216,32 @@ describe('P6b 评论锚点 · Yjs 相对位置', () => {
 
   it('没有 ydoc 也没有 anchors 时报错，不静默产出无效 codec', () => {
     expect(() => createYjsAnchorCodec({})).toThrow(/Y\.Doc/)
+  })
+
+  it('原片段struct.deleted时即使块仍在也orphaned，不吸附到邻字或重用blockId', () => {
+    const { ydoc, fragment, resolve, locate } = createBody([{ blockId: 'b1', text: 'hello world tail' }])
+    const codec = createYjsAnchorCodec({ ydoc, resolve, locate })
+    const payload = encodeAnchor({ blockId: 'b1', offset: 6, length: 5 }, codec)
+    const thread = { id: 'c1', blockId: 'b1', anchor: payload }
+    expect(bindThreads(['b1'], [thread], codec)[0].anchorStatus).toBe('attached')
+    fragment.get(0).delete(6, 5)
+    expect(fragment.get(0).toString()).toBe('hello  tail')
+    expect(decodeAnchor(payload, codec)).toBeNull()
+    const bound = bindThreads(['b1'], [thread], codec)[0]
+    expect(bound).toMatchObject({ bound: false, anchorStatus: 'orphaned', anchorReason: 'unresolved-anchor', blockId: 'b1' })
+    expect(thread.anchor).toBe(payload)
+    expect(thread.anchor.kind).toBe('y') // 原持久锚点保留，不用新片段冒充原身份。
+    ydoc.destroy()
+  })
+
+  it('deleted type即使没有locate也失联，locator不能把原引用换成相邻blockId', () => {
+    const { ydoc, fragment, resolve } = createBody([{ blockId: 'b1', text: 'hello' }])
+    const codec = createYjsAnchorCodec({ ydoc, resolve })
+    const payload = codec.encode({ blockId: 'b1', offset: 0, length: 5 })
+    const misplaced = createYjsAnchorCodec({ ydoc, resolve, locate: () => ({ blockId: 'another', offset: 0 }) })
+    expect(misplaced.decode(payload)).toBeNull()
+    fragment.delete(0, 1)
+    expect(codec.decode(payload)).toBeNull()
+    ydoc.destroy()
   })
 })

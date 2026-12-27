@@ -5,8 +5,12 @@ import { createWorkspaceController, createWorkspaceState } from '../../src/works
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import { downloadText, htmlToMarkdown, exportDocx as legacyExportDocx } from '../../src/utils/importExport'
 import { exportDocx as richExportDocx } from '../../src/utils/export'
+import { exportPdf as browserExportPdf } from '../../src/utils/export/pdf.js'
 
-vi.mock('../../src/utils/export', () => ({ exportDocx: vi.fn(async () => ({ failedImages: [] })) }))
+vi.mock('../../src/utils/export', () => ({
+  exportDocx: vi.fn(async () => ({ failedImages: [] })),
+  exportPdf: (...args) => browserExportPdf(...args),
+}))
 
 vi.mock('../../src/utils/importExport', () => ({
   downloadText: vi.fn(),
@@ -108,6 +112,49 @@ describe('工作区打印正文', () => {
     await pending
     expect(state.notice).toContain('没有导出权限')
   })
+})
+
+it.each([false, true])('直接打印只启动一次，结束后按文档归属恢复折叠（已切文档：%s）', async changed => {
+  const dom = new JSDOM('<body><aside>宿主侧栏</aside><main class="lark-doc"><div>正文</div></main></body>')
+  const { controller, editor } = createHarness({ host: { nextTick: () => Promise.resolve() } })
+  const doc = dom.window.document, folded = new Set(['heading-1'])
+  const root = doc.querySelector('.lark-doc')
+  editor.view = { dom: root.firstElementChild }
+  editor.storage = { larkDoc: { folded } }
+  editor.commands = { toggleLarkDocFoldById: id => folded.has(id) ? folded.delete(id) : folded.add(id) }
+  const print = dom.window.print = vi.fn()
+  try {
+    const results = await Promise.all([controller.exportDocument('print'), controller.exportDocument('print')])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(print).toHaveBeenCalledTimes(1)
+    expect(folded.size).toBe(0)
+    expect(doc.querySelector('aside').classList.contains('lark-doc-print-hidden')).toBe(true)
+    if (changed) controller.props.documentId = 'doc-2'
+    dom.window.dispatchEvent(new dom.window.Event('afterprint'))
+    expect(doc.querySelector('aside').classList.contains('lark-doc-print-hidden')).toBe(false)
+    expect(folded.has('heading-1')).toBe(!changed)
+  } finally { dom.window.close() }
+})
+
+it('企业全文可按服务预算取完整长文，选区仍走默认预算', () => {
+  const paragraph = '长文中包含中文及 emoji 😀。'.repeat(500)
+  const textBlocks = [paragraph, paragraph, '末段标记']
+  const doc = importSchema.nodeFromJSON({ type: 'doc', content: textBlocks.map(text => ({
+    type: 'paragraph', content: [{ type: 'text', text }],
+  })) })
+  const { controller, state, editor } = createHarness({ props: {
+    aiProvider: { endpoint: '/ai-operations', maxDocumentContextChars: 32000 },
+  } })
+  editor.state = { doc, selection: { from: 1, to: paragraph.length + 1 } }
+  state.aiContextScope = 'document'
+  expect(controller.currentAIContext()).toMatchObject({ text: textBlocks.join('\n'), truncated: false, budgetExceeded: false })
+  state.aiContextScope = 'selection'
+  expect(controller.currentAIContext().truncated).toBe(true)
+  state.aiContextScope = 'document'
+  editor.state.doc = importSchema.nodeFromJSON({ type: 'doc', content: [{
+    type: 'paragraph', content: [{ type: 'text', text: '超'.repeat(32001) }],
+  }] })
+  expect(controller.currentAIContext()).toMatchObject({ truncated: true, budgetExceeded: true })
 })
 
 describe('工作区 Word 下载闭环', () => {
@@ -328,6 +375,7 @@ describe('WorkspaceController 阶段7主壳前置', () => {
     expect(state.saveStatus).toBe('自动保存已关闭')
     await controller.save()
     expect(save).toHaveBeenCalledTimes(1)
+    controller.queueSave()
     controller.flushOnLeave()
     expect(save).toHaveBeenCalledTimes(2)
   })

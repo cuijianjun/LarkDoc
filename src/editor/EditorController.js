@@ -85,8 +85,15 @@ export class EditorController {
     const editor = this.editor
     const doc = editor.state.doc
     if (!this._snapshotReader) {
-      const { createDocumentSnapshotReader } = await import('./documentSnapshot')
-      if (this.editor !== editor || this._destroyed || editor.state.doc !== doc || options?.signal?.aborted) return null
+      const current = () => this.editor === editor && !this._destroyed && editor.state.doc === doc && !options?.signal?.aborted
+      let createDocumentSnapshotReader
+      try {
+        ({ createDocumentSnapshotReader } = await import('./documentSnapshot'))
+      } catch (_) {
+        // A missing optional bundle must not drop the current edit or its autosave.
+        return current() ? { html: this.getHTML(options), json: this.getJSON(), text: this.getText() } : null
+      }
+      if (!current()) return null
       if (!this._snapshotReader) this._snapshotReader = createDocumentSnapshotReader()
     }
     return this._snapshotReader.read(editor, options)
@@ -168,6 +175,7 @@ export class EditorController {
     if (normalizedImport) next = normalizeImportedBlockAttributes(next)
     if (next.eq(this.editor.storage?.larkDoc?.pagedView?.logicalDocument(this.editor.state.doc) || this.editor.state.doc)) {
       this.setImportReport(report)
+      options.onUnchanged?.()
       return false
     }
     if (this.onBeforeContentReplace) this.onBeforeContentReplace()
@@ -176,7 +184,11 @@ export class EditorController {
     // The detached model already has canonical attributes. Skip the plugin's
     // extra pass, while the import itself remains one normal history step.
     if (normalizedImport) tr.setMeta(DEFER_BLOCK_ID_META, true)
-    this.editor.view.dispatch(setTransactionMetadata(tr, { origin: options.origin || TRANSACTION_ORIGINS.HOST }))
+    if (options.initialize) tr.setMeta('addToHistory', false)
+    this.editor.view.dispatch(setTransactionMetadata(tr, {
+      origin: options.initialize ? TRANSACTION_ORIGINS.SYSTEM : options.origin || TRANSACTION_ORIGINS.HOST,
+      operation: options.initialize ? 'initialize' : null,
+    }))
     if (this.editor.state.doc === before) throw new Error('当前编辑器拒绝替换正文')
     if (this.editor.commands && typeof this.editor.commands.resetLarkDocFolds === 'function') this.editor.commands.resetLarkDocFolds()
     if (!normalizedImport) {

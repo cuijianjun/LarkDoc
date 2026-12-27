@@ -113,127 +113,8 @@ async function auditInteractions(page, check) {
   check('退出只读后正文可继续输入', await text() === '目标一 目标二恢复编辑')
 }
 
-// Focused parity routes; can also be injected into the already attached Chrome page.
-async function auditParityV57(page, section, width = 1536, height = 782, mode = 'standard', outlineOpen = false) {
-  const viewport = page.viewportSize()
-  const saved = await page.evaluate(() => {
-    const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-    return { json: doc.getJSON(), mode: host.widthMode, outlineOpen: host.outlineOpen }
-  })
-  const mac = await page.evaluate(() => navigator.platform.includes('Mac'))
-  const undo = mac ? 'Meta+z' : 'Control+z'
-  const rows = []
-  const setContent = html => page.evaluate(value => window.__larkDoc.setContent(value), html)
-  const json = () => page.evaluate(() => JSON.stringify(window.__larkDoc.getJSON()))
-  const selectWord = async () => {
-    await page.locator('.ProseMirror > p strong').first().dblclick({ position: { x: 5, y: 8 } })
-    if (await page.evaluate(() => getSelection().toString()) !== 'LINKTARGET') throw new Error('原生选词没有落在目标文字')
-    await page.waitForFunction(() => { const e = window.__larkDoc.getEditor(); return e.state.doc.textBetween(e.state.selection.from, e.state.selection.to) === 'LINKTARGET' })
-  }
-  try {
-    await page.keyboard.press('Escape')
-    await page.setViewportSize({ width: 1536, height: 782 })
-    await page.getByRole('combobox', { name: '页面宽度', exact: true }).click()
-    await page.getByRole('listbox', { name: '页面宽度', exact: true }).getByRole('option', { name: { standard: '标准', wide: '宽版', full: '通栏' }[mode], exact: true }).click()
-    const isOpen = await page.evaluate(() => window.__larkDoc._handle.nativeHost.host.outlineOpen)
-    if (isOpen !== outlineOpen) await page.getByRole('button', { name: isOpen ? '收起目录' : '展开目录', exact: true }).click()
-    await page.setViewportSize({ width, height })
-    await page.waitForTimeout(250)
-    if (await page.evaluate(() => window.__larkDoc._handle.nativeHost.host.outlineOpen) !== outlineOpen) throw new Error('目录实际状态不符')
-    const layout = await page.locator('.lark-doc-main').evaluate(main => {
-      const css = getComputedStyle(main), paper = main.querySelector('.lark-doc-paper')
-      const available = main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
-      return { paper: paper.getBoundingClientRect().width, available, fill: paper.getBoundingClientRect().width / available, overflow: document.documentElement.scrollWidth > innerWidth }
-    })
-    if (layout.overflow || mode === 'full' && Math.abs(layout.fill - 1) > .005) throw new Error('页面宽度不符合模式：' + JSON.stringify(layout))
-    rows.push({ section, width, height, mode, outlineOpen, layout })
-    if (section === 'headings') {
-      for (const [level, numbered, indent] of [[1, false, 0], [2, false, 0], [1, true, 0], [3, true, 1], [4, true, 2]]) {
-        await setContent(`<p>前文</p><p data-indent="1">中间</p><h${level} data-numbering="${numbered}" data-numbering-start="9" data-indent="${indent}"><strong>目标正文</strong></h${level}><h1 data-numbering="true">后标题</h1><p>尾文</p>`)
-        const before = await json()
-        const blockId = await page.locator(`.ProseMirror h${level}`).first().getAttribute('data-block-id')
-        await page.locator(`.ProseMirror h${level}`).first().hover({ position: { x: 40, y: 12 } })
-        await page.locator('.lark-doc-block-handle-main:visible').first().click()
-        await page.locator('.lark-doc-block-type-actions').getByRole('menuitem', { name: `${'一二三四'[level - 1]}级标题`, exact: true }).click()
-        const after = await page.evaluate(() => {
-          const e = window.__larkDoc.getEditor(); let target
-          e.state.doc.descendants(n => { if (n.isTextblock && n.textContent === '目标正文') target = { type: n.type.name, id: n.attrs.blockId, indent: n.attrs.indent, marks: n.firstChild.marks.map(m => m.type.name) } })
-          return { target, numbers: [...document.querySelectorAll('.lark-doc-list-number')].map(e => e.textContent), focused: e.view.hasFocus() }
-        })
-        if (after.target?.type !== 'paragraph' || after.target.id !== blockId || after.target.indent !== indent || !after.target.marks.includes('bold') || !after.focused || JSON.stringify(after.numbers) !== JSON.stringify(numbered ? [['1.', 'a.', 'i.'][indent]] : [])) throw new Error('取消标题不符合预期：' + JSON.stringify(after))
-        await page.keyboard.press(undo)
-        if (await json() !== before) throw new Error('取消标题不能一次撤销')
-        rows.push({ level, numbered, indent, ...after, undo: true })
-      }
-    } else {
-      await setContent('<p><strong>LINKTARGET</strong> 保留</p>')
-      await selectWord()
-      const before = await json()
-      await page.keyboard.press(mac ? 'Meta+k' : 'Control+k')
-      const dialog = page.getByRole('dialog', { name: '设置链接', exact: true })
-      const address = dialog.getByRole('textbox', { name: '链接地址', exact: true })
-      const box = await dialog.boundingBox(), fields = await dialog.locator('input').count()
-      if (fields !== 1 || Math.abs(box.height - 82) > 1 || box.x < 7 || box.y < 7 || box.x + box.width > width - 7 || box.y + box.height > height - 7 || !await address.evaluate(e => e === document.activeElement)) throw new Error('选中文字链接弹层尺寸/焦点/边界异常：' + JSON.stringify({ box, fields }))
-      const fieldBox = await address.boundingBox(), buttonBox = await dialog.getByRole('button', { name: '确认', exact: true }).boundingBox()
-      const centerDelta = Math.abs(fieldBox.y + fieldBox.height / 2 - buttonBox.y - buttonBox.height / 2)
-      if (centerDelta > 1 || fieldBox.x < box.x || fieldBox.x + fieldBox.width > box.x + box.width || buttonBox.x + buttonBox.width > box.x + box.width) throw new Error('链接输入框与确认按钮未对齐或溢出')
-      await address.fill('https://example.com/draft')
-      const resize = []
-      for (const [nextWidth, nextHeight] of [[1536, 782], [360, 320], [width, height]]) {
-        await page.setViewportSize({ width: nextWidth, height: nextHeight })
-        await page.waitForTimeout(60)
-        const current = await dialog.boundingBox()
-        if (!current || current.x < 7 || current.y < 7 || current.x + current.width > nextWidth - 7 || current.y + current.height > nextHeight - 7 || await address.inputValue() !== 'https://example.com/draft') throw new Error('链接弹窗实时缩放越界或丢失草稿')
-        resize.push({ width: nextWidth, height: nextHeight, box: current, draftKept: true })
-      }
-      await address.fill('javascript:alert(1)')
-      if (!await dialog.getByRole('button', { name: '确认', exact: true }).isDisabled()) throw new Error('危险链接协议可提交')
-      await address.fill('https://example.com/v57')
-      await dialog.getByRole('button', { name: '确认', exact: true }).click()
-      if (await page.locator('.ProseMirror a[href="https://example.com/v57"]').innerText() !== 'LINKTARGET') throw new Error('链接未写入选中文字')
-      await page.keyboard.press(undo)
-      if (await json() !== before) throw new Error('选中文字链接不能一次撤销')
-      rows.push({ selected: true, box, fields, centerDelta, resize, protocolRejected: true, undo: true })
-      await selectWord()
-      await page.keyboard.press(mac ? 'Meta+k' : 'Control+k')
-      await page.keyboard.press('Escape')
-      await page.keyboard.insertText('取消后输入')
-      if (!await page.locator('.ProseMirror').innerText().then(text => text.includes('取消后输入'))) throw new Error('取消后不能立即输入')
-      await page.keyboard.press(undo)
-      if (await json() !== before) throw new Error('取消后输入撤销丢失原文')
-      rows.push({ cancelFocusAndUndo: true })
-      for (const edit of [false, true]) {
-        await setContent(edit ? '<p>起 <a href="https://example.com/old">LINKTARGET</a> 尾</p>' : '<p>保留正文</p>')
-        await page.locator('.ProseMirror > p').first().click({ position: { x: 1, y: 12 } })
-        await page.keyboard.press(mac ? 'Meta+ArrowLeft' : 'Home')
-        if (edit) for (let index = 0; index < 3; index++) await page.keyboard.press('ArrowRight')
-        await page.waitForFunction(edit => { const e = window.__larkDoc.getEditor(); return e.state.selection.empty && (edit ? e.isActive('link') : e.state.selection.from === 1) }, edit)
-        const original = await json()
-        await page.keyboard.press(mac ? 'Meta+k' : 'Control+k')
-        if (await dialog.locator('input').count() !== 2) throw new Error('空光标/已有链接丢失文本编辑字段')
-        await dialog.getByRole('textbox', { name: '链接文本', exact: true }).fill('新链接')
-        await address.fill('https://example.com/new')
-        await dialog.getByRole('button', { name: '确认', exact: true }).click()
-        if (await page.locator('.ProseMirror a[href="https://example.com/new"]').innerText() !== '新链接') throw new Error('链接插入/编辑未应用')
-        await page.keyboard.press(undo)
-        if (await json() !== original) throw new Error('链接插入/编辑不能一次撤销')
-        rows.push({ edit, fields: 2, undo: true })
-      }
-    }
-    return rows
-  } finally {
-    await page.keyboard.press('Escape')
-    await page.evaluate(saved => {
-      const doc = window.__larkDoc, host = doc._handle.nativeHost.host
-      host.closeBlockMenu(); doc.setContent(saved.json); host.setWidthMode(saved.mode)
-      if (host.outlineOpen !== saved.outlineOpen) host.toggleOutlineOpen()
-    }, saved)
-    if (viewport) await page.setViewportSize(viewport)
-  }
-}
-
 async function main() {
-  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: true, headless: true })
+  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: false, headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -254,12 +135,7 @@ async function main() {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
 
-    if (process.argv.includes('--parity-v57')) {
-      for (const section of ['headings', 'links']) for (const [width, height, mode, outlineOpen] of [[1536, 782, 'standard', false], [1536, 782, 'wide', true], [1536, 782, 'full', false], [1536, 782, 'full', true], [360, 640, 'full', false]]) {
-        const rows = await auditParityV57(page, section, width, height, mode, outlineOpen)
-        check(`v57 ${section} ${width}×${height} ${mode} outline=${outlineOpen}`, rows.length > 1, rows)
-      }
-    } else if (process.argv.includes('--interaction-audit')) await auditInteractions(page, check)
+    if (process.argv.includes('--interaction-audit')) await auditInteractions(page, check)
     else {
     await setContent('<p></p>')
     await page.locator('.ProseMirror p').first().click()

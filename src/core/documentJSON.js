@@ -12,12 +12,12 @@ export function createDocumentJSONCodec() {
     for (const key of ['content', 'children']) {
       if (Array.isArray(node[key])) next[key] = yield* restore(node[key])
     }
-    if (next.type === 'unknownBlock') {
+    if ((next.type === 'unknownBlock' || next.type === 'externalBlock')) {
       const payload = next.attrs && next.attrs.payload
       if (typeof payload === 'string' && payload) {
         try {
           const value = JSON.parse(payload)
-          if (value && typeof value === 'object' && typeof value.type === 'string' && value.type !== 'unknownBlock') return value
+          if (value && typeof value === 'object' && typeof value.type === 'string' && value.type !== 'unknownBlock' && value.type !== 'externalBlock') return value
         } catch (_) { /* Preserve damaged placeholders exactly as the synchronous API does. */ }
       }
     }

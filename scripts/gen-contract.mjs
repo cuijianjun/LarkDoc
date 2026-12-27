@@ -16,8 +16,12 @@
  * 代码注释里的 `02 §N` 锚点被自动收集成证据指针，需要时按锚点回查。
  *
  * 用法：
- *   node scripts/gen-contract.mjs           # 生成
- *   node scripts/gen-contract.mjs --check   # 只校验是否过期（CI / 提交前用）
+ *   node scripts/gen-contract.mjs            # 生成
+ *   node scripts/gen-contract.mjs --check    # 只校验是否过期（CI / 提交前用）
+ *
+ * 位置说明：脚本本身在 scripts/ 下入库（`_codex/` 整个目录被 .gitignore 覆盖，
+ * 放在那里的脚本会随 clone 丢失，导致新机器 `npm run contract:check` 直接报
+ * Cannot find module）。产物 contract/ 仍在 `_codex/` 下，保持"生成物不入库"。
  */
 
 import fs from 'node:fs'

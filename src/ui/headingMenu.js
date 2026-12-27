@@ -39,15 +39,23 @@ export function createHeadingMenu(options = {}) {
   el.addEventListener('mouseenter', () => { if (onKeepOpen) onKeepOpen() })
   el.addEventListener('mouseleave', () => { if (onScheduleClose) onScheduleClose() })
 
-  const rows = HEADING_MENU_OPTIONS.map((option) => {
+  function createRow(option) {
     const button = document.createElement('button')
     button.type = 'button'
     button.setAttribute('role', 'menuitem')
     button.setAttribute('aria-checked', 'false')
     button.addEventListener('mousedown', (event) => event.preventDefault())
-    button.addEventListener('click', () => { if (onChoose) onChoose(option.level) })
+    button.addEventListener('click', () => {
+      if (button.parentNode !== el) return
+      if (option.id === 'moreHeadings') {
+        expanded = !expanded
+        update(activeLevel, styles)
+        options.onResize?.()
+      } else if (option.id) options.onStyle?.(option.id)
+      else onChoose?.(option.level)
+    })
 
-    const glyph = iconNode(option.level === null ? 'block-text' : `block-h${option.level}`, 20, 'lark-doc-heading-glyph')
+    const glyph = iconNode(option.icon || (option.level === null ? 'block-text' : `block-h${option.level}`), 20, 'lark-doc-heading-glyph')
     glyph.setAttribute('aria-hidden', 'true')
     button.appendChild(glyph)
     // 与 SFC 的 `{{ option.label }}` 同构：标签是**文本节点**，不是 span。
@@ -64,22 +72,42 @@ export function createHeadingMenu(options = {}) {
     check.appendChild(checkText)
 
     el.appendChild(button)
-    return { button, check, level: option.level }
-  })
+    return { button, check, level: option.level, id: option.id }
+  }
+  const rows = HEADING_MENU_OPTIONS.map(createRow)
+  let expanded = false, activeLevel, styles, more, extra = []
 
   /**
    * 只改选中态，不重建 DOM。
    * 选中项才插那个 ✓（对应 SFC 的 `v-if`），否则整节点不出现。
    */
-  function update(activeLevel) {
-    const target = Number.isInteger(activeLevel) ? activeLevel : null
-    rows.forEach((row) => {
-      const active = row.level === target
+  function update(level, items) {
+    activeLevel = level
+    styles = items
+    const target = Number.isInteger(level) ? level : null
+    if (items) {
+      if (!more) more = createRow({ id: 'moreHeadings', label: '其他标题', icon: 'chevronDown' })
+      if (more.button.nextSibling !== rows[4].button) el.insertBefore(more.button, rows[4].button)
+      more.button.setAttribute('aria-expanded', String(expanded))
+    } else more?.button.remove()
+    if (extra.length !== (items?.length || 0) || extra.some((row, i) => row.id !== items[i].id)) {
+      extra.forEach(row => row.button.remove())
+      extra = items?.map(createRow) || []
+    }
+    const styled = items?.some(item => item.active && item.id !== 'orderedList') || (target === null && items?.some(item => item.active))
+    for (const [index, row] of [...rows, ...extra].entries()) {
+      if (!row.id && row.level >= 4) {
+        row.button.hidden = !!items && !expanded
+        row.button.style.display = row.button.hidden ? 'none' : ''
+      }
+      const item = row.id && items[index - rows.length]
+      row.button.disabled = item ? !!item.disabled : !!items && options.canChoose?.(row.level) === false
+      const active = item ? !!item.active : !styled && row.level === target
       row.button.classList.toggle('lark-doc-menu-active', active)
       row.button.setAttribute('aria-checked', active ? 'true' : 'false')
       if (active && !row.check.parentNode) row.button.appendChild(row.check)
       else if (!active && row.check.parentNode) row.check.remove()
-    })
+    }
   }
 
   update(null)
@@ -87,6 +115,6 @@ export function createHeadingMenu(options = {}) {
   return {
     el,
     update,
-    destroy() { if (el.parentNode) el.parentNode.removeChild(el) },
+    destroy() { expanded = false; el.remove() },
   }
 }

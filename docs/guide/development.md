@@ -1,137 +1,146 @@
 # 本地开发与验证
 
-这页仅在仓库维护，说明如何修改源码并运行文档和六环境示例。应用接入请到[线上示例中心](https://cuijianjun.github.io/LarkDoc/examples/)选择一个环境。
+第一次开发 LarkDoc，准备 Git、Node.js 22（22.13.0 或更高的 22.x）和 Python 3。库还保留 Node 14.21.3 / npm 8.19.4 的兼容构建，日常测试和 Vue 3 示例用 Node 22。
 
-## 1. 下载与安装
+## 1. 预览合并后的 master
 
 ```bash
-git clone https://github.com/cuijianjun/LarkDoc.git
+git clone --branch master https://github.com/cuijianjun/LarkDoc.git
 cd LarkDoc
 nvm use 22
 npm ci
-npm --prefix docs run examples:install
-```
-
-`examples:install` 按各自锁文件安装四个最小应用。HTML 与 Web Component 直接使用静态资源，不另装框架。
-首次构建需要联网下载依赖；已有应用保持自己的工具链。
-
-| 用途 | 本仓库验证版本 |
-| --- | --- |
-| 库兼容构建、Vue2 Webpack4/5 示例 | Node 14.21.3 / npm 8.19.4 |
-| 完整测试、Vue3/React Vite 示例 | Node 22.13.0 或受支持的更高版本 |
-| VitePress 文档站 | Node 20，独立 `docs/package-lock.json` |
-
-`.nvmrc` 指向库的 Node 14。不要用它运行 Vitest 5 或 Vite 7。
-
-## 2. 构建库与 Vue2 示例
-
-仍在仓库根目录：
-
-```bash
 nvm use 14.21.3
-env -u NODE_OPTIONS npm run build:all
-node scripts/demo-sync-vendor.mjs
-npm --prefix docs run examples:webpack
+NODE_OPTIONS=--max-old-space-size=8192 npm run build:all
+python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
-库产物在 `dist/`。默认、全量、lite、适配器和自定义元素均由 Rollup 构建，应用的 Webpack/Vite 不受影响。
-`demo-sync-vendor.mjs` 将当前库产物同步给配置 Playground 和静态页面。
-两个 Vue2 工程分别使用真实 Webpack4、Webpack5 编译。
+打开 [本地编辑器](http://127.0.0.1:8080/examples/element-demo.html)，在第一个示例里试着编辑正文。源码在 `src/`，构建结果在 `dist/`。修改源码后，在另一个终端重新构建并刷新页面。
 
-### 按入口构建与检查
+## 2. 运行 Vue 3 示例
 
+执行 `nvm use 22` 切回开发环境。
 
-完整开发依赖安装和 Vitest 使用 Node22.13.0 / npm8.19.4。依赖安装后，库保留 Node14.21.3 / npm8.19.4 的构建契约；不提高宿主 Node 下限来规避兼容问题。
+从仓库根目录进入已有示例。
 
 ```bash
-npm ci --no-audit --no-fund
-npm run build          # 默认 ESM + CJS
-npm run build:full     # full ESM + CJS
-npm run build:element  # Element ESM / UMD 及配套资源
-npm run build:vue2     # Vue2 options ESM + CJS
-npm run build:lite
-npm run build:features
-npm run build:all
-npm run check:pkg
-npm run check:rollup
-npm run check:lite
-npm run check:legacy
-npm run size
+cd docs/examples/apps/vue3-vite
+npm ci
+npm run dev -- --host 127.0.0.1
 ```
 
-切回 Node 22.13+，保留 Node 14.21.3 构建环境。执行 `npm run pack:sdk -- --out /tmp/larkdoc-sdk` 生成公开包，输出目录须在仓库外且尚不存在。
+打开 Vite 打印的地址。可以试试编辑正文、上传图片和读取 JSON。示例使用锁定的 `lark-doc@0.14.10`，验证本分支源码请用第 1 步。 [Vue 3 接入说明](../examples/vue3-vite.md)
 
-Windows 离线交付使用 `npm run pack:intranet:windows -- --revision 1`，同一版本再次交付要递增修订号。详见[发布说明](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#distribution)。
+## 3. 启动 Docker 后端
 
-构建复用按输入和产物完整性判断；`npm run artifacts:check` 只检查，不自动重建。保持子进程使用同一 Node/npm 入口，避免 PATH 中其他 npm 导致重复构建或环境漂移。
+需要已启动的 Docker 和 Docker Compose。在单独的 `lark-doc-backend` 仓库里，先确认 `docker-compose.local.yml` 中挂载到 `/opt/larkdoc-dev` 的宿主路径指向第 1 步的前端仓库根目录，再运行以下命令。
 
-## 3. 构建 Vue3、React 与静态示例
+```bash
+docker compose -f docker-compose.local.yml up --build --wait
+curl --fail http://127.0.0.1:8793/readyz
+```
+
+就绪后打开 [Docker 联调页](http://127.0.0.1:8793/examples/element-demo.html)，用 Alice 和 Bob 演示账号测试评论和协同。已有数据库卷的迁移步骤、镜像和 Kubernetes 本地部署见后端仓库的 `ops/deployment.md`。
+
+## 4. 检查与提交
+
+回到前端仓库根目录。修改文档先检查链接、命令和 Git 差异。修改源码时先运行 `npm run test:affected -- 路径`，把「路径」替换成改动的文件，再运行 `npm run check:quick`。合并或提交代码前运行 `npm run check:code`。发布前运行 `npm run check` 和 `npm run verify:all`。
+
+前端和后端分开检出时，将环境变量 `LARK_DOC_BACKEND_ROOT` 设为后端仓库的绝对路径。证据检查需要读取该仓库的 `test/evidence/schema.json`。
+
+```bash
+git status --short
+git diff --check
+```
+
+只暂存这次要交付的文件。功能分支先合入 `dev`，验证通过后再合入 `master`。在[开发手册](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#release-history)记录兼容性与迁移步骤。推送 `master` 后，在 GitHub Actions 核对同一提交的构建、冒烟测试与 Pages 部署。npm 发布和内网包交付分别验收。
+
+## 按源码查问题
+
+| 场景 | 检查顺序 |
+| --- | --- |
+| 配置改变后按钮不更新 | 构造参数、`larkDocConfig` 默认值、会话授权、工具栏状态、DOM 渲染 |
+| 文档重开丢失格式 | 编辑事务、JSON 属性、`documentValidation`、HTML 往返、宿主保存结果 |
+| 切换文档后出现旧数据 | 当前会话和身份、异步请求归属、销毁时的订阅清理 |
+| 示例运行与源码不同 | 当前 Git SHA、`dist` 构建指纹、示例 vendor、浏览器缓存和动态资源路径 |
+
+维护者可查看[完整开发与回退步骤](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md)。
+
+## 进阶开发
+
+### 按入口构建
+
+在仓库根目录执行，输出都在 `dist/`。日常先用 Node 22 安装依赖。验 Node 14 兼容构建时，安装完成后切换到 Node 14.21.3 / npm 8.19.4。
+
+| 要构建的入口 | 命令 | 主要输出 |
+| --- | --- | --- |
+| 默认 `lark-doc` | `npm run build` | `lark-doc.esm.js` 和 `lark-doc.common.js`。单格式命令为 `npm run build:esm` 和 `npm run build:cjs` |
+| `lark-doc/full` | `npm run build:full` | `lark-doc-full.esm.js` 和 `lark-doc-full.common.js` |
+| `lark-doc/lite` | `npm run build:lite` | `lark-doc-lite.esm.js` |
+| Element UMD | `npm run build:element` | `lark-doc-element.umd.min.js`、runtime、polyfills、样式和 UMD 按需区块 |
+| Element ESM | `ROLLUP_TARGET=elementEsm node scripts/build-rollup.mjs` | `lark-doc-element.esm.js` 及其依赖区块 |
+| Vue 2 | `npm run build:vue2` | `lark-doc-vue2.esm.js` 和 `lark-doc-vue2.common.js` |
+| Vue 3、React 和其他 SDK 子入口 | `npm run build:adapters` | Vue 3、React、模板、评论、版本、Provider、迁移的 `.mjs` 文件 |
+| 协同 | `npm run build:collab` | `lark-doc-collab.esm.js` 和 `lark-doc-collab.common.js`。同时构建 `collab/anchors` 的两种格式。静态演示用的浏览器协同入口由 `build:all` 构建 |
+| 构建插件 | `npm run build:plugin` | `plugin.mjs` 和 `plugin.cjs` |
+| 按需功能 | `npm run build:features` | `dist/features/` 下的功能模块及对应 Element UMD 区块 |
+| 完整预览和发布目录 | `NODE_OPTIONS=--max-old-space-size=8192 npm run build:all` | 全部入口、共享依赖、按需区块、样式和产物清单 |
+
+只重建单个按需功能时，可指定目标，例如 `ROLLUP_TARGET=feature:math node scripts/build-rollup.mjs`。需要它的 Element UMD 区块时，将目标换成 `feature:math:umd`。
+
+### 按改动选择检查
+
+源码改动先运行第 4 步的受影响测试和快速检查，再按下表加测。需要跑指定单测时，例如 `npx --no-install vitest run test/unit/http-upload.test.js test/unit/upload-provider.test.js`。
+
+| 改动 | 加测 |
+| --- | --- |
+| 文档模型、块、编辑器命令 | `npm run check:lark-doc`。在预览里执行受影响的编辑操作，再试撤销、重做和重新打开 |
+| 工具栏、菜单、主题和移动端 | `npm run check:ui`。在本地预览按改动选跑浏览器目标，例如 `npm run verify -- overlays mobile`，查看焦点、窄屏和触控 |
+| 评论和协同 | 定向跑 `test/unit/comments-ui.test.js`、`test/unit/collab-editor.test.js` 或对应契约，再用 Docker 联调页的两个账号验证权限、同步和断线重连 |
+| 上传器和媒体 | 跑上面的两支上传单测。在联调环境验证上传成功、失败、取消和重试，确认图片回显与宿主回调 |
+| 图表和公式 | 运行 `npm run verify -- mermaid math`，在浏览器确认图表 SVG、公式字体和按需资源加载 |
+| SDK 导出、构建脚本或依赖 | `npm run check:gate`，再执行下节产物检查。兼容性相关改动用 Node 14.21.3 验产物并在受影响宿主中试运行 |
+| 文档站或六环境示例 | 按本页末尾构建。示例改动先过 `examples:check`，再打开受影响页面测试编辑、图片和读取 JSON |
+
+浏览器目标用 `npm run verify:list` 查看。运行前启动目标场景的本地宿主，相关入口见[验证资产](https://github.com/cuijianjun/LarkDoc/blob/master/dev/05-验证资产.md)。
+
+### 验证构建产物
+
+在仓库根目录用构建时的 Node 和 npm 运行 `npm run artifacts:check`。它核对源码、依赖、运行环境和产物内容。退出码 `0` 表示可复用，`1` 表示需要重建或补齐产物。这条命令只读。
+
+对完整发布目录运行 `npm run check:artifacts`。它会按需重建，检查 lite、兼容语法、Vditor 导入、Rollup 产物及预压缩文件。排查某一项时可单独运行下列命令。遇到缺失的入口或构建图，先完成 `build:all`。
+
+| 想确认什么 | 命令 |
+| --- | --- |
+| `package.json` 的入口和导出文件都存在 | `npm run check:pkg` |
+| Rollup 入口、模块格式和协同外部依赖 | `npm run check:rollup` |
+| lite 的按需行为和旧宿主语法 | `npm run check:lite`、`npm run check:legacy` |
+| 各项 gzip 体积是否符合预算 | `npm run size`。逐项看实测字节数和上限 |
+
+查找完整产物时看 `dist/lark-doc-manifest.json`。需要追踪首屏依赖和按需区块时看 `dist/lark-doc-graph.json`，体积检查也读取这份构建图。
+
+要交付 SDK 时，从最终安装包在目标宿主做一次安装、引入和运行验证。公开包和内网离线包的生成与验收命令见[开发手册](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#distribution)。
+
+### 构建文档站和全部示例
+
+在仓库根目录执行。以下命令用 `nvm` 切换预先安装的 Node 版本。
 
 ```bash
 nvm use 22
+npm ci
+npm --prefix docs run examples:install
+nvm use 14.21.3
+NODE_OPTIONS=--max-old-space-size=8192 npm run build:all
+node scripts/demo-sync-vendor.mjs
+npm --prefix docs run examples:webpack
+nvm use 22
 npm --prefix docs run examples:vite
 npm --prefix docs run examples:check
-```
-
-框架示例使用各自锁文件。功能演示通过 `file:..` 引用仓库根包，须先构建 SDK。
-`examples:check` 会检查全部六个预览，缺文件、源码变化或产物被修改时会报错，避免发布旧预览。
-
-示例说明在 `docs/examples/`，可复制的最小工程在 `docs/examples/apps/`。
-Markdown 直接包含真实应用文件，所以页面代码与实际构建共用一个来源。
-
-## 4. 预览与构建文档站
-
-```bash
 nvm use 20
-cd docs
-npm ci
-npm run docs:dev
+npm --prefix docs ci
+npm --prefix docs run docs:build
 ```
 
-按终端地址打开站点，再点击「示例中心」。默认部署前缀是 `/LarkDoc/`。
-每个环境页都有运行预览，也能在新窗口单独打开。
+修改站点页面时，用 `npm --prefix docs run docs:dev` 边写边看，或用 `npm --prefix docs run docs:preview` 查看构建产物。默认站点路径为 `/LarkDoc/`。 [文档站部署](https://github.com/cuijianjun/LarkDoc/blob/master/docs/guide/deployment-docs-site.md)
 
-准备静态站点时，仍在 `docs/` 执行：
-
-```bash
-npm run docs:build
-npm run docs:preview
-```
-
-构建前会检查 Playground 与六环境预览资源，构建时会检查文档死链。
-仅修改说明文字时直接重建文档；修改最小应用或构建脚本后，先重建对应示例并运行 `examples:check`。
-生成目录 `docs/public/demo/vendor/`、`docs/public/examples-runtime/`、`docs/.vitepress/dist/` 不提交 Git。
-GitHub Pages 工作流会从源码重新构建。
-
-## 5. 按修改范围验证
-
-回到仓库根目录，运行对应检查：
-
-| 修改内容 | 命令与验证 |
-| --- | --- |
-| 文档文字、导航 | Node20：`npm --prefix docs run docs:build`，检查链接与页面 |
-| 六环境最小应用 | 按第 2、3 步构建，`npm --prefix docs run examples:check`，逐页测试编辑、图片和读回 JSON |
-| 上传器等源码 | Node22：`npx --no-install vitest run test/unit/http-upload.test.js test/unit/upload-provider.test.js`，再 `npm run check:gate` |
-| 库导出、构建或发布 | Node22：`npm run check:gate`；Node14：`npm run check:artifacts` |
-
-图表要在浏览器确认真实 SVG 与公式字体；图片要确认可显示及回调结果。
-服务器上传需要自己的接口，静态站点不提供后端。单测不能代替业务接口联调。
-
-## 6. 提交与发布
-
-每次开发完成先更新[开发手册的“未发布”记录](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md#release-history)。获得发布授权并确认各渠道成功后，再归入对应版本和日期，分别填写 npm、内网包、文档/Demo 状态；本地提交不记为已上线。
-
-检查差异，只提交源码、锁文件、文档和构建脚本。推送 `master` 后，
-[Pages 工作流](https://github.com/cuijianjun/LarkDoc/actions/workflows/deploy-docs.yml)
-会发布文档、统一示例中心和配置 Playground。等待成功后，逐个打开六个路由与预览，刷新深链接，检查资源和控制台。
-
-只有维护者需要发布新 SDK 版本时才使用 npm 发布脚本：
-
-```bash
-npm run ship -- --dry-run
-npm run ship -- --version <未发布的新版本>
-```
-
-文档调整不需要重复发布已存在的 npm 版本。构建与发布细则见
-[开发导航](https://github.com/cuijianjun/LarkDoc/blob/master/dev/00-INDEX.md)和
-[发布说明](https://github.com/cuijianjun/LarkDoc/blob/master/dev/07-发布.md)。
+- [开发手册](https://github.com/cuijianjun/LarkDoc/blob/master/DEVELOPMENT.md)说明 SDK 出包、内网交付和发布流程。
+- [业务接入](./view-integration.md)说明保存、权限与 Provider 的接线。

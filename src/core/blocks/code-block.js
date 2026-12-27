@@ -1,74 +1,85 @@
 /** 代码块扩展：语言标记进 data-language，并透传图表/高亮性能配置。 */
 import CodeBlock from '@tiptap/extension-code-block'
-import { TextSelection } from '@tiptap/pm/state'
-import { closeHistory } from '@tiptap/pm/history'
 import { clampBlockIndent } from '../documentOperations'
 // 代码块 NodeView（语言下拉 / 高亮 / 图表）查注册表，注册表实现见 core/nodeviews/registry。
 // 阶段 2 起代码块是 core 自带的纯 DOM NodeView（三端共用），无人注册时直接回落它。
 import { getNodeView } from '../nodeviews/registry'
-import { createCodeBlockNodeView } from '../nodeviews/code-block'
 import { validateAttribute } from './shared'
 
-function editCode(editor, kind, { state, tr, dispatch }) {
-  if (!['tab', 'untab', 'enter', 'above', 'below'].includes(kind)) return false
-  const { view } = editor
-  const { selection } = state
-  const { $from, $to, from, to } = selection
-  if (!editor.isEditable || view.composing || !$from.sameParent($to) || $from.parent.type.name !== 'codeBlock') return false
-  if (!dispatch) return true
-  const text = $from.parent.textContent, start = $from.start()
-  const offset = from - start, end = to - start
-  const lineStart = text.slice(0, offset).lastIndexOf('\n') + 1
-  const mappingStart = tr.steps.length
-  closeHistory(tr)
-  if (kind === 'tab' || kind === 'untab') {
-    const multiline = text.slice(offset, end).includes('\n')
-    if (!multiline) {
-      if (kind === 'tab') tr.insertText('    ', from, from)
-      else {
-        const spaces = text.slice(lineStart, offset).match(/ {1,4}$/)?.[0].length || 0
-        if (spaces) tr.delete(from - spaces, from)
-      }
-    } else {
-      const lines = [lineStart]
-      for (let i = lineStart; i < end; i += 1) if (text[i] === '\n') lines.push(i + 1)
-      lines.reverse().forEach(pos => {
-        if (kind === 'tab') tr.insertText('    ', start + pos, start + pos)
-        else {
-          const spaces = text.slice(pos).match(/^ {1,4}/)?.[0].length || 0
-          if (spaces) tr.delete(start + pos, start + pos + spaces)
-        }
-      })
-    }
-    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.slice(mappingStart).map(selection.anchor), tr.mapping.slice(mappingStart).map(selection.head)))
-  } else {
-    const cursor = kind === 'enter' ? offset : end
-    const beginning = text.slice(0, cursor).lastIndexOf('\n') + 1
-    const indent = Math.min(text.slice(beginning).match(/^[\t ]*/)[0].length, cursor - beginning)
-    const newline = '\n' + ' '.repeat(indent)
-    let at = from, caret
-    if (kind === 'above') { at = start + beginning + indent; caret = at }
-    else if (kind === 'below') { const next = text.indexOf('\n', cursor); at = start + (next < 0 ? text.length : next) }
-    tr.insertText(newline, at, kind === 'enter' ? to : at)
-    tr.setSelection(TextSelection.create(tr.doc, caret ?? at + newline.length))
+let codeViewFactory, codeViewLoad
+
+function lazyCodeBlockView(props) {
+  if (codeViewFactory) return codeViewFactory(props)
+  const doc = props.view.dom.ownerDocument
+  const dom = doc.createElement('div')
+  const body = doc.createElement('div')
+  const contentDOM = doc.createElement('pre')
+  dom.className = 'lark-doc-code is-loading-controls'
+  body.className = 'lark-doc-code-body'
+  contentDOM.className = 'lark-doc-code-input'
+  contentDOM.spellcheck = false
+  body.append(contentDOM)
+  dom.append(body)
+
+  let node = props.node, active, destroyed = false
+  function identify() {
+    if (node.attrs.blockId) dom.setAttribute('data-block-id', node.attrs.blockId)
+    else dom.removeAttribute('data-block-id')
   }
-  tr.scrollIntoView()
-  return true
+  function load() {
+    dom.setAttribute('aria-busy', 'true')
+    if (!codeViewLoad) codeViewLoad = import('../nodeviews/code-block').then(module => {
+      codeViewFactory = module.createCodeBlockNodeView
+      return codeViewFactory
+    }).catch(error => { codeViewLoad = null; throw error })
+    codeViewLoad.then(create => {
+      if (destroyed || props.editor.isDestroyed) return
+      active = create({ ...props, node }, { dom, body, contentDOM })
+      for (const [name, value] of Object.entries(active)) if (!(name in nodeView)) nodeView[name] = value
+      dom.removeAttribute('aria-busy')
+    }).catch(() => {
+      if (destroyed || props.editor.isDestroyed) return
+      dom.removeAttribute('aria-busy')
+      const retry = doc.createElement('button')
+      retry.type = 'button'
+      retry.contentEditable = 'false'
+      retry.textContent = '代码工具加载失败，重试'
+      retry.addEventListener('click', () => { retry.remove(); load() }, { once: true })
+      dom.prepend(retry)
+    })
+  }
+  const nodeView = {
+    dom, contentDOM,
+    update(next) {
+      if (next.type !== node.type) return false
+      node = next
+      if (active) return active.update(next)
+      identify()
+      return true
+    },
+    stopEvent(event) { return active ? active.stopEvent(event) : !contentDOM.contains(event.target) },
+    ignoreMutation(mutation) {
+      return active ? active.ignoreMutation(mutation) : mutation.type !== 'selection' &&
+        (mutation.type === 'attributes' || !contentDOM.contains(mutation.target))
+    },
+    destroy() { destroyed = true; active?.destroy() },
+  }
+  identify()
+  load()
+  return nodeView
 }
 
-function codeExtension(config) {
+const DIAGRAM_LANGUAGES = Object.freeze(['mermaid'])
+export function isDiagramLanguage(name) { return DIAGRAM_LANGUAGES.includes(name) }
+export function listDiagramLanguages() { return DIAGRAM_LANGUAGES.slice() }
+
+function codeExtension(config, canCopy) {
   return CodeBlock.extend({
     // Source code accepts revision suggestions, while ordinary formatting stays disabled.
     marks: 'revision',
     addKeyboardShortcuts() {
-      const input = kind => this.editor.isActive('codeBlock') && (!this.editor.isEditable || this.editor.view.composing) || this.editor.commands.editCode(kind)
       return {
         ...this.parent?.(),
-        Tab: () => input('tab'),
-        'Shift-Tab': () => input('untab'),
-        Enter: () => input('enter'),
-        'Mod-Enter': () => input('below'),
-        'Shift-Mod-Enter': () => input('above'),
         'Mod-a': () => {
           const { $from, $to } = this.editor.state.selection
           if (!this.editor.isEditable || !$from.sameParent($to) || $from.parent.type.name !== this.name) return false
@@ -125,17 +136,17 @@ function codeExtension(config) {
       })
       return {
         ...this.parent?.(),
-        editCode: kind => props => editCode(this.editor, kind, props),
         setCodeBlock: value => ({ commands, state }) => commands.setNode(this.name, attributes(state, value)),
         toggleCodeBlock: value => ({ commands, state }) => commands.toggleNode(this.name, 'paragraph', attributes(state, value)),
       }
     },
     // 代码块 NodeView（语言下拉 / 高亮 / 图表）查注册表。
-    addNodeView() { return getNodeView('codeBlock') || createCodeBlockNodeView },
+    addNodeView() { return getNodeView('codeBlock') || lazyCodeBlockView },
   }).configure({
     syntaxHighlight: config?.performance?.syntaxHighlight !== false,
     diagram: config?.features?.diagram !== false,
     diagramScriptUrl: (config?.performance && config.performance.diagramScriptUrl) || null,
+    canCopy,
   })
 }
 

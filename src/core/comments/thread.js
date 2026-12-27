@@ -20,7 +20,7 @@
  */
 
 import { isValidBlockId, normalizeAnchor, validateAnchor } from './anchor'
-import { safeAttachmentId, safeUrl } from '../documentOperations'
+import { normalizeCommentMetadata } from './mentions'
 
 /** 05 §5.5「Actor」的零值：字段齐、值为空，面板不必再判 undefined。 */
 export const ANONYMOUS_AUTHOR = Object.freeze({ id: '', name: '', avatarUrl: '', color: '' })
@@ -71,45 +71,32 @@ function readEditedAt(raw) {
   return null
 }
 
+/** 引用回复的目标：缺任一侧身份就当没引用，避免面板渲染出半截 `replyTo`。 */
 function readReplyTarget(raw) {
   const value = raw && raw.replyTo
   if (!value || typeof value !== 'object' || !text(value.commentId) || !text(value.authorId)) return null
   return { commentId: text(value.commentId).slice(0, 256), authorId: text(value.authorId).slice(0, 256), authorName: text(value.authorName).slice(0, 256) }
 }
 
-/** Comment images use the existing upload result shape; unsafe/temporary URLs never persist. */
-function readAttachments(raw, strict = false) {
-  const source = raw?.attachments
-  if (source == null) return []
-  if (!Array.isArray(source)) {
-    if (strict) throw new Error('评论图片格式无效')
-    return []
-  }
-  const attachments = source.map(item => {
-    if (!item || !safeUrl(item.url, true) || (item.attchId != null && !safeAttachmentId(String(item.attchId)))) return null
-    return { url: item.url, name: text(item.name), mime: text(item.mime),
-      ...(Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}),
-      ...(item.attchId != null ? { attchId: String(item.attchId) } : {}) }
-  }).filter(Boolean)
-  if (strict && attachments.length !== source.length) throw new Error('评论图片地址无效')
-  return attachments
-}
-
 /** 读路径：null / 非对象 / 数组都是「没有这条回复」，返回 null 让调用方过滤。 */
 export function normalizeReply(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const content = typeof raw.content === 'string' ? raw.content : bodyText(raw.content != null ? raw.content : raw.body)
-  const attachments = readAttachments(raw)
-  return {
+  const result = {
     id: text(raw.id),
     author: normalizeAuthor(raw.author),
     content,
     createdAt: toTimestamp(raw.createdAt),
     editedAt: readEditedAt(raw),
-    ...(attachments.length ? { attachments } : {}),
-    ...(readReplyTarget(raw) ? { replyTo: readReplyTarget(raw) } : {}),
-    ...(Array.isArray(raw.reactions) ? { reactions: raw.reactions.filter(item => item && typeof item.emoji === 'string' && item.emoji.trim() && Array.isArray(item.users)).map(item => ({ emoji: item.emoji, users: [...new Set(item.users.filter(id => typeof id === 'string' && id))] })).filter(item => item.users.length) } : {}),
   }
+  if (raw.richContent && typeof raw.richContent === 'object' && !Array.isArray(raw.richContent)) result.richContent = raw.richContent
+  else if (raw.content && typeof raw.content === 'object' && !Array.isArray(raw.content)) result.richContent = raw.content
+  ;['replyRevision', 'deletedAt', 'tombstone', 'capabilities', 'reactions', 'attachments', 'mentions', 'references'].forEach(key => {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) result[key] = raw[key]
+  })
+  const replyTo = readReplyTarget(raw)
+  if (replyTo) result.replyTo = replyTo
+  return result
 }
 
 /** 05 §5.5 的 `status` 与任务单的 `resolved` 都认；两者冲突时以 `resolved` 为准。 */
@@ -133,7 +120,7 @@ export function normalizeThread(raw) {
   const source = Array.isArray(raw.replies) ? raw.replies : (Array.isArray(raw.comments) ? raw.comments : [])
   const replies = source.map(normalizeReply).filter(Boolean)
   const anchorText = rawAnchor && typeof rawAnchor.text === 'string' ? rawAnchor.text : ''
-  return {
+  const result = {
     id: text(raw.id),
     blockId,
     anchor: { blockId, offset: anchor.offset, length: anchor.length },
@@ -143,13 +130,33 @@ export function normalizeThread(raw) {
     author: normalizeAuthor(raw.author),
     replies,
   }
+  // 远端权限、CAS和原始相对位置不能被宽容的本地投影丢失。
+  ;['tenantId', 'docId', 'scope', 'visibility', 'creator', 'participants', 'threadRevision', 'tombstone',
+    'capabilities', 'sourceEpoch', 'sourceSeq', 'rawAnchor', 'anchorStatus', 'anchorReason', 'updatedAt'].forEach(key => {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) result[key] = raw[key]
+  })
+  if (raw.scope === 'document') { result.blockId = null; result.anchor = null }
+  return result
 }
 
-/** A reply needs readable content or at least one validated image. */
+/** 写路径的公共校验：内容不能是空白（`'   '` 与 `''` 等价）；带图片时可空正文。 */
 function requiredContent(value, label, attachments = []) {
   const content = typeof value === 'string' ? value : bodyText(value)
   if (!content.trim() && !attachments.length) throw new Error(`${label}内容不能为空`)
   return content
+}
+
+/** 写路径的图片附件：只留有可用地址的项（本地 provider 不做远端资产校验）。 */
+function readAttachments(raw) {
+  const list = Array.isArray(raw?.attachments) ? raw.attachments : []
+  return list.filter(item => item && typeof item === 'object' && typeof item.url === 'string' && item.url)
+    .map(item => ({
+      url: item.url,
+      ...(item.name ? { name: item.name } : {}),
+      ...(item.mime ? { mime: item.mime } : {}),
+      ...(Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}),
+      ...(item.attchId != null ? { attchId: String(item.attchId) } : {}),
+    }))
 }
 
 /**
@@ -167,8 +174,9 @@ export function buildReply(input, context) {
   const source = input || {}
   const options = context || {}
   const author = requiredAuthor(source.author)
-  const attachments = readAttachments(source, true)
+  const attachments = readAttachments(source)
   const content = requiredContent(source.content != null ? source.content : source.body, '回复', attachments)
+  const replyTo = readReplyTarget(source)
   return {
     id: text(options.id),
     author,
@@ -176,7 +184,7 @@ export function buildReply(input, context) {
     createdAt: toTimestamp(options.now),
     editedAt: null,
     ...(attachments.length ? { attachments } : {}),
-    ...(readReplyTarget(source) ? { replyTo: readReplyTarget(source) } : {}),
+    ...(replyTo ? { replyTo } : {}),
   }
 }
 
@@ -187,18 +195,31 @@ export function buildReply(input, context) {
 export function buildThread(input, context) {
   const source = input || {}
   const options = context || {}
-  const blockId = text(source.blockId)
-  if (!isValidBlockId(blockId)) {
+  const documentOnly = source.scope === 'document'
+  if (documentOnly && (source.blockId != null || source.anchor != null)) throw new Error('全文评论不能包含选区锚点')
+  const blockId = documentOnly ? null : text(source.blockId)
+  if (!documentOnly && !isValidBlockId(blockId)) {
     throw new Error(`评论线程 blockId 不合法：${blockId || '(空)'}`)
   }
   const author = requiredAuthor(source.author)
-  const attachments = readAttachments(source, true)
+  const attachments = readAttachments(source)
   const content = requiredContent(source.content != null ? source.content : source.body, '首条评论', attachments)
-  const anchor = source.anchor == null
+  const anchor = documentOnly ? null : source.anchor == null
     ? { blockId, offset: 0, length: 0 }
     : { ...validateAnchor(source.anchor), blockId }
   const reply = buildReply({ author: source.author, content, attachments }, { id: options.replyId, now: options.now })
+  let documentFields = {}
+  if (documentOnly) {
+    const visibility = source.visibility === undefined ? 'document' : source.visibility
+    const participants = source.participants === undefined ? [] : source.participants
+    if (!['private', 'document'].includes(visibility) || !Array.isArray(participants) || participants.some(value => typeof value !== 'string' || !value.trim() || value !== value.trim())) throw new Error('全文评论可见范围无效')
+    const metadata = normalizeCommentMetadata(content, source.mentions || [], source.references || [])
+    if (source.mentions !== undefined) reply.mentions = metadata.mentions
+    if (source.references !== undefined) reply.references = metadata.references
+    documentFields = { scope: 'document', visibility, participants: [...participants] }
+  }
   return {
+    ...documentFields,
     id: text(options.id),
     blockId,
     anchor,

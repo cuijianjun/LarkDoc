@@ -200,7 +200,7 @@ import 'lark-doc/style.css'
 
 `lark-doc/full` 是独立的全量产物：它静态注册五个可选 feature，并转出全部低频子入口；因此应用不需要再逐个 `import('lark-doc/features/*')`。代价是首屏 bundle 会包含这些能力及其依赖，适合功能覆盖完整、首屏体积不敏感的后台或桌面应用。它不是默认入口的别名，也不要与 `lark-doc/lite` 同时作为两个编辑器核心加载。
 
-当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。
 
 ### 何时选择哪一种
 
@@ -239,13 +239,15 @@ import { migrateRecordContent } from 'lark-doc/migrations'
 | 公式、Word 或图表时报 feature 未加载 | 是否加载对应 `lark-doc/features/*`，或改用完整 `lark-doc` 入口 |
 | 静态页首次能打开、点击功能 404 | 是否完整复制 `dist/` 和 `fonts/`，chunk 是否同位 |
 | SSR 报 `document is not defined` | 是否把 import/初始化放进客户端生命周期 |
-| 无法解析 `lark-doc/collab` | 当前公开包未导出该入口，请按[协同与权限](/guide/collaboration)接入宿主 Provider |
+| 无法解析 `lark-doc/collab` | 核对安装包版本与导出表，按[协同与权限](/guide/collaboration)接入宿主 Provider |
 | 配置生效但功能入口不见 | `toolbarKeys` 只控制显示；真正禁用/启用看 `features` |
 
 修改库源码与发布前检查，见仓库的[开发指南](https://github.com/cuijianjun/LarkDoc/blob/master/docs/guide/development.md)。
 
 ## 7. 上传和显式协同
 
+Webpack 4 不解析 `exports` 映射。根目录的 `collab.js` 提供协同转发。需要评论锚点时请使用 `lark-doc/dist/lark-doc-collab-anchors.esm.js`。Webpack 5 和 Vite 可直接使用 `lark-doc/collab/anchors`。
+
 图片完整生命周期、取消、base64 与 URL 结果见[上传器](/blocks/uploader)。仅上传配置更新使用 doc.setUploader 或框架 property 路径，保留正文、标题和撤销历史；函数不可序列化成 attribute。
 
-当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。

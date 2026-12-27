@@ -47,6 +47,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -232,33 +233,44 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
   await page.evaluate(() => { if (!window.__larkDoc) window.__larkDoc = document.querySelector('lark-doc') })
   await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
 
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { shortcutHelp: true } } }))
+
   /* 表格：按钮带 caret，点开的是贴按钮的**非模态下拉**（与「图表」同一套交互），不是居中模态。 */
   await resetTo(page, '<p>preserve before table</p><p></p>')
   await clickBlockEnd(page)
   const tableTrigger = page.locator('.lark-doc-toolbar button[aria-label="插入表格"]')
   record('[表格] 工具栏按钮带 caret 与 aria-haspopup，未展开时 aria-expanded=false',
     await tableTrigger.locator('.lark-doc-caret').count() === 1
-      && await tableTrigger.getAttribute('aria-haspopup') === 'menu'
+      && await tableTrigger.getAttribute('aria-haspopup') === 'dialog'
       && await tableTrigger.getAttribute('aria-expanded') === 'false')
-  await tableTrigger.click()
   const tablePicker = page.locator('.lark-doc-table-picker')
+  await tableTrigger.hover()
   await tablePicker.waitFor({ state: 'visible' })
+  record('[表格] 悬停展开，焦点保留在正文，面板为非模态对话框',
+    await page.locator('.ProseMirror').first().evaluate(node => node === node.ownerDocument.activeElement)
+      && await tablePicker.getAttribute('role') === 'dialog'
+      && await tablePicker.getAttribute('aria-modal') === null)
+  await tableTrigger.click()
+  await page.waitForFunction(() => document.activeElement === document.querySelector('.lark-doc-table-picker .lark-doc-table-grid button'))
   const pickerBox = await tablePicker.evaluate(panel => {
     const rect = panel.getBoundingClientRect()
+    const cell = panel.querySelector('.lark-doc-table-grid button').getBoundingClientRect()
     const trigger = document.querySelector('.lark-doc-toolbar button[aria-label="插入表格"]').getBoundingClientRect()
     return { top: rect.top, left: rect.left, width: rect.width, triggerBottom: trigger.bottom,
-      triggerLeft: trigger.left, cells: panel.querySelectorAll('.lark-doc-table-grid button').length,
+      triggerLeft: trigger.left, cellHeight: cell.height, cells: panel.querySelectorAll('.lark-doc-table-grid button').length,
       size: panel.querySelector('.lark-doc-table-grid-size')?.textContent }
   })
   record('[表格] 点击弹出下拉：81格、稳态 1 × 1、贴按钮下沿且左对齐',
-    pickerBox.cells === 81 && pickerBox.size === '1 × 1'
+    pickerBox.cells === 81 && pickerBox.cellHeight === 25 && pickerBox.size === '1 × 1'
       && pickerBox.top >= pickerBox.triggerBottom - 1
       && Math.abs(pickerBox.left - pickerBox.triggerLeft) <= 1
       && await page.locator('.lark-doc-dialog-backdrop').count() === 0
       && await tableTrigger.getAttribute('aria-expanded') === 'true', JSON.stringify(pickerBox))
   await page.keyboard.press('Escape')
   await tablePicker.waitFor({ state: 'detached' })
-  record('[表格] Esc 关闭下拉且不插入表格', await page.locator('.ProseMirror table').count() === 0)
+  record('[表格] Esc 关闭下拉，回到触发按钮且不插入表格',
+    await page.locator('.ProseMirror table').count() === 0
+      && await tableTrigger.evaluate(button => button === button.ownerDocument.activeElement))
   await tableTrigger.click()
   await tablePicker.waitFor({ state: 'visible' })
   await page.locator('.ProseMirror').first().click({ position: { x: 2, y: 2 } })
@@ -329,7 +341,10 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
     && await page.evaluate(before => JSON.stringify(window.__larkDoc.getEditor().getJSON()) === JSON.stringify(before), beforeLink))
   await linkAddress.fill(href)
   record('[链接] 原表单改成合法地址可重新提交', await confirmLink.isEnabled() && await linkAddress.getAttribute('aria-invalid') === 'false')
-  record('[链接] 焦点边框与确认按钮沿用项目品牌色', await form.evaluate(el => getComputedStyle(el.querySelector('input:focus')).borderTopColor === getComputedStyle(el.querySelector('button')).backgroundColor))
+  record('[链接] 焦点边框与确认按钮沿用项目品牌色', await form.getByRole('button', { name: '确认', exact: true }).evaluate(button => {
+    const field = button.closest('.lark-doc-link-dialog').querySelector('input:focus')
+    return !!field && !button.disabled && getComputedStyle(field).borderTopColor === getComputedStyle(button).backgroundColor
+  }))
   await form.getByRole('button', { name: '确认', exact: true }).click()
   record('[链接] 真实鼠标确认后插入文本及安全链接，并关闭表单', await page.locator('.ProseMirror a').first().getAttribute('href') === href && await form.count() === 0)
   const openPage = async locator => {
@@ -401,7 +416,9 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
   record('[链接] 链接视图只替换行内显示URL，保留同一段落', await page.locator('.ProseMirror a').first().innerText() === href && await page.locator('.ProseMirror > p').count() === 1)
   record('[链接] URL视图单击打开新标签页', await openPage(page.locator('.ProseMirror a').first()))
   await chooseView('card')
-  record('[链接] 卡片复用真实bookmark节点与既有渲染/抓取通道', await page.locator('.ProseMirror [data-type="bookmark"] .lark-doc-bookmark-card').count() === 1)
+  const bookmarkCard = page.locator('.ProseMirror [data-type="bookmark"] .lark-doc-bookmark-card')
+  await bookmarkCard.waitFor({ state: 'visible' })
+  record('[链接] 卡片复用真实bookmark节点与既有渲染/抓取通道', await bookmarkCard.count() === 1)
   record('[链接] 整张卡片单击打开新标签页', await openPage(page.locator('.ProseMirror .lark-doc-bookmark-card').first()))
   await page.locator('.ProseMirror .lark-doc-bookmark-card').first().focus()
   await page.keyboard.press('Meta+k')
@@ -661,6 +678,7 @@ const open = (page, selector) => page.evaluate((sel) => !!document.querySelector
       document.body.appendChild(element)
       window.__linkPolicyDoc = new Facade({ element, config: { network: { mode: nextMode, allowlist: ['example.com'] } }, content: '<div data-type="bookmark" data-url="https://example.com" data-title="Policy card" data-favicon="https://tracker.invalid/pixel.png"></div>' })
     }, mode)
+    await page.locator('#link-policy-fixture .lark-doc-bookmark-card').waitFor({ state: 'attached' })
     await page.waitForTimeout(150)
     record(`[链接] ${mode}模式HTML卡片图标不生成外部资源请求`, await page.locator('#link-policy-fixture .lark-doc-bookmark-icon').count() === 0 && unexpectedMedia.length === 0)
     await page.evaluate(() => { window.__linkPolicyDoc.destroy(); document.getElementById('link-policy-fixture').remove(); delete window.__linkPolicyDoc })

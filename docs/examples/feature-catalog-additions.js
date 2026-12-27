@@ -121,16 +121,16 @@ export const addedFeatures = [
       {
         id: 'persistence', title: '保存与恢复', basicLabel: '手动保存',
         content: documentText,
-        config: { storage: 'local', documentId: 'larkdoc-docs-save-demo', autosave: { enabled: false } },
-        note: '文档使用独立的示例 ID 保存到当前浏览器。刷新后可检查之前保存的文本。',
+        config: { storage: 'local', storageNamespace: 'larkdoc-docs', documentId: 'larkdoc-docs-save-demo', autosave: { enabled: false } },
+        note: '示例正文优先显示。手动保存后可以读取当前文档的本地草稿。',
         button: '手动保存', action: 'await doc.save()',
         options: `onSave(event) {
   output.value = event.status === 'saved' ? '保存成功' : event.message
 },`,
-        steps: ['修改正文并点击手动保存。', '刷新独立演示，确认上次保存的内容。'],
+        steps: ['修改正文并点击手动保存。', '用 doc.readLocalDraft() 读取刚保存的内容。'],
         cases: [{
           example: 'auto', label: '启用自动保存',
-          config: { documentId: 'larkdoc-docs-autosave-demo', autosave: { enabled: true, delay: 650 } },
+          config: { storage: 'local', storageNamespace: 'larkdoc-docs', documentId: 'larkdoc-docs-autosave-demo', autosave: { enabled: true, delay: 650 } },
           button: '读取自动保存设置', action: 'output.value = JSON.stringify(doc.getAutoSave(), null, 2)',
           steps: ['输入新内容后停顿，观察保存状态。', '读取配置，查看自动保存开关和延迟。'],
         }, {

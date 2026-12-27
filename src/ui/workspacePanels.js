@@ -1,8 +1,10 @@
+import { replaceChildren } from '../utils/replaceChildren'
 /** Low frequency workspace panels; loaded only while a template, snapshot or AI panel is open. */
 import { createSelect } from './select'
 import { iconNode } from './icon'
 import { mountNode, setAttr, setText, syncChildren } from './dom'
 import { makeDraggable } from './draggable'
+import { LARK_DOC_IMPORT_FORMATS } from '../components/lark-doc/larkDocConfig'
 
 function call(handlers, name, ...args) {
   const handler = handlers[name]
@@ -34,8 +36,48 @@ function setInputValue(node, value) {
   if (node.value !== next) node.value = next
 }
 
-export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
+function createImportDialog(close, pick) {
+  const dialog = document.createElement('dialog')
+  dialog.className = 'lark-doc-import-dialog'
+  dialog.setAttribute('aria-label', '导入文档')
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing) return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+  })
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close() })
+  dialog.addEventListener('click', event => { if (event.target === dialog) close() })
+  const header = document.createElement('header')
+  const heading = document.createElement('h2')
+  heading.textContent = '导入文档'
+  header.append(heading, closeButton('关闭导入', close))
+  const formats = document.createElement('div')
+  formats.className = 'lark-doc-import-formats'
+  const choices = LARK_DOC_IMPORT_FORMATS.map(({ value, label, extensions }) => {
+    const accept = extensions.map(ext => `.${ext}`)
+    const item = button(undefined, () => pick(accept.join(',')))
+    const text = document.createElement('span'), suffix = document.createElement('small')
+    text.textContent = label
+    suffix.textContent = accept.join(' / ')
+    text.append(suffix)
+    item.append(iconNode(({ confluence: 'block-file', docx: 'doc', md: 'block-text', html: 'block-code', json: 'block-file' })[value], 20), text)
+    return { node: item, extension: accept[0] }
+  })
+  dialog.append(header, formats)
+  return {
+    dialog,
+    update(accept) {
+      const active = accept.split(',')
+      syncChildren(formats, choices.map(item => ({ node: item.node, on: active.includes(item.extension) })))
+      if (!dialog.open && dialog.isConnected) dialog.showModal()
+    },
+  }
+}
+
+export function createWorkspacePanels({ host: panelHost, handlers = {}, closeImport, pickImport } = {}) {
   const state = {}
+  let importPicker
   const el = document.createElement('div')
   el.style.display = 'contents'
   const templatePanel = document.createElement('section')
@@ -84,6 +126,8 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
   historyHeading.appendChild(closeButton('关闭本地快照', () => call(handlers, 'closeHistory')))
   const historyDescription = document.createElement('p')
   const snapshotButton = button('保存当前快照', () => call(handlers, 'createSnapshot'))
+  const exportLegacy = button('导出旧草稿', () => call(handlers, 'exportLegacyDraft'))
+  const restoreLegacy = button('恢复旧草稿', () => call(handlers, 'restoreLegacyDraft'))
   const historyEmpty = document.createElement('p')
   historyEmpty.textContent = '暂无本地快照'
   const snapshotList = document.createElement('ul')
@@ -103,7 +147,10 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
   // 也让外部按 `[aria-label=…]` 就能拿到面板（走查脚本与单测都靠它）。
   aiPanel.setAttribute('aria-label', 'AI 助手')
   aiPanel.addEventListener('keydown', event => {
-    if (event.key === 'Escape') call(handlers, 'closeAI')
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    event.stopPropagation()
+    call(handlers, 'closeAI')
   })
   const aiHeading = document.createElement('div')
   aiHeading.className = 'lark-doc-panel-heading'
@@ -193,6 +240,9 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
   let aiPrompt = makePrompt(0)
   function makePrompt(epoch) {
     const node = document.createElement('textarea')
+    let composing = false
+    node.addEventListener('compositionstart', () => { composing = true })
+    node.addEventListener('compositionend', () => { composing = false })
     node.id = 'lark-doc-ai-prompt'
     node.rows = 2
     node.placeholder = '例如：请用更简洁的语气重写'
@@ -200,6 +250,13 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       if (node !== aiPrompt || epoch !== aiPromptEpoch) return
       if (typeof handlers.isAIChatCurrent === 'function' && !handlers.isAIChatCurrent(epoch)) return
       call(handlers, 'setAIPrompt', event.target.value)
+    })
+    node.addEventListener('keydown', event => {
+      if (node !== aiPrompt || epoch !== aiPromptEpoch || !(state.aiSelectionChat || state.aiImageChat)) return
+      if (event.key !== 'Enter' || event.shiftKey || composing || event.isComposing || event.keyCode === 229) return
+      if (typeof handlers.isAIChatCurrent === 'function' && !handlers.isAIChatCurrent(epoch)) return
+      event.preventDefault()
+      if (!sendButton.disabled) call(handlers, 'sendAIChat')
     })
     return node
   }
@@ -227,7 +284,68 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
   const aiButtons = document.createElement('div')
   aiButtons.className = 'lark-doc-panel-buttons'
   const generateButton = button('生成预览', () => call(handlers, 'startAI'))
-  const stopButton = button('停止', () => call(handlers, 'stopAI'))
+  const stopAI = () => call(handlers, 'stopAI')
+  const stopButton = button('停止', stopAI, 'lark-doc-ai-stop-inline')
+  const mobileStopButton = button('停止', stopAI)
+  const aiStopFooter = document.createElement('div')
+  aiStopFooter.className = 'lark-doc-ai-stop-footer'
+  aiStopFooter.appendChild(mobileStopButton)
+  const tools = document.createElement('div')
+  tools.className = 'lark-doc-document-ai-tools'
+  const extra = document.createElement('div')
+  extra.hidden = true
+  extra.setAttribute('role', 'menu')
+  let toolTrigger
+  function closeTools(focus = false) {
+    if (!toolTrigger) return
+    const trigger = toolTrigger
+    toolTrigger = null
+    trigger.setAttribute('aria-expanded', 'false')
+    extra.hidden = true
+    replaceChildren(extra)
+    tools.ownerDocument.removeEventListener('pointerdown', outsideTools, true)
+    tools.ownerDocument.removeEventListener('focusin', outsideTools, true)
+    if (focus) trigger.focus({ preventScroll: true })
+  }
+  function outsideTools(event) {
+    if (!event.composedPath().includes(tools)) closeTools()
+  }
+  function actions(label, items, name = label) {
+    const trigger = button(label, event => {
+      if (!tools.isConnected || !state.aiDocumentChat) return
+      const toggle = toolTrigger === trigger
+      closeTools()
+      if (toggle) return
+      toolTrigger = trigger
+      trigger.setAttribute('aria-expanded', 'true')
+      extra.hidden = false
+      extra.setAttribute('aria-label', name)
+      for (const text of items) {
+        const row = button(text, () => { if (row.isConnected) closeTools(true) })
+        row.setAttribute('role', 'menuitem')
+        row.disabled = items.length > 1
+        extra.append(row)
+      }
+      tools.ownerDocument.addEventListener('pointerdown', outsideTools, true)
+      tools.ownerDocument.addEventListener('focusin', outsideTools, true)
+      if (event.detail === 0) extra.querySelector('button:enabled')?.focus()
+    })
+    trigger.setAttribute('aria-label', name)
+    trigger.setAttribute('aria-haspopup', 'menu')
+    trigger.setAttribute('aria-expanded', 'false')
+    return trigger
+  }
+  const attach = button('+')
+  attach.setAttribute('aria-label', '添加资料')
+  attach.disabled = true
+  tools.append(attach, actions('云电脑', ['工作 · 云电脑']), actions('···', ['项目 ›', '技能 ›'], '更多'), actions('自动', ['自动']), extra)
+  tools.onkeydown = event => {
+    if (event.key === 'Escape' && toolTrigger && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeTools(true)
+    }
+  }
   const sendButton = button('发送对话', () => call(handlers, 'sendAIChat'))
   aiButtons.appendChild(generateButton)
   aiButtons.appendChild(stopButton)
@@ -321,6 +439,7 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
         templateItems.set(item.id, row)
       }
       row.node.setAttribute('aria-label', item.label)
+      setDisabled(row.node, state.readonly || state.importing)
       setText(row.strong, item.label)
       setText(row.small, item.title)
       children.push({ node: row.node, on: true })
@@ -417,17 +536,29 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
 
   function update(next = {}) {
     Object.assign(state, next)
-    mountNode(panelHost, el, !!((state.templateOpen && state.templatesEnabled) || (state.historyOpen && state.historyEnabled) || (state.aiOpen && state.aiEnabled)))
+    const importOpen = !!state.importOpener
+    if (importOpen && !importPicker) {
+      const dismissImport = () => {
+        const opener = state.importOpener
+        closeImport()
+        if (opener?.isConnected) opener.focus({ preventScroll: true })
+      }
+      importPicker = createImportDialog(dismissImport, accept => { dismissImport(); pickImport(accept) })
+    }
+    if (!importOpen && importPicker?.dialog.open) importPicker.dialog.close()
+    const historyOpen = !!(state.historyOpen && (state.localSnapshotsAvailable ?? state.historyEnabled))
+    mountNode(panelHost, el, !!(importOpen || (state.templateOpen && state.templatesEnabled) || historyOpen || (state.aiOpen && state.aiEnabled)))
     if (el) {
       const templateOpen = !!(state.templateOpen && state.templatesEnabled)
-      const historyOpen = !!(state.historyOpen && state.historyEnabled)
       const aiOpen = !!(state.aiOpen && state.aiEnabled)
       syncChildren(el, [
         { node: templatePanel, on: templateOpen },
         { node: historyPanel, on: historyOpen },
         // AI 只有一个形态：这张表单面板（对话式外壳已退出显隐，见 specs/004 FR-201/203）。
         { node: aiPanel, on: aiOpen },
+        ...(importPicker ? [{ node: importPicker.dialog, on: importOpen }] : []),
       ])
+      if (importOpen) importPicker.update(state.importAccept)
     }
 
     setInputValue(templateSearch, state.templateQuery)
@@ -440,21 +571,24 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     ])
     updateTemplateItems(filteredTemplates)
     setText(historyDescription, `仅保存在${state.persistenceLabel || ''}${state.persistenceCaveat || ''}，最多 ${state.maxSnapshots} 份。`)
-    setDisabled(snapshotButton, state.readonly)
+    setDisabled(snapshotButton, state.readonly || state.importing)
+    setDisabled(restoreLegacy, state.readonly || state.importing)
     const snapshots = Array.isArray(state.snapshots) ? state.snapshots : []
     syncChildren(historyPanel, [
       { node: historyHeading, on: true },
       { node: historyDescription, on: true },
       { node: snapshotButton, on: true },
+      { node: exportLegacy, on: !!state.localDraftAvailable },
+      { node: restoreLegacy, on: !!state.localDraftAvailable },
       { node: historyEmpty, on: snapshots.length === 0 },
       { node: snapshotList, on: true },
     ])
-    updateSnapshots(snapshots, state.readonly)
+    updateSnapshots(snapshots, state.readonly || state.importing)
 
     setText(aiContextSummary, state.aiContextSummary)
     // 配置栏：上下文范围在前，操作在后；翻译时才把「目标语言」放出来，别的时候不占位。
     syncChildren(aiActionBar, [
-      { node: aiContext, on: true },
+      { node: aiContext, on: !state.aiSelectionChat },
       { node: aiActionField, on: true },
       { node: aiSourceLanguageField, on: state.aiAction === 'translate' },
       { node: aiLanguageField, on: state.aiAction === 'translate' },
@@ -465,20 +599,31 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     aiSourceLanguageSelect.update({ options: state.aiLanguageOptions, value: state.aiSourceLanguage, disabled: state.aiRunning || state.readonly })
     aiLanguageSelect.update({ options: state.aiLanguageOptions, value: state.aiLanguage, disabled: state.aiRunning || state.readonly })
     // 三态标签与对话式面板同源：选区问答 / 图片问答 / 普通 AI 助手。
+    const documentChat = !!state.aiDocumentChat
     const selectionChat = !!state.aiSelectionChat
-    const translating = state.aiAction === 'translate' && !selectionChat && !state.aiImageChat
-    const aiLabel = translating ? '文档翻译' : selectionChat ? 'AI 问答' : (state.aiImageChat || state.aiImage ? '图片问答' : 'AI 助手')
+    aiPanel.classList.toggle('is-document-chat', documentChat)
+    aiTitle.firstChild.nodeValue = documentChat ? '豆包工作，让 AI 帮你干活 ' : 'AI 助手 '
+    const imageChat = !!(state.aiImageChat || state.aiImage)
+    const chat = selectionChat || imageChat
+    const canReplace = !imageChat && (!selectionChat || state.aiReference?.replaceable === true)
+    const canSend = !chat || (state.aiServiceAvailable && (!state.aiImage || state.aiImageAvailable))
+    const aiLabel = selectionChat ? 'AI 问答' : (imageChat ? '图片问答' : 'AI 助手')
     setAttr(aiPanel, 'aria-label', aiLabel)
     setAttr(aiHeadingClose, 'aria-label', `关闭${aiLabel}`)
     setText(aiReferenceText, state.aiImage ? '[图片]' : state.aiReference?.label || '')
     aiReferenceText.title = state.aiReference?.text || ''
     aiReference.hidden = !state.aiImage && !state.aiReference
     setAttr(aiReferenceRemove, 'aria-label', selectionChat ? '移除内容引用' : '移除图片引用')
-    setAttr(sendButton, 'aria-label', state.aiRunning ? '停止生成' : `发送${aiLabel}`)
+    setAttr(sendButton, 'aria-label', documentChat ? '发送' : `发送${aiLabel}`)
+    setText(sendButton, documentChat ? '↑' : '发送对话')
+    setAttr(stopButton, 'aria-label', chat ? '停止生成' : null)
+    setAttr(mobileStopButton, 'aria-label', chat ? '停止生成' : null)
+    setAttr(copyButton, 'aria-label', chat ? '复制 AI 回复' : null)
     // 换会话（或开关面板、切换问答形态）时换一个全新的要求输入框，见 makePrompt 的注释。
     const promptEpoch = Number(state.aiChatEpoch) || 0
     const promptOpen = state.aiOpen !== false
     if (promptEpoch !== aiPromptEpoch || promptOpen !== aiPromptOpen || selectionChat !== aiPromptSelection) {
+      closeTools()
       const next = makePrompt(promptEpoch)
       if (aiPrompt.parentNode) aiPrompt.parentNode.replaceChild(next, aiPrompt)
       else aiPanel.appendChild(next)
@@ -487,28 +632,29 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       aiPromptOpen = promptOpen
       aiPromptSelection = selectionChat
     }
+    aiPrompt.placeholder = documentChat ? '发消息或创建任务… / 使用技能 @ 添加资料' : '例如：请用更简洁的语气重写'
     setInputValue(aiPrompt, state.aiPrompt)
+    setAttr(aiPrompt, 'aria-label', documentChat ? '发消息或创建任务' : null)
     setDisabled(aiPrompt, state.aiRunning || state.readonly)
     updateMessages(state.aiMessages)
-    setText(generateButton, translating ? '翻译' : state.aiRunning ? '重新生成' : '生成预览')
-    setText(regenerateButton, translating ? '重新翻译' : '重新生成')
-    setText(rejectButton, translating ? '关闭' : '拒绝')
-    setDisabled(generateButton, state.readonly || state.aiRunning)
+    setText(generateButton, state.aiRunning ? '重新生成' : '生成预览')
+    setDisabled(generateButton, state.readonly || state.aiRunning || (selectionChat && !state.aiReference))
     setDisabled(stopButton, false)
-    setDisabled(sendButton, state.readonly || state.aiRunning || !String(state.aiPrompt || '').trim())
+    setDisabled(sendButton, !canSend || state.readonly || state.aiRunning || !String(state.aiPrompt || '').trim())
     syncChildren(aiButtons, [
-      { node: generateButton, on: true },
+      { node: tools, on: documentChat },
+      { node: generateButton, on: !documentChat },
       { node: stopButton, on: !!state.aiRunning },
-      { node: sendButton, on: !translating },
+      { node: sendButton, on: true },
     ])
     setText(aiStatus, state.aiStatus)
     aiStatus.style.display = state.aiStatus ? '' : 'none'
     // 空态三副面孔：正在跑却还没吐第一帧（切动作重跑会经过这里）说「选择正文」是撒谎，
     // 用户明明是选了正文才点进来的；无结果的提示按当下形态说，别在「AI 问答」里让人去选正文。
-    const emptyHint = state.aiSelectionChat
+    const emptyHint = documentChat ? '' : state.aiSelectionChat
       ? (state.aiReference
         ? `已把${state.aiReference.kind === 'table' ? '所选单元格' : '当前选区'}作为上下文，点「生成预览」开始。`
-        : '把光标放进段落或选中正文，再生成预览。')
+        : '可直接输入问题，选择正文后可生成预览。')
       : ((state.aiImageChat || state.aiImage)
         ? '已添加图片，点「生成预览」开始。'
         : '选中正文或将光标放入段落，再生成预览。')
@@ -530,12 +676,12 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     syncChildren(aiPanel, [
       { node: aiHeading, on: true },
       { node: aiDescription, on: true },
-      { node: aiActionBar, on: true },
+      { node: aiActionBar, on: !documentChat },
       // 引用条常驻 DOM，显隐只走 `hidden`：移除引用后要能读回「已经隐藏」的状态，
       // 也免得 syncChildren 反复摘除/插回导致已渲染的引用文字闪一下。
       { node: aiReference, on: true },
-      { node: aiPromptLabel, on: !translating },
-      { node: aiPrompt, on: !translating },
+      { node: aiPromptLabel, on: !documentChat },
+      { node: aiPrompt, on: true },
       { node: aiMessages, on: !!(state.aiMessages && state.aiMessages.length) },
       { node: aiButtons, on: true },
       { node: aiStatus, on: !!state.aiStatus },
@@ -545,20 +691,23 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
       { node: aiError, on: !!state.aiError },
       { node: aiResultButtons, on: true },
       { node: aiDecisionButtons, on: true },
+      { node: aiStopFooter, on: !!state.aiRunning },
     ])
     setText(aiError, state.aiError)
-    insertButton.style.display = replaceButton.style.display = acceptButton.style.display = state.aiTranslationPreview ? 'none' : ''
+    syncChildren(aiResultButtons, [
+      { node: copyButton, on: true }, { node: insertButton, on: !imageChat },
+      { node: replaceButton, on: canReplace }, { node: regenerateButton, on: true },
+    ])
     setDisabled(copyButton, !state.aiPreview || state.aiRunning)
     setDisabled(insertButton, !state.aiPreview || state.aiRunning || state.readonly)
     setDisabled(replaceButton, !state.aiPreview || state.aiRunning || state.readonly || state.aiReplaceDisabled)
     setAttr(replaceButton, 'title', state.aiReplaceDisabled ? '上下文超预算时只能插入到光标' : '替换生成时的上下文范围')
     setDisabled(regenerateButton, state.readonly || state.aiRunning)
-    setDisabled(acceptButton, !state.aiPreview || state.aiRunning || state.readonly || state.aiReplaceDisabled)
+    setDisabled(acceptButton, !canReplace || !state.aiPreview || state.aiRunning || state.readonly || state.aiReplaceDisabled)
     setText(aiMock, state.aiServiceAvailable ? '已接入' : '未配置')
-    setText(aiDescription, translating ? '选择翻译范围和语言，译文会显示在下方。'
-      : state.aiServiceAvailable
-        ? '当前使用宿主配置的 AI 服务；只有明确接受、插入或替换才修改正文。'
-        : '尚未配置 AI 服务；请先提供 endpoint、request 或 stream。')
+    setText(aiDescription, state.aiServiceAvailable
+      ? '当前使用宿主配置的 AI 服务；只有明确接受、插入或替换才修改正文。'
+      : '尚未配置 AI 服务；请先提供 endpoint、request 或 stream。')
   }
   return {
     el,
@@ -567,6 +716,8 @@ export function createWorkspacePanels({ host: panelHost, handlers = {} } = {}) {
     // 所有 AI 入口都落这张面板：「聚焦 AI」= 聚焦要求输入框。
     focusImageAI() { aiPrompt.focus({ preventScroll: true }) },
     destroy() {
+      if (importPicker?.dialog.open) importPicker.dialog.close()
+      closeTools()
       disposeAIDrag()
       aiContextSelect.destroy()
       aiActionSelect.destroy()

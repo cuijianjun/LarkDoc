@@ -53,7 +53,10 @@ const commonjs = require(path.join(tools, '@rollup/plugin-commonjs'))
 const modulesRoot = path.join(sdk, 'node_modules')
 const collab = 'lark-doc-collab'
 const input = Object.fromEntries([...pm.values()].map(file => ['pm/' + path.basename(file, '.js'), file]))
-if (sdkManifest.exports?.['./collab']) input[collab] = path.join(dist, collab + '.esm.js')
+for (const name of [collab, collab + '-anchors']) {
+  const key = name === collab ? './collab' : './collab/anchors'
+  if (sdkManifest.exports?.[key]) input[name] = path.join(dist, name + '.esm.js')
+}
 const build = await rollup({
   input,
   external: id => pm.has(pmName(id)),
@@ -65,14 +68,19 @@ const build = await rollup({
 })
 for (const format of input[collab] ? ['es', 'cjs'] : ['cjs']) {
   const { output } = await build.generate({
-    format, exports: 'named', entryFileNames: '[name].common.js',
+    format, exports: 'named',
+    entryFileNames: format === 'es' ? '[name].esm.js' : '[name].common.js',
+    chunkFileNames: 'lark-doc-collab-private-[hash].' + (format === 'es' ? 'esm' : 'common') + '.js',
     paths: id => format === 'es' ? './pm/' + path.basename(pm.get(pmName(id))) : commonPath(pmName(id)),
   })
+  // Preserve lazy protocol loading. The main and anchor entries must share Yjs.
+  const emitted = new Set(output.map(chunk => chunk.fileName))
   for (const chunk of output) {
-    if (chunk.type !== 'chunk' || !chunk.isEntry || chunk.dynamicImports.length) throw Error('Unexpected runtime chunk: ' + chunk.fileName)
-    if (format === 'es' && chunk.name !== collab) continue
-    const name = format === 'es' ? collab + '.esm.js' : chunk.fileName
-    write(path.join(dist, name), chunk.code, 'Precompile private runtime')
+    if (chunk.type !== 'chunk' || chunk.dynamicImports.some(file => !emitted.has(file))) {
+      throw Error('Unexpected runtime chunk: ' + chunk.fileName)
+    }
+    if (format === 'es' && chunk.fileName.startsWith('pm/')) continue
+    write(path.join(dist, chunk.fileName), chunk.code, 'Precompile private runtime')
   }
 }
 await build.close()
@@ -106,7 +114,7 @@ function transpile(directory) {
     const file = path.join(directory, entry.name)
     if (entry.isSymbolicLink()) throw Error('Do not transform symlinked dependencies')
     if (entry.isDirectory()) { transpile(file); continue }
-    if (!entry.name.endsWith('.common.js') && !entry.name.startsWith('lark-doc-collab.')) continue
+    if (!entry.name.endsWith('.common.js') && !/^lark-doc-collab(?:-anchors|-private-[\w-]+)?\.esm\.js$/.test(entry.name)) continue
     const code = fs.readFileSync(file, 'utf8')
     try { syntaxCompatible(code); continue } catch (_) { /* 旧版 Webpack 不支持的语法由下方 Babel 转换。 */ }
     const transformed = babel.transformSync(code, {

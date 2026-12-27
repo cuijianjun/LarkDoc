@@ -105,7 +105,8 @@ export default defineConfig({
   // 显式设置 srcExclude 会覆盖默认值，因此保留默认的三条。
   srcExclude: [
     'superpowers/**', 'examples/apps/**',
-    'guide/development.md', 'guide/performance.md', 'guide/deployment-docs-site.md',
+    '新会话交接提示词.md', '弹窗交互统一改造说明.md', '统一接入改造计划.md',
+    'guide/performance.md', 'guide/performance-split-plan.md', 'guide/deployment-docs-site.md',
     '**/README.md', '**/CHANGELOG.md', '**/CONTRIBUTING.md',
   ],
 
@@ -127,9 +128,13 @@ export default defineConfig({
             { text: '协同服务端契约', link: '/guide/collab-server' },
             { text: 'Vditor 数据导入', link: '/guide/vditor-import' },
             { text: 'Web Component', link: '/guide/web-component' },
+            { text: '浮层矩阵', link: '/blocks/overlays' },
+            { text: '外部服务块', link: '/blocks/external-blocks' },
+            { text: '浏览器验证', link: '/guide/browser-verification' },
           ] },
           { text: '安装和部署', items: [
             { text: '安装与离线', link: '/guide/install' },
+            { text: '本地开发与验证', link: '/guide/development' },
             { text: '兼容速查', link: '/guide/compatibility' },
             { text: '接入与排错', link: '/guide/environments' },
             { text: '资源本地化', link: '/guide/offline' },

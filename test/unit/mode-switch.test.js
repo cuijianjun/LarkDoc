@@ -1,7 +1,7 @@
 /**
  * P4-06 三态契约：纯数据/键位、原生行为宿主、真实 createTopBar/select DOM 与 controller。
  * 菜单开合/定位由共享 select 所有，模式状态/持久化由 viewModesMixin 所有。
- * 几何锁当前共享下拉契约：84×32 按钮、340 最小宽、两行 22/18+2、5px 内衬；
+ * 几何覆盖 84×32 按钮、195px 最小宽和共享下拉的视口夹取。
  * 成功提示为顶部居中卡片 @y32/z9999。JSDOM 只桩布局测量，不替换交互实现。
  */
 
@@ -82,7 +82,7 @@ function createDom() {
   return dom
 }
 
-function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, width: 84 }, config } = {}) {
+function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, width: 84 }, config, portal = false } = {}) {
   createDom()
   const host = document.createElement('section')
   host.className = 'lark-doc'
@@ -103,7 +103,8 @@ function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, 
     })
   }
   ed.restoreMode()
-  bar = createTopBar({ host, actionsHost, handlers: { setMode: id => ed.setMode(id) } })
+  const overlayHost = portal ? host.appendChild(document.createElement('div')) : null
+  bar = createTopBar({ host, actionsHost, overlayHost, handlers: { setMode: id => ed.setMode(id) } })
   nativeBars.push(bar)
   paint()
   const trigger = host.querySelector('[role="combobox"]')
@@ -113,7 +114,7 @@ function createModeBar({ rect = { left: 1088, right: 1172, top: 16, bottom: 48, 
     configurable: true, get() { return this.classList.contains('lark-doc-select-menu') ? 168 : 0 },
   })
   return {
-    ed, bar, host, trigger, actionsHost, rect,
+    ed, bar, host, trigger, actionsHost, rect, overlayHost,
     menu: () => host.querySelector('[role="listbox"]'),
     setVisible(value) { visible = value; paint() },
     setModeVisible(value) { ed.larkDocConfig = { ...ed.larkDocConfig, modes: { ...ed.larkDocConfig.modes, visible: value } }; paint() },
@@ -176,15 +177,18 @@ describe('P4-06 三态数据（07 §1.1 三项文案原样）', () => {
     expect(MODE_TOAST_MS).toBe(3300)
   })
 
-  it('共享模式下拉保留明确的 340px 最小宽度，行高由两行内容撑开', () => {
-    expect(MODE_MENU_MIN_WIDTH).toBe(340)
+  it('模式菜单最小宽度使用 195 CSS px 的 Chrome 实测值', () => {
+    expect(MODE_MENU_MIN_WIDTH).toBe(195)
   })
 
-  it('图标映射：阅读复用既有 reading，另两个是新画的', () => {
-    expect(MODE_ICONS).toEqual({ edit: 'mode-edit', suggest: 'mode-comment', read: 'reading' })
-    // 三个 key 都必须真的在 ICONS 表里（键名带连字符的加了引号，reading 是裸标识符），
+  it('图标映射与飞书截图一致：编辑铅笔 / 修订方框带笔 / 阅读眼睛', () => {
+    expect(MODE_ICONS).toEqual({ edit: 'document-mode-edit', suggest: 'mode-suggest', read: 'mode-read' })
+    // 三个 key 都必须真的在 ICONS 表里（键名带连字符的加了引号），
     // 否则原生 icon renderer 查不到会静默渲染空 span —— 按钮上就只剩文字。
-    expect(icons).toContain("'mode-edit': wrap(")
+    expect(icons).toContain(`'document-mode-edit': '<svg viewBox="0 0 24 24"`)
+    expect(icons).toContain(`'mode-suggest': '<svg viewBox="0 0 24 24"`)
+    expect(icons).toContain(`'mode-read': '<svg viewBox="0 0 24 24"`)
+    // 被替换的两个旧键仍被评论入口 / 工具栏阅读模式复用，不能一起删掉。
     expect(icons).toContain("'mode-comment': wrap(")
     expect(icons).toContain('reading: wrap(')
   })
@@ -357,12 +361,12 @@ describe('P4-06 模式切换行为（viewModesMixin）', () => {
   it('modeLabel / modeIcon / modeOptions 跟当前态走', () => {
     const ed = createEd()
     expect(viewModesMixin.computed.modeLabel.call(ed)).toBe('编辑')
-    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('mode-edit')
+    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('document-mode-edit')
     ed.mode = 'suggest'
     expect(viewModesMixin.computed.modeLabel.call(ed)).toBe('修订')
-    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('mode-comment')
+    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('mode-suggest')
     ed.mode = 'read'
-    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('reading')
+    expect(viewModesMixin.computed.modeIcon.call(ed)).toBe('mode-read')
     expect(viewModesMixin.computed.modeOptions.call(ed)).toEqual(DOC_MODES)
   })
 
@@ -395,19 +399,19 @@ describe('P4-06 模式切换行为（viewModesMixin）', () => {
     const ui = createModeBar()
     ui.trigger.click()
     expect(ui.trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(ui.menu().style.minWidth).toBe('340px')
+    expect(ui.menu().style.minWidth).toBe('195px')
     expect(ui.menu().style.left).toBe('1088px')
     expect(ui.menu().style.top).toBe('52px')
   })
 
-  it('原生下拉贴右时按 340px 宽度夹取，视口右侧保留 8px', () => {
+  it('原生下拉未量得宽度时仍保留右侧视口间距', () => {
     const ui = createModeBar({ rect: { left: 1416, right: 1500, top: 16, bottom: 48, width: 84 } })
     ui.trigger.click()
-    expect(ui.menu().style.left).toBe('1164px')
+    expect(ui.menu().style.left).toBe('1274px')
     ui.rect.left = 1436
     ui.rect.right = 1520
     window.dispatchEvent(new window.Event('resize'))
-    expect(ui.menu().style.left).toBe('1164px')
+    expect(ui.menu().style.left).toBe('1274px')
   })
 
   it('原生下拉贴左至少留 8px，下方不足则翻到按钮上方', () => {
@@ -522,6 +526,30 @@ describe('P4-06 模式入口派发（overlayDismissMixin）', () => {
     expect(event.prevented).toBe(true)
   })
 
+  it('Esc 走 onWindowKeydown 也能关气泡条对齐下拉（原生宿主没有根元素 @keydown.esc）', () => {
+    const ed = createEd()
+    ed.bubbleAlignOpen = true
+    ed.closeBubbleAlignMenu = () => { ed.bubbleAlignClosed = true }
+    overlayDismissMixin.methods.onWindowKeydown.call(ed, keyEvent('Escape'))
+    expect(ed.bubbleAlignClosed).toBe(true)
+  })
+
+  it('根节点 Escape 关闭标题气泡子菜单，组合状态保留菜单', () => {
+    const ed = createEd()
+    ed.bubbleHeadingOpen = true
+    ed.closeBubbleHeadingMenu = vi.fn()
+    ed.editor = { view: { composing: true, dom: { contains: () => true } } }
+    const { onEditorRootEscape, onWindowKeydown } = overlayDismissMixin.methods
+    onEditorRootEscape.call(ed, keyEvent('Escape'))
+    onWindowKeydown.call(ed, keyEvent('Escape'))
+    ed.editor.view.composing = false
+    onEditorRootEscape.call(ed, keyEvent('Escape', { isComposing: true }))
+    onEditorRootEscape.call(ed, keyEvent('Escape', { keyCode: 229 }))
+    expect(ed.closeBubbleHeadingMenu).not.toHaveBeenCalled()
+    onEditorRootEscape.call(ed, keyEvent('Escape'))
+    expect(ed.closeBubbleHeadingMenu).toHaveBeenCalledOnce()
+  })
+
   it('⌘+F / ⌘+Shift+H / ⌘+/ 未被模式分支挤掉（P4-05、P4-06 第 1 条回归）', () => {
     const find = createEd()
     find.openSearch = (tab) => { find.opened = tab }
@@ -563,6 +591,15 @@ describe('P4-06 模式入口派发（overlayDismissMixin）', () => {
 })
 
 describe('P4-06 三态规格（03 顶栏 #2 / 06 §6.2 §6.3 实测）', () => {
+  it('桌面模式菜单挂在工作区浮层宿主，隐藏顶栏即关闭', () => {
+    const ui = createModeBar({ portal: true })
+    ui.trigger.click()
+    expect(ui.menu()?.parentElement).toBe(ui.overlayHost)
+    ui.setVisible(false)
+    expect(ui.menu()).toBeNull()
+    expect(ui.trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('顶栏按钮 84×32、radius 6、白底非主色、文字用正文色', () => {
     const btn = ruleFor('.lark-doc .lark-doc-mode-select .lark-doc-select-trigger')
     expect(btn).toContain('width: 84px')
@@ -574,11 +611,11 @@ describe('P4-06 三态规格（03 顶栏 #2 / 06 §6.2 §6.3 实测）', () => {
     expect(btn).not.toContain('--ld-brand')
   })
 
-  it('共享下拉 fixed、340px 最小宽度与5px内衬、层级1050', () => {
+  it('共享下拉 fixed、340px 最小宽度与5px内衬、工作区顶栏浮层', () => {
     expect(ruleFor('.lark-doc .lark-doc-select-menu')).toContain('position: fixed')
     expect(ruleFor('.lark-doc .lark-doc-select-menu')).toContain('border: 1px solid var(--ld-border-chrome)')
-    const menu = ruleFor('.lark-doc .lark-doc-mode-select .lark-doc-select-menu')
-    expect(menu).toContain('z-index: 1050')
+    const menu = ruleFor('.lark-doc .lark-doc-select-menu.lark-doc-mode-menu')
+    expect(menu).toContain('z-index: var(--ld-layer-header-popup)')
     expect(menu).toContain('padding: 5px')
     const ui = createModeBar()
     ui.trigger.click()
@@ -586,14 +623,14 @@ describe('P4-06 三态规格（03 顶栏 #2 / 06 §6.2 §6.3 实测）', () => {
   })
 
   it('下拉项保持左对齐两行22/18+2、上下5px内衬，自然撑高52px', () => {
-    const item = ruleFor('.lark-doc .lark-doc-mode-select .lark-doc-select-menu button')
+    const item = ruleFor('.lark-doc .lark-doc-select-menu.lark-doc-mode-menu button')
     expect(item).toContain('padding: 5px 10px')
     expect(ruleFor('.lark-doc .lark-doc-select-menu button')).toContain('text-align: left')
     expect(ruleFor('.lark-doc .lark-doc-select-text')).toContain('flex-direction: column')
     expect(ruleFor('.lark-doc .lark-doc-select-text')).toContain('gap: 2px')
-    expect(ruleFor('.lark-doc .lark-doc-mode-select .lark-doc-select-item-label')).toContain('line-height: 22px')
+    expect(ruleFor('.lark-doc .lark-doc-mode-menu .lark-doc-select-item-label')).toContain('line-height: 22px')
     expect(ruleFor('.lark-doc .lark-doc-select-item-hint')).toContain('line-height: 18px')
-    const labelHeight = Number(ruleFor('.lark-doc .lark-doc-mode-select .lark-doc-select-item-label').match(/line-height: (\d+)px/)[1])
+    const labelHeight = Number(ruleFor('.lark-doc .lark-doc-mode-menu .lark-doc-select-item-label').match(/line-height: (\d+)px/)[1])
     const hintHeight = Number(ruleFor('.lark-doc .lark-doc-select-item-hint').match(/line-height: (\d+)px/)[1])
     const gap = Number(ruleFor('.lark-doc .lark-doc-select-text').match(/gap: (\d+)px/)[1])
     const padding = Number(item.match(/padding: (\d+)px/)[1])
@@ -726,6 +763,13 @@ describe('P4-06 原生控件与 controller 回归', () => {
     key('ArrowDown')
     key('Escape')
     expect(ui.menu()).toBe(null)
+    key('ArrowDown')
+    const option = ui.menu().querySelector('[role=option]'); option.focus()
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    option.dispatchEvent(escape)
+    expect(ui.menu()).toBe(null)
+    expect(document.activeElement).toBe(ui.trigger)
+    expect(escape.defaultPrevented).toBe(true)
   })
 
   it('allow 裁剪真实下拉、labels 改写按钮和选项，未开放模式不能切入', () => {
@@ -746,6 +790,7 @@ describe('P4-06 原生控件与 controller 回归', () => {
     const ui = createModeBar()
     const select = ui.trigger.parentElement
     const actions = ui.actionsHost.parentElement
+    const siblingActions = [...actions.children].filter(node => node !== select && node !== ui.actionsHost)
     const remove = vi.spyOn(document, 'removeEventListener')
     const removeKeys = vi.spyOn(ui.host, 'removeEventListener')
     ui.trigger.click()
@@ -757,12 +802,12 @@ describe('P4-06 原生控件与 controller 回归', () => {
     expect(ui.trigger.getAttribute('aria-expanded')).toBe('false')
     expect(remove).toHaveBeenCalledWith('pointerdown', expect.any(Function), true)
     expect(removeKeys).toHaveBeenCalledWith('keydown', expect.any(Function), true)
-    expect([...actions.children]).toEqual([ui.actionsHost])
+    expect([...actions.children]).toEqual([ui.actionsHost, ...siblingActions])
     expect(ui.host.querySelector('header')).toBe(ui.bar.el)
     expect(ui.ed.mode).toBe('edit')
     expect(window.localStorage.writes).toEqual([])
     ui.setModeVisible(true)
-    expect([...actions.children]).toEqual([select, ui.actionsHost])
+    expect([...actions.children]).toEqual([select, ui.actionsHost, ...siblingActions])
     expect(ui.host.querySelector('[role="combobox"]')).toBe(ui.trigger)
     ui.trigger.click()
     expect(ui.menu()).not.toBe(null)

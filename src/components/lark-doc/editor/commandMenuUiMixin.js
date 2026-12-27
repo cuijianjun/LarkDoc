@@ -17,7 +17,7 @@
  * 3. **定位仍走 `positionCommandMenu`**：它读的是 `$refs.root` 里真实 DOM 的尺寸，
  *    不认谁建的节点。原生化之后 `menuStyle` 照样由它算，这里只负责把结果推下去。
  */
-import { createLazyView } from '../../../ui/lazy'
+import { createCommandMenu } from '../../../ui/commandMenu'
 
 export default {
   watch: {
@@ -46,10 +46,13 @@ export default {
       if (this._commandMenuUi) return
       const host = this.$refs.commandMenuHost
       if (!host) return
-      this._commandMenuUi = createLazyView(() => import('../../../ui/commandMenu'), 'createCommandMenu', { host, handlers: this.commandMenuHandlers() }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' }, onReady: () => this.positionCommandMenu() })
+      const ui = createCommandMenu({ host, handlers: this.commandMenuHandlers(), onReady: () => this.onCommandMenuReady(ui) })
+      this._commandMenuUi = ui
       this.refreshCommandMenu()
+      if (this.menuOpen) this.onCommandMenuReady(this._commandMenuUi)
     },
     destroyCommandMenu() {
+      this.menuRevision += 1
       if (!this._commandMenuUi) return
       this._commandMenuUi.destroy()
       this._commandMenuUi = null
@@ -70,8 +73,14 @@ export default {
         onChooseDiagram: (typeId) => this.chooseCommand({ id: 'diagram', diagramType: typeId }),
         onClose: () => this.closeCommandMenu(true),
         onViewportResize: () => this.positionCommandMenu(),
-        onMenuEnter: () => this.cancelPopupHoverClose('command'),
-        onMenuLeave: (event) => this.onCommandMenuLeave(event),
+        onMenuEnter: () => {
+          this.cancelPopupHoverClose('command')
+          if (this._blockInsertContext) this.onBlockMenuEnter()
+        },
+        onMenuLeave: () => {
+          this.scheduleCommandMenuClose()
+          if (this._blockInsertContext) this.onBlockMenuLeave()
+        },
       }
     },
 
@@ -81,6 +90,7 @@ export default {
         // 原 `v-if="menuOpen && !effectiveReadonly"`
         open: !!(this.menuOpen && !this.effectiveReadonly),
         kind: this.menuKind,
+        blockInsert: !!this._blockInsertContext,
         items: this.filteredCommands,
         templates: this.templates,
         query: this.menuQuery,

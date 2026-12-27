@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { createLarkDocConfig } from '../../src/components/lark-doc/larkDocConfig'
 import {
@@ -80,7 +81,7 @@ describe('workspace view state 纯函数', () => {
     const view = createWorkspaceViewState()
     expect(view.importEnabled).toBe(true)
     expect(view.exportEnabled).toBe(true)
-    expect(view.importAccept).toBe('.html,.htm,.json,.md,.markdown,.docx')
+    expect(view.importAccept).toBe('.html,.htm,.json,.md,.markdown,.mark,.txt,.doc,.docx')
     expect(view.importLabel).toBe('导入')
     expect(view.exportOptions[0]).toEqual({ value: '', label: '导出' })
     expect(view.exportOptions.map(item => item.value)).toEqual(['', 'html', 'json', 'md', 'txt', 'docx', 'print'])
@@ -91,7 +92,7 @@ describe('workspace view state 纯函数', () => {
       importFormats: ['docx', 'pdf', 'md', 'docx'],
       exportFormats: ['pdf', 'docx', 'print', 'unknown', 'json'],
     } }) })
-    expect(view.importAccept).toBe('.docx,.md,.markdown')
+    expect(view.importAccept).toBe('.doc,.docx,.md,.markdown,.mark,.txt')
     expect(view.exportOptions.map(item => item.value)).toEqual(['', 'print', 'docx', 'json'])
   })
 

@@ -19,13 +19,15 @@
  */
 import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN, safeUrl } from '../documentOperations'
-import { validateAttribute } from './shared'
+import { asyncBlockDomAttributes, validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createWebEmbedNodeView } from '../nodeviews/web-embed'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import {
   GENERIC_PROVIDER_ID, WEB_EMBED_MIN_HEIGHT, WEB_EMBED_MAX_HEIGHT,
   safeEmbedSrc,
 } from '../embed/web-embed'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/web-embed'), 'createWebEmbedNodeView', 'figure')
 
 /**
  * 常量与判定函数的唯一出处是判定层 `core/embed/web-embed.js`（块定义与 NodeView 共用，
@@ -176,13 +178,14 @@ const WebEmbed = Node.create({
 
   addCommands() {
     return {
-      setWebEmbed: (attrs) => ({ state, commands }) => {
+      setWebEmbed: (attrs, position) => ({ state, commands }) => {
         if (!attrs || !attrs.src || !safeEmbedSrc(attrs.src)) return false
         // 属性合不合法交给 schema validator 判：`insertContent` 遇到非法属性只打一条
         // warning 然后**照常返回 true**，不先 `create` 一遍就会「命令说成功、正文空」。
         const next = { ...attrs, providerId: attrs.providerId || GENERIC_PROVIDER_ID }
         try { state.schema.nodes[this.name].create(next) } catch (_) { return false }
-        return commands.insertContent({ type: this.name, attrs: next })
+        const content = { type: this.name, attrs: next }
+        return position == null ? commands.insertContent(content) : commands.insertContentAt(position, content)
       },
     }
   },
@@ -190,7 +193,7 @@ const WebEmbed = Node.create({
   renderHTML({ node }) {
     const attrs = node.attrs || {}
     const figure = {
-      class: 'lark-doc-embed docx-iframe-block',
+      ...asyncBlockDomAttributes(attrs.asyncState, 'lark-doc-embed docx-iframe-block'),
       'data-type': 'web-embed',
       'data-block-type': 'iframe',
     }
@@ -207,7 +210,7 @@ const WebEmbed = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('webEmbed') || createWebEmbedNodeView },
+  addNodeView() { return getNodeView('webEmbed') || renderNodeView },
 })
 
 export { WebEmbed }

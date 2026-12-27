@@ -12,7 +12,7 @@ const BASE = process.argv[2] || 'http://127.0.0.1:58742/lark-doc?verify=1'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: true, headless: true, acceptDownloads: true })
+  const browser = await chromium.launch({ executablePath: process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined, chromiumSandbox: false, headless: true, acceptDownloads: true })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(12000)
   const errors = []
@@ -98,9 +98,11 @@ async function main() {
       (await text()).includes('HTML 导入标题') && (await page.evaluate(() => window.__larkDoc.getTitle?.() || '')) === 'JSON 导入标题',
       { text: await text(), title: await page.evaluate(() => window.__larkDoc.getTitle?.() || '') })
 
+    await importFile('literal.txt', '# 普通文本\r\n- 保留符号', 'text/plain', '# 普通文本')
+    check('纯文本导入原样保留井号及列表符号', (await text()).includes('- 保留符号'))
     await importFile('safe-import.md', '# Markdown 导入标题\n\nMarkdown 正文', 'text/markdown', 'Markdown 导入标题')
     check('Markdown 文件导入转换为可编辑正文', (await text()).includes('Markdown 导入标题') && (await text()).includes('Markdown 正文'), await text())
-    check('三种导入均经过页内确认且未触发阻塞式原生确认', confirmations === 3 && dialogs === 0, { confirmations, dialogs })
+    check('四种导入均经过页内确认且未触发阻塞式原生确认', confirmations === 4 && dialogs === 0, { confirmations, dialogs })
 
     const html = await exportFile('HTML')
     check('HTML 导出产生下载且保留标题正文', /\.html$/i.test(html.filename) && html.body.includes('Markdown 导入标题') && html.body.includes('Markdown 正文'), { filename: html.filename, bytes: html.body.length })
@@ -120,7 +122,7 @@ async function main() {
     } } }))
     await waitRender()
     const accept = await page.locator('input[aria-label="导入文档"]').getAttribute('accept')
-    check('导入仅允许配置的文件类型', accept === '.docx,.md,.markdown', accept)
+    check('导入仅允许配置的文件类型', accept === '.doc,.docx,.md,.markdown,.mark,.txt', accept)
     await page.evaluate(() => {
       window.__verifyPrintCount = 0
       window.print = () => { window.__verifyPrintCount += 1 }
@@ -142,7 +144,7 @@ async function main() {
     check('打印时隐藏宿主生成的页眉', await page.evaluate(() => getComputedStyle(document.body, '::before').display === 'none'))
     await page.emulateMedia({ media: 'screen' })
     await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
-    check('关闭打印框后还原宿主布局', await page.locator('.lark-doc-printing, .lark-doc-print-hidden, .lark-doc-print-path, .lark-doc-print-root').count() === 0)
+    check('关闭打印框后还原宿主布局', await page.locator('.lark-doc-printing, .lark-doc-print-hidden, .lark-doc-print-ancestor, .lark-doc-print-root').count() === 0)
     check('关闭打印框后宿主文字和页眉可见', await page.evaluate(() =>
       document.body.innerText.includes('宿主文字') && getComputedStyle(document.body, '::before').display !== 'none'))
 

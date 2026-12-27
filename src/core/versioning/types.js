@@ -21,13 +21,36 @@
 export const SNAPSHOT_KINDS = Object.freeze(['auto', 'manual', 'restore'])
 
 export const SNAPSHOT_KIND = Object.freeze({
-  /** 定时/策略自动落盘，可被保留策略淘汰。 */
+  /** 编辑落定后自动记录，可被保留策略淘汰（飞书的历史记录就是这个来源）。 */
   AUTO: 'auto',
-  /** 用户「另存为版本」，永久保留。 */
+  /** 显式建快照，永久保留。手动「另存为版本」已下线，但历史数据仍是这一类。 */
   MANUAL: 'manual',
   /** 「恢复为新版本」产生的快照，永久保留（恢复点被淘汰就再也回不去）。 */
   RESTORE: 'restore',
 })
+
+export const isNamedVersion = record => record?.kind === SNAPSHOT_KIND.MANUAL && typeof record.label === 'string' && Boolean(record.label.trim())
+
+export function versionReadScope(session) {
+  return JSON.stringify([session?.documentId, session?._versioningProviderGeneration, session?._authorizationGeneration, session?._privateIdentityGeneration])
+}
+
+/**
+ * `purpose`（服务端口径）→ 快照 `kind`（本仓三分类）。
+ *
+ * 两套词表不是一回事：远端用 `manual / approval / pre_restore / post_restore` 说明
+ * 「谁因为什么建的版本」，本地只关心「能不能被保留策略淘汰」。恢复相关的两种 purpose
+ * 都映成 `restore` —— 恢复点一旦被淘汰，用户就再也回不到那个状态；`approval` 是审批流
+ * 产生的持久版本，按 `manual` 永久保留。未知值同样按 `manual`（与 `normalizeSnapshot`
+ * 同口径：误判成 `auto` 会永久删掉用户的历史）。
+ *
+ * 只做词表翻译，不猜语义、不读时钟。
+ */
+export function snapshotKindFromPurpose(purpose) {
+  if (purpose === SNAPSHOT_KIND.AUTO) return SNAPSHOT_KIND.AUTO
+  if (purpose === 'pre_restore' || purpose === 'post_restore') return SNAPSHOT_KIND.RESTORE
+  return SNAPSHOT_KIND.MANUAL
+}
 
 /** 04 §⑤-2：版本名输入框计数为 `11/1000`，上限 1000 字符。 */
 export const SNAPSHOT_LABEL_MAX = 1000
@@ -47,6 +70,10 @@ export const E_POLICY_KEEP_AUTO = 'E_POLICY_KEEP_AUTO'
 export const E_VERSION_NOT_FOUND = 'E_VERSION_NOT_FOUND'
 /** 该 id 曾被保留策略淘汰：与「不存在」必须分开，否则用户永远不知道版本去哪了。 */
 export const E_VERSION_EVICTED = 'E_VERSION_EVICTED'
+/** 版本已进入可恢复回收站。 */
+export const E_VERSION_DELETED = 'E_VERSION_DELETED'
+/** 版本已彻底删除，不可恢复。 */
+export const E_VERSION_GONE = 'E_VERSION_GONE'
 
 /** 统一错误形状：`code` 供 UI 分支，`message` 给人看（与 collab/policies 同口径）。 */
 export function versioningError(code, message) {

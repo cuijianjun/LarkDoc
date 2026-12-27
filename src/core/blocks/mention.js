@@ -32,7 +32,7 @@ export const MENTION_KINDS = Object.freeze(['user', 'chat', 'page', 'task'])
 export const MENTION_KIND_LABELS = Object.freeze({ user: '人员', chat: '群名片', page: '云文档', task: '任务清单' })
 
 /** 各字段上限：与 `documentOperations.validateAttrs` 的兜底上限解耦，先自己收紧。 */
-export const MENTION_LIMITS = Object.freeze({ id: 256, name: 64, department: 64, mentionId: 64 })
+export const MENTION_LIMITS = Object.freeze({ id: 256, name: 64, pageName: 255, department: 64, mentionId: 64 })
 
 /** 名称解析失败时的回落文案（02 §19.3 ⑥：飞书显示 `@未知`）。 */
 export const MENTION_UNKNOWN_NAME = '未知'
@@ -84,7 +84,7 @@ export function createMentionId() {
 export function normalizeMention(input) {
   const source = input && typeof input === 'object' ? input : {}
   const kind = safeKind(source.kind)
-  const name = clampText(source.name, MENTION_LIMITS.name) || MENTION_UNKNOWN_NAME
+  const name = clampText(source.name, kind === 'page' ? MENTION_LIMITS.pageName : MENTION_LIMITS.name) || MENTION_UNKNOWN_NAME
   return {
     kind,
     id: clampText(source.id, MENTION_LIMITS.id),
@@ -121,10 +121,10 @@ export function mentionPlainText(node) {
   return mention ? `@${mention.name || MENTION_UNKNOWN_NAME}` : ''
 }
 
-/** 头像里显示的首字（代理对安全：emoji 名字不会裂成半个字符）。 */
-function mentionInitial(name) {
+/** 纯汉字姓名取末两字，其余取首字符，代理对安全。 */
+export function mentionInitial(name) {
   const chars = Array.from(String(name || MENTION_UNKNOWN_NAME))
-  return chars.length ? chars[0] : '@'
+  return chars.every(char => /^\p{Script=Han}$/u.test(char)) ? chars.slice(-2).join('') : chars[0]?.toUpperCase() || '@'
 }
 
 const LarkDocMention = Node.create({
@@ -181,11 +181,14 @@ const LarkDocMention = Node.create({
       mergeAttributes(HTMLAttributes, {
         'data-type': 'mention',
         class: `lark-doc-mention lark-doc-mention-${kind}`,
+        ...(kind === 'page' ? { role: 'link', tabindex: '0' } : kind === 'user' || kind === 'chat' ? { role: 'button', tabindex: '0', 'aria-haspopup': 'dialog' } : {}),
       }),
       ['span', { class: 'lark-doc-mention-chip' },
-        ['span', { class: 'lark-doc-mention-avatar' }, mentionInitial(name)],
+        ['span', { class: kind === 'page' ? 'lark-doc-mention-document-icon' : 'lark-doc-mention-avatar', 'aria-hidden': 'true' },
+          ...(kind === 'page' ? [] : [mentionInitial(name)])],
         ['span', { class: 'lark-doc-mention-name' }, name],
       ],
+      ...(kind === 'chat' ? [['span', { class: 'lark-doc-mention-chat-caption' }, '群名片']] : []),
     ]
   },
   renderText({ node }) {

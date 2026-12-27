@@ -61,6 +61,7 @@ export const ATTRIBUTE_SCHEMA = Object.freeze([
   { attr: 'content-format', key: 'contentFormat', target: 'prop', type: 'string', live: true, toProp: true },
   { attr: 'placeholder', key: 'placeholder', target: 'options', type: 'string' },
   { attr: 'theme', key: 'theme', target: 'options', type: 'string', live: true },
+  { attr: 'theme-preset', key: 'themePreset', target: 'options', type: 'string', live: true },
   // content-theme：正文双轨（auto/light/dark），live —— 变更走 setTheme 热更，不重建实例。
   { attr: 'content-theme', key: 'contentTheme', target: 'options', type: 'string', live: true },
   // theme-storage：'local' 才启用主题持久化；低频配置，非 live（变更重建实例）。
@@ -70,6 +71,8 @@ export const ATTRIBUTE_SCHEMA = Object.freeze([
   { attr: 'save-html', key: 'saveHtml', target: 'prop', type: 'boolean', live: true, toProp: true },
   { attr: 'autofocus', key: 'autofocus', target: 'options', type: 'boolean' },
   { attr: 'storage', key: 'storage', target: 'options', type: 'string' },
+  { attr: 'storage-namespace', key: 'storageNamespace', target: 'options', type: 'string' },
+  { attr: 'tenant-id', key: 'tenantId', target: 'options', type: 'string' },
   // 自动保存：`autosave` 是整段 JSON（初始化用，低频 → 变更重建）；
   // 两个标量是 live —— 运行中开关 / 改延迟走门面 setAutoSave() 原地热更，
   // 不重建实例（重建会丢光标与选区，已排队的保存定时器也要按新值重排）。

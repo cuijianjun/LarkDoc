@@ -10,8 +10,8 @@
  *      是基线门禁，扫到新增字面色值就报错。所以全部走 `rgb() / rgba()`；飞书实测的原色值
  *      （如 `#BBBFC4`、`#336DF4`、`#E0E9FF`、`#8D55ED`）只写在**注释**里 —— 门禁会先
  *      剥注释，注释里的 hex 不违规。
- *   2. 桌面保留 1512 × 950 实测口径；窄屏按当前可用视窗排布顶栏，避免控件互相遮挡。
- *   3. **不画删除按钮 / 改备注入口**（⑦-3 未采，且没有子记录数据源）；展开三角按飞书 1:1 补齐（⑦-2 采）。
+ *   2. 桌面保持实测双栏几何；窄屏顶栏按可用视窗换行，手机保持列表与只读预览分步。
+ *   3. **不画展开箭头 / 删除按钮 / 改备注入口**（⑦-2 / ⑦-3 未采，且没有子记录数据源）。
  *   4. **每条选择器都必须带 `.lark-doc ` 作用域前缀（55 条全部带，别手写裸类名）**。
  *      主样式里有元素级兜底 `.lark-doc button { min-height: 30px; padding: 4px 8px;
  *      background: transparent; border-radius: 5px }`（权重 0,1,1），单个类名（0,1,0）
@@ -74,13 +74,14 @@
 
 /* ── B. 左栏顶栏 4 个控件 ── */
 
-/* 返回文档：细左箭头 + 文字（飞书「‹ 返回文档」）。 */
+/* 返回文档：图标 24 × 24 @(16,20) + 右侧「返回文档」文字（飞书是文字按钮，不是裸图标）。
+   `width` 必须放开成 auto —— 定宽 24 会把文字挤成零宽。 */
 .lark-doc .lark-doc-version-back {
   position: absolute;
   left: 16px;
-  top: 18px;
-  min-height: 0;
-  height: 28px;
+  top: 20px;
+  width: auto;
+  height: 24px;
   padding: 0;
   border: 0 none;
   border-radius: 4px;
@@ -90,14 +91,13 @@
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+  white-space: nowrap;
 }
 
-.lark-doc .lark-doc-version-back-text {
-  line-height: 20px;
-}
-
-.lark-doc .lark-doc-version-back:hover {
+.lark-doc .lark-doc-version-back-label {
+  font-size: 14px;
+  line-height: 22px;
   color: rgb(31, 35, 41);
 }
 
@@ -125,9 +125,9 @@
   cursor: not-allowed;
 }
 
-/* 上一项 / 下一项：66 × 28，y=18，radius 6，白字 12。
-   坐标系换算：容器 `right: 24px` + `gap: 16px` ⇒ 下一项 left = 1218 - 24 - 66 = 1128，
-   上一项 left = 1128 - 16 - 66 = 1046，与实测一致。
+/* 上一页 / 下一页：66 × 28，y=18，radius 6，白字 12。
+   坐标系换算：容器 `right: 24px` + `gap: 16px` ⇒ 下一页 left = 1218 - 24 - 66 = 1128，
+   上一页 left = 1128 - 16 - 66 = 1046，与实测一致。
    hover 实测 `rgb(51,109,244)`（= #336DF4）。 */
 .lark-doc .lark-doc-version-pager {
   position: absolute;
@@ -139,8 +139,8 @@
 }
 
 /* 页码文案「编辑记录 1/10」。
-   04 §3.4-B 只给了相对描述「上一项右侧」，没给坐标；右缘到「下一项」只剩 24px 放不下，
-   所以右对齐排在「上一项」左侧，间距沿用 16px。 */
+   04 §3.4-B 只给了相对描述「上一页右侧」，没给坐标；右缘到「下一页」只剩 24px 放不下，
+   所以右对齐排在「上一页」左侧，间距沿用 16px。 */
 .lark-doc .lark-doc-version-cursor {
   font-size: 12px;
   color: rgb(31, 35, 41);
@@ -177,6 +177,12 @@
   padding: 20px 24px;
 }
 
+.lark-doc .lark-doc-version-preview-cover {
+  height: clamp(120px, 19vw, 260px);
+  margin-bottom: 20px;
+  border-radius: 8px;
+}
+
 .lark-doc .lark-doc-version-preview-head {
   display: flex;
   align-items: center;
@@ -208,6 +214,15 @@
   margin-top: 8px;
   font-size: 12px;
   color: rgb(100, 106, 115);
+}
+
+@media (min-width: 1025px) {
+  .lark-doc .lark-doc-version-left-content:has(.has-document) { padding: 48px 32px; }
+  .lark-doc .lark-doc-version-preview.has-document { max-width: 820px; margin: 0 auto; padding: 0; border: 0; border-radius: 0; }
+  .lark-doc .has-document .lark-doc-version-preview-title { font-size: 34px; line-height: 55.25px; font-weight: 600; }
+  .lark-doc .has-document .lark-doc-version-preview-kind { display: none; }
+  .lark-doc .has-document .lark-doc-version-body { margin-top: 24px; }
+  .lark-doc .lark-doc-version-document { width: 100%; min-height: 56vh; }
 }
 
 /* 降级文案：取不到正文 / 取不到版本时的统一落点，保证永不白屏。 */
@@ -280,6 +295,14 @@
   justify-content: space-between;
 }
 
+/* 「历史记录 ⓘ」是一个整体：ⓘ 紧贴标题，不参与 header 的 space-between 分布。 */
+.lark-doc .lark-doc-version-right-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 /* 标题「历史记录」64 × 23 @(1235,20)：fs 16 / fw 500 / rgb(31,35,41)。 */
 .lark-doc .lark-doc-version-right-title {
   font-size: 16px;
@@ -288,13 +311,17 @@
   color: rgb(31, 35, 41);
 }
 
-/* 图标 24 × 24 @(1303,20)，cursor pointer。 */
-.lark-doc .lark-doc-version-right-icon {
+/* 标题右侧的圆圈问号 16 × 16：只做说明（`title` + `aria-label`），不是可点控件。
+   飞书这里是「?」不是「i」，图标名 `menu-help`（MaybeOutlined）。 */
+.lark-doc .lark-doc-version-right-info {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
   color: rgb(100, 106, 115);
-  cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: default;
 }
 
 /* 滚动区 `history-timeline-scroller docx-history-right-content` 293 × 844 @(1219,64)。 */
@@ -306,331 +333,399 @@
   font-size: 16px;
 }
 
-/* 日期分组容器 293 × 32，fs 12 / fw 500 / rgb(100,106,115) / padding 0 0 0 14px。 */
+/* 月份分组标题 `10月`：293 × 32，fs 12 / fw 500 / rgb(100,106,115) / padding-left 14。
+   上下各 1px `rgb(222,224,227)` 分隔线，配 `margin: -1px 0` 与相邻条目的分隔线叠成一条
+   （飞书真身 `history-timeline-date-group-container` 就是 32 高 + 上下 1px + 负 1px 外边距；
+   头部自己不带下边框，`历史记录` 下面那条线由这里的 border-top 提供）。 */
 .lark-doc .lark-doc-version-day-label {
   height: 32px;
+  margin: -1px 0;
   padding: 0 0 0 14px;
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
   font-size: 12px;
   font-weight: 500;
+  line-height: 32px;
   color: rgb(100, 106, 115);
+  background-color: rgb(255, 255, 255);
+  border-top: 1px solid rgb(222, 224, 227);
+  border-bottom: 1px solid rgb(222, 224, 227);
 }
 
-/* 单条记录 293 宽，padding 10px 13px 10px 30px；三角 / 主体横向排布。 */
+/* 单条记录 293 × 66（两行）/ 88（三行）：padding 12px 13px 12px 40px。
+   40 是文字左起点（飞书 `history-timeline-item` 的 padding-left 实测值）。 */
 .lark-doc .lark-doc-version-item {
   position: relative;
+  display: block;
   width: 293px;
-  padding: 10px 13px 10px 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 13px 12px 40px;
   box-sizing: border-box;
+  border: 0 none;
+  text-align: left;
   background-color: transparent;
+  color: rgb(31, 35, 41);
   cursor: pointer;
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
 }
 
-/* 选中态：底 `rgb(224,233,255)`（= #E0E9FF）+ 左侧 3px 蓝色竖条 `rgb(51,109,244)`（= #336DF4），
-   条目宽 293 → 278（右侧让出 15px 滚动条）。 */
-.lark-doc .lark-doc-version-item.selected {
-  width: 278px;
-  background-color: rgb(224, 233, 255);
-}
-
-.lark-doc .lark-doc-version-item.selected::before {
+/* 选中竖条 3px `rgb(51,109,244)`：常驻但 `opacity: 0`，选中才点亮
+   （飞书真身是 `::before` + opacity 切换，不是按需插节点）。 */
+.lark-doc .lark-doc-version-item::before {
   content: '';
   position: absolute;
   left: 0;
   top: 0;
   bottom: 0;
   width: 3px;
+  opacity: 0;
   background-color: rgb(51, 109, 244);
 }
 
-/* 展开三角：未展开 ▸ 右三角、展开 ▾ 下三角，飞书蓝。 */
-.lark-doc .lark-doc-version-item-caret {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 18px;
-  margin-top: 1px;
+/* 条目分隔线 1px `rgb(222,224,227)`：从面板左缘铺到右缘，没有左缩进；
+   绝对定位所以不占高度，66 / 88 的高度是完全由内容撑出来的。 */
+.lark-doc .lark-doc-version-item::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 1px;
+  background-color: rgb(222, 224, 227);
+}
+
+/* hover 底 `rgb(239,240,241)`。 */
+.lark-doc .lark-doc-version-item:hover {
+  background-color: rgb(239, 240, 241);
+}
+
+/* 选中态：底 `rgb(224,233,255)`（= #E0E9FF），整条转蓝 —— 文字色在这里统一下发，
+   「最近更新」这类描述行因此跟着变蓝（飞书真身同样靠 `.selected { color }` 继承）。 */
+.lark-doc .lark-doc-version-item.selected {
+  width: 100%;
+  background-color: rgb(224, 233, 255);
   color: rgb(51, 109, 244);
+}
+
+.lark-doc .lark-doc-version-item.selected::before {
+  opacity: 1;
+}
+
+/* 折叠组的容器（飞书 `history-timeline-majorHistory-item-container`）：
+   293 × 281 实测，`overflow: hidden` 是折叠动画裁切子行的本体，`margin: -1px 0`
+   让组与组之间的 1px 分隔线与相邻条目的 `::after` 叠成一条（不叠就是双线）。
+   ⚠️ 真身容器另有 `::after` 1px，本仓**故意不补**：条目的 `::after` 已经铺满每行、
+   包括一组的最后一行，再叠一条会在组底部画出 2px。T9 已按条目 `::after` 逐像素校验过。 */
+.lark-doc .lark-doc-version-group {
+  position: relative;
+  overflow: hidden;
+  margin: -1px 0;
+}
+
+/* 子行缩进：56px = 父行 40 + 三角占位 16（真身实测父行文字左起 1187、子行 1203）。 */
+.lark-doc .lark-doc-version-item.has-padding {
+  padding-left: 56px;
+}
+
+/* 折叠三角 20 × 20 @ left 16 / top 12，圆角 4（真身 `.history-timeline-open-icon` 实测）。
+   内嵌 SVG 12 × 12，`fill` 走 currentColor → 这里定 `rgb(100,106,115)`（真身 `#646A73`）。
+   两态靠 transform：折叠 `matrix(1,0,0,1,0,0)`（▶）、展开 `matrix(0,1,-1,0,0,0)`（▼），
+   即同一颗向右实心三角转 90°。 */
+.lark-doc .lark-doc-version-item-toggle {
+  position: absolute;
+  left: 16px;
+  top: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  color: rgb(100, 106, 115);
 }
 
-/* 主体（时间 / 摘要 / 作者）竖排。 */
-.lark-doc .lark-doc-version-item-main {
-  flex: 1 1 auto;
-  min-width: 0;
+.lark-doc .lark-doc-version-item-toggle svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s ease;
 }
 
-/* 时间「11月16日 22:38」：fs 12 / fw 500 / 飞书蓝 `rgb(51,109,244)`。 */
-.lark-doc .lark-doc-version-item-time {
+.lark-doc .lark-doc-version-item-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+/* 第一行时间：fs 14 / fw 500 / rgb(51,109,244)，行高 20，下距 4。 */
+.lark-doc .lark-doc-version-item-name {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: rgb(51, 109, 244);
+}
+
+/* 第二行事件描述（`最近更新` / `还原自 10月25日 15:00 的版本`）：fs 12 / 行高 18 / 上下 4。
+   颜色不写死，跟条目色走（普通 `rgb(31,35,41)`，选中转蓝）。空描述高度为 0，
+   上下外边距自折叠成一个 4px 间隙 —— 条目因此正好停在 66 高，与飞书一致。 */
+.lark-doc .lark-doc-version-item-desc {
+  margin: 4px 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* 第三行作者：fs 12 / fw 500 / rgb(100,106,115)，行高 18，前面是 6px 圆点 `rgb(141,85,237)`。 */
+.lark-doc .lark-doc-version-item-user {
+  position: relative;
+  padding-left: 18px;
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
-  color: rgb(51, 109, 244);
-}
-
-/* 摘要「最近更新」：仅选中项有（state 侧保证），fs 12 / 灰。 */
-.lark-doc .lark-doc-version-item-summary {
-  margin-top: 1px;
-  font-size: 12px;
-  line-height: 16px;
   color: rgb(100, 106, 115);
 }
 
-/* 作者「• 崔健军」：圆点 + 名字，fs 12 / 飞书蓝。 */
-.lark-doc .lark-doc-version-item-author {
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  line-height: 16px;
-  color: rgb(51, 109, 244);
-}
-
-.lark-doc .lark-doc-version-item-dot {
-  flex: 0 0 auto;
+.lark-doc .lark-doc-version-item-user::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 6px;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 3px;
   background-color: rgb(141, 85, 237);
 }
 
-.lark-doc .lark-doc-version-item.selected .lark-doc-version-item-dot {
-  background-color: rgb(51, 109, 244);
-}
-
-/* 底栏 293 × 42 @(1219,908)：文案「显示更改」+ 右侧飞书蓝 switch。 */
+/* 底栏 293 × 42：左右各 16 内边距，左侧「显示更改」，右侧开关（36 × 22）。
+   飞书这是 toggle，不是说明文字 —— 关掉后预览不再叠改动高亮。 */
 .lark-doc .lark-doc-version-right-footer {
   flex: 0 0 42px;
   height: 42px;
-  padding: 0 14px;
+  padding: 0 16px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
   font-size: 12px;
-  color: rgb(100, 106, 115);
+  color: rgb(31, 35, 41);
 }
 
-/* 飞书 switch：28 × 16 胶囊，开启蓝底白钮在右，关闭灰底白钮在左。 */
-.lark-doc .lark-doc-version-show-changes {
-  flex: 0 0 auto;
+.lark-doc .lark-doc-version-changes-label {
+  font-size: 12px;
+  line-height: 18px;
+  color: rgb(31, 35, 41);
+}
+
+/* 开关 28 × 16，滑块 12 × 12。主样式有 `.lark-doc button { min-height: 30px;
+   padding: 4px 8px }` 的元素级兜底（权重 0,1,1），这里连 `min-height` 一起压掉，
+   否则开关会被撑到 30 高、滑轨被内边距挤歪。 */
+.lark-doc .lark-doc-version-changes-switch {
   position: relative;
-  min-height: 0;
-  width: 28px;
-  height: 16px;
+  flex: 0 0 auto;
+  /* 飞书真身 2× 截图量取：轨道 72×44 → 36×22，圆角 11，滑块 18 内缩 2。 */
+  width: 36px;
+  height: 22px;
+  min-height: 22px;
   padding: 0;
   border: 0 none;
-  border-radius: 8px;
+  border-radius: 11px;
   background-color: rgb(208, 211, 214);
   cursor: pointer;
-  transition: background-color 0.15s;
+  transition: background-color 0.2s ease;
 }
 
-.lark-doc .lark-doc-version-show-changes.is-on {
-  background-color: rgb(51, 109, 244);
+.lark-doc .lark-doc-version-changes-switch.on {
+  background-color: var(--ld-brand-chrome);
 }
 
-.lark-doc .lark-doc-version-show-changes-knob {
+.lark-doc .lark-doc-version-changes-switch-handler {
   position: absolute;
-  top: 2px;
   left: 2px;
-  width: 12px;
-  height: 12px;
+  top: 2px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background-color: rgb(255, 255, 255);
-  box-shadow: 0 1px 2px rgba(31, 35, 41, 0.16);
-  transition: transform 0.15s;
+  transition: transform 0.2s ease;
 }
 
-.lark-doc .lark-doc-version-show-changes.is-on .lark-doc-version-show-changes-knob {
-  transform: translateX(12px);
+.lark-doc .lark-doc-version-changes-switch.on .lark-doc-version-changes-switch-handler {
+  transform: translateX(14px);
 }
 
-/* 关闭「显示更改」时隐藏 diff 摘要区。 */
-.lark-doc .lark-doc-version-diff.is-hidden {
-  display: none;
+/* 窄屏底栏跟随可视宽度，开关保持在右缘（并入唯一的 1024 断点块，见下）。 */
+
+/* T032：窄屏使用上下分区，保留触摸返回、恢复按钮和版本列表的可达性。 */
+@media (max-width: 1024px) {
+  .lark-doc .lark-doc-version-layer { flex-direction: column; }
+  .lark-doc .lark-doc-version-left { flex: 1 1 55%; min-height: 0; height: auto; }
+  .lark-doc .lark-doc-version-right { flex: 1 1 45%; width: 100%; min-height: 0; overflow: auto; }
+  .lark-doc .lark-doc-version-left-header { height: 104px; }
+  .lark-doc .lark-doc-version-left-content { height: calc(100% - 104px); padding: 16px; }
+  .lark-doc .lark-doc-version-restore { left: auto; right: 16px; }
+  .lark-doc .lark-doc-version-pager { top: 64px; right: 16px; gap: 8px; }
+  /* 底栏跟随可视宽度，开关仍贴右缘。 */
+  .lark-doc .lark-doc-version-right-footer { padding: 0 12px; }
 }
 
-/* ── ⑤-2 「另存为版本」Dialog ── */
-
-/* 遮罩 1512 × 950 @(0,0)，bg rgba(0,0,0,0.55)，z 1000。 */
-.lark-doc .lark-doc-save-version-mask {
-  position: fixed;
-  left: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  background-color: rgba(0, 0, 0, 0.55);
-  z-index: 1000;
-}
-
-/* 包裹层 1512 × 950，z 1000，居中。 */
-.lark-doc .lark-doc-save-version-wrap {
-  position: absolute;
-  left: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 弹窗本体 420 × 242 @(546,354)，bg rgb(255,255,255)，radius 8。 */
-.lark-doc .lark-doc-save-version-dialog {
-  position: relative;
-  width: 420px;
-  height: 242px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  background-color: rgb(255, 255, 255);
-  border-radius: 8px;
+/* ── B. 另存为版本 Dialog：420 × 242（飞书 `SaveVersionDialog`，实测 header 72 / body 90 / footer 56） ──
+   高度账：72（header）+ 22（label）+ 8（间隔）+ 32（输入盒）+ 28（控件下留白）+ 24（body 下留白）+ 56（footer：32 + 24）。
+   按钮组 `row-reverse` → DOM 先 `确定` 后 `取消`，视觉上确定贴右缘（与飞书 `.ud__modal__footer__btns` 同构）。 */
+.lark-doc .lark-doc-dialog.lark-doc-save-version-dialog {
   box-sizing: border-box;
+  width: 420px;
+  padding: 0;
   display: flex;
   flex-direction: column;
+  overflow: visible;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  background: var(--ld-bg-surface-chrome);
 }
 
-/* 头部 420 × 72，padding 24px 56px 24px 24px。 */
+/* 右侧 22 而非 24：飞书关闭钮右缘离弹窗右缘正好 22（`[880,352,28,28]` 对 `[510,…,420]`），
+   也就是 `420 - 22 - 28 = 370` 的偏移。 */
 .lark-doc .lark-doc-save-version-header {
-  flex: 0 0 72px;
-  height: 72px;
-  padding: 24px 56px 24px 24px;
-  box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  padding: 24px 22px 24px 24px;
+  box-sizing: border-box;
 }
 
-/* 标题 340 × 24，fs 16 / fw 500 / rgb(31,35,41)。 */
 .lark-doc .lark-doc-save-version-title {
-  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ld-text);
   font-size: 16px;
   font-weight: 500;
   line-height: 24px;
-  color: rgb(31, 35, 41);
+  overflow-wrap: anywhere;
 }
+.lark-doc .lark-doc-version-page-title { margin: 0 0 20px; color: var(--ld-text); font-size: clamp(24px, 4vw, 34px); line-height: 1.3; overflow-wrap: anywhere; }
 
-/* 关闭 X 28 × 28，radius 6，图标 20 rgb(100,106,115)。 */
-.lark-doc .lark-doc-save-version-close {
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0 none;
-  border-radius: 6px;
-  background-color: transparent;
-  color: rgb(100, 106, 115);
-  cursor: pointer;
+/* 关闭钮 28 × 28（图标 20 × 20，path 14 × 14）：主样式 `button` 兜底会把它撑到 30 高，必须压回。
+   `margin: -2px 0` 是飞书 `margin:-2px -4px` 的纵轴部分——上下各 -2 把外层高从 28 压到 24，
+   header 行高才等于标题的 24，头部总高才是 `24 + 24 + 24 = 72`（否则 74，整窗被顶到 244）。 */
+.lark-doc .lark-doc-dialog .lark-doc-save-version-close {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-/* 主体 420 × 90，padding 0 24px。 */
-.lark-doc .lark-doc-save-version-body {
-  flex: 0 0 90px;
-  height: 90px;
-  padding: 0 24px;
-  box-sizing: border-box;
-}
-
-.lark-doc .lark-doc-save-version-label {
-  display: block;
-  font-size: 14px;
-  line-height: 22px;
-  color: rgb(31, 35, 41);
-}
-
-.lark-doc .lark-doc-save-version-input-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* 输入框 268 × 22：fs 14 / rgb(31,35,41) / **透明底、无边框（`0px none`）、radius 0**。 */
-.lark-doc .lark-doc-save-version-input {
-  width: 268px;
-  min-width: 0;
-  flex: 1 1 auto;
-  height: 22px;
-  padding: 0;
-  margin: 0;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: -2px 0;
+  padding: 4px;
   border: 0 none;
-  border-radius: 0;
-  background-color: transparent;
-  color: rgb(31, 35, 41);
-  font-size: 14px;
-  outline: none;
-}
-
-.lark-doc .lark-doc-save-version-counter {
-  flex: 0 0 auto;
-  font-size: 12px;
-  color: rgb(100, 106, 115);
-}
-
-/* 底部 420 × 56，padding 0 24px 24px。 */
-.lark-doc .lark-doc-save-version-footer {
-  flex: 1 1 auto;
-  min-height: 56px;
-  padding: 0 24px 24px;
-  box-sizing: border-box;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-/* 确定 80 × 32：主色底 / 白字 / radius 6 / padding 4px 11px / border 1px solid 主色。 */
-.lark-doc .lark-doc-save-version-confirm {
-  width: 80px;
-  height: 32px;
-  padding: 4px 11px;
-  box-sizing: border-box;
-  border: 1px solid var(--ld-brand-chrome);
   border-radius: 6px;
-  background-color: var(--ld-brand-chrome);
-  color: rgb(255, 255, 255);
-  font-size: 14px;
+  background-color: transparent;
+  color: rgb(100, 106, 115);
   cursor: pointer;
 }
 
-/* 取消 80 × 32：白底 / rgb(31,35,41) / radius 6 / border 1px solid rgb(208,211,214)。 */
-.lark-doc .lark-doc-save-version-cancel {
-  width: 80px;
-  height: 32px;
-  padding: 4px 11px;
+.lark-doc .lark-doc-dialog .lark-doc-save-version-close:hover { background-color: rgba(31, 35, 41, 0.1); color: rgb(43, 47, 54); }
+
+.lark-doc .lark-doc-save-version-body { padding: 0 24px; margin-bottom: 24px; }
+
+.lark-doc .lark-doc-save-version-field { display: flex; flex-direction: column; }
+
+.lark-doc .lark-doc-save-version-label { color: rgb(31, 35, 41); font-size: 14px; line-height: 22px; }
+
+/* 输入盒 371 × 32 @radius 6（飞书 `.ud__input--size-md` 实测 371.22 × 31.93）：
+   默认边框 `#D0D3D6`，聚焦转品牌蓝；内衬与飞书 `4px 8px 4px 11px` 逐值一致。
+   宽度由父级 `-body` 的 `0 24px` 内衬撑满（420 − 48 = 372，差 0.78 为亚像素），
+   不写死 width —— 真身也是撑满，右侧计数 tag 走 flex 收缩。 */
+.lark-doc .lark-doc-save-version-input {
+  display: flex;
+  align-items: center;
   box-sizing: border-box;
+  height: 32px;
+  margin: 8px 0 28px;
+  padding: 4px 8px 4px 11px;
   border: 1px solid rgb(208, 211, 214);
   border-radius: 6px;
   background-color: rgb(255, 255, 255);
+}
+
+.lark-doc .lark-doc-save-version-input:focus-within { border-color: var(--ld-brand-chrome); }
+
+.lark-doc .lark-doc-save-version-input input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: 22px;
+  padding: 0;
+  border: 0 none;
+  background-color: transparent;
   color: rgb(31, 35, 41);
+  font-family: inherit;
   font-size: 14px;
+  line-height: 22px;
+  outline: none;
+}
+
+.lark-doc .lark-doc-save-version-clear {
+  flex: none;
+  display: flex;
+  width: 12px;
+  height: 12px;
+  margin-left: 8px;
+  align-items: center;
+  justify-content: center;
+  color: rgb(100, 106, 115);
   cursor: pointer;
 }
 
-.lark-doc .lark-doc-save-version-error {
-  position: absolute;
-  left: 24px;
-  right: 24px;
-  bottom: 8px;
-  margin: 0;
+.lark-doc .lark-doc-save-version-clear[hidden] { display: none; }
+
+/* 计数 tag 58 × 20：`#EFF0F1` 底 + radius 4 + `0 6px`，当前值 `#1F2329`、上限 `#646A73`。 */
+.lark-doc .lark-doc-save-version-count {
+  flex: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background-color: rgb(239, 240, 241);
+  color: rgb(100, 106, 115);
   font-size: 12px;
-  color: rgb(141, 85, 237);
+  line-height: 20px;
 }
 
-/* ── 保存成功 toast 418 × 54（04 §⑤-2 末尾） ── */
+.lark-doc .lark-doc-save-version-count-current { color: rgb(31, 35, 41); }
+
+.lark-doc .lark-doc-save-version-error { margin: 0; color: rgb(227, 71, 71); font-size: 12px; line-height: 20px; }
+.lark-doc .lark-doc-save-version-error[hidden] { display: none; }
+
+.lark-doc .lark-doc-save-version-footer { padding: 0 24px 24px; }
+
+.lark-doc .lark-doc-save-version-actions { display: flex; flex-direction: row-reverse; gap: 12px; }
+
+.lark-doc .lark-doc-dialog .lark-doc-save-version-actions button {
+  min-width: 80px;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* 「取消」outlined：边框 `#D0D3D6`、hover 底 `#F2F3F5`。 */
+.lark-doc .lark-doc-dialog .lark-doc-save-version-cancel { border: 1px solid rgb(208, 211, 214); background-color: rgb(255, 255, 255); color: rgb(31, 35, 41); }
+.lark-doc .lark-doc-dialog .lark-doc-save-version-cancel:hover { background-color: rgb(242, 243, 245); }
+
+/* 「确定」filled：brand 底 + 白字，hover `#336DF4`，禁用 `#BBBFC4` + `not-allowed`。 */
+.lark-doc .lark-doc-dialog .lark-doc-save-version-confirm { border: 1px solid var(--ld-brand-chrome); background-color: var(--ld-brand-chrome); color: rgb(255, 255, 255); }
+.lark-doc .lark-doc-dialog .lark-doc-save-version-confirm:hover:enabled { border-color: rgb(51, 109, 244); background-color: rgb(51, 109, 244); }
+.lark-doc .lark-doc-dialog .lark-doc-save-version-confirm:disabled { border-color: rgb(187, 191, 196); background-color: rgb(187, 191, 196); color: rgb(255, 255, 255); cursor: not-allowed; }
+
+/* ── 版本提示 toast：飞书 `.ud__toast` 的 success 版 ──
+   浅绿底 + 16 状态图标 + 正文（行内「立即查看」）+ 24 关闭；宽 418 高 54 圆角 6。
+   z-index 9999：必须压过全屏历史记录层（z 99）与所有菜单浮层（z 1050）。 */
 .lark-doc .lark-doc-version-notice {
   position: fixed;
   top: 40px;
@@ -638,33 +733,88 @@
   transform: translateX(-50%);
   width: 418px;
   max-width: calc(100vw - 32px);
-  min-height: 54px;
-  padding: 0 16px;
   box-sizing: border-box;
-  border-radius: 8px;
-  background-color: rgb(255, 255, 255);
-  box-shadow: 0 4px 16px rgba(31, 35, 41, 0.16);
-  z-index: 1001;
+  /* 总高锁 54 = 15 + 24 + 15。光靠内层 `-body` 的 24 压不住：`align-items:center`
+     的行高由最高的子项「立即查看」(26) 决定，会算成 15+26+15=56。飞书 `.ud__notice`
+     实测 54 高、正文 22 而「立即查看」26 是**溢出 1px 各一边**（rect 54、内容 55..79），
+     所以这里显式锁高、允许子项溢出，与真身同形。 */
+  height: 54px;
+  border-radius: 6px;
+  background-color: var(--ld-share-toast-success-bg);
+  box-shadow: var(--ld-shadow-float);
+  z-index: 9999;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   font-size: 14px;
+  line-height: 22px;
   color: rgb(31, 35, 41);
 }
 
-.lark-doc .lark-doc-version-notice-link {
+.lark-doc .lark-doc-version-notice-icon {
   flex: 0 0 auto;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  color: var(--ld-share-success);
+}
+
+/* 正文占满中段，把「立即查看」顶到正文行尾、关闭钮顶到最右。
+   高度锁 24：行内按钮是 26 高，会各溢出 1px（飞书实测 rect 54..80 而内容区 55..79），
+   靠这一格把 toast 总高压在 `15 + 24 + 15 = 54`。 */
+.lark-doc .lark-doc-version-notice-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  display: block;
+}
+
+/* 「立即查看」= primary 文本按钮：`padding:2px 4px` + 22 行高 = 26 高。
+   `min-height` 必须显式写，否则会被 `.lark-doc button` 兜底的 30px 顶起来。 */
+.lark-doc .lark-doc-version-notice-link {
+  display: inline-block;
+  min-height: 26px;
+  margin: 0;
+  padding: 2px 4px;
   border: 0 none;
+  border-radius: 6px;
   background-color: transparent;
   color: var(--ld-brand-chrome);
   font-size: 14px;
+  line-height: 22px;
   cursor: pointer;
 }
 
+.lark-doc .lark-doc-version-notice-link:hover { background-color: rgba(20, 86, 240, 0.08); }
+
+/* 关闭钮 24×24（飞书 `.ud__notice` 的 icon 按钮实测 24×24、pad 4 + icon 16）。
+   必须带 `.lark-doc-version-notice` 前缀把特异性抬到 (0,3,0)：`lark-doc.css` 里
+   `.lark-doc button[aria-label^="关闭"]` 是 (0,2,1)，会把无害的 `aria-label="关闭"`
+   顶成 26×26 —— 这正是此前 E2E 量到 26 的原因。 */
+.lark-doc .lark-doc-version-notice .lark-doc-version-notice-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-left: 12px;
+  padding: 4px;
+  border: 0 none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: rgb(100, 106, 115);
+  cursor: pointer;
+}
+
+.lark-doc .lark-doc-version-notice .lark-doc-version-notice-close:hover { background-color: rgba(31, 35, 41, 0.1); color: rgb(43, 47, 54); }
+
 /* 窄屏顶栏按行排布，分页不能覆盖返回入口；历史列表仍保留独立滚动。 */
-@media (max-width: 980px) {
+@media (min-width: 761px) and (max-width: 980px), (max-width: 980px) and (pointer: fine) {
   .lark-doc .lark-doc-version-left { display: flex; flex-direction: column; }
   .lark-doc .lark-doc-version-left-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 0 auto; height: auto; min-height: 64px; padding: 12px; box-sizing: border-box; }
   .lark-doc .lark-doc-version-back, .lark-doc .lark-doc-version-restore { position: static; transform: none; flex-shrink: 0; }
@@ -673,5 +823,779 @@
   .lark-doc .lark-doc-version-cursor { margin-right: auto; }
   .lark-doc .lark-doc-version-left-content { flex: 1 1 auto; min-height: 0; height: auto; padding: 16px 12px; }
   .lark-doc .lark-doc-version-right { flex-basis: 40%; width: 40%; max-width: 294px; min-width: 0; }
-  .lark-doc .lark-doc-version-item, .lark-doc .lark-doc-version-item.selected { width: 100%; padding-left: 14px; overflow-wrap: anywhere; }
+  .lark-doc .lark-doc-version-item, .lark-doc .lark-doc-version-item.selected { width: 100%; overflow-wrap: anywhere; }
 }
+
+/* Captured phone history: list and immutable preview are separate steps. */
+.lark-doc .lark-doc-version-document .ProseMirror { outline: none; }
+.lark-doc .lark-doc-version-change-pager { display: flex; position: sticky; bottom: 0; z-index: 1; gap: 12px; align-items: center; justify-content: flex-end; min-height: 52px; padding: 0 8px; background: var(--ld-bg-surface-chrome); border-top: 1px solid var(--ld-border-chrome); }
+.lark-doc .lark-doc-version-change-pager button { min-height: 40px; }
+.lark-doc .lark-doc-version-changes { padding-left: 24px; }
+.lark-doc .lark-doc-version-change { padding: 12px; border: 1px solid var(--ld-border-chrome); border-radius: 8px; margin: 8px 0; }
+.lark-doc .lark-doc-version-change code { display: block; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-version-change pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-version-change.is-active, .lark-doc .lark-doc-version-document .is-version-change { background: var(--ld-bg-selected); outline: 2px solid var(--ld-brand-chrome); outline-offset: 2px; }
+
+.lark-doc .lark-doc-version-layer.is-history-workspace {
+  z-index: var(--ld-layer-modal);
+  background: var(--ld-bg-surface-chrome);
+}
+.lark-doc:has(.is-history-workspace) .lark-doc-document-comment-jump { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-pager[hidden] { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager {
+  position: absolute;
+  inset: 0 24px 0 auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: auto;
+}
+.lark-doc .is-history-workspace .lark-doc-version-change-cursor { color: var(--ld-text); font-size: 14px; white-space: nowrap; }
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button {
+  min-height: 28px;
+  min-width: 66px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+  font-size: 12px;
+  line-height: 26px;
+  white-space: nowrap;
+}
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button:hover:enabled { background: var(--ld-brand-hover, var(--ld-brand-chrome)); }
+.lark-doc .is-history-workspace .lark-doc-version-change-pager button:disabled {
+  background: var(--ld-text-disabled);
+  color: var(--ld-text-on-brand);
+}
+.lark-doc .is-history-workspace .lark-doc-version-right,
+.lark-doc .is-history-workspace .lark-doc-version-right-header { border-color: var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-header { border-bottom: 1px solid var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-footer { border-top: 1px solid var(--ld-border-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-right-title { font-weight: 600; color: var(--ld-text); }
+.lark-doc .is-history-workspace .lark-doc-version-left-content { overscroll-behavior: contain; }
+.lark-doc .is-history-workspace .lark-doc-version-timeline { background: inherit; overscroll-behavior: contain; }
+@media (min-width: 761px) {
+  .lark-doc .is-history-workspace .lark-doc-version-timeline { overflow-x: hidden; }
+  .lark-doc .is-history-workspace .lark-doc-version-timeline::-webkit-scrollbar { width: 15px; }
+  .lark-doc .is-history-workspace .lark-doc-version-timeline::-webkit-scrollbar-thumb {
+    border: 4px solid transparent; border-radius: 8px;
+    background: var(--ld-scrollbar-thumb); background-clip: padding-box;
+  }
+  .lark-doc .is-history-workspace .lark-doc-version-change-pager button { line-height: 20px; }
+}
+@media (min-width: 1171px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager { gap: 16px; }
+  .lark-doc .is-history-workspace .lark-doc-version-back { gap: 6px; }
+}
+.lark-doc .is-history-workspace .lark-doc-version-item { width: 100%; overflow-wrap: anywhere; color: var(--ld-text); }
+.lark-doc .is-history-workspace .lark-doc-version-item:hover { background: var(--ld-bg-hover-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item.selected { background: var(--ld-bg-selected); }
+.lark-doc .is-history-workspace .lark-doc-version-item.selected::before { background: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item-name { color: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-item-user::before { background-color: var(--ld-brand-chrome); }
+.lark-doc .is-history-workspace .lark-doc-version-back svg { transform: scaleX(-1); }
+.lark-doc .is-history-workspace .lark-doc-version-item-desc:empty { display: none; }
+.lark-doc .is-history-workspace .lark-doc-version-item:focus-visible { outline-offset: -4px; }
+.lark-doc .is-history-workspace .lark-doc-version-info {
+  margin-top: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ld-border-chrome);
+  background: var(--ld-bg-soft);
+  color: var(--ld-text-secondary);
+  font-size: 13px;
+}
+.lark-doc .lark-doc-version-info summary { padding: 8px 12px; cursor: pointer; }
+.lark-doc .lark-doc-version-info summary svg { vertical-align: middle; margin-inline: 4px 7px; }
+.lark-doc .lark-doc-version-info p { margin: 0; padding: 0 12px 8px 32px; overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .lark-doc-version-preview-title { overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .has-version-change {
+  position: relative;
+  border-radius: 5px;
+  background: var(--ld-bg-selected);
+}
+.lark-doc .is-history-workspace .has-version-change.is-version-change {
+  outline: none;
+  box-shadow: inset 3px 0 var(--ld-brand-chrome);
+}
+.lark-doc .is-history-workspace .has-version-change.is-inline-version-change {
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+}
+.lark-doc .is-history-workspace .is-inline-version-change.is-version-change {
+  box-shadow: none;
+  border-bottom: 2px solid var(--ld-brand-chrome);
+}
+.lark-doc .is-history-workspace .lark-doc-version-preview-title.has-version-change { padding-inline: 6px; }
+.lark-doc .is-history-workspace [data-history-change-label]:is(:hover, :focus-visible, .is-history-label-anchor)::after {
+  content: attr(data-history-change-label);
+  position: absolute;
+  z-index: 2;
+  inset-block-end: calc(100% + 3px);
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand, var(--ld-bg-surface-chrome));
+  font: 500 12px/18px system-ui, sans-serif;
+  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lark-doc .is-history-workspace .has-inline-history-label { position: relative; }
+.lark-doc .is-history-workspace [data-history-change-focus]:focus-visible { outline: 2px solid var(--ld-brand-chrome); outline-offset: 2px; }
+.lark-doc .is-history-workspace .lark-doc-version-changes { padding: 0; list-style: none; }
+.lark-doc .is-history-workspace .lark-doc-version-change p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lark-doc .is-history-workspace .lark-doc-version-item.has-padding:not(:last-child)::after { left: 56px; width: calc(100% - 56px); }
+.lark-doc .is-history-workspace .lark-doc-version-changes-message:empty,
+.lark-doc .is-history-workspace .lark-doc-version-change:not(.is-active),
+.lark-doc .is-history-workspace .has-change-anchor .lark-doc-version-changes { display: none; }
+.lark-doc .is-history-workspace .has-document .lark-doc-version-body { border: 0; padding-top: 0; }
+
+@media (min-width: 1025px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-content:has(.has-document) { padding-inline: clamp(32px, 5.5vw, 104px); }
+}
+@media (min-width: 1025px) and (max-width: 1170px) {
+  .lark-doc .is-history-workspace .lark-doc-version-change-pager { gap: 8px; }
+}
+@media (max-width: 1024px) {
+  .lark-doc .is-history-workspace .lark-doc-version-left-header { display: block; height: 104px; }
+  .lark-doc .is-history-workspace .lark-doc-version-left-header > .lark-doc-version-change-pager { inset: 54px 16px 0; justify-content: flex-end; }
+  .lark-doc .is-history-workspace .lark-doc-version-back { position: absolute; left: 16px; top: 16px; }
+  .lark-doc .is-history-workspace .lark-doc-version-restore { position: absolute; top: 16px; right: 16px; transform: none; }
+}
+@media (min-width: 761px) and (max-width: 1024px) {
+  .lark-doc .is-history-workspace { flex-direction: row; }
+  .lark-doc .is-history-workspace .lark-doc-version-left { display: block; flex: 1 1 auto; height: 100%; }
+  .lark-doc .is-history-workspace .lark-doc-version-left-content { height: calc(100% - 104px); }
+  .lark-doc .is-history-workspace .lark-doc-version-right { flex: 0 0 clamp(240px, 31vw, 294px); height: 100%; }
+}
+@media (max-width: 760px) {
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left { flex: 0 0 64px; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left-header { height: 64px; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-left-content,
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-restore,
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-change-pager,
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-right { display: none; }
+  .lark-doc .is-history-workspace.is-phone-list .lark-doc-version-right { flex: 1; width: 100%; max-width: none; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left { flex: 1; height: 100%; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left-header { height: 104px; }
+  .lark-doc .is-history-workspace.is-phone-preview .lark-doc-version-left-content { height: calc(100% - 104px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lark-doc .is-history-workspace .lark-doc-version-item-toggle svg { transition: none; }
+}
+@media (max-width: 760px) and (pointer: coarse) {
+  .lark-doc .lark-doc-version-source { display: block; }
+  .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-left { flex: 0 0 64px; }
+  .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-left-header { height: 64px; }
+  .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-left-content,
+  .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-restore,
+  .lark-doc .lark-doc-version-layer .lark-doc-version-pager { display: none; }
+  .lark-doc .lark-doc-version-layer.is-phone-list .lark-doc-version-right { flex: 1; }
+  .lark-doc .lark-doc-version-layer.is-phone-preview .lark-doc-version-left { flex: 1; height: 100%; }
+  .lark-doc .lark-doc-version-layer.is-phone-preview .lark-doc-version-right { display: none; }
+  .lark-doc .lark-doc-version-layer.is-phone-preview .lark-doc-version-left-header { height: 64px; }
+  .lark-doc .lark-doc-version-layer.is-phone-preview .lark-doc-version-left-content { height: calc(100% - 64px); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .lark-doc .lark-doc-version-layer.is-phone-preview .lark-doc-version-restore { width: 92px; right: 8px; transform: none; font-size: 12px; }
+  .lark-doc .lark-doc-version-layer.is-phone-list.is-saved-versions { top: auto; max-height: 65dvh; border-radius: 12px 12px 0 0; box-shadow: var(--ld-shadow-float); }
+  .lark-doc .lark-doc-version-layer.is-phone-list.is-saved-versions .lark-doc-version-right { min-height: 200px; max-height: calc(65dvh - 64px); }
+}
+@media (max-width: 760px) and (pointer: coarse) {
+  .lark-doc .lark-doc-version-layer.is-history-workspace.is-phone-preview .lark-doc-version-left-header { height: 104px; }
+  .lark-doc .lark-doc-version-layer.is-history-workspace.is-phone-preview .lark-doc-version-left-content { height: calc(100% - 104px); }
+}
+
+.lark-doc .lark-doc-version-restore-mask { position: fixed; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--ld-mask); }
+/* 飞书真身 2× 截图量取：外框 840×356 → 420×178，标题 16/600、正文 14、
+   按钮 80×32 右对齐（取消描边 / 还原实心），间距 24 / 24 / 28 / 12。
+   高度是内容撑出来的：24+24+24+22+28+32+24 = 178，改任一项都要重新核对。 */
+.lark-doc .lark-doc-version-restore-dialog { box-sizing: border-box; width: min(420px, 100%); padding: 24px; border-radius: 12px; background: var(--ld-bg-surface-chrome); color: var(--ld-text); box-shadow: var(--ld-shadow-float); text-align: right; }
+.lark-doc .lark-doc-version-restore-dialog h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; text-align: left; }
+.lark-doc .lark-doc-version-restore-dialog p { margin: 24px 0 0; font-size: 14px; line-height: 22px; text-align: left; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-version-restore-dialog button { min-width: 80px; height: 32px; margin: 28px 0 0 12px; padding: 0 16px; font-size: 14px; }
+
+/* ── C. 打印选项 Dialog（FR-642）：与另存为版本同族几何（420 宽、radius 12、按钮 80×32）。
+   单选 `仅打印正文`（默认）/ `打印正文及评论`，确认才进入打印；取消/关闭/Escape/遮罩不打印。 */
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog {
+  box-sizing: border-box;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border-radius: 12px;
+  background: var(--ld-bg-surface-chrome);
+}
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 24px 22px 12px 24px;
+  box-sizing: border-box;
+}
+.lark-doc .lark-doc-dialog.lark-doc-print-options-dialog > header strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ld-text);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  margin: -2px 0;
+  padding: 4px;
+  border: 0 none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: rgb(100, 106, 115);
+  cursor: pointer;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-close:hover { background-color: rgba(31, 35, 41, 0.1); color: rgb(43, 47, 54); }
+.lark-doc .lark-doc-print-options-group { display: flex; flex-direction: column; gap: 12px; padding: 0 24px 24px; }
+.lark-doc .lark-doc-print-options-option { display: flex; align-items: center; gap: 8px; color: rgb(31, 35, 41); font-size: 14px; line-height: 22px; cursor: pointer; }
+.lark-doc .lark-doc-print-options-option input { margin: 0; accent-color: var(--ld-brand-chrome); }
+.lark-doc .lark-doc-print-options-footer { padding: 0 24px 24px; }
+.lark-doc .lark-doc-print-options-actions { display: flex; flex-direction: row-reverse; gap: 12px; }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-actions button {
+  min-width: 80px;
+  height: 32px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-dialog .lark-doc-print-options-cancel { border: 1px solid rgb(208, 211, 214); background-color: rgb(255, 255, 255); color: rgb(31, 35, 41); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-cancel:hover { background-color: rgb(242, 243, 245); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-confirm { border: 1px solid var(--ld-brand-chrome); background-color: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-dialog .lark-doc-print-options-confirm:hover:enabled { border-color: rgb(51, 109, 244); background-color: rgb(51, 109, 244); }
+
+/* ==== 批次二：翻译态 ==== */
+/* FR-616 顶栏四控件：插入全部译文（蓝边白底）/ 语言 ▾ / 退出 / ⚙。
+   `.lark-doc-header-actions button` 是 (0,2,1)，四控件写到 (0,3,0) 才压得住其边框色。 */
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit,
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ld-border-chrome);
+  border-radius: 6px;
+  background: rgb(255, 255, 255);
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all {
+  border-color: rgb(40, 88, 231);
+  color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-insert-all:hover {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language {
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language:is(:hover, [aria-expanded="true"]) {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language-caret {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-language[aria-expanded="true"] .lark-doc-translation-language-caret {
+  transform: rotate(180deg);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit {
+  border-color: transparent;
+  background: transparent;
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-exit:hover {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-header-actions .lark-doc-translation-settings:hover {
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+}
+
+/* FR-617 语言下拉：白底圆角卡、hover 灰、滚动条/分隔灰、当前项蓝字 + ✓。 */
+.lark-doc .lark-doc-translation-menu {
+  position: fixed;
+  z-index: var(--ld-layer-header-popup);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgb(222, 224, 227);
+  border-radius: 8px;
+  background: rgb(255, 255, 255);
+  box-shadow: var(--ld-shadow-menu);
+  scrollbar-color: rgb(222, 224, 227) transparent;
+  scrollbar-width: thin;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar {
+  width: 6px;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lark-doc .lark-doc-translation-menu::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgb(222, 224, 227);
+}
+.lark-doc .lark-doc-translation-menu-item {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-menu-item:is(:hover, :focus-visible) {
+  background: rgb(245, 245, 245);
+}
+.lark-doc .lark-doc-translation-menu-item.is-current {
+  color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-translation-menu-text {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lark-doc .lark-doc-translation-menu-check {
+  display: flex;
+  flex: 0 0 auto;
+  color: rgb(40, 88, 231);
+}
+
+/* —— 批 B（FR-618/619/625）：翻译偏好模态 + 双语并列显示 —— */
+.lark-doc .lark-doc-translation-preferences-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ld-layer-modal, 1100);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--ld-mask);
+}
+.lark-doc .lark-doc-translation-preferences-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 0 0 20px;
+  border-radius: 8px;
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+  box-shadow: var(--ld-shadow-dialog);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-preferences-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 12px;
+}
+.lark-doc .lark-doc-translation-preferences-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.lark-doc .lark-doc-translation-preferences-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ld-text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-close:hover {
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-section-title {
+  padding: 0 24px;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-preferences-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 24px 0;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-radio {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  accent-color: rgb(40, 88, 231);
+}
+.lark-doc .lark-doc-translation-preferences-option-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lark-doc .lark-doc-translation-preferences-option-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-sample {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgb(242, 243, 245);
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-preferences-sample-line + .lark-doc-translation-preferences-sample-line {
+  margin-top: 2px;
+}
+.lark-doc .lark-doc-translation-preferences-sample-en {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-language-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 16px 24px 0;
+}
+.lark-doc .lark-doc-translation-preferences-language-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-info {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+}
+.lark-doc .lark-doc-translation-preferences-language-value {
+  margin-left: auto;
+  color: var(--ld-text-secondary);
+}
+.lark-doc .lark-doc-translation-preferences-divider {
+  height: 1px;
+  margin: 16px 24px;
+  background: rgb(222, 224, 227);
+}
+.lark-doc .lark-doc-translation-preferences-auto-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 24px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-label {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-preferences-dialog button.lark-doc-translation-preferences-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: rgb(209, 211, 214);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.lark-doc .lark-doc-translation-preferences-toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgb(255, 255, 255);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transition: left 0.15s ease;
+}
+.lark-doc .lark-doc-translation-preferences-dialog button.lark-doc-translation-preferences-toggle[aria-checked="true"] {
+  background: var(--ld-brand-chrome);
+}
+.lark-doc .lark-doc-translation-preferences-toggle[aria-checked="true"]::after {
+  left: 16px;
+}
+
+/* 双语并列：正文中文块在上、英译灰底块在下；标题第二行同灰底。 */
+.lark-doc .ProseMirror:not(:focus-within) .lark-doc-translation-source,
+.lark-doc .ProseMirror:focus-within .lark-doc-translation-only,
+.lark-doc .lark-doc-mobile-document-title[hidden] { display: none; }
+.lark-doc .lark-doc-translation-check { color: var(--ld-text-secondary); font-size: 13px; margin-block: 6px; }
+.lark-doc .lark-doc-translation-check summary { cursor: pointer; }
+.lark-doc .lark-doc-translation-pair-en {
+  display: block;
+  box-sizing: border-box;
+  margin: 2px 0 10px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text);
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lark-doc .lark-doc-translation-title-en {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text-secondary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-title-en[hidden] {
+  display: none;
+}
+
+/* ==== 批次三：插入译文（批 C，FR-622/623/624） ==== */
+.lark-doc .lark-doc-translation-confirm {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: var(--ld-layer-modal, 1100);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+  box-shadow: var(--ld-shadow-dialog);
+  font-size: 14px;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lark-doc .lark-doc-translation-confirm-info {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--ld-brand-chrome);
+  font-size: 16px;
+  line-height: 20px;
+}
+.lark-doc .lark-doc-translation-confirm-title {
+  min-width: 0;
+  color: var(--ld-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.lark-doc .lark-doc-translation-confirm-layout {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid rgb(222, 224, 227);
+  border-radius: 6px;
+  background: rgb(245, 245, 245);
+  color: var(--ld-text);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: default;
+}
+.lark-doc .lark-doc-translation-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.lark-doc .lark-doc-translation-confirm-cancel,
+.lark-doc .lark-doc-translation-confirm-insert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 64px;
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-confirm-cancel {
+  border: 1px solid rgb(222, 224, 227);
+  background: var(--ld-bg-surface-chrome);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-confirm-insert {
+  border: 1px solid var(--ld-brand-chrome);
+  background: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+}
+.lark-doc .lark-doc-translation-original {
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-english {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgb(239, 239, 240);
+  color: var(--ld-text);
+}
+.lark-doc .lark-doc-translation-ai-note {
+  display: block;
+  margin: 0 0 4px;
+  color: var(--ld-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.lark-doc .lark-doc-doc-toast[data-tone="brand"] {
+  --toast-bg: var(--ld-brand-chrome);
+  --toast-border: var(--ld-brand-chrome);
+  color: var(--ld-text-on-brand);
+}
+
+/* 自动翻译偏好与语言列表（FR-626–628） */
+.lark-doc .lark-doc-translation-preferences-language-row,
+.lark-doc .lark-doc-translation-preferences-auto-entry,
+.lark-doc .lark-doc-translation-preferences-back {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ld-text);
+  font: inherit;
+  cursor: pointer;
+}
+.lark-doc .lark-doc-translation-preferences-language-row,
+.lark-doc .lark-doc-translation-preferences-auto-entry {
+  width: calc(100% - 48px);
+  min-height: 32px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-entry {
+  margin: 12px 24px 0;
+  text-align: left;
+  color: var(--ld-brand-chrome);
+}
+.lark-doc .lark-doc-translation-preferences-languages {
+  max-height: min(440px, calc(100vh - 116px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lark-doc .lark-doc-translation-preferences-languages .lark-doc-translation-preferences-auto-row {
+  margin: 0 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+}
+.lark-doc .lark-doc-translation-preferences-auto-row.is-off {
+  background: rgb(247, 248, 250);
+}
+.lark-doc[data-theme="dark"] .lark-doc-translation-preferences-auto-row.is-off {
+  background: var(--ld-bg-hover);
+}
+
+@media (min-width: 761px) {
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode > .lark-doc-header-actions { display: contents; }
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode :is(.lark-doc-translation-insert-all, .lark-doc-mobile-members) { margin-inline-start: auto; }
+  .lark-doc[data-theme-preset="feishu"] .is-compact-header.is-translation-mode .lark-doc-translation-more-trigger { order: 1; }
+}
+.lark-doc .lark-doc-translation-more-trigger { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--ld-text); }
+.lark-doc .lark-doc-translation-more {
+  position: fixed; z-index: var(--ld-layer-header-popup); width: 160px; max-height: calc(100vh - 70px); overflow: auto;
+  box-sizing: border-box; padding: 7px 4px; background: var(--ld-bg-surface-chrome); border: 1px solid var(--ld-border);
+  border-radius: 8px; box-shadow: var(--ld-shadow-menu);
+}
+.lark-doc .lark-doc-translation-more button {
+  display: block; width: 100%; height: 35px; text-align: start; padding-inline: 12px; border: 0;
+  background: transparent; color: var(--ld-text); font-size: 14px; cursor: pointer;
+}
+.lark-doc .lark-doc-translation-more button:disabled { color: var(--ld-text-disabled); cursor: default; }
+.lark-doc .lark-doc-translation-more button:enabled:is(:hover,:focus-visible),
+.lark-doc .lark-doc-translation-more-trigger:is(:hover,[aria-expanded="true"]) { background: var(--ld-bg-hover-menu); }
+
+.lark-doc dialog.lark-doc-translation-locations {
+  box-sizing: border-box; width: min(828px, 95vw); height: min(680px, 90vh); padding: 18px 24px;
+  border: 0; border-radius: 12px; box-shadow: var(--ld-shadow-float);
+  background: var(--ld-bg-surface-chrome); color: var(--ld-text); font-size: 14px;
+}
+.lark-doc .lark-doc-translation-locations[open] { display: flex; flex-direction: column; gap: 16px; }
+.lark-doc .lark-doc-translation-locations::backdrop { background: var(--ld-mask); }
+.lark-doc .lark-doc-translation-locations :is(header,section,footer) { display: flex; gap: 12px; align-items: center; }
+.lark-doc .lark-doc-translation-locations header { justify-content: space-between; font-size: 18px; font-weight: 600; }
+.lark-doc .lark-doc-translation-locations section { flex: 1; align-items: stretch; min-height: 0; }
+.lark-doc .lark-doc-translation-locations nav { flex: none; width: min(172px, 25%); }
+.lark-doc .lark-doc-translation-locations section > div { flex: 1; min-width: 0; overflow: auto; }
+.lark-doc .lark-doc-translation-locations button { min-height: 32px; border: 0; padding: 4px 10px; color: inherit; background: transparent; cursor: pointer; }
+.lark-doc .lark-doc-translation-locations :is(nav,section > div > div:last-child) button { display: block; width: 100%; text-align: start; overflow-wrap: anywhere; }
+.lark-doc .lark-doc-translation-locations button.is-child { padding-inline-start: 28px; }
+.lark-doc .lark-doc-translation-locations button:is(:hover,[aria-pressed="true"]) { background: var(--ld-bg-hover-menu); }
+.lark-doc .lark-doc-translation-locations footer button { min-width: 80px; border: 1px solid var(--ld-border); }
+.lark-doc .lark-doc-translation-locations footer button:last-child { background: var(--ld-brand-chrome); color: var(--ld-text-on-brand); }
+.lark-doc .lark-doc-translation-locations header button { width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.lark-doc .lark-doc-translation-locations footer { justify-content: flex-end; }
+.lark-doc .lark-doc-translation-locations [role="alert"]:empty { display: none; }
+.lark-doc .lark-doc-translation-locations input { box-sizing: border-box; width: 119px; height: 32px; max-width: 100%; padding: 6px; margin-block-end: 8px; }

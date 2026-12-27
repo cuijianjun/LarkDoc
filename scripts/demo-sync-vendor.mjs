@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { elementPackNames, elementPackStyles } from '../rollup.config.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
@@ -13,9 +14,13 @@ const vendor = path.join(root, 'docs/public/demo/vendor')
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version
 const check = process.argv.includes('--check')
 const quiet = process.argv.includes('--quiet')
-// 主文件只是 loader，会按自身 URL 取同目录的 runtime；漏掉 runtime 会让 demo 与示例页白屏。
-const bundles = ['lark-doc-element.umd.min.js', 'lark-doc-element.runtime.umd.min.js', 'lark-doc.css',
-  ...['math', 'mermaid', 'highlight', 'markdown', 'office'].map(name => `lark-doc-element.umd.min.${name}.js`)]
+// 引导器按「自己所在的目录」去找内核、样式与补丁包（见 src/web-component/loader.js），
+// 所以这几个兄弟文件必须和它放在同一层。少任何一个，demo 页上的 <lark-doc>
+// 都只会停在占位高度，看上去像「组件没注册」。
+const bundles = ['lark-doc-element.umd.min.js', 'lark-doc-element.runtime.umd.min.js',
+  'lark-doc-element.polyfills.umd.min.js', 'lark-doc-element.css', ...Object.values(elementPackStyles),
+  'lark-doc.css', 'comment-reaction-catalog.json',
+  ...elementPackNames.map(name => `lark-doc-element.umd.min.${name}.js`)]
 const expected = new Map()
 for (const name of bundles) expected.set(name, path.join(dist, name))
 const fonts = path.join(dist, 'fonts')

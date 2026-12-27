@@ -106,6 +106,13 @@ export function documentExtension(options, injected) {
       // 面板此刻是否真的开着（Esc、组字、切到只读都会让它变 false）。`handleKeyDown`
       // 靠它决定要不要把 ↑↓/Enter/Tab 的默认行为挡掉。
       let mentionActive = false
+      // 分类面板取得焦点后，取消键不会经过编辑器的 handleKeyDown。
+      storage.dismissMention = () => {
+        if (!mentionActive) return
+        dismissed = true
+        mentionActive = false
+        lastMention = 'null'
+      }
       let deferredBlockIdTimer = null
       let deferredBlockIdKind = null
       let deferredBlockIdVersion = 0
@@ -286,7 +293,7 @@ export function documentExtension(options, injected) {
             // （preventDefault），事件照旧冒泡到组件层由 onMentionKeydown 真正消费。
             // 放在 Backspace 之后：否则退格删不掉刚敲的 `@`；放在跨块保列之前：否则
             // ArrowUp/ArrowDown 会先被 verticalBoundarySelection 吃掉。
-            if (mentionActive && mentionEnabled() && !view.composing && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            if (mentionActive && mentionEnabled() && !view.composing && !event.isComposing && event.keyCode !== 229 && !event.metaKey && !event.ctrlKey && !event.altKey) {
               if (event.key === 'Escape') {
                 dismissed = true
                 reportFloats(view)

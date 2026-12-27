@@ -39,6 +39,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 | `ai.params` | 合并进请求体的额外字段，如 `{ temperature: 0.2 }`。 | `object` | — | — |
 | `ai.messages` | 仅 `openai` 协议，覆盖默认 `system + user`。 | `(args) => Message[]` | — | 组件生成 |
 | `ai.transformRequest` | 发请求前整体改写 `{ url, headers, body }`。 | `(request, args) => request` | — | — |
+| `ai.maxDocumentContextChars` | 接口模式的「全文」上下文预算，单位为 UTF-16。 | 正整数 | `4000` | — |
 | `ai.request` | 直接接管一次请求；保留 `signal` 以支持停止，返回 Response / 可读 body / 字符串 / JSON。 | `(request, args) => Response \| Promise<Response>` | — | — |
 | `ai.stream`（布尔） | 置 `false` 时不做流式，一次性接收整包结果。 | `boolean` | true / false | `true` |
 | `ai.timeout` | 毫秒；流式建议保持 `0`。 | `number` | — | `0` |

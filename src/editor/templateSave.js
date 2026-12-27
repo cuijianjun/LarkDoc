@@ -43,7 +43,7 @@ export function openTemplateSave({ host, range, isCurrent }) {
     },
   })
   editor.on('transaction', check); editor.on('destroy', close)
-  for (const event of ['provider', 'editor', 'connection', 'capabilities']) {
+  for (const event of ['provider-changed', 'editor', 'connection', 'capabilities']) {
     const off = session?.on?.(event, check)
     if (typeof off === 'function') offs.push(off)
   }

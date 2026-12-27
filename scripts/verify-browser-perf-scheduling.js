@@ -36,6 +36,7 @@ const results = []
 let diagnosticPage, runningBrowser
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installedChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installedChrome)) return installedChrome
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -93,10 +94,14 @@ function buildContent() {
   const errors = []
   const segmentRequests = []
   page.on('pageerror', (error) => errors.push(error.message))
-  page.on('request', request => { if (/segmentedDocumentModel[^/]*\.(?:js|mjs)/.test(request.url())) segmentRequests.push(request.url()) })
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname
+    if (/\/(?:[^/]*segmentedDocumentModel[^/]*\.(?:js|mjs)|lark-doc-element\.umd\.min\.document\.js)$/.test(pathname)) segmentRequests.push(pathname)
+  })
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForSelector('.ProseMirror', { timeout: 20000 })
   await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
+  record('[分段] 初始普通文档不下载段模型区块', segmentRequests.length === 0, segmentRequests.join(', '))
 
   await page.evaluate((html) => { window.__larkDoc.getEditor().commands.setContent(html) }, buildContent())
   await page.waitForTimeout(700)
@@ -107,19 +112,34 @@ function buildContent() {
     const editor = facade.getEditor()
     const vm = facade._handle?.nativeHost?.host || facade.getWorkspace().$refs.document
     if (!vm || typeof vm.runSelectionLayout !== 'function' || typeof vm.updateSearch !== 'function') return false
-    const state = { layout: 0, coords: 0 }
+    // 计数点归属：`coords` 是 view.coordsAtPos 的全局次数，`layoutCoords` 只统计
+    // **发生在 runSelectionLayout 这一轮里**的次数。两者必须分开，否则会被宿主
+    // 侧无关测量污染 —— 例如 `editor.commands.focus()` 会走到 tiptap 的 scrollIntoView，
+    // ProseMirror 在 updateStateInner 里自己调一次 coordsAtPos 算滚动位置，
+    // 那一次既不是我们调度的、也省不掉（PM 内部行为）。
+    const state = { layout: 0, coords: 0, layoutCoords: 0 }
+    let inLayout = false
     // 方法在 Vue 2 里是实例自有属性（initMethods 会 bind 到 vm），所以直接改 vm 上的
     // 引用就能被 `scheduleSelectionLayout` 的闭包 `this.runSelectionLayout()` 看到。
     const originalLayout = vm.runSelectionLayout
-    vm.runSelectionLayout = function (...args) { state.layout += 1; return originalLayout.apply(this, args) }
+    vm.runSelectionLayout = function (...args) {
+      state.layout += 1
+      const previous = inLayout
+      inLayout = true
+      try { return originalLayout.apply(this, args) } finally { inLayout = previous }
+    }
     const view = editor.view
     const originalCoords = view.coordsAtPos
-    view.coordsAtPos = function (...args) { state.coords += 1; return originalCoords.apply(this, args) }
+    view.coordsAtPos = function (...args) {
+      state.coords += 1
+      if (inLayout) state.layoutCoords += 1
+      return originalCoords.apply(this, args)
+    }
     const positions = []
     editor.state.doc.descendants((node, pos) => { if (node.isTextblock) positions.push(pos + 1) })
     window.__p7 = {
       editor, vm, state, positions,
-      reset() { state.layout = 0; state.coords = 0 },
+      reset() { state.layout = 0; state.coords = 0; state.layoutCoords = 0 },
       snapshot() {
         const root = document.querySelector('.ProseMirror')
         return root ? { html: root.innerHTML, elements: root.querySelectorAll('*').length, skeleton: [...root.children].map((el) => `${el.tagName.toLowerCase()}:${el.getAttribute('data-type') || ''}`).join(',') } : null
@@ -149,7 +169,8 @@ function buildContent() {
   await page.waitForTimeout(200)
   const single = await page.evaluate(() => ({ ...window.__p7.state }))
   record('[调度] 单次选区更新只做一轮定位', single.layout === 1, `layout=${single.layout}`)
-  record('[调度] 气泡条每轮定位只量 2 次坐标（起止各一）', single.coords === 2, `coordsAtPos=${single.coords}`)
+  record('[调度] 气泡条每轮定位只量 2 次坐标（起止各一）', single.layoutCoords === 2,
+    `本轮定位内=${single.layoutCoords}，全局=${single.coords}（差值来自 focus()→scrollIntoView 的 PM 内部测量）`)
 
   // ---------- 200 次选区变化：同步段不干活，一帧只做一轮 ----------
   await page.evaluate(() => window.__p7.reset())
@@ -168,7 +189,8 @@ function buildContent() {
   await page.waitForTimeout(200)
   const settled = await page.evaluate(() => ({ ...window.__p7.state }))
   record('[调度] 200 次连续选区更新只做 1 轮定位', settled.layout === 1, `layout=${settled.layout}（合并前应为 ${BURST}）`)
-  record('[调度] 200 次连续选区更新只量 2 次坐标', settled.coords === 2, `coordsAtPos=${settled.coords}（合并前应为 ${BURST * 2}）`)
+  record('[调度] 200 次连续选区更新只量 2 次坐标', settled.layoutCoords === 2,
+    `本轮定位内=${settled.layoutCoords}，全局=${settled.coords}（合并前应为 ${BURST * 2}）`)
 
   // ---------- DOM 契约：无新增包裹层 ----------
   const afterBurst = await page.evaluate(() => window.__p7.snapshot())
@@ -188,13 +210,18 @@ function buildContent() {
     if (!root) return { missing: true }
     const expected = vm.bubbleBarPosition(editor.state.selection)
     const rect = root.getBoundingClientRect()
+    const above = expected.above - rect.height - 8
+    const safeTop = vm.bubbleSafeTop()
+    const maxTop = Math.max(8, innerHeight - rect.height - 8)
+    const minTop = Math.min(safeTop, maxTop)
+    const expectedTop = Math.max(minTop, Math.min(above >= minTop ? above : expected.below + 8, maxTop))
     return {
       missing: false,
       visible: vm.bubbleVisible,
       shown: getComputedStyle(root).display !== 'none' && rect.width > 0,
       staleLeft: Math.round(rect.left - expected.left),
-      staleTop: Math.round(rect.top - expected.top),
-      posMatches: Math.round(vm.bubblePosition.left) === Math.round(expected.left) && Math.round(vm.bubblePosition.top) === Math.round(expected.top),
+      staleTop: Math.round(rect.top - expectedTop),
+      posMatches: Math.round(vm.bubblePosition.left) === Math.round(expected.left) && vm.bubblePosition.above === expected.above && vm.bubblePosition.below === expected.below,
     }
   })
   record('[抖动] 气泡条落在最新选区上（不是排队时的过期快照）',
@@ -257,7 +284,6 @@ function buildContent() {
 
   // A bounded large-document fixture, not a 30M pressure run: verify the real
   // Blob Worker protocol and that foreground scrolling pauses background work.
-  record('[分段] 普通文档不加载段模型区块', segmentRequests.length === 0)
   await page.evaluate(() => {
     const NativeWorker = window.Worker
     const editor = window.__p7.editor
@@ -370,8 +396,11 @@ function buildContent() {
     const NativeWorker = window.Worker
     const first = window.__p7.editor.state.doc.firstChild
     const toJSON = first.toJSON
-    const state = window.__p7Background = { serialized: 0, packets: [], done: false, NativeWorker, first, toJSON }
-    first.toJSON = function () { state.serialized += 1; return toJSON.call(this) }
+    const state = window.__p7Background = { serialized: 0, packets: [], scrolls: [], done: false, NativeWorker, first, toJSON }
+    first.toJSON = function () {
+      if (state.task) { state.serialized += 1; state.firstSerializedAt ??= performance.now() }
+      return toJSON.call(this)
+    }
     window.Worker = class extends NativeWorker {
       constructor(...args) {
         super(...args)
@@ -385,13 +414,19 @@ function buildContent() {
   await page.evaluate(() => {
     const state = window.__p7Background
     window.addEventListener('scroll', event => {
-      state.startedByScroll = event.isTrusted
-      state.task = window.__larkDoc._handle.editorController.getSnapshotAsync().then(result => { state.result = result })
-    }, { capture: true, once: true })
+      if (event.isTrusted) state.scrolls.push(performance.now())
+      if (state.task || !event.isTrusted) return
+      state.task = new Promise(resolve => requestAnimationFrame(resolve))
+        .then(() => window.__larkDoc._handle.editorController.getSnapshotAsync())
+        .then(result => { state.result = result })
+    }, { capture: true })
   })
   for (let index = 0; index < 4; index += 1) { await page.mouse.wheel(0, 80); await page.waitForTimeout(25) }
-  const paused = await page.evaluate(() => ({ serialized: window.__p7Background.serialized, trusted: window.__p7Background.startedByScroll }))
-  record('[后台] 连续滚动时快照尚未序列化首块', paused.serialized === 0 && paused.trusted, JSON.stringify(paused))
+  const paused = await page.evaluate(() => {
+    const { serialized, scrolls, firstSerializedAt, task } = window.__p7Background
+    return { serialized, scrolls, firstSerializedAt, started: !!task }
+  })
+  record('[后台] 连续滚动时快照尚未序列化首块', paused.started && paused.serialized === 0 && paused.scrolls.length >= 2, JSON.stringify(paused))
   const snapshot = await page.evaluate(async () => {
     const state = window.__p7Background
     try {
@@ -958,8 +993,19 @@ function buildContent() {
     await window.__larkDoc.setContentAsync('<p>before</p><div data-type="callout" data-emoji="💡"><p>高亮浮层</p></div>' + '<p>filler</p>'.repeat(80) + `<p>${'background'.repeat(60000)}</p>`, { pagedView: true })
   })
   const pagedCallout = page.locator('.ProseMirror [data-type="callout"]').first()
-  await pagedCallout.locator('p').click()
-  await pagedCallout.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 70))
+  await pagedCallout.evaluate(node => node.scrollIntoView({ block: 'center' }))
+  const textPoint = await page.waitForFunction(() => {
+    const paragraph = document.querySelector('.ProseMirror [data-type="callout"] p')
+    if (!paragraph?.firstChild) return null
+    const range = document.createRange()
+    range.selectNodeContents(paragraph)
+    const rect = range.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    return paragraph.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+  })
+  const { x: textX, y: textY } = await textPoint.jsonValue()
+  await page.mouse.click(textX, textY)
+  await page.waitForFunction(() => window.__p7.editor.isActive('callout'))
   const changeCalloutIcon = page.locator('.lark-doc-callout-tools button[aria-label="更换高亮块图标"]')
   await changeCalloutIcon.waitFor({ state: 'visible' })
   const iconBox = await changeCalloutIcon.boundingBox()
@@ -974,11 +1020,17 @@ function buildContent() {
     const api = window.__larkDoc, editor = api.getEditor(), abort = new AbortController()
     api.setContent('<p data-block-id="cancel_before">取消之前的正文</p>')
     const originalDoc = editor.state.doc
-    let original = null
+    let original = null, restored = false
     // Preflight may yield to a native selection transaction. Rollback must
     // restore the exact state immediately before the first owned mutation.
     const captureOriginal = ({ transaction }) => {
       if (!original && transaction.getMeta('larkDocPagedImport')?.phase === 'page') original = editor.state
+    }
+    const view = editor.view, updateState = view.updateState
+    // Observe the exact rollback before unrelated pointer decorations create another state.
+    view.updateState = function (state) {
+      updateState.call(this, state)
+      if (abort.signal.aborted && state === original) restored = true
     }
     editor.on('beforeTransaction', captureOriginal)
     let blocked = false, cancelled = false
@@ -991,9 +1043,9 @@ function buildContent() {
         await new Promise(resolve => setTimeout(resolve, 0))
       } })
     } catch (error) { cancelled = error.name === 'AbortError' }
-    finally { editor.off('beforeTransaction', captureOriginal) }
+    finally { view.updateState = updateState; editor.off('beforeTransaction', captureOriginal) }
     delete window.__p7.asyncHtml
-    return { blocked, cancelled, stateRestored: editor.state === original && editor.state.doc === originalDoc, editable: editor.isEditable }
+    return { blocked, cancelled, stateRestored: restored && editor.state.doc === originalDoc && editor.state.selection.eq(original.selection), editable: editor.isEditable }
   })
   record('[分页导入] 提交中拒绝部分快照，取消完整恢复原state和可编辑性', Object.values(cancelledImport).every(Boolean), JSON.stringify(cancelledImport))
   await page.evaluate(() => window.__larkDoc.setContent('<p>恢复小文档</p>'))

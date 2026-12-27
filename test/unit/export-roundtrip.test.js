@@ -24,8 +24,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   serializeMarkdown,
-  parseMarkdown,
-  htmlToDoc,
   escapeText,
   MD_ESCAPE_CHARS,
   MD_HARD_BREAK,
@@ -39,6 +37,7 @@ import {
   buildNumberingConfig,
   DOCX_BLOCK_SKIP,
 } from '../../src/utils/export/docx.js'
+import { parseMarkdown, htmlToDoc } from '../../src/utils/export/markdown-parse.js'
 import { PRINT_CLASS, printDocument } from '../../src/utils/export/pdf.js'
 import {
   exportMarkdown,
@@ -501,15 +500,55 @@ describe('P6b-04 统一出口：文件名与内容范围', () => {
     expect(result.scope).toBe('')
   })
 
-  it('「仅文本」档丢掉图片（附件类本来就不落盘），「所有内容」档保留', () => {
-    const withImage = doc([para(text('有图')), para({ type: 'image', attrs: { src: 'https://x/a.png', alt: '图' } })])
-    const all = exportMarkdown(withImage, { fileName: 'n', scope: 'all' })
-    const textOnly = exportMarkdown(withImage, { fileName: 'n', scope: 'textOnly' })
-    expect(all.markdown).toContain('![图](https://x/a.png)')
-    expect(textOnly.markdown).not.toContain('![图]')
-    expect(textOnly.markdown).toBe('有图')
-    // 丢图不能反过来改到调用方手上的 doc。
-    expect(withImage.content.length).toBe(2)
+  it('「所有内容」打包真实资源和包内链接；「仅文本」不读取附件', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgAB48oJ+gAAAABJRU5ErkJggg=='
+    const cell = (...content) => ({ type: 'tableCell', content })
+    const withMedia = doc([para(text('有图')), { type: 'image', attrs: { src: `data:image/png;base64,${png}`, alt: '图' } },
+      { type: 'table', content: [{ type: 'tableRow', content: [{ ...cell(para(text('表头'))), attrs: { colspan: 2 } }] },
+        { type: 'tableRow', content: [cell(para(text('正文'))), cell({ type: 'fileBlock', attrs: { token: 'file-one', name: '../周报 (一).pdf' } })] }] }])
+    let reads = 0
+    const assets = { getContent: async ({ onChunk, assetId }) => {
+      reads += 1
+      expect(assetId).toBe('file-one')
+      onChunk(new TextEncoder().encode('%PDF-1.4'))
+      return { status: 'completed', mimeType: 'application/pdf' }
+    } }
+    const textOnly = exportMarkdown(withMedia, { fileName: 'n', scope: 'textOnly', assets })
+    expect(textOnly.markdown).toContain('有图')
+    expect(textOnly.markdown).not.toContain('周报')
+    expect(reads).toBe(0)
+    const all = await exportMarkdown(withMedia, { fileName: 'n', scope: 'all', assets })
+    expect(all.fileName).toBe('n.zip')
+    const buffer = await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsArrayBuffer(all.blob) })
+    const zip = await JSZip.loadAsync(new Uint8Array(buffer))
+    const markdown = await zip.file('n.md').async('string')
+    const links = [...markdown.matchAll(/\]\(\.\/([^\s)]+)\)/g)].map(match => decodeURIComponent(match[1]))
+    expect(links).toHaveLength(2)
+    expect(await zip.file(links[0]).async('base64')).toBe(png)
+    expect(await zip.file(links[1]).async('string')).toBe('%PDF-1.4')
+    expect(withMedia.content[1].attrs.src).toContain('data:image')
+  })
+
+  it('资源拒绝或导出过程中撤权时不落盘 ZIP', async () => {
+    anchorClickCalls = 0
+    const withFile = doc([{ type: 'fileBlock', attrs: { token: 'file-one', name: '附件.pdf' } }])
+    const deny = { getContent: async () => { throw new Error('Forbidden') } }
+    await expect(exportMarkdown(withFile, { scope: 'all', assets: deny })).rejects.toThrow('Forbidden')
+    let allowed = true
+    const revoked = { getContent: async ({ onChunk }) => { allowed = false; onChunk(Uint8Array.of(1)) } }
+    await expect(exportMarkdown(withFile, { scope: 'all', assets: revoked, shouldDownload: () => allowed })).rejects.toThrow('导出条件已改变')
+    expect(anchorClickCalls).toBe(0)
+  })
+
+  it('无受控资源身份的 Markdown 附件链接不携带会话凭据', async () => {
+    const fetch = globalThis.fetch
+    const requests = []
+    globalThis.fetch = async (url, options) => { requests.push([url, options]); return new Response('文件') }
+    try {
+      const source = doc([{ type: 'fileBlock', attrs: { src: '/public/file.txt', name: 'file.txt' } }])
+      expect((await exportMarkdown(source, { scope: 'all' })).fileName).toBe('document.zip')
+      expect(requests).toEqual([['/public/file.txt', expect.objectContaining({ credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' })]])
+    } finally { globalThis.fetch = fetch }
   })
 
   it('导出 Word：返回 Blob 与文件名，没有图片时不产生失败清单', async () => {
@@ -543,33 +582,31 @@ describe('P6b-04 统一出口：文件名与内容范围', () => {
 
   it('导出 PDF：有根时打标记 → afterprint 清理 → scope 原样返回', () => {
     const sibling = window.document.createElement('div')
+    const wrapper = window.document.createElement('div')
+    const hostControl = window.document.createElement('button')
     const root = window.document.createElement('div')
     root.innerHTML = '<h2>标题</h2><table><tr><td>1</td></tr></table>'
     window.document.body.appendChild(sibling)
-    const host = window.document.createElement('main')
-    const toolbar = window.document.createElement('nav')
-    host.append(toolbar, root)
-    window.document.body.appendChild(host)
+    wrapper.append(root, hostControl)
+    window.document.body.appendChild(wrapper)
 
     const result = exportPdf(root, { scope: 'contentOnly' })
     expect(result.ok).toBe(true)
     expect(result.scope).toBe('contentOnly')
     expect(root.classList.contains(PRINT_CLASS.root)).toBe(true)
     expect(sibling.classList.contains(PRINT_CLASS.hidden)).toBe(true)
-    expect(toolbar.classList.contains(PRINT_CLASS.hidden)).toBe(true)
-    expect(host.classList.contains(PRINT_CLASS.path)).toBe(true)
+    expect(hostControl.classList.contains(PRINT_CLASS.hidden)).toBe(true)
     expect(root.querySelector('table').classList.contains(PRINT_CLASS.avoidBreak)).toBe(true)
     expect(root.querySelector('h2').classList.contains(PRINT_CLASS.keepWithNext)).toBe(true)
 
-    window.dispatchEvent(new window.Event('afterprint'))
+    result.cleanup()
     expect(root.classList.contains(PRINT_CLASS.root)).toBe(false)
     expect(sibling.classList.contains(PRINT_CLASS.hidden)).toBe(false)
-    expect(toolbar.classList.contains(PRINT_CLASS.hidden)).toBe(false)
-    expect(host.classList.contains(PRINT_CLASS.path)).toBe(false)
+    expect(hostControl.classList.contains(PRINT_CLASS.hidden)).toBe(false)
     expect(root.querySelector('table').classList.contains(PRINT_CLASS.avoidBreak)).toBe(false)
     expect(root.querySelector('h2').classList.contains(PRINT_CLASS.keepWithNext)).toBe(false)
 
-    host.remove()
+    wrapper.remove()
     sibling.remove()
   })
 

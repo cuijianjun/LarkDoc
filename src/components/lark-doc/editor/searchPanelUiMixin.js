@@ -23,7 +23,10 @@ export default {
           onReplacement: (event) => this.setReplacement(event.target.value),
           onNext: (step) => this.nextMatch(step),
           onReplace: (all) => this.replace(all),
-          onClose: () => { this.closeSearch(); this.editor.view.focus() },
+          onClose: () => {
+            this.closeSearch()
+            if (!this.versionPreviewPageId) this.editor.view.focus()
+          },
           onPosition: (pos) => this.setSearchPanelPos(pos),
         },
       }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } })
@@ -31,9 +34,13 @@ export default {
     },
     buildSearchPanelState() {
       const total = this.searchMatches.length
+      const blockedCount = this.searchTitleMatches.length
       const pos = this.searchPanelPos
       const style = {}
-      if (pos) { style.left = `${pos.left}px`; style.top = `${pos.top}px` }
+      if (pos) {
+        style.left = `min(${pos.left}px, var(--ld-search-max-left, 100vw))`
+        style.top = `${pos.top}px`
+      }
       return {
         open: !!this.searchOpen && this.featureEnabled('search'),
         isReplace: this.searchTab === 'replace',
@@ -42,8 +49,12 @@ export default {
         query: this.searchQuery,
         replacement: this.replacement,
         counterText: `${total ? this.searchIndex + 1 : 0} / ${total}`,
-        readonly: this.effectiveReadonly,
+        readonly: this.effectiveReadonly || !!this.versionPreviewPageId,
+        findOnly: !!this.versionPreviewPageId,
         hasMatches: !!total,
+        blockedCount,
+        allBlocked: total === blockedCount,
+        currentBlocked: this.searchMatches[this.searchIndex]?.title === true,
       }
     },
     refreshSearchPanel() {

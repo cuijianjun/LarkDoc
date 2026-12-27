@@ -8,9 +8,10 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_POLICY, E_POLICY_KEEP_AUTO, E_SNAPSHOT_AUTHOR, E_SNAPSHOT_BLOCK_COUNT,
   E_SNAPSHOT_CREATED_AT, E_SNAPSHOT_JSON_NOT_ALLOWED, E_SNAPSHOT_KIND, E_SNAPSHOT_LABEL,
-  E_SNAPSHOT_PAYLOAD_MISSING, E_SNAPSHOT_SIZE_MISMATCH, E_VERSION_EVICTED, E_VERSION_NOT_FOUND,
+  E_SNAPSHOT_PAYLOAD_MISSING, E_SNAPSHOT_SIZE_MISMATCH, E_VERSION_DELETED, E_VERSION_EVICTED,
+  E_VERSION_GONE, E_VERSION_NOT_FOUND,
   SNAPSHOT_LABEL_MAX, createMemoryVersioningProvider, createRestoreRecord, createSnapshot,
-  diffSummary, normalizeSnapshot, projectionMetrics, pruneSnapshots,
+  diffSummary, normalizeSnapshot, projectionMetrics, pruneSnapshots, snapshotKindFromPurpose,
 } from '../../src/core/versioning/index'
 // 契约真源：内存实现必须过这一关，否则就是「看起来能用、换远端就缺方法」。
 import { VERSIONING_METHODS, createVersioningProvider } from '../../src/providers/versioning'
@@ -85,12 +86,32 @@ describe('快照模型 · 读路径宽容', () => {
     expect(normalizeSnapshot({ blockCount: 7 }).blockCount).toBe(7)
   })
 
-  it('元信息形状固定为九个字段，二进制不进列表', () => {
+  it('元信息形状固定为十个字段，二进制不进列表', () => {
     const meta = normalizeSnapshot(createSnapshot(input()))
     expect(Object.keys(meta).sort()).toEqual([
-      'author', 'blockCount', 'createdAt', 'documentId', 'id', 'kind', 'label', 'pinned', 'sizeBytes',
+      'author', 'blockCount', 'createdAt', 'documentId', 'groupId', 'id', 'kind', 'label', 'pinned', 'sizeBytes',
     ].sort())
     expect(meta.payload).toBeUndefined()
+    // 缺省 `groupId` 是空串 = 这一条自成一组（不做时间聚类，009 C4）。
+    expect(meta.groupId).toBe('')
+  })
+
+  it('groupId 读路径原样透传（非字符串按缺省空串，不猜）', () => {
+    expect(normalizeSnapshot({ groupId: 'g-20480' }).groupId).toBe('g-20480')
+    expect(normalizeSnapshot({ groupId: 20480 }).groupId).toBe('')
+    expect(normalizeSnapshot({}).groupId).toBe('')
+  })
+
+  it('purpose → kind 只做词表翻译：恢复相关两种都算 restore，其余归 manual', () => {
+    expect(snapshotKindFromPurpose('auto')).toBe('auto')
+    expect(snapshotKindFromPurpose('manual')).toBe('manual')
+    expect(snapshotKindFromPurpose('pre_restore')).toBe('restore')
+    expect(snapshotKindFromPurpose('post_restore')).toBe('restore')
+    // 审批流产生的是持久版本，按 manual 永久保留，不新开第四分类。
+    expect(snapshotKindFromPurpose('approval')).toBe('manual')
+    // 未知值同 `normalizeSnapshot`：宁可不删，绝不当 auto 淘汰掉。
+    expect(snapshotKindFromPurpose('weird')).toBe('manual')
+    expect(snapshotKindFromPurpose(undefined)).toBe('manual')
   })
 })
 
@@ -356,6 +377,22 @@ describe('内存 versioning Provider', () => {
     expect(await codeOf(() => provider.get('nope'))).toBe(E_VERSION_NOT_FOUND)
   })
 
+  it('rename 只换名字：id / 时间 / 正文 / 链上顺序全不动，校验口径同 createSnapshot', async () => {
+    const { provider } = makeProvider()
+    const first = await provider.createSnapshot({ documentId: 'doc-1', kind: 'manual', label: '旧名字', payload: bytes(3, 6) })
+    await provider.createSnapshot({ documentId: 'doc-1', kind: 'auto', payload: bytes(2) })
+    const renamed = await provider.rename(first.id, '新名字')
+    expect(renamed.label).toBe('新名字')
+    expect(renamed.id).toBe(first.id)
+    expect(renamed.createdAt).toBe(first.createdAt)
+    expect(Array.from((await provider.get(first.id)).payload)).toEqual([6, 6, 6])
+    expect((await provider.list({ documentId: 'doc-1' })).map((item) => item.id)).toEqual(['v2', 'v1'])
+    expect((await provider.list({ documentId: 'doc-1' }))[1].label).toBe('新名字')
+    expect(await codeOf(() => provider.rename(first.id, 'x'.repeat(SNAPSHOT_LABEL_MAX + 1)))).toBe(E_SNAPSHOT_LABEL)
+    expect(await codeOf(() => provider.rename(first.id, 42))).toBe(E_SNAPSHOT_LABEL)
+    expect(await codeOf(() => provider.rename('nope', '名字'))).toBe(E_VERSION_NOT_FOUND)
+  })
+
   it('restore 新建版本，原版本仍在链上（只增不减）', async () => {
     const { provider } = makeProvider()
     const original = await provider.createSnapshot({ documentId: 'doc-1', kind: 'auto', payload: bytes(5, 2), blockCount: 3 })
@@ -395,5 +432,22 @@ describe('内存 versioning Provider', () => {
     const pruned = provider.prune({ keepAuto: 1 })
     expect(pruned.kept.map((item) => item.id).sort()).toEqual([latest.id, restored.id].sort())
     expect(pruned.dropped).toHaveLength(1)
+  })
+
+  it('支持删除进版本回收站、恢复和不可逆彻底删除', async () => {
+    const { provider } = makeProvider()
+    const first = await provider.createSnapshot({ documentId: 'doc-1', kind: 'manual', payload: bytes(2) })
+    const second = await provider.createSnapshot({ documentId: 'doc-1', kind: 'manual', payload: bytes(2) })
+    await expect(provider.remove(first.id)).resolves.toMatchObject({ id: first.id, deleted: true })
+    await expect(provider.get(first.id)).rejects.toMatchObject({ code: E_VERSION_DELETED })
+    await expect(provider.restore(first.id)).rejects.toMatchObject({ code: E_VERSION_DELETED })
+    await expect(provider.listDeleted({ documentId: 'doc-1' })).resolves.toMatchObject([{ id: first.id, deleted: true }])
+    await expect(provider.restoreDeleted(first.id)).resolves.toMatchObject({ id: first.id, deleted: false })
+    await expect(provider.get(first.id)).resolves.toMatchObject({ id: first.id })
+    await expect(provider.remove(second.id)).resolves.toMatchObject({ id: second.id, deleted: true })
+    await expect(provider.purge(second.id)).resolves.toMatchObject({ id: second.id, purged: true })
+    await expect(provider.listDeleted()).resolves.toEqual([])
+    await expect(provider.get(second.id)).rejects.toMatchObject({ code: E_VERSION_GONE })
+    await expect(provider.restore(second.id)).rejects.toMatchObject({ code: E_VERSION_GONE })
   })
 })

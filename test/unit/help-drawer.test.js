@@ -13,7 +13,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   SHORTCUT_GROUPS, MARKDOWN_GROUPS, DRAWER_GROUPS, HELP_MENU_ITEMS,
 } from '../../src/ui/shortcutGroups'
@@ -21,7 +21,11 @@ import overlayDismissMixin from '../../src/components/lark-doc/editor/overlayDis
 import viewModesMixin from '../../src/components/lark-doc/editor/viewModesMixin'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const css = fs.readFileSync(path.join(root, 'src/components/lark-doc/lark-doc.css'), 'utf8')
+// 浮层样式已抽到 deferred-ui.css（由 src/features/ui.js 加载）；测试须把两份都读进来。
+const css = [
+  fs.readFileSync(path.join(root, 'src/components/lark-doc/lark-doc.css'), 'utf8'),
+  fs.readFileSync(path.join(root, 'src/styles/deferred-ui.css'), 'utf8'),
+].join('\n')
 // 阶段 5 批次 4：`HelpDialog.vue` 已删除，抽屉 DOM 由 `src/ui/dialogs.js` 的
 // `createHelpDrawer` 产出；这里守的是同一批结构口径（盒子仍是抽屉外壳、仍是 314 宽右贴边）。
 const dialog = fs.readFileSync(path.join(root, 'src/ui/dialogs.js'), 'utf8')
@@ -185,6 +189,26 @@ function createEd() {
 }
 
 describe('P4-06 快捷键抽屉入口（07 §9 第 426 行）', () => {
+  it('013 ⌘J 仅在本编辑器内且搜索可用时接管，避开输入法和对齐快捷键', () => {
+    const ed = createEd(), target = { nodeType: 1 }
+    ed.$refs = { root: { contains: node => node === target } }
+    const openWorkspaceSearch = vi.fn(() => true)
+    ed._topBarUi = { openWorkspaceSearch }
+    const run = opts => {
+      const event = keyEvent('j', { target, metaKey: true, ...opts })
+      ed.onWindowKeydown(event)
+      return event.prevented
+    }
+    for (const opts of [{ target: { nodeType: 1 } }, { shiftKey: true }, { isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) {
+      expect(run(opts)).toBeFalsy()
+    }
+    expect(openWorkspaceSearch).not.toHaveBeenCalled()
+    expect(run({})).toBe(true)
+    expect(openWorkspaceSearch).toHaveBeenCalledWith(false, target)
+    openWorkspaceSearch.mockReturnValue(false)
+    expect(run({})).toBeFalsy()
+  })
+
   it('⌘ + / 开抽屉，且 preventDefault 拦掉 Firefox 原生「快速查找」', () => {
     const ed = createEd()
     const event = keyEvent('/', { metaKey: true })
@@ -251,10 +275,17 @@ describe('P4-06 抽屉与圆钮规格（04 §3.5 实测像素）', () => {
     expect(mask).toContain('position: fixed')
     expect(mask).toContain('inset: 0')
     expect(mask).toContain('justify-content: flex-end')
-    expect(mask).toContain('z-index: 100')
+    expect(mask).toContain('z-index: var(--ld-layer-modal, 1100)')
     const drawer = ruleFor('.lark-doc .lark-doc-drawer')
     expect(drawer).toContain('width: 314px')
     expect(drawer).toContain('height: 100%')
+  })
+
+  it('紧凑顶栏下方的抽屉让出文档点击，层级低于顶栏浮层', () => {
+    const dock = ruleFor('.lark-doc .lark-doc-drawer-mask.is-docked')
+    expect(dock).toContain('z-index: var(--ld-layer-context-panel)')
+    expect(dock).toContain('pointer-events: none')
+    expect(ruleFor('.lark-doc .lark-doc-drawer-mask.is-docked > .lark-doc-drawer')).toContain('pointer-events: auto')
   })
 
   it('04 未规定遮罩 ⇒ 遮罩必须是透明的（不画飞书没有的暗色蒙版）', () => {
@@ -281,6 +312,12 @@ describe('P4-06 抽屉与圆钮规格（04 §3.5 实测像素）', () => {
     expect(row).toContain('display: flex')
     expect(row).toContain('justify-content: space-between')
     expect(ruleFor('.lark-doc .lark-doc-kbd-key')).toContain('white-space: nowrap')
+  })
+
+  it('140 飞书帮助菜单右对齐，左右浮钮按侧评轨道偏移', () => {
+    const theme = fs.readFileSync(path.join(root, 'src/components/lark-doc/theme-preset-feishu.css'), 'utf8')
+    expect(theme).toMatch(/\.lark-doc-help-menu \{\s*right: 0;\s*bottom: calc\(100% \+ 4px\)/)
+    for (const right of [38, 81]) expect(theme).toContain('calc(var(--ld-comment-rail-right, 0px) + ' + right + 'px)')
   })
 
   it('圆钮 36×36 / 圆形 / shadow 走 --shadow-fab 映射的 token / 层级 60', () => {
@@ -311,7 +348,9 @@ describe('P4-06 抽屉与圆钮规格（04 §3.5 实测像素）', () => {
   it('P4-06 新增样式零字面色（全部走 token / var）', () => {
     const start = css.indexOf('P4-06 · 快捷键抽屉')
     expect(start).toBeGreaterThan(0)
-    const section = css.slice(start)
+    // 只取「快捷键抽屉 + 圆钮」这一节，避免把后续分节注释里的 #1456F0 误判为字面色。
+    const end = css.indexOf('P4-06 · 文档三态模式', start)
+    const section = css.slice(start, end > start ? end : undefined)
     expect(section).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     // 只否定「把 white 当颜色值」（white-space: nowrap 是正常写法，不能误伤）。
     expect(section).not.toMatch(/:\s*white\b/)

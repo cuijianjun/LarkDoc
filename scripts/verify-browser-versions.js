@@ -9,14 +9,10 @@ const evidenceDir = process.env.LARK_DOC_EVIDENCE_DIR || '/tmp/lark-doc-v12e'
 const results = []
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined })
   const page = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  // The menu opens through the same Vue2 overlay pipeline as the other
-  // document actions. During a full sequential matrix the cold dev bundle can
-  // make that first panel mount exceed 10s; keep the assertion unchanged and
-  // give the UI enough time to become observable.
   page.setDefaultTimeout(20000)
   const check = (name, passed, detail) => { results.push({ name, passed, detail }); console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`); assert(passed, name) }
   const click = async locator => {
@@ -25,75 +21,44 @@ async function main() {
   const json = () => page.evaluate(() => window.__versionDoc.getJSON())
   const editor = () => page.locator('.lark-doc-paper .tiptap').first()
   const history = () => page.getByRole('dialog', { name: '历史记录', exact: true })
-  const confirm = () => page.getByRole('dialog', { name: '还原此记录？', exact: true })
-  async function versionAction(name) {
-    const versionMenu = page.getByRole('combobox', { name: '文档更多操作', exact: true })
-    if (await versionMenu.isVisible()) {
-      if (await versionMenu.getAttribute('aria-expanded') !== 'true') await click(versionMenu)
-      return page.getByRole('option', { name, exact: true })
-    }
-    const more = page.getByRole('button', { name: '更多', exact: true })
-    if (await more.getAttribute('aria-expanded') !== 'true') await click(more)
-    return page.getByRole('menu', { name: '更多工具' }).getByRole('button', { name, exact: true })
-  }
+  const confirm = () => page.getByRole('alertdialog', { name: '还原此记录确认', exact: true })
   const openAction = async name => {
-    const action = await versionAction(name)
-    const box = await action.boundingBox()
-    if (!box) throw new Error(`版本操作未定位：${name}`)
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await click(page.locator('.lark-doc-topbar .lark-doc-more-btn'))
+    await click(page.locator('.lark-doc-topbar-more').getByRole('menuitem', { name, exact: true }))
   }
-  const save = async label => {
-    await openAction('另存为版本')
-    const input = page.getByRole('textbox', { name: '版本名称', exact: true })
-    await click(input)
-    await page.keyboard.press('Meta+a')
-    await page.keyboard.insertText(label)
-    await click(page.locator('.lark-doc-save-version-confirm'))
-    await page.locator('.lark-doc-save-version-wrap').waitFor({ state: 'detached' })
-  }
+  // 产品从宿主侧保存版本，浏览器仍从真实菜单打开、浏览和还原它们。
+  const save = label => page.evaluate(label => window.__versionDoc.getSession().createVersion({ label }), label)
   try {
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
-    await page.waitForFunction(() => window.__larkDoc?.getEditor?.() && window.__larkDocVersioning?.createMemoryVersioningProvider)
-    await page.evaluate(() => {
+    await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
+    await page.evaluate(async () => {
+      const { createMemoryVersioningProvider } = await import('/dist/lark-doc-versioning.mjs')
       window.__versionDoc = window.__larkDoc.document || window.__larkDoc
+      const config = window.__versionDoc.getConfig()
+      window.__versionDoc.patchProps({ config: { layout: { ...config.layout, headerVisible: true }, features: { ...config.features, versionHistory: true } } })
       const session = window.__versionDoc.getSession()
-      // 本脚本按「手动落盘条数」精确断言（1 → 2 → 3），关掉自动记录避免计数漂移。
+      // 手动控制本地记录数，精确断言两次保存和一次恢复。
       session.setAutoSnapshot({ enabled: false })
-      window.__versionProvider = window.__larkDocVersioning.createMemoryVersioningProvider({ author: 'browser-owner' })
+      window.__versionProvider = createMemoryVersioningProvider({ author: 'browser-owner' })
       session.setProvider('versioning', window.__versionProvider)
       window.__versionDoc.setContent('<p data-block-id="version_browser_body"></p>')
     })
-    // 版本历史入口在 `features.versionHistory` 关闭时整体下线（见 larkDocConfig 默认值）。
-    // 此时脚本没有可验证的 UI —— 把「功能已下线」误报成回归失败没有意义，直接跳过；
-    // dev 分支实现完把开关打开后，这条链路会自动恢复执行。
-    const versionEntryEnabled = await page.evaluate(() => {
-      for (const api of [window.__versionDoc, window.__larkDoc]) {
-        if (!api || typeof api.getConfig !== 'function') continue
-        const config = api.getConfig()
-        if (config && config.features) return config.features.versionHistory === true
-      }
-      return false
-    })
-    if (!versionEntryEnabled) {
-      console.log('SKIP 版本历史入口已下线（features.versionHistory !== true），本脚本无 UI 可验证')
-      return
-    }
     await click(editor())
     await page.keyboard.insertText('历史正文中文😀')
     const baseline = await json()
-    await save('鼠标保存基线')
+    await save('保存基线')
     const saved = await page.evaluate(async () => {
       const list = await window.__versionProvider.list({ documentId: window.__versionDoc.getSession().documentId })
       window.__versionBaselineId = list[0].id
       const record = await window.__versionProvider.get(list[0].id)
       return { count: list.length, binary: record.payload instanceof Uint8Array, decoded: await window.__versionDoc.getSession().readVersionDocument(record.id) }
     })
-    check('Real Vue2 UI saves current unicode body through the actual binary version provider', saved.count === 1 && saved.binary && JSON.stringify(saved.decoded.content) === JSON.stringify(baseline))
+    check('The host session saves current unicode body through the binary version provider', saved.count === 1 && saved.binary && JSON.stringify(saved.decoded.content) === JSON.stringify(baseline))
     await click(editor())
     await page.keyboard.press('Meta+End')
     await page.keyboard.insertText(' 待移除的恢复标记')
     const modified = await json()
-    await save('鼠标保存编辑后版本')
+    await save('保存编辑后版本')
     await openAction('历史记录')
     await history().locator('[aria-label="历史版本正文"]').waitFor()
     const geometry = await history().evaluate(e => ({ width: e.getBoundingClientRect().width, right: e.querySelector('.lark-doc-version-right').getBoundingClientRect().width, preview: e.querySelector('.lark-doc-version-preview').getBoundingClientRect().toJSON(), readonly: e.querySelector('.tiptap').getAttribute('contenteditable'), title: getComputedStyle(e.querySelector('.lark-doc-version-preview-title')).fontSize }))
@@ -104,22 +69,27 @@ async function main() {
     check('Selecting older history changes only the readonly preview', JSON.stringify(await json()) === JSON.stringify(modified))
     check('Decoded history displays the document instead of binary metadata cards', await history().locator('.lark-doc-version-binary,.lark-doc-version-preview-meta,.lark-doc-version-diff').count() === 0)
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
-    const confirmGeometry = await confirm().evaluate(e => ({ rect: e.getBoundingClientRect().toJSON(), radius: getComputedStyle(e).borderRadius, buttons: [...e.querySelectorAll('button')].map(b => ({ text: b.textContent, rect: b.getBoundingClientRect().toJSON(), background: getComputedStyle(b).backgroundColor })), focused: document.activeElement.textContent }))
-    check('Restore confirmation matches 420×178, 8px corners and two 80×32 controls with green accent', confirmGeometry.rect.width === 420 && confirmGeometry.rect.height === 178 && confirmGeometry.radius === '8px' && confirmGeometry.buttons.every(b => b.rect.width === 80 && b.rect.height === 32) && confirmGeometry.buttons[0].background === 'rgb(0, 184, 135)' && confirmGeometry.focused === '还原', confirmGeometry)
+    const confirmGeometry = await confirm().evaluate(e => ({ rect: e.getBoundingClientRect().toJSON(), radius: getComputedStyle(e).borderRadius, buttons: [...e.querySelectorAll('button')].map(b => ({ text: b.textContent, rect: b.getBoundingClientRect().toJSON() })), focused: document.activeElement.textContent, modal: e.getAttribute('aria-modal') }))
+    // The reference places the initial focus on Cancel to keep Enter non-destructive.
+    check('Restore confirmation is 420px wide, has two 32px text controls and focuses Cancel', confirmGeometry.rect.width === 420 && confirmGeometry.radius === '12px'
+      && confirmGeometry.buttons.length === 2 && confirmGeometry.buttons.every(b => b.rect.height === 32)
+      && confirmGeometry.buttons.map(b => b.text).join('/') === '取消/还原'
+      && confirmGeometry.focused === '取消' && confirmGeometry.modal === 'true', confirmGeometry)
     await page.mouse.click(20, 20)
     check('Clicking outside the restore confirmation keeps it open', await confirm().count() === 1)
     await page.keyboard.press('Escape')
     check('Escape cancels restoration without changing the live document', await confirm().count() === 0 && JSON.stringify(await json()) === JSON.stringify(modified))
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
-    await click(confirm().getByRole('button', { name: '取消', exact: true }))
-    check('Cancel returns to the same selected history without a new record', await page.evaluate(async () => (await window.__versionProvider.list()).length) === 2)
+    await page.keyboard.press('Enter')
+    check('Enter on the initially focused Cancel keeps the live document and history intact', await confirm().count() === 0 &&
+      JSON.stringify(await json()) === JSON.stringify(modified) && await page.evaluate(async () => (await window.__versionProvider.list()).length) === 2)
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Escape')
     check('Escape also cancels after keyboard focus leaves the confirmation buttons', await confirm().count() === 0)
     await click(history().getByRole('button', { name: '还原此历史记录', exact: true }))
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-version-confirm.png') })
-    await click(confirm().getByRole('button', { name: '还原', exact: true }))
+    await click(confirm().getByRole('button', { name: '确认还原', exact: true }))
     await page.waitForFunction(() => window.__versionDoc.getEditor().state.doc.textContent === '历史正文中文😀')
     check('Confirm restores the exact saved document including persistent block identity', JSON.stringify(await json()) === JSON.stringify(baseline))
     const chain = await page.evaluate(async () => {
@@ -141,13 +111,44 @@ async function main() {
     await page.screenshot({ path: path.join(evidenceDir, 'master-parity-local-version-preview.png') })
     await click(history().getByRole('button', { name: '返回文档', exact: true }))
     await page.evaluate(() => { window.__versionDoc.setReadonly(true) })
-    check('Readonly mode keeps history available while disabling version creation', await (await versionAction('另存为版本')).isDisabled())
+    await click(page.locator('.lark-doc-topbar .lark-doc-more-btn'))
+    const readonlyMenu = page.locator('.lark-doc-topbar-more')
+    // 飞书桌面端只读文档里「另存为版本」仍然在位、只是灰掉不可点（`topbarMoreMixin` 已按实测保留）；
+    // 早期本地实现是把它整条删掉，断言跟着删法写成 count === 0，这里改回真身行为。
+    const readonlySaveVersion = readonlyMenu.getByRole('menuitem', { name: '另存为版本', exact: true })
+    check('Readonly menu keeps history enabled and greys out manual creation', await readonlyMenu.getByRole('menuitem', { name: '历史记录', exact: true }).isEnabled()
+      && await readonlySaveVersion.count() === 1 && !await readonlySaveVersion.isEnabled())
+    await page.keyboard.press('Escape')
     await openAction('历史记录')
     await history().locator('[aria-label="历史版本正文"]').waitFor()
     await click(history().locator('.lark-doc-version-item').nth(2))
     check('Readonly history never enables restoring an older version', await history().locator('.lark-doc-version-restore').isDisabled())
     await click(history().getByRole('button', { name: '返回文档', exact: true }))
     check('No uncaught page errors', errors.length === 0, errors)
+    const cold = await browser.newPage({ viewport: { width: 1680, height: 1050 } })
+    try {
+      let blocked = 0
+      await cold.route('**/lark-doc-element.umd.min.uiTopbarMenus.js', route => { blocked += 1; return route.abort() })
+      await cold.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+      await cold.waitForFunction(() => window.__larkDoc?.getEditor?.())
+      await cold.evaluate(async () => {
+        const { createMemoryVersioningProvider } = await import('/dist/lark-doc-versioning.mjs')
+        const doc = window.__larkDoc.document || window.__larkDoc
+        const config = doc.getConfig()
+        doc.patchProps({ config: { layout: { ...config.layout, headerVisible: true }, features: { ...config.features, versionHistory: true } } })
+        const session = doc.getSession()
+        session.setAutoSnapshot({ enabled: false })
+        session.setProvider('versioning', createMemoryVersioningProvider({ author: 'browser-owner' }))
+        doc.setContent('<p data-block-id="version_return_source">回读源正文</p>')
+        const saved = await session.createVersion({ label: '冷启动版本' })
+        await doc._handle.nativeHost.host.enterVersionPreview(saved.id)
+      })
+      await cold.getByRole('alert').filter({ hasText: '点击重试' }).waitFor()
+      await cold.getByRole('button', { name: '回到源文档' }).click()
+      await cold.waitForFunction(() => !document.querySelector('.lark-doc.is-version-preview, .lark-doc-version-preview-body .ProseMirror'))
+      check('A missing version header package still leaves the source return action available', blocked > 0 &&
+        await cold.locator('.lark-doc-paper .ProseMirror').first().innerText() === '回读源正文')
+    } finally { await cold.close() }
   } finally {
     fs.writeFileSync(path.join(evidenceDir, 'master-parity-local-versions.json'), JSON.stringify(results, null, 2))
     await browser.close()

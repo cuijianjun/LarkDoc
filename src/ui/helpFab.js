@@ -14,7 +14,7 @@
  * 2. **`aria-expanded` 永远存在**，取值 `'true'` / `'false'`。别改成
  *    「开着才输出属性」：读屏与断言都按 `'false'` 这个字符串判。
  * 3. **12px 缝隙不能闪**：菜单底边在圆钮顶边上方 12px（`bottom: calc(100% + 12px)`），
- *    指针从这里过会先触发 `wrap` 的 `mouseleave`。160ms 抖动窗口内不关，与二级子菜单
+ *    指针从这里过会先触发 `wrap` 的 `mouseleave`。默认档 160ms 抖动窗口内不关，飞书档保持到外点，与二级子菜单
  *    同口径（07 §9）。这是本组件最容易被「顺手优化」掉的一行，改 0ms 就是回归。
  * 4. **落点策略不在本模块**：5 项里只有「快捷键」在项目内有对应界面，其余 4 项是
  *    飞书的外部服务入口。本模块只做「收起菜单 → 把 item 交给 `onRun`」，点哪个有
@@ -24,13 +24,13 @@
  * 结构（与 SFC 逐字段一致，注释里的注释也照抄）：
  *   div.lark-doc-help-fab-wrap
  *     button.lark-doc-help-fab[type=button][aria-label=帮助][aria-haspopup=menu][aria-expanded]
- *       "?"（文本，不是图标）
+ *       span.lark-doc-icon（16×16）
  *     div.lark-doc-help-menu[role=menu][aria-label=帮助菜单]        ← v-if
  *       button.lark-doc-help-menu-item[type=button][role=menuitem]  ← ×5
  *         span.lark-doc-icon（16×16）+ span{label}
  */
 import { mountNode, setAttr, syncChildren } from './dom'
-import { iconNode } from './icon'
+import { iconNode, setIcon } from './icon'
 import { HELP_MENU_ITEMS } from './helpMenuItems'
 
 /** 移开多久才真正收起（ms）。07 §9：与二级子菜单同口径的 160ms 抖动窗口。 */
@@ -57,7 +57,8 @@ function itemsSignature(items) {
 export function createHelpFab({ host, handlers, items } = {}) {
   const call = handlerCaller(handlers || {})
   // 开关与定时器是本模块私有的（见文件头：不抬进 Vue 状态）
-  let open = false
+  const feishu = () => !!host?.closest('.lark-doc[data-theme-preset="feishu"]')
+  let open = false, disposed = false
   let timer = null
   let menuItems = Array.isArray(items) && items.length ? items.slice() : HELP_MENU_ITEMS
   let signature = ''
@@ -71,7 +72,9 @@ export function createHelpFab({ host, handlers, items } = {}) {
   button.setAttribute('aria-haspopup', 'menu')
   // 初值先写上：`render()` 每次都写，这里只是让「首帧前就被读到」时也有值
   button.setAttribute('aria-expanded', 'false')
-  button.textContent = '?'
+  const helpIcon = iconNode('menu-help', 16)
+  helpIcon.setAttribute('aria-hidden', 'true')
+  button.appendChild(helpIcon)
 
   // —— 菜单容器 ——
   const menu = document.createElement('div')
@@ -104,7 +107,9 @@ export function createHelpFab({ host, handlers, items } = {}) {
       label.textContent = item.label
       node.appendChild(label)
       // 闭包抓 `item` 本身：`run` 只关心「哪一项」，不看 hover 状态
-      node.addEventListener('click', () => run(item))
+      node.addEventListener('click', () => {
+        if (open && menu.contains(node) && (item.id !== 'upload-log' || !feishu())) run(item)
+      })
       return node
     })
     syncChildren(menu, itemNodes.map((node) => ({ node, on: true })))
@@ -112,56 +117,52 @@ export function createHelpFab({ host, handlers, items } = {}) {
 
   function render() {
     setAttr(button, 'aria-expanded', open ? 'true' : 'false')
+    const closing = open && feishu()
+    setIcon(helpIcon, closing ? 'close' : 'menu-help', closing ? 20 : 16)
+    setAttr(button, 'aria-label', closing ? '关闭帮助菜单' : '帮助')
+    if (open) itemNodes.forEach((node, i) => { node.disabled = menuItems[i].id === 'upload-log' && feishu() })
     // `v-if` 的两段：菜单在 DOM 里 ⇄ 不在。`el` 是独占宿主，顺序 = 圆钮在菜单之前。
     syncChildren(el, [{ node: button, on: true }, { node: menu, on: open }])
     mountNode(host, el, true)
   }
 
-  function cancelHide() {
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
+  function cancelTimer() {
+    clearTimeout(timer)
+    timer = null
   }
 
-  function show() {
-    cancelHide()
-    if (open) return
+  function show(event) {
+    cancelTimer()
+    if (disposed || open) return
+    if (event?.type === 'mouseenter' && feishu()) {
+      timer = setTimeout(show, 150)
+      return
+    }
     open = true
     render()
   }
 
-  /** 移开 → 160ms 后再关；窗口内回来会 `cancelHide`（跨 12px 缝隙不闪）。 */
-  function hideLater() {
-    cancelHide()
-    timer = setTimeout(() => {
-      timer = null
-      if (!open) return
-      open = false
-      render()
-    }, HIDE_DELAY)
-  }
-
-  function toggle() {
-    if (open) {
-      cancelHide()
-      open = false
-      render()
-    } else {
-      show()
-    }
-  }
-
-  /**
-   * 点某一项：先收起菜单，再把 item 交给接线层。
-   *
-   * 顺序不能反 —— `onRun` 可能立刻打开快捷键抽屉（整屏遮罩），菜单若还挂着会被压在
-   * 遮罩下面闪一帧。
-   */
-  function run(item) {
-    cancelHide()
+  function hide() {
+    cancelTimer()
+    if (!open) return
     open = false
     render()
+  }
+
+  function hideLater() {
+    cancelTimer()
+    if (open && !feishu()) timer = setTimeout(hide, HIDE_DELAY)
+  }
+
+  function outside(event) {
+    if (!open && !timer) return
+    const path = event.composedPath()
+    if (root?.mode === 'closed' && event.currentTarget !== root && path.includes(root.host)) return
+    if (!path.includes(el)) hide()
+  }
+
+  function run(item) {
+    hide()
     call('onRun', item)
   }
 
@@ -170,19 +171,38 @@ export function createHelpFab({ host, handlers, items } = {}) {
   // `mouseenter` 会按 DOM 层级重新冒到 wrap 上，所以两条都要留，别「去重」。
   el.addEventListener('mouseenter', show)
   el.addEventListener('mouseleave', hideLater)
-  menu.addEventListener('mouseenter', cancelHide)
+  menu.addEventListener('mouseenter', cancelTimer)
   menu.addEventListener('mouseleave', hideLater)
-  button.addEventListener('click', toggle)
+  // 飞书档的鼠标点击不触发 focus 展开，键盘聚焦仍可进入菜单。
+  button.addEventListener('mousedown', event => { if (feishu()) event.preventDefault() })
+  button.addEventListener('click', event => {
+    if (feishu()) {
+      if (event.detail > 0) hide()
+      return
+    }
+    if (open) hide()
+    else show()
+  })
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowDown' && event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    show()
+    itemNodes.find(node => !node.disabled)?.focus()
+  })
+
   button.addEventListener('focus', show)
 
   buildItems()
   render()
+  const root = el.getRootNode()
+  if (root.host) root.addEventListener('pointerdown', outside, true)
+  el.ownerDocument.addEventListener('pointerdown', outside, true)
 
   return {
     el,
     /** 只覆盖传进来的字段；菜单项指纹变了才重建按钮。 */
     update(patch) {
-      if (!patch) return
+      if (disposed || !patch) return
       if (Array.isArray(patch.items) && patch.items.length) {
         menuItems = patch.items.slice()
         buildItems()
@@ -190,7 +210,11 @@ export function createHelpFab({ host, handlers, items } = {}) {
       render()
     },
     destroy() {
-      cancelHide()
+      disposed = true
+      open = false
+      cancelTimer()
+      if (root.host) root.removeEventListener('pointerdown', outside, true)
+      el.ownerDocument.removeEventListener('pointerdown', outside, true)
       if (el.parentNode) el.parentNode.removeChild(el)
     },
   }

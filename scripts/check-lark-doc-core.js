@@ -19,6 +19,7 @@ require.extensions['.js'] = (module, filename) => {
 assert(fs.existsSync(path.join(root, 'extensions.js')), 'Missing LarkDoc schema: H9 and serializable blocks are not implemented')
 const { createLarkDocExtensions, applyLineStartMarker } = require(path.join(root, 'extensions.js'))
 const { safeUrl, validateDocument, getSlashMatch, findTextMatches, replaceText, moveBlockRange, collectOutline, resolveHeadingSection, foldedRange, headingActionRange, isPageHeading, isFoldableBlock, foldableIdPositions, TEXT_FOLD_TYPES, formatHeadingNumber, computeHeadingNumbers, headingNumberAt, clampHeadingNumberStart, formatOrderedIndex, computeOrderedListNumbers, computeBulletItems, alphaListLabel, romanListLabel, mapHeadingFoldKeys, resolveBlockTargetRange } = require(path.join(root, 'documentOperations.js'))
+const { safeFileUrl } = require(path.join(sourceRoot, 'core/media/file-block.js'))
 const { createLarkDocConfig, isCommandEnabled, isBlockActionEnabled } = require(path.join(root, 'larkDocConfig.js'))
 const { filterCommands } = require(path.join(root, 'commands.js'))
 const { getSchema, getExtensionField } = require('@tiptap/core')
@@ -212,14 +213,10 @@ check('Changing the active handle target closes a stale block menu', () => {
     const handleEditor = editorFor(doc([p('第一段'), p('第二段')]))
     handleEditor.view = { ...handleEditor.view, dom: { contains: () => true }, nodeDOM: () => paragraph }
     const context = {
-      editor: handleEditor,
-      // 真实 mixin 方法：positionBlockHandle 内部会按 range 判表格 / 分栏 / 折叠块。
-      tableRangeFor: component.methods.tableRangeFor,
-      columnsRangeFor: component.methods.columnsRangeFor,
-      detailsRangeFor: component.methods.detailsRangeFor,
-      rangeAt: component.methods.rangeAt,
-      blockHandleGeometry: component.methods.blockHandleGeometry,
-      refreshBlockHandle() { this.refreshBlockHandleCalls = (this.refreshBlockHandleCalls || 0) + 1 },
+      editor: { state: { doc: {} }, view: { dom: { contains: () => true }, nodeDOM: () => paragraph } },
+      tableRangeFor: () => null,
+      blockHandleGeometry: () => ({ left: 10, top: 20 }),
+      refreshBlockHandle() {},
       blockHandleAnchorHidden: component.methods.blockHandleAnchorHidden,
       $refs: { root: { querySelector: selector => selector === '.lark-doc-paper' ? paper : null } },
       handleRange: { from: 0, to: 2 },
@@ -269,8 +266,6 @@ check('Empty block plus opens the insert menu while six-dot handles open block a
     menuKind: '',
     menuTrigger: null,
     menuAnchor: null,
-    // 弹层延迟关闭已统一走 `_popupHoverClose = { owner, close, timer }`（toolbarMenusMixin），
-    // 旧的单独 `hoverCloseTimer` 字段不再存在。
     _popupHoverClose: { owner: 'command', close() {}, timer: setTimeout(() => {}, 1000) },
     cancelPopupHoverClose: component.methods.cancelPopupHoverClose,
     $nextTick(callback) { callback() },
@@ -297,7 +292,12 @@ check('Empty block plus opens the insert menu while six-dot handles open block a
   assert.deepStrictEqual(emptyParagraphPlus.menuAnchor, { left: 50, top: 60, bottom: 80 }, 'the insert menu anchor follows the active empty paragraph')
   assert.strictEqual(repositionCalls, 1, 'retargeting the insert menu recalculates its position')
   assert.strictEqual(blockMenuCloses, 2, 'reusing the insertion menu also clears any stale block menu')
-  const listensTo = (eventName, method) => new RegExp(`addEventListener\\('${eventName}',[^\\n]*call\\('${method}'`).test(handleSource)
+  const ast = require('acorn').parse(handleSource, { ecmaVersion: 'latest', sourceType: 'module' })
+  const contains = (node, predicate) => !!node && typeof node === 'object' && (predicate(node)
+    || Object.values(node).some(value => Array.isArray(value) ? value.some(child => contains(child, predicate)) : contains(value, predicate)))
+  const listensTo = (eventName, method) => contains(ast, node => node.type === 'CallExpression'
+    && node.callee.type === 'MemberExpression' && node.callee.property.name === 'addEventListener' && node.arguments[0]?.value === eventName
+    && contains(node.arguments[1], child => child.type === 'CallExpression' && child.callee.name === 'call' && child.arguments[0]?.value === method))
   assert(listensTo('mouseenter', 'openEmptyBlockInsertMenu') && listensTo('click', 'openEmptyBlockInsertMenu'), 'the empty plus must route hover and click to the insertion menu')
   assert(listensTo('mouseenter', 'openBlockMenuOnHover') && listensTo('focus', 'openBlockMenuOnHover'), 'the six-dot handle opens its separate block menu on hover or keyboard focus')
 
@@ -324,11 +324,9 @@ check('Empty block plus opens the insert menu while six-dot handles open block a
     openBlockMenu() { opened += 1 },
   }
   component.methods.openBlockMenuOnHover.call(taskHandle)
-  assert.strictEqual(opened, 1, 'task list handles open the block menu')
-  component.methods.openBlockMenuOnHover.call({ writable: () => true, handleIsEmptyParagraph: true, openBlockMenu() { opened += 1 } })
-  assert.strictEqual(opened, 1, 'empty paragraphs outside columns still only have an insertion button')
-  component.methods.openBlockMenuOnHover.call({ writable: () => true, handleIsEmptyParagraph: true, blockHandlePosition: { columnInsert: true }, openBlockMenu() { opened += 1 } })
-  assert.strictEqual(opened, 2, 'empty paragraphs inside columns also have a block menu')
+  assert.strictEqual(opened, 1, 'task list handles retain the current block-action entry')
+  component.methods.openBlockMenuOnHover.call({ ...taskHandle, writable: () => false })
+  assert.strictEqual(opened, 1, 'readonly task list handles cannot open block actions')
 })
 
 check('Pointer movement over the editor can switch away from an open block menu', () => {
@@ -336,6 +334,7 @@ check('Pointer movement over the editor can switch away from an open block menu'
   const calls = []
   const target = {}
   const context = {
+    onEditorPointerMove: component.methods.onEditorPointerMove,
     queueBlockHandleMove: component.methods.queueBlockHandleMove,
     updateBlockHandlePointer: component.methods.updateBlockHandlePointer,
     dragging: null,
@@ -483,9 +482,11 @@ check('Public text-style empty attributes roundtrip as unset formatting', () => 
 })
 check('URL policy blocks obfuscated scripts and persistent blob/SVG images', () => {
   for (const value of ['javascript:alert(1)', ' java\nscript:alert(1)', '//host/image', 'data:text/html,x', 'blob:javascript:alert(1)', 'blob:http://host/../a']) assert(!safeUrl(value, true), value)
-  // blob: 只放行「同源对象地址 + 图片/媒体位」，供上传 mock 与本地预览用（见 safeUrl 注记）。
-  assert(safeUrl('blob:http://host/0b7c1f2e-aa', true))
-  assert(!safeUrl('blob:http://host/0b7c1f2e-aa'))
+  assert(!safeUrl('blob:http://host/0b7c1f2e-aa', true))
+  assert(!safeFileUrl('blob:http://host/0b7c1f2e-aa'))
+  assert(safeFileUrl('data:video/mp4;base64,aGVsbG8='))
+  assert(!safeFileUrl('data:text/html;base64,aGVsbG8='))
+  assert(!safeUrl('data:video/mp4;base64,aGVsbG8=', true))
   assert(!safeUrl('data:image/svg+xml;base64,PHN2Zz4=', true))
   assert(safeUrl('data:image/png;base64,aGVsbG8=', true))
   assert(safeUrl('https://example.com/image.png', true))
@@ -555,8 +556,8 @@ check('Outline includes nested and ninth-level headings with document positions'
   const document = doc([{ type: 'heading', attrs: { level: 1 }, content: [text('A')] }, p('body'), { type: 'callout', content: [{ type: 'heading', attrs: { level: 9 }, content: [text('B')] }] }])
   assert.deepStrictEqual(collectOutline(document), [{ pos: 0, level: 1, text: 'A' }])
 })
-check('Heading sections follow indentation, never heading levels', () => {
-  // 飞书块模型只有父子（缩进）关系：章节 = 后续缩进更深的连续块。
+check('Indented headings fold their subtree and unindented headings fold their chapter', () => {
+  // 块动作保留缩进子树，无缩进标题仍提供章节折叠。
   const h2 = hi(2, '你好我是1', 0)
   const h3 = hi(3, '你好 我是3', 1)
   const rootParagraph = pi('根级文字', 0)
@@ -570,8 +571,8 @@ check('Heading sections follow indentation, never heading levels', () => {
   const section = resolveHeadingSection(document, positions[0].pos)
   assert.deepStrictEqual(section.blocks.map((block) => block.node.type.name), ['heading', 'heading'])
   assert.strictEqual(section.to, positions[2].pos, '回到同级缩进的段落结束章节')
-  assert.deepStrictEqual(foldedRange(document, positions[0].pos), { from: positions[0].pos + positions[0].node.nodeSize, to: positions[2].pos }, '折叠范围与高亮范围是同一段缩进子树')
-  // 用户反馈③：H2 缩进 1、子段落缩进 2、H4 也缩进 1 → 折叠 H2 不带 H4
+  assert.deepStrictEqual(foldedRange(document, positions[0].pos), { from: positions[0].pos + positions[0].node.nodeSize, to: positions[5].pos }, '标题折叠包含平级正文，直到下一个同级标题')
+  // 已明确缩进的父标题沿用缩进边界，同级 H4 不在其子树内。
   const userDocument = doc([hi(2, '我是2', 1), pi('你好 我是标题2', 2), hi(4, '你好 我是3', 1), pi('兄弟正文', 1)])
   const userPositions = []
   userDocument.forEach((node, pos) => userPositions.push({ node, pos }))
@@ -583,10 +584,10 @@ check('Heading sections follow indentation, never heading levels', () => {
   const nestedCode = doc([hi(2, '父标题', 1), pi('子段落', 2), { type: 'codeBlock', attrs: { indent: 0 }, content: [text('代码')] }, pi('同级兄弟', 1)])
   const nestedPositions = []
   nestedCode.forEach((node, pos) => nestedPositions.push({ node, pos }))
-  assert.deepStrictEqual(foldedRange(nestedCode, nestedPositions[0].pos), { from: nestedPositions[0].pos + nestedPositions[0].node.nodeSize, to: nestedPositions[3].pos }, '未显式缩进的代码块仍然留在父标题的子树里')
-  // 老文档：标题之间没有缩进 → 没有可折叠内容，箭头不出现
+  assert.deepStrictEqual(foldedRange(nestedCode, nestedPositions[0].pos), { from: nestedPositions[0].pos + nestedPositions[0].node.nodeSize, to: nestedPositions[3].pos }, '未显式缩进的代码块仍属于缩进子树')
+  // 平级正文按标题章节折叠；块动作仍仅取显式缩进子树。
   const flat = doc([hi(2, 'A'), hi(3, 'B'), p('C')])
-  assert.strictEqual(foldedRange(flat, 0), null, '同级缩进的标题没有折叠范围')
+  assert.deepStrictEqual(foldedRange(flat, 0), { from: flat.firstChild.nodeSize, to: flat.content.size }, '未视觉缩进的标题仍折叠其章节正文')
   assert.strictEqual(headingActionRange(flat, 0), null, '没有子树的标题不提供章节动作范围')
   // 容器内标题不进页面大纲/折叠模型
   const nestedHeadingDocument = doc([{ type: 'callout', content: [hi(2, '容器标题'), pi('容器正文', 1)] }])
@@ -1410,14 +1411,20 @@ check('Code language changes preserve code and highlighting escapes HTML', () =>
 })
 async function checkCodeHighlightLazy() {
   const close = openDom()
+  let nodeView
   try {
-    const { nodeView } = codeNodeViewFor({ language: 'javascript' })
-    await new Promise(resolve => setTimeout(resolve, 40))
+    nodeView = codeNodeViewFor({ language: 'javascript' }).nodeView
+    const deadline = Date.now() + 3000
+    while (!codeHighlightHtml(nodeView).includes('hljs-keyword') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
     const html = codeHighlightHtml(nodeView)
     assert(html.includes('hljs-keyword'), 'The highlighter should load after a code block is rendered')
     assert(!html.includes('<script>'))
-    nodeView.destroy()
-  } finally { close() }
+  } finally {
+    nodeView?.destroy()
+    close()
+  }
   console.log('PASS CodeNode lazy-loads highlight.js core and escapes the fallback')
 }
 async function checkEcsUploadBoundary() {

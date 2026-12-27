@@ -59,17 +59,63 @@ function walk(dir) {
 function remoteResourceHrefCount(source) {
   const ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module', allowReturnOutsideFunction: true, allowHashBang: true })
   const references = []
+  const writes = []
+  const dynamicWrites = new Set()
+  const factoryScopes = new WeakMap()
   const rootScope = { parent: null, bindings: new Map(), function: true }
   const newScope = (parent, isFunction = false) => ({ parent, bindings: new Map(), function: isFunction })
   const functionScope = scope => scope.function ? scope : functionScope(scope.parent)
   const lookup = (scope, name) => !scope ? undefined : scope.bindings.has(name) ? scope.bindings.get(name) : lookup(scope.parent, name)
-  function bind(pattern, scope, initializer = null) {
+  function bindingNames(pattern, accept) {
     if (!pattern) return
-    if (pattern.type === 'Identifier') scope.bindings.set(pattern.name, { initializer, scope })
-    else if (pattern.type === 'RestElement') bind(pattern.argument, scope)
-    else if (pattern.type === 'AssignmentPattern') bind(pattern.left, scope)
-    else if (pattern.type === 'ArrayPattern') pattern.elements.forEach(item => bind(item, scope))
-    else if (pattern.type === 'ObjectPattern') pattern.properties.forEach(item => bind(item.type === 'RestElement' ? item.argument : item.value, scope))
+    if (pattern.type === 'Identifier') accept(pattern.name)
+    else if (pattern.type === 'RestElement') bindingNames(pattern.argument, accept)
+    else if (pattern.type === 'AssignmentPattern') bindingNames(pattern.left, accept)
+    else if (pattern.type === 'ArrayPattern') pattern.elements.forEach(item => bindingNames(item, accept))
+    else if (pattern.type === 'ObjectPattern') pattern.properties.forEach(item => bindingNames(item.type === 'RestElement' ? item.argument : item.value, accept))
+  }
+  function bind(pattern, scope, initializer = null) {
+    bindingNames(pattern, name => scope.bindings.set(name, { initializer: scope.bindings.has(name) ? null : initializer, scope }))
+  }
+  const named = (node, name) => node?.type === 'Identifier' && node.name === name
+  function createsElement(node, scope) {
+    const callee = node?.type === 'CallExpression' && node.callee
+    return callee?.type === 'MemberExpression' && !callee.computed
+      && named(callee.object, 'document') && lookup(scope, 'document') === undefined && !hasDynamicWrites(scope)
+      && callee.property.name === 'createElement'
+  }
+  const hasDynamicWrites = scope => !!scope && (dynamicWrites.has(scope) || hasDynamicWrites(scope.parent))
+  // Recognize the text() DOM helper before and after minification. It must create
+  // one node from the tag argument, set only presentation properties and return it.
+  function isElementFactory(node) {
+    if (node?.type !== 'FunctionDeclaration' || node.async || node.generator) return false
+    if (!node.params.length || node.params.some(param => param.type !== 'Identifier')) return false
+    const [declaration, ...statements] = node.body.body
+    const element = declaration?.declarations?.[0]
+    if (declaration?.kind !== 'const' || declaration.declarations.length !== 1 || element.id.type !== 'Identifier'
+      || !createsElement(element.init, factoryScopes.get(node))
+      || element.init.arguments.length !== 1
+      || !named(element.init.arguments[0], node.params[0].name)) return false
+    const result = statements.pop()
+    if (result?.type !== 'ReturnStatement') return false
+    const sequence = result.argument?.type === 'SequenceExpression' ? result.argument.expressions : [result.argument]
+    if (!named(sequence[sequence.length - 1], element.id.name)) return false
+    const assignments = statements.map(statement =>
+      statement.type === 'IfStatement' && !statement.alternate && statement.consequent.type === 'ExpressionStatement'
+        ? [statement.test, statement.consequent.expression] : [])
+    sequence.slice(0, -1).forEach(expression => assignments.push(expression.operator === '&&' ? [expression.left, expression.right] : []))
+    return assignments.every(([guard, assignment]) => {
+      if (assignment?.type !== 'AssignmentExpression' || assignment.operator !== '=') return false
+      const { left, right } = assignment
+      if (left.type !== 'MemberExpression' || left.computed || !named(left.object, element.id.name)) return false
+      const parameter = node.params[left.property.name === 'className' ? 1 : 2]?.name
+      if (!parameter || !named(right, parameter)) return false
+      if (left.property.name === 'className') return named(guard, parameter)
+      if (left.property.name !== 'textContent' || guard?.operator !== '!==') return false
+      const undefinedValue = value => (named(value, 'undefined') && lookup(factoryScopes.get(node), 'undefined') === undefined)
+        || (value?.operator === 'void' && value.argument.type === 'Literal')
+      return (named(guard.left, parameter) && undefinedValue(guard.right)) || (named(guard.right, parameter) && undefinedValue(guard.left))
+    })
   }
   function isAnchor(node, scope) {
     if (!node) return false
@@ -77,27 +123,44 @@ function remoteResourceHrefCount(source) {
       const binding = lookup(scope, node.name)
       return !!binding && binding.initializer?.type === 'CallExpression' && isAnchor(binding.initializer, binding.scope)
     }
-    const callee = node.type === 'CallExpression' && node.callee
-    return !!callee && callee.type === 'MemberExpression' && !callee.computed
-      && callee.object.type === 'Identifier' && callee.object.name === 'document' && lookup(scope, 'document') === undefined
-      && callee.property.name === 'createElement' && node.arguments[0]?.type === 'Literal' && node.arguments[0].value === 'a'
+    if (node.type !== 'CallExpression' || node.arguments[0]?.type !== 'Literal' || node.arguments[0].value !== 'a') return false
+    if (createsElement(node, scope)) return true
+    const factory = node.callee.type === 'Identifier' && lookup(scope, node.callee.name)
+    return !!factory && node.arguments.every(argument => argument.type === 'Literal') && isElementFactory(factory.initializer)
   }
   function visit(node, outer) {
     if (!node || typeof node.type !== 'string') return
     const isFunction = /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(node.type)
-    if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') bind(node.id, outer)
+    if (node.type === 'FunctionDeclaration') bind(node.id, outer, node)
+    if (node.type === 'ClassDeclaration') bind(node.id, outer)
     let scope = outer
     if (isFunction || ['BlockStatement', 'StaticBlock', 'CatchClause', 'ClassExpression', 'ClassDeclaration', 'ForStatement', 'ForInStatement', 'ForOfStatement', 'SwitchStatement'].includes(node.type)) scope = newScope(outer, isFunction || node.type === 'StaticBlock')
-    if (isFunction) { bind(node.id, scope); node.params.forEach(param => bind(param, scope)) }
+    if (isFunction) {
+      if (node.type === 'FunctionExpression') bind(node.id, scope)
+      node.params.forEach(param => bind(param, scope))
+    }
+    if (node.type === 'FunctionDeclaration') factoryScopes.set(node, scope)
     if (node.type === 'CatchClause') bind(node.param, scope)
     if (node.type === 'ClassExpression' || node.type === 'ClassDeclaration') bind(node.id, scope)
     if (node.type === 'ImportDeclaration') node.specifiers.forEach(item => bind(item.local, scope))
     if (node.type === 'VariableDeclaration') node.declarations.forEach(item => {
       bind(item.id, node.kind === 'var' ? functionScope(scope) : scope, node.kind === 'const' && item.id.type === 'Identifier' ? item.init : null)
     })
+    if (node.type === 'AssignmentExpression' || node.type === 'ForInStatement' || node.type === 'ForOfStatement') {
+      bindingNames(node.left, name => writes.push({ name, scope }))
+    }
+    if (node.type === 'UpdateExpression' && node.argument.type === 'Identifier') writes.push({ name: node.argument.name, scope })
+    if (node.type === 'CallExpression' && named(node.callee, 'eval')) {
+      for (let target = scope; target; target = target.parent) dynamicWrites.add(target)
+    }
     if (node.type === 'AssignmentExpression' && node.operator === '=' && node.left.type === 'MemberExpression') {
       const property = node.left.computed ? node.left.property.value : node.left.property.name
       if (property === 'href' && node.right.type === 'Literal' && typeof node.right.value === 'string' && /^https?:\/\//i.test(node.right.value)) references.push({ node: node.left.object, scope })
+    }
+    if (node.type === 'SwitchStatement') {
+      visit(node.discriminant, outer)
+      node.cases.forEach(child => visit(child, scope))
+      return
     }
     Object.values(node).forEach(value => {
       if (Array.isArray(value)) value.forEach(child => { if (child && typeof child.type === 'string') visit(child, scope) })
@@ -105,6 +168,10 @@ function remoteResourceHrefCount(source) {
     })
   }
   visit(ast, rootScope)
+  for (const { name, scope } of writes) {
+    const binding = lookup(scope, name)
+    if (binding) binding.initializer = null
+  }
   return references.filter(reference => !isAnchor(reference.node, reference.scope)).length
 }
 

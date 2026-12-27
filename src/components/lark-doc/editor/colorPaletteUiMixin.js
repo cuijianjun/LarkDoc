@@ -21,6 +21,7 @@
  *    一个就会两处各管一半。
  */
 import { createLazyView } from '../../../ui/lazy'
+import { COMPACT_TEXT_BACKGROUND_ROWS, COMPACT_TEXT_BACKGROUND_ROWS_DARK, COMPACT_TEXT_COLOR_OPTIONS_DARK, MOBILE_TEXT_COLOR_OPTIONS } from '../../../ui/palette'
 
 export default {
   watch: {
@@ -50,8 +51,16 @@ export default {
           onResetPalette: () => this.resetColorPalette(),
           onEnter: () => this.cancelPopupHoverClose('color'),
           onLeave: () => this.scheduleColorPaletteClose(),
+          onBack: () => this.backFromMobileColors?.(),
         },
       }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } })
+      const root = this.$refs.root
+      if (root?.nodeType === 1 && typeof MutationObserver === 'function') {
+        this._selectionPaletteThemeObserver = new MutationObserver(() => {
+          if (this.colorPaletteOpen && this.colorPalettePosition.selection) this.refreshColorPalette()
+        })
+        this._selectionPaletteThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-content-theme'] })
+      }
       this.refreshColorPalette()
     },
     buildColorPaletteState() {
@@ -60,14 +69,23 @@ export default {
       // 两态子树完全不同：字色态给 letters + rows，高亮块态给 options。
       // 不给的那几组传空数组，`src/ui/colorPalette.js` 的区块指纹会自己跳过重建。
       const isText = this.colorPaletteIsText
+      const compactSelection = isText && this.compactHeader && !this.isNarrowViewport
+        && this.colorPalettePosition.selection
+      const selectionAnchor = this.colorPalettePosition.selection
+        ? this._bubbleUi?.el?.querySelector('.lark-doc-color') : null
+      const dark = this.$refs.root?.getAttribute('data-content-theme') === 'dark'
+      const letters = compactSelection ? (dark ? COMPACT_TEXT_COLOR_OPTIONS_DARK : MOBILE_TEXT_COLOR_OPTIONS) : this.textColorOptions
+      const rows = compactSelection ? (dark ? COMPACT_TEXT_BACKGROUND_ROWS_DARK : COMPACT_TEXT_BACKGROUND_ROWS) : this.textBackgroundRows
       return {
         open: true,
         isText,
+        compactSelection,
+        selectionAnchor,
         title: this.colorPaletteTitle,
         style: this.colorPaletteStyle,
-        letters: isText ? this.textColorOptions : [],
+        letters: isText ? letters : [],
         activeText: isText ? this.activeTextColor : '',
-        rows: isText ? this.textBackgroundRows : [],
+        rows: isText ? rows : [],
         activeBackground: isText ? this.activeTextBackground : '',
         recentText: this.textColorRecent,
         recent: this.colorPaletteRecent,
@@ -80,6 +98,8 @@ export default {
     },
     destroyColorPalette() {
       if (!this._colorPaletteUi) return
+      this._selectionPaletteThemeObserver?.disconnect()
+      this._selectionPaletteThemeObserver = null
       this._colorPaletteUi.destroy()
       this._colorPaletteUi = null
     },

@@ -1,56 +1,55 @@
-/** 同步权限遮罩和分享入口；低频浮层在实际打开时加载。 */
-import { mountNode, setAttr, setText } from './dom'
-import { createLazyUi } from './lazy'
+/**
+ * 分享 / 导出浮层 —— 出口文件。
+ *
+ * 原 SharePopover.vue、PermissionDialog.vue、ExportDialog.vue 的渲染层，按「谁跟谁
+ * 共享作用域」拆开，本文件只负责把三块挂进同一个层并转发 update：
+ *
+ *   overlayShared.js    建元素 / 按钮 / 属性 / 内联 SVG / 受控输入 / 下拉
+ *   shareView.js        分享浮层（分享对象、链接权限、服务入口、二维码）
+ *   permissionView.js   权限浮层（含安全确认与密码校验）
+ *   exportView.js       导出浮层
+ *   imageShareView.js   图片分享浮层（裁剪、样式、下载）
+ *
+ * 状态和业务动作仍由 shareMixin / exportMixin 持有，渲染器只负责 DOM、事件和显隐。
+ * 拆的是文件边界，不是行为：两个导出名与 `ui/overlays` 的 import 路径都没变。
+ */
+import { mountNode } from './dom'
+import { createShareEntry } from './shareEntry'
+import { text } from './overlayShared'
+import { createExportView } from './exportView'
+import { createImageShareView } from './imageShareView'
+import { createShareView } from './shareView'
 
-export function createOverlays({ host, handlers = {} } = {}) {
-  const el = document.createElement('div')
-  el.className = 'lark-doc-p6b-layer'
-  const share = document.createElement('div')
-  share.className = 'lark-doc-share-layer'
-  const mask = document.createElement('div')
-  mask.className = 'lark-doc-share-mask'
-  mask.setAttribute('role', 'alertdialog')
-  mask.setAttribute('aria-label', '你没有查看权限')
-  const card = document.createElement('div')
-  card.className = 'lark-doc-share-mask-card'
-  const icon = document.createElement('span')
-  icon.className = 'lark-doc-share-mask-icon'
-  icon.setAttribute('aria-hidden', 'true')
-  icon.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2.5"/></svg>'
-  const title = document.createElement('p')
-  title.className = 'lark-doc-share-mask-title'
-  title.textContent = '你没有查看权限'
-  const request = document.createElement('button')
-  request.type = 'button'
-  request.className = 'lark-doc-share-btn-filled'
-  request.textContent = '申请权限'
-  request.addEventListener('click', () => handlers.onRequestAccess?.())
-  card.append(icon, title, request)
-  mask.appendChild(card)
-  const entry = document.createElement('div')
-  entry.className = 'lark-doc-share-entry'
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'lark-doc-share-btn-filled'
-  button.addEventListener('click', event => handlers.onToggleSharePopover?.(event))
-  entry.appendChild(button)
-  el.appendChild(share)
-  const views = createLazyUi({
-    load: () => import('./overlayViews'),
-    create: module => module.createOverlays({ host: el, handlers }),
-    isOpen: state => !!(state.sharePopoverOpen || state.permissionDialogOpen || state.secureLinkConfirmOpen || state.passwordDialogOpen || state.shareToast || state.exportOpen || state.exportToast || state.imageShare),
-    onError: error => handlers.onLoadError?.(error),
-  })
+export function createDocumentOverlays(options = {}) {
+  let destroyed = false
+  const host = options.host || null
+  const handlers = options.handlers || {}
+  const el = text('div', 'lark-doc-p6b-layer')
+  const share = createShareView({ handlers, host, mount: layer => el.prepend(layer) })
+  const exportView = createExportView({ handlers })
+  const imageShare = createImageShareView(handlers)
+  el.appendChild(exportView.el)
+  function update(state) {
+    if (destroyed) return
+    mountNode(host, el, true)
+    share.update(state)
+    exportView.update(state)
+    mountNode(el, imageShare.el, !!state.imageShare)
+    imageShare.update(state)
+  }
   return {
     el,
-    update(state) {
-      mountNode(host, el, true)
-      mountNode(share, mask, !!state.shareViewMaskVisible)
-      mountNode(share, entry, !!state.shareEntryVisible)
-      setText(button, state.shareEntryLabel)
-      setAttr(button, 'aria-label', state.shareEntryLabel)
-      views.update(state)
-    },
-    destroy() { views.destroy(); el.remove() },
+    update,
+    destroy() { if (destroyed) return; destroyed = true; share.destroy(); exportView.destroy(); imageShare.destroy(); if (el.parentNode) el.parentNode.removeChild(el) },
+  }
+}
+
+/** Preserve the synchronous standalone renderer, including permission denial. */
+export function createOverlays(options = {}) {
+  const dialogs = createDocumentOverlays(options)
+  const entry = createShareEntry({ ...options, host: dialogs.el })
+  return { el: dialogs.el,
+    update(state) { dialogs.update(state); entry.update(state) },
+    destroy() { entry.destroy(); dialogs.destroy() },
   }
 }

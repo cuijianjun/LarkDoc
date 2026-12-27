@@ -18,9 +18,13 @@ export default {
         host: this.$refs.stageHost,
         handlers: {
           onExit: () => this.exitSlides(),
-          onImageComment: typeof this.openImageComments === 'function' ? (...args) => this.openImageComments(...args) : undefined,
+          onImageError: () => { this.error = '图片预览暂时无法打开，请重试' },
+          onImageComment: typeof this.openImageComments === 'function' ? (...args) => { if (!this.versionPreviewPageId) this.openImageComments(...args) } : undefined,
         },
-      }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } })
+      }, { onError: () => {
+        this.exitSlides()
+        this.error = '演示界面暂时无法打开，请重试'
+      } })
       this.refreshStage()
     },
     destroyStage() {
@@ -32,10 +36,14 @@ export default {
       if (!this.slides) return { open: false }
       if (!this.presentationCurrent()) { this.exitSlides(true, false); return { open: false } }
       const images = []
-      this.editor.state.doc.descendants((node, pos) => {
+      const { editor } = this._presentation
+      editor.state.doc.descendants((node, pos) => {
         if (node.type.name === 'image') images.push({ ...node.attrs, pos })
       })
-      return { open: true, title: this.localTitle || '文档', source: this.editor.view.dom, images,
+      const title = this.versionPreviewPageId
+        ? this.versionPreview?.document?.title || this.versionPreviewPageLabel
+        : this.localTitle
+      return { open: true, title: title || '文档', source: editor.view.dom, images: this.versionPreviewPageId ? [] : images,
         // Read live policy even before the framework's configuration watcher runs.
         getNetwork: () => this.larkDocConfig?.network,
         isCurrent: () => this.presentationCurrent(),

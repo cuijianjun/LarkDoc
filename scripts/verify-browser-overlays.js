@@ -14,6 +14,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
   if (!fs.existsSync(cache)) return null
   const dirs = fs.readdirSync(cache).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
@@ -43,7 +44,9 @@ function editorCall(page, source) {
       ;(node.$children || []).forEach(walk)
     }
     walk(anchor && anchor.__vue__ ? anchor.__vue__.$root : null)
-    const editor = window.__larkDoc?._handle?.nativeHost?.host || all.find((node) => node.$options && node.$options.name === 'LarkDocEditor')
+    const editor = window.__larkDoc?._handle?.nativeHost?.host ||
+      document.querySelector('lark-doc')?.getInstance?.()._handle?.nativeHost?.host ||
+      all.find((node) => node.$options && node.$options.name === 'LarkDocEditor')
     // eslint-disable-next-line no-new-func
     return new Function('editor', `return (async () => { ${body} })()`)(editor)
   }, source)
@@ -55,7 +58,8 @@ function editorCall(page, source) {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
-  await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
+  await page.waitForFunction(() => (window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor()) ||
+    document.querySelector('lark-doc')?.getInstance?.()?._handle, { timeout: 60000 })
 
   // Demo 默认 session 是降级态；验证完整权限链路时只在页面内打开能力，不改业务逻辑。
   await editorCall(page, 'window.__overlayOriginalSession = editor.session; editor.session = { can: () => true }; editor.$forceUpdate(); editor.refreshOverlays()')
@@ -68,11 +72,14 @@ function editorCall(page, source) {
     permission: !!document.querySelector('.lark-doc-permission-layer'),
     export: !!document.querySelector('.lark-doc-export-backdrop'),
   }))
-  record('初始状态只挂载原生宿主与分享入口，条件浮层不在 DOM',
-    initial.root && initial.entry && !initial.popover && !initial.permission && !initial.export, JSON.stringify(initial))
+  // L2 按需面板包架构下，分享浮层包只在浮层可见时才下载挂载：初始态 p6b-layer
+  // 不在 DOM 是设计内行为；分享入口（同步挂载）始终在。
+  record('初始状态分享入口同步挂载，按需面板包与条件浮层都不在 DOM',
+    !initial.root && initial.entry && !initial.popover && !initial.permission && !initial.export, JSON.stringify(initial))
 
-  await page.locator('.lark-doc-share-entry button').click()
-  await page.waitForTimeout(80)
+  // demo 页面同时挂了多个编辑器实例，取第一个可见入口。
+  await page.locator('.lark-doc-share-entry button').first().evaluate((node) => node.click())
+  await page.locator('.lark-doc-share-popover').waitFor({ state: 'visible' })
   const share = await page.evaluate(() => {
     const popover = document.querySelector('.lark-doc-share-popover')
     return {
@@ -80,13 +87,24 @@ function editorCall(page, source) {
       role: popover && popover.getAttribute('role'),
       label: popover && popover.getAttribute('aria-label'),
       entry: !!document.querySelector('.lark-doc-share-entry'),
-      options: document.querySelectorAll('.lark-doc-share-perm-select option').length,
-      toast: !!document.querySelector('.lark-doc-share-toast'),
+      status: popover?.querySelector('.lark-doc-share-status')?.textContent.trim(),
+      scopeDisabled: popover?.querySelector('[role="combobox"][aria-label="链接范围"]')?.disabled,
     }
   })
-  record('分享入口打开一级 popover，保留 dialog ARIA 与权限选项',
-    share.open && share.role === 'dialog' && share.label === '分享文档' && share.entry && share.options === 2 && !share.toast,
-    JSON.stringify(share))
+  record('分享入口打开一级 popover，保留 dialog ARIA；未接链接服务时如实提示并禁用范围选择',
+    share.open && share.role === 'dialog' && share.label === '分享文档' && share.entry &&
+      share.status?.includes('链接权限服务尚未接入') && share.scopeDisabled === true, JSON.stringify(share))
+
+  const channels = await page.evaluate(() => [...document.querySelectorAll('.lark-doc-share-popover [data-share-channel]')].map(node => ({
+    id: node.getAttribute('data-share-channel'), disabled: node.disabled,
+    display: getComputedStyle(node).display, radius: getComputedStyle(node).borderRadius,
+  })))
+  record('链接服务未接入时微信、扫码和密码渠道显示为禁用',
+    channels.map(node => node.id).join(',') === 'wechat,qrcode,secure' &&
+      channels.every(node => node.disabled && node.display !== 'none' && node.radius === '50%'), JSON.stringify(channels))
+
+  await page.locator('[data-share-channel="qrcode"]').evaluate(node => node.click())
+  record('禁用的扫码按钮不打开面板，也不渲染二维码', await page.locator('.lark-doc-share-qr-dialog').count() === 0)
 
   await page.locator('.lark-doc-share-perm-btn').evaluate((node) => node.click())
   await page.waitForTimeout(80)
@@ -98,13 +116,14 @@ function editorCall(page, source) {
       const node = document.querySelector('.lark-doc-permission-dialog')
       return node ? { role: node.getAttribute('role'), label: node.getAttribute('aria-label') } : null
     })(),
-    outsideDesc: document.querySelector('.lark-doc-permission-desc')?.textContent.trim(),
+    // B20：飞书把这一项渲染成独立复选框（静态展示，服务未接入），不再是描述文字。
+    outsideDesc: [...document.querySelectorAll('.lark-doc-permission-check-label')].map(n => n.textContent.trim()),
     secure: !!document.querySelector('.lark-doc-secure-link'),
   }))
   record('权限 Dialog 打开时一级 popover 保持打开，遮罩与结构真实存在',
     permission.popover && permission.layer && permission.mask && permission.dialog &&
       permission.dialog.role === 'dialog' && permission.dialog.label === '权限设置' &&
-      permission.outsideDesc === '仅"可管理权限"可以将内容分享到组织外' && permission.secure,
+      permission.outsideDesc.includes('仅“可管理权限”可以将内容分享到组织外') && permission.secure,
     JSON.stringify(permission))
 
   const switchNode = page.locator('.lark-doc-secure-link-desc')
@@ -115,9 +134,15 @@ function editorCall(page, source) {
     checked: document.querySelector('.lark-doc-secure-link-checkbox')?.checked,
     passwordArea: !!document.querySelector('.lark-doc-secure-link-password-area'),
   }))
-  record('开启加密链接先显示确认框，不提前勾选或插入密码区',
-    confirm.open && confirm.checked === false && !confirm.passwordArea, JSON.stringify(confirm))
+  // demo 无远端链接服务：shareLinkWritable 为 false，toggleSecureLink 直接 no-op——
+  // 确认框不出现、开关不勾选、密码区不插入是门控下的诚实行为。
+  record('链接服务未接入时加密链接开关被门控：不弹确认框不勾选不长密码区',
+    !confirm.open && confirm.checked === false && !confirm.passwordArea, JSON.stringify(confirm))
 
+  // 门控挡住了真实入口，改为直接置状态锁确认框渲染契约：secureLinkConfirmOpen 为真
+  // 时确认框渲染，点击取消后真实移除。
+  await editorCall(page, 'editor.permissionDialogOpen = true; editor.secureLinkConfirmOpen = true; editor.refreshOverlays()')
+  await page.waitForTimeout(80)
   await page.locator('.lark-doc-share-confirm .lark-doc-share-btn-outlined').evaluate((node) => node.click())
   await page.waitForTimeout(80)
   record('取消加密链接确认后确认框真实移除', !(await page.locator('.lark-doc-share-confirm').count()))
@@ -127,7 +152,16 @@ function editorCall(page, source) {
   record('关闭权限 Dialog 后权限层真实移除且 popover 仍由业务层单独控制',
     !(await page.locator('.lark-doc-permission-layer').count()) && !!(await page.locator('.lark-doc-share-popover').count()))
 
-  await editorCall(page, 'editor.openExportDialog("word")')
+  await editorCall(page, 'editor.closeSharePopover()')
+  await page.locator('.lark-doc-share-popover').waitFor({ state: 'detached' })
+  await page.evaluate(() => {
+    const doc = window.__larkDoc.document || window.__larkDoc
+    doc.patchProps({ config: { layout: { ...doc.getConfig().layout, headerVisible: true } } })
+  })
+  await page.locator('.lark-doc-topbar .lark-doc-more-btn').click()
+  const more = page.locator('.lark-doc-topbar-more')
+  await more.getByRole('menuitem', { name: '下载为', exact: true }).hover()
+  await more.getByRole('menuitem', { name: 'Word', exact: true }).click()
   await page.waitForTimeout(80)
   const exportState = await page.evaluate(() => {
     const panel = document.querySelector('.lark-doc-export-panel')
@@ -157,11 +191,13 @@ function editorCall(page, source) {
   await page.locator('.lark-doc-export-toast').waitFor({ state: 'visible' })
   const afterSubmit = await page.evaluate(() => ({
     backdrop: !!document.querySelector('.lark-doc-export-backdrop'),
-    toast: document.querySelector('.lark-doc-export-toast')?.textContent.trim(),
+    message: document.querySelector('.lark-doc-export-toast-inner span')?.textContent.trim(),
+    queryHidden: document.querySelector('.lark-doc-export-query')?.hidden,
     live: document.querySelector('.lark-doc-export-toast')?.getAttribute('aria-live'),
   }))
+  // toast 内还带一个「查询原任务」按钮，仅在远端任务待查询时显示；本地导出必须 hidden。
   record('提交导出先真实移除 Dialog，toast 独立保留并带 aria-live',
-    !afterSubmit.backdrop && afterSubmit.toast === '正在导出文档' && afterSubmit.live === 'polite', JSON.stringify(afterSubmit))
+    !afterSubmit.backdrop && afterSubmit.message === '正在导出文档' && afterSubmit.queryHidden === true && afterSubmit.live === 'polite', JSON.stringify(afterSubmit))
 
   const download = page.waitForEvent('download')
   await editorCall(page, 'return editor._releaseVerifyExport()')
@@ -171,12 +207,21 @@ function editorCall(page, source) {
 
   await editorCall(page, 'editor.session = window.__overlayOriginalSession; editor.dispatchExport = editor._verifyOriginalDispatchExport')
   await page.evaluate(() => {
-    const provider = window.__larkDocComments.createMemoryCommentsProvider({ threads: [{
+    // 评论 Provider 契约只要五个方法（providers/comments.js COMMENT_METHODS）；
+    // 页面内自建最小内存实现，不依赖任何构建期全局。
+    const store = { threads: [{
       id: 'export-real-comment', blockId: 'export-source', quote: '正文引用导出核验', resolved: false,
       author: { id: 'author', name: '导出核验作者' }, createdAt: 1700000000000,
       replies: [{ id: 'export-real-reply', author: { id: 'author', name: '导出核验作者' }, content: '真实评论导出闭环', createdAt: 1700000000000 }],
-    }] })
-    window.__larkDoc.getSession().setProvider('comments', provider)
+    }] }
+    window.__overlayCommentsProvider = {
+      list: async () => JSON.parse(JSON.stringify(store.threads)),
+      createThread: async input => { store.threads.push(input); return input },
+      reply: async (threadId, input) => { store.threads.find(item => item.id === threadId).replies.push(input); return input },
+      resolve: async threadId => { const thread = store.threads.find(item => item.id === threadId); thread.resolved = true; return thread },
+      reopen: async threadId => { const thread = store.threads.find(item => item.id === threadId); thread.resolved = false; return thread },
+    }
+    window.__larkDoc.getSession().setProvider('comments', window.__overlayCommentsProvider)
   })
   await editorCall(page, 'editor.openExportDialog("word")')
   await page.locator('.lark-doc-export-radio-input[value="withComments"]').check()
@@ -208,7 +253,7 @@ function editorCall(page, source) {
     document.body.appendChild(element)
     window.__larkDoc = new Facade({ element, storage: 'none', content: '<p></p>',
       user: { id: 'reminder-self', name: '本地核验用户' },
-      comments: window.__larkDocComments.createMemoryCommentsProvider(),
+      comments: window.__overlayCommentsProvider,
     })
   })
   await page.waitForFunction(() => window.__larkDoc.getEditor())

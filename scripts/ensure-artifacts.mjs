@@ -28,7 +28,6 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const STAMP = process.env.LARK_DOC_ARTIFACTS_STAMP || join(ROOT, '_codex', 'artifacts-stamp.json') // _codex/ 已被 .gitignore
-const hasCollabExport = Boolean(JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).exports?.['./collab'])
 
 /** 产物 → 构建脚本。顺序与原 prepack 一致，不能换（后一步可能依赖前一步产物）。 */
 const ARTIFACTS = [
@@ -36,10 +35,18 @@ const ARTIFACTS = [
   { file: 'dist/lark-doc-full.esm.js', script: 'build:all' },
   { file: 'dist/lark-doc-full.common.js', script: 'build:all' },
   { file: 'dist/lark-doc.esm.js', script: 'build:all' },
+  { file: 'dist/lark-doc-collab.esm.js', script: 'build:all' },
+  { file: 'dist/lark-doc-collab.common.js', script: 'build:all' },
+  { file: 'dist/lark-doc-collab.browser.esm.js', script: 'build:all' },
+  { file: 'dist/lark-doc-collab-anchors.esm.js', script: 'build:all' },
+  { file: 'dist/lark-doc-collab-anchors.common.js', script: 'build:all' },
   { file: 'dist/pm/state.js', script: 'build:all' },
   { file: 'dist/lark-doc-mermaid-runtime.esm.js', script: 'build:all' },
   { file: 'dist/lark-doc-mermaid-runtime.common.js', script: 'build:all' },
   { file: 'dist/lark-doc-element.umd.min.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.runtime.umd.min.js', script: 'build:all' },
+  { file: 'dist/comment-reaction-catalog.json', script: 'build:all' },
+  { file: 'dist/lark-doc-element.css', script: 'build:all' },
   { file: 'dist/lark-doc-element.esm.js', script: 'build:all' },
   { file: 'dist/lark-doc-graph.json', script: 'build:all' },
   { file: 'dist/lark-doc-lite.esm.js', script: 'build:all' },
@@ -48,21 +55,43 @@ const ARTIFACTS = [
   { file: 'dist/features/highlight.js', script: 'build:all' },
   { file: 'dist/features/markdown.js', script: 'build:all' },
   { file: 'dist/features/office.js', script: 'build:all' },
+  { file: 'dist/features/ui.js', script: 'build:all' },
+  { file: 'dist/features/document.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.document.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.ui.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiActions.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiPanels.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiComments.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiHistory.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiOverlays.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.export.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiExtra.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiSearch.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.background.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.mediaViewer.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.mediaBlocks.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.interactiveBlocks.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.embeddedBlocks.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.codeBlocks.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiTopbarMenus.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.umd.min.uiReminder.js', script: 'build:all' },
+  { file: 'dist/lark-doc-element.ui.css', script: 'build:all' },
+  { file: 'dist/lark-doc-element.panels.css', script: 'build:all' },
+  { file: 'dist/lark-doc-element.comments.css', script: 'build:all' },
+  { file: 'dist/lark-doc-element.history.css', script: 'build:all' },
+  { file: 'dist/lark-doc-element.information.css', script: 'build:all' },
+  { file: 'dist/lark-doc-element.overlays.css', script: 'build:all' },
   { file: 'dist/lark-doc-vue3.mjs', script: 'build:all' },
   { file: 'dist/lark-doc-react.mjs', script: 'build:all' },
   { file: 'dist/lark-doc-vue2.common.js', script: 'build:all' },
   { file: 'dist/lark-doc-vue2.esm.js', script: 'build:all' },
   { file: 'dist/plugin.mjs', script: 'build:all' },
   { file: 'dist/plugin.cjs', script: 'build:all' },
-  { file: 'dist/lark-doc-manifest.json', script: 'build:all' },
-  ...(hasCollabExport ? [
-    { file: 'dist/lark-doc-collab.esm.js', script: 'build:collab' },
-    { file: 'dist/lark-doc-collab.common.js', script: 'build:collab' },
-  ] : []),
+  { file: 'dist/lark-doc-manifest.json', script: 'build:all' }
 ]
 
 /** 整文件参与指纹的构建配置 */
-const CONFIG_FILES = ['rollup.config.mjs', 'package-lock.json', 'style.css', 'scripts/build-rollup.mjs', 'scripts/element-renderer.js', 'scripts/check-rollup-artifacts.mjs', 'scripts/artifact-graph.js']
+const CONFIG_FILES = ['rollup.config.mjs', 'package-lock.json', 'style.css', 'scripts/build-rollup.mjs', 'scripts/compress-dist.mjs', 'scripts/element-renderer.js', 'scripts/check-rollup-artifacts.mjs', 'scripts/artifact-graph.js']
 
 /** package.json 里只取真正影响产物的字段 */
 const PKG_FIELDS = ['version', 'dependencies', 'devDependencies', 'peerDependencies', 'engines', 'browserslist', 'sideEffects', 'exports', 'browser', 'collabDependencies']
@@ -197,24 +226,6 @@ for (const a of ARTIFACTS) {
 if (inputFingerprint() !== fingerprint) {
   console.error('✗ 构建期间输入发生变动，未更新产物记录；请停止修改后重新构建')
   process.exit(1)
-}
-
-if (!hasCollabExport) {
-  for (const file of ['lark-doc-collab.esm.js', 'lark-doc-collab.common.js']) {
-    const output = join(ROOT, 'dist', file)
-    if (existsSync(output)) unlinkSync(output)
-  }
-  for (const file of ['lark-doc-graph.json', 'lark-doc-manifest.json']) {
-    const output = join(ROOT, 'dist', file)
-    const metadata = JSON.parse(readFileSync(output, 'utf8'))
-    let updated = false
-    for (const key of ['collab', 'collabCjs']) {
-      if (!Object.prototype.hasOwnProperty.call(metadata, key)) continue
-      delete metadata[key]
-      updated = true
-    }
-    if (updated) writeFileSync(output, `${JSON.stringify(metadata, null, 2)}\n`)
-  }
 }
 
 const after = {}

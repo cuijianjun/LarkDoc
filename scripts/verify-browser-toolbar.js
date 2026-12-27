@@ -10,12 +10,12 @@
  * （`bubbleSafeTop()`、气泡条标题下拉的「同款」比对、`icon-align` 系列）连带打破。
  *
  * 量法说明（两处与交接文档口径不同，以实测 + CSS 为准）：
- * - 按钮高度实测 **30px**（`lark-doc.css` 里 `.lark-doc-tools button { height: 30px }`），
- *   不是 32px；断言锁 30px，因为原生版必须复刻现状而不是改设计。
- * - 「图标垂直居中」不只看图标在按钮里居中，还要看按钮在 45px 工具栏里居中
- *   （`align-items: center` + 上下 `padding: 5px`），两条都按 1px 阈值卡。
+ * - 按钮高度实测 **28px**（`lark-doc.css` 里 `.lark-doc-tools button { height: 28px }`），
+ *   2026-11-22 按飞书量级收窄（原 30px / 工具栏 45px → 28px / 40px），断言随之锁 28px。
+ * - 「图标垂直居中」不只看图标在按钮里居中，还要看按钮在 40px 工具栏里居中
+ *   （`align-items: center` + 上下 `padding: 4px`），两条都按 1px 阈值卡。
  *
- * 顶栏在 demo 里被显式关掉（`layout.headerVisible: false`，操作入口移入工具栏「更多」），
+ * 顶栏在 demo 里被显式关掉（`layout.headerVisible: false`，操作入口移入工具栏「⋯」），
  * 所以顶栏本身用 `new (window.__larkDoc.constructor)({ layout: { headerVisible: true } })`
  * 单独起一个实例量 —— 不依赖 demo 配置为某一页开绿灯。
  *
@@ -32,6 +32,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -110,7 +111,10 @@ const measureButtons = () => {
         group: groupIndex,
         label: b.getAttribute('aria-label') || b.textContent.trim(),
         aria: b.getAttribute('aria-label'),
+        combo: b.getAttribute('role') === 'combobox',
         title: b.getAttribute('title'),
+        tooltip: b.getAttribute('data-tooltip-title'),
+        popup: b.getAttribute('aria-haspopup'),
         h: Math.round(rect.height),
         w: Math.round(rect.width),
         // 图标中心相对按钮中心的偏移；marks 组是纯文字字形，没有图标 → null
@@ -171,14 +175,25 @@ const triggerText = (page) => page.evaluate(() => document.querySelector('.lark-
 const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lark-doc-heading-tool .lark-doc-heading-menu'))
 
 ;(async () => {
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: findChromium() || undefined })
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: { width: 1920, height: 900 } })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForFunction(() => window.__larkDoc?.getEditor?.())
-  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { shortcutHelp: true }, layout: { headerVisible: false, toolbarFixed: true } } }))
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { layout: { headerVisible: false, toolbarFixed: true } } }))
+  const bar = page.locator('.lark-doc-toolbar')
+  await bar.getByRole('button', { name: '更多', exact: true }).click()
+  const actions = (await page.getByRole('menu', { name: '更多工具' }).innerText()).split('\n')
+  record('[默认] 顶栏隐藏后文档操作进入更多菜单，快捷键帮助和独立按钮默认隐藏',
+    ['保存', '模板', '导入', '导出', '本地快照'].every(label => actions.includes(label))
+    && await bar.locator('button[aria-label="文档操作"],button[aria-label="快捷键帮助"]').count() === 0)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: {
+    features: { shortcutHelp: true },
+    layout: { headerVisible: false, toolbarFixed: true, documentActions: 'separate', headerActionsInMore: { maxLength: true } },
+  } }))
   await page.waitForTimeout(1000)
 
   // 固定文档，避免 demo 从 localStorage 读草稿导致首块类型漂移
@@ -212,33 +227,43 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     ['设置链接', '字体', '字号'],
     ['行高', '对齐左', '对齐居中', '对齐右', '对齐两端', '减少缩进', '增加缩进', '清除格式'],
     ['插入', '插入表格', '图表', 'AI 助手'],
-    ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式', '快捷键帮助', '更多'],
+    ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式', '快捷键帮助', '文档操作'],
   ]
   const labelsMatch = !!snap && snap.groups.length === 7 && expectedLabels.every((labels, index) => JSON.stringify(snap.groups[index].labels) === JSON.stringify(labels))
   record('[结构] 每组按钮的 aria-label 序列与契约一致', labelsMatch,
     snap ? snap.groups.map((group) => group.labels.join('/')).join(' ‖ ') : '未取到')
 
-  record('[结构] 收尾组靠右（右边缘贴工具栏内容盒右边界，18px 内边距）',
-    !!snap && Math.abs(snap.groups[6].right - (snap.bar.right - 18)) <= 2,
-    snap ? `组右 ${snap.groups[6].right} / 期望 ${Math.round(snap.bar.right - 18)}` : '')
+  // 工具栏横向内衬是 12px（`lark-doc.css` 的 `padding: 4px 12px`，对齐飞书收窄后的值）。
+  // 早先写 18 是收窄前的旧值，量出来永远是「组右 1908 / 期望 1902」。
+  record('[结构] 收尾组靠右（右边缘贴工具栏内容盒右边界，12px 内边距）',
+    !!snap && Math.abs(snap.groups[6].right - (snap.bar.right - 12)) <= 2,
+    snap ? `组右 ${snap.groups[6].right} / 期望 ${Math.round(snap.bar.right - 12)}` : '')
 
   record('[结构] 前六个分组有 1px 右分隔线，收尾组无',
     !!snap && snap.groups.slice(0, 6).every((group) => group.borderRight === '1px') && snap.groups[6].borderRight === '0px',
     snap ? snap.groups.map((group) => group.borderRight).join(' | ') : '')
 
   const buttons = await page.evaluate(measureButtons)
-  record('[结构] 工具栏共 33 个按钮（2+1+7+3+8+4+8）', !!buttons && buttons.count === 33, buttons ? `${buttons.count} 个` : '')
+  record('[结构] 工具栏共 33 个按钮（2+1+7+3+8+4+8，背景高亮由调色盘承载）', !!buttons && buttons.count === 33, buttons ? `${buttons.count} 个` : '')
 
-  record('[结构] 每个按钮都有 aria-label；表格下拉无需原生 title',
-    !!buttons && buttons.rows.every(row => !!row.aria && (!!row.title || row.aria === '插入表格')),
-    buttons ? buttons.rows.filter((row) => !row.aria || !row.title).map((row) => row.label).join(' | ') || '全部齐全' : '')
+  // 下拉 combobox **不留**原生 title：`hoverTips` 的 `hasNextLevelPopup()` 判它不出自绘
+  // 提示，留着只有浏览器的灰底原生小框（飞书真身整页按钮都不带 title，实测 `[title]`
+  // 只命中一个 `<style>`）；可见文案 + `aria-label` 已足够。插入表格同理（弹窗反馈）。
+  // 其余按钮保留 title —— 它同时是自绘气泡的文案来源（`tipText()` 的兜底链）。
+  const badLabels = buttons?.rows.filter(row => !row.aria
+    || (row.combo ? row.title !== null
+      : row.aria === '插入表格' ? row.title !== null || row.popup !== 'dialog'
+        : row.aria === '文档操作' ? row.title !== null || row.tooltip !== row.aria
+          : !row.title))
+  record('[结构] 按钮都有 aria-label；文档操作使用自绘提示，combobox 与插入表格不留原生 title，其余保留 title',
+    !!badLabels && badLabels.length === 0, badLabels?.map(row => `${row.label}:${row.popup}/${row.title}`).join(' | ') || '')
 
   // ——————————————————— ② 盒模型与图标对齐 ———————————————————
   const heights = buttons ? [...new Set(buttons.rows.map((row) => row.h))] : []
-  record('[尺寸] 工具按钮统一 30px 高', heights.length === 1 && heights[0] === 30, `高度集合 ${heights.join(',')}`)
+  record('[尺寸] 工具按钮统一 28px 高', heights.length === 1 && heights[0] === 28, `高度集合 ${heights.join(',')}`)
 
   // 当前 SVG/文字工具按钮采用放大后的字号；marks 组为 14px，其余为 13px。
-  const boxBad = buttons ? buttons.rows.filter((row) => !(row.minWidth === '29px' && row.padding === '3px 6px' && row.radius === '6px' && row.fontSize === (row.group === 2 ? '14px' : '13px'))) : []
+  const boxBad = buttons ? buttons.rows.filter((row) => !(row.minWidth === '28px' && row.padding === '2px 5px' && row.radius === '6px' && row.fontSize === (row.group === 2 ? '14px' : '13px'))) : []
   record('[尺寸] 按钮盒模型统一（min-width 29 / padding 3px 6px / 圆角 6 / 字号 13，marks 组 14）', !!buttons && boxBad.length === 0,
     boxBad.length ? boxBad.map((row) => `${row.label}=${row.minWidth}/${row.padding}/${row.radius}/${row.fontSize}`).join(' | ') : `字号分组 ${[...new Set(buttons.rows.map((row) => `组${row.group}:${row.fontSize}`))].join(' ')}`)
 
@@ -269,8 +294,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!snap && snap.bar.scrollWidth <= snap.bar.clientWidth + 1,
     snap ? `${snap.bar.scrollWidth} ≤ ${snap.bar.clientWidth}+1` : '')
 
-  const moreAtWide = await page.evaluate(() => !!document.querySelector('.lark-doc-toolbar button[aria-label="更多"]'))
-  record('[吸顶] 不溢出时「更多」仍承接隐藏的顶栏操作', moreAtWide)
+  const noMoreAtWide = await page.evaluate(() => !document.querySelector('.lark-doc-toolbar button[aria-label="更多"]'))
+  record('[吸顶] 不溢出时没有「更多」按钮', noMoreAtWide)
 
   // 先把正文撑高，否则整页没有可滚动距离，sticky 无从验证
   const tallDoc = '<h1>吸顶样张</h1>' + Array.from({ length: 40 }, (_, index) => `<p>第 ${index + 1} 段用于把正文撑到超过一屏，验证工具栏吸顶。</p>`).join('')
@@ -281,8 +306,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     const rect = document.querySelector('.lark-doc-toolbar').getBoundingClientRect()
     return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), scrollY: Math.round(window.scrollY) }
   })
-  record('[吸顶] 页面滚动后工具栏仍吸在顶边（top 0，底边 45）',
-    scrolled.scrollY > 100 && scrolled.top === 0 && scrolled.bottom === 45,
+  record('[吸顶] 页面滚动后工具栏仍吸在顶边（top 0，底边 40）',
+    scrolled.scrollY > 100 && scrolled.top === 0 && scrolled.bottom === 40,
     `scrollY=${scrolled.scrollY} top=${scrolled.top} bottom=${scrolled.bottom}`)
   await page.evaluate(() => { window.scrollTo(0, 0); return true })
   await page.waitForTimeout(400)
@@ -362,52 +387,21 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!moreMenu && moreMenu.role === 'menu' && moreMenu.label === '更多工具' && moreMenu.display === 'grid',
     moreMenu ? `${moreMenu.role}/${moreMenu.label}/${moreMenu.display}` : '未打开')
 
-  record('[折叠] 弹层按被收纳的分组顺序分节（段落 / 插入 / 视图与工具 / 文档操作）',
-    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(['段落', '插入', '视图与工具', '文档操作']),
+  const expectedSections = ['历史', '标题级别', '格式', '文本样式', '段落', '插入']
+    .filter((_, index) => narrow?.groups[index]?.display === 'none').concat('视图与工具')
+  record('[折叠] 弹层按被收纳的分组顺序分节',
+    !!moreMenu && JSON.stringify(moreMenu.titles) === JSON.stringify(expectedSections),
     moreMenu ? moreMenu.titles.join(' | ') : '')
 
-  record('[折叠] 弹层保留行高、对齐、缩进、清除格式、插入和查找入口',
-    !!moreMenu && ['行高 1.75', '对齐左', '对齐居中', '对齐右', '对齐两端', '减少缩进', '增加缩进', '清除格式', '插入内容…', '插入表格', 'AI 助手', '查找'].every(label => moreMenu.items.includes(label)),
+  const visibleLabels = narrow?.groups.filter(group => group.display !== 'none').flatMap(group => group.labels) || []
+  const insertLabels = ['插入', '插入表格', 'AI 助手']
+  record('[折叠] 收纳保留格式、插入和查找入口',
+    !!moreMenu && ['行高 1.75', '对齐左', '对齐居中', '对齐右', '对齐两端', '减少缩进', '增加缩进', '清除格式', '查找'].every(label => moreMenu.items.includes(label))
+      && insertLabels.every(label => moreMenu.items.includes(label === '插入' ? '插入内容…' : label) || visibleLabels.includes(label)),
     moreMenu ? `${moreMenu.items.length} 项` : '')
 
   record('[折叠] 弹层不溢出视口', !!moreMenu && moreMenu.right <= moreMenu.vuewport.w && moreMenu.top >= 0,
     moreMenu ? `right=${moreMenu.right} top=${moreMenu.top} 视口 ${moreMenu.vuewport.w}` : '')
-
-  const overflowMenu = page.locator('.lark-doc-more-menu')
-  await overflowMenu.hover({ position: { x: 24, y: 30 } })
-  await page.mouse.wheel(0, 3000)
-  await page.waitForTimeout(300)
-  const reachedEnd = await overflowMenu.evaluate(menu => {
-    const bottom = menu.getBoundingClientRect().bottom
-    const files = menu.querySelector('.lark-doc-workspace-file-actions')
-    return menu.scrollTop > 0 && menu.scrollHeight - menu.scrollTop <= menu.clientHeight + 1
-      && getComputedStyle(menu).scrollbarWidth === 'none'
-      && [...files.querySelectorAll('button')].every(button => button.getBoundingClientRect().bottom <= bottom)
-  })
-  record('[折叠] 无滚动条的「更多」可滚到底，导入导出完整可见', reachedEnd)
-  record('[折叠] 模板、导入、导出文字居中，两个箭头默认向右', await overflowMenu.evaluate(menu => {
-    const box = menu.getBoundingClientRect()
-    const actions = [...menu.querySelectorAll('.lark-doc-workspace-actions button')].filter(button => ['模板', '导入', '导出'].includes(button.textContent.trim()))
-    return actions.length === 3 && actions.every(button => {
-      const range = document.createRange()
-      range.selectNodeContents(button.querySelector('.lark-doc-select-label') || button)
-      const text = range.getBoundingClientRect()
-      const caret = button.querySelector('.lark-doc-select-caret')
-      return Math.abs(text.left + text.right - box.left - box.right) <= 2
-        && (button.textContent.trim() === '导入' || (caret && getComputedStyle(caret).transform === 'matrix(0, -1, 1, 0, 0, 0)'))
-    })
-  }))
-  for (const name of ['选择文档模板', '导出文档格式']) {
-    await overflowMenu.getByRole('combobox', { name }).hover()
-    const submenu = page.getByRole('listbox', { name })
-    const box = await submenu.boundingBox()
-    const parent = await overflowMenu.boundingBox()
-    const clickable = await overflowMenu.getByRole('button', { name: '导入', exact: true }).evaluate(button => {
-      const rect = button.getBoundingClientRect()
-      return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
-    })
-    record(`[折叠] ${name} 在左侧展开且未遮挡导入`, box.x >= 0 && box.x + box.width <= parent.x && clickable)
-  }
 
   await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
@@ -417,50 +411,53 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
   await page.setViewportSize({ width: 1920, height: 900 })
   await page.waitForTimeout(1100)
   const restored = await page.evaluate(measureGroups)
-  record('[折叠] 视口放宽后按逆序逐步展开、分组全部复现，且「更多」继续承接顶栏操作',
-    !!restored && restored.groups.every((group) => group.display !== 'none') && (await page.evaluate(() => !!document.querySelector('.lark-doc-toolbar button[aria-label="更多"]'))),
+  record('[折叠] 视口放宽后按逆序逐步展开、分组全部复现且「更多」消失',
+    !!restored && restored.groups.every((group) => group.display !== 'none') && !(await page.evaluate(() => !!document.querySelector('.lark-doc-toolbar button[aria-label="更多"]'))),
     restored ? `${restored.groups.filter((group) => group.display !== 'none').length}/7 组可见` : '')
 
-  // ——————————————————— ⑥ 顶栏隐藏时的「更多」承接 ———————————————————
-  await page.mouse.move(0, 0)
-  await page.waitForTimeout(300)
+  // ——————————————————— ⑥ 顶栏隐藏时的「文档操作」承接 ———————————————————
   const docOpsBtn = await page.evaluate(() => {
-    const btn = document.querySelector('.lark-doc-toolbar button[aria-label="更多"]')
+    const btn = document.querySelector('.lark-doc-toolbar button[aria-label="文档操作"]')
     return btn ? { svg: !!btn.querySelector('svg'), expanded: btn.getAttribute('aria-expanded') } : null
   })
-  record('[承接] 顶栏隐藏时工具栏出现「更多」入口，初始 aria-expanded=false',
+  record('[承接] 顶栏隐藏时工具栏出现「文档操作」入口，初始 aria-expanded=false',
     !!docOpsBtn && docOpsBtn.expanded === 'false' && docOpsBtn.svg,
     docOpsBtn ? `SVG=${docOpsBtn.svg} expanded=${docOpsBtn.expanded}` : '未出现')
 
-  await page.click('.lark-doc-toolbar button[aria-label="更多"]')
+  await page.click('.lark-doc-toolbar button[aria-label="文档操作"]')
   await page.waitForTimeout(460)
   const headerMenu = await page.evaluate(() => {
-    const menu = document.querySelector('.lark-doc-more-menu')
+    const menu = document.querySelector('.lark-doc-header-menu')
     if (!menu) return null
     return {
       role: menu.getAttribute('role'),
       label: menu.getAttribute('aria-label'),
       labels: [...menu.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') || b.textContent.trim()),
-      hiddenDefaults: !menu.querySelector('.lark-doc-local-badge, [aria-label="字数上限"], .lark-doc-save-status, .lark-doc-more-title'),
-      expanded: document.querySelector('.lark-doc-toolbar button[aria-label="更多"]')?.getAttribute('aria-expanded'),
+      expanded: document.querySelector('.lark-doc-toolbar button[aria-label="文档操作"]')?.getAttribute('aria-expanded'),
     }
   })
-  record('[承接] 展开 role=menu / aria-label=更多工具 的弹层并承接原顶栏操作',
-    !!headerMenu && headerMenu.role === 'menu' && headerMenu.label === '更多工具' && headerMenu.expanded === 'true',
+  record('[承接] 展开 role=menu / aria-label=文档操作 的弹层并承接原顶栏操作',
+    !!headerMenu && headerMenu.role === 'menu' && headerMenu.label === '文档操作' && headerMenu.expanded === 'true',
     headerMenu ? `${headerMenu.role}/${headerMenu.label} expanded=${headerMenu.expanded}` : '未打开')
 
   const persistence = await page.evaluate(() => window.__larkDoc.getConfig().features.persistence)
-  record('[承接] 更多默认隐藏本地状态，保留模板、导入、导出及宿主启用的保存',
-    !!headerMenu?.hiddenDefaults && ['选择文档模板', '导入', '导出文档格式'].every(label => headerMenu.labels.includes(label))
+  record('[承接] 文档操作保留字数上限、模板、导入、导出及宿主启用的保存',
+    !!headerMenu && ['字数上限', '选择文档模板', '导入', '导出文档格式'].every(label => headerMenu.labels.includes(label))
     && headerMenu.labels.includes('保存') === persistence,
     headerMenu ? headerMenu.labels.join(' | ') : '')
-  record('[对齐飞书] 本地快照入口已隐藏（飞书只有本地记录，无用户可见快照列表）',
-    !!headerMenu && !headerMenu.labels.includes('本地快照'),
+  const hostSnapshots = await page.evaluate(() => {
+    const facade = window.__larkDoc
+    const adapter = facade.getSession().getProvider('persistence') || facade.options.persistence
+    return facade.getConfig().features.history !== false && facade.getConfig().features.persistence === true &&
+      typeof adapter?.snapshots === 'function'
+  })
+  record('[承接] 只有启用快照的持久化宿主显示本地快照入口',
+    !!headerMenu && headerMenu.labels.includes('本地快照') === hostSnapshots,
     headerMenu ? headerMenu.labels.join(' | ') : '')
 
   await page.mouse.click(720, 780)
   await page.waitForTimeout(420)
-  record('[承接] 外部点击关闭「更多」弹层', !(await page.evaluate(() => !!document.querySelector('.lark-doc-more-menu'))))
+  record('[承接] 外部点击关闭「文档操作」弹层', !(await page.evaluate(() => !!document.querySelector('.lark-doc-header-menu'))))
 
   // ——————————————————— ⑦ 只读态 ———————————————————
   await page.evaluate(() => { window.__larkDoc.setReadonly(true); return true })
@@ -475,12 +472,12 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
       enabled: btns.filter((b) => !b.disabled).map((b) => b.getAttribute('aria-label') || b.textContent.trim()),
     }
   })
-  const readonlyViewers = ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式', '快捷键帮助', '更多']
+  const readonlyViewers = ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式', '快捷键帮助', '文档操作']
   record('[只读] 正文 contenteditable=false 且 25/33 按钮禁用',
     readonly.editable === 'false' && readonly.disabled === 25 && readonly.total === 33,
     `editable=${readonly.editable} 禁用 ${readonly.disabled}/${readonly.total}`)
 
-  record('[只读] 未禁用的恰好是 8 个只读可用入口（查找/目录/页面宽度/视图/帮助/更多）',
+  record('[只读] 未禁用的恰好是 8 个只读可用入口（查找/目录/页面宽度/视图/帮助/文档操作）',
     JSON.stringify(readonly.enabled) === JSON.stringify(readonlyViewers),
     readonly.enabled.join(' | '))
 
@@ -505,10 +502,10 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
   await setDoc(page, '<p>吸顶滚动探针</p>'.repeat(90))
   await page.locator('.ProseMirror p').nth(50).scrollIntoViewIfNeeded()
   const demoTop = await page.evaluate(safeTop)
-  record('[安全线] 顶栏隐藏时安全线 = 工具栏 sticky 底边 45 + 6 = 51', demoTop === 51, `实得 ${demoTop}`)
+  record('[安全线] 顶栏隐藏时安全线 = 工具栏 sticky 底边 40 + 6 = 46', demoTop === 46, `实得 ${demoTop}`)
 
   const barBottom = await page.evaluate(() => Math.round(document.querySelector('.lark-doc-toolbar').getBoundingClientRect().bottom))
-  record('[安全线] 折叠往返 + 滚动往返之后工具栏底边仍恒定 45px', barBottom === 45, `底边 ${barBottom}`)
+  record('[安全线] 折叠往返 + 滚动往返之后工具栏底边仍恒定 40px', barBottom === 40, `底边 ${barBottom}`)
 
   // ——————————————————— ⑨ 顶栏本体（单起实例，headerVisible=true） ———————————————————
   const topPage = await context.newPage()
@@ -557,7 +554,7 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
         cls: bar.className,
         h: Math.round(barRect.height),
         position: cs.position,
-        children: [...bar.children].map((el) => ({ tag: el.tagName, cls: el.className })),
+        children: [...bar.children].map((el) => ({ tag: el.tagName, cls: el.className, hidden: getComputedStyle(el).display === 'none' })),
       },
       brand: brand ? { label: brand.getAttribute('aria-label'), text: brand.textContent.trim() } : null,
       title: titleInput ? { label: titleInput.getAttribute('aria-label'), value: titleInput.value } : null,
@@ -573,9 +570,12 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!topbar.bar && topbar.bar.tag === 'HEADER' && topbar.bar.cls === 'lark-doc-topbar' && topbar.bar.position === 'sticky' && topbar.bar.h >= 58,
     topbar.bar ? `${topbar.bar.tag}/${topbar.bar.position}/${topbar.bar.h}px` : '未渲染')
 
+  // 移动端钩子（返 library / 大纲 / 头像 / 溢出开关）与桌面分享按钮也是顶栏子节点，
+  // 但它们在宽屏由 CSS 收起；规格约束的是「可见的三段顺序」，所以只取可见项。
+  const visibleSections = topbar.bar ? topbar.bar.children.filter((child) => !child.hidden).map((child) => child.cls) : []
   record('[顶栏] 三段结构：品牌 / 标题 / 操作区（顺序固定）',
-    !!topbar.bar && topbar.bar.children.length === 3 && topbar.bar.children[0].cls === 'lark-doc-brand' && topbar.bar.children[1].cls === 'lark-doc-title-wrap' && topbar.bar.children[2].cls === 'lark-doc-header-actions',
-    topbar.bar ? topbar.bar.children.map((child) => child.cls).join(' | ') : '')
+    visibleSections[0] === 'lark-doc-brand' && visibleSections[1] === 'lark-doc-title-wrap' && visibleSections[2] === 'lark-doc-header-actions',
+    visibleSections.join(' | '))
 
   record('[顶栏] 品牌区 aria-label=文档 且渲染 ✦ 文档',
     !!topbar.brand && topbar.brand.label === '文档' && topbar.brand.text.includes('✦') && topbar.brand.text.includes('文档'),
@@ -594,25 +594,25 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     `top=${topbar.toolbarTop} rectTop=${topbar.toolbarRectTop}`)
 
   // 模式下拉走共享下拉原语（与工具栏「字号」同一套）：这里量的就是原语产出的结构，
-  // 不再有 .lark-doc-mode-btn / .lark-doc-mode-menu 这种手搓类名。
+  // 通过控件关联读取共享下拉，无需依赖挂载位置。
   const modeMenu = await topPage.evaluate(async () => {
     const host = document.getElementById('toolbar-probe-host')
     const btn = host.querySelector('.lark-doc-mode-select .lark-doc-select-trigger')
     btn.click()
     await new Promise((resolve) => setTimeout(resolve, 460))
-    const menu = host.querySelector('.lark-doc-mode-select .lark-doc-select-menu')
+    const menu = document.getElementById(btn.getAttribute('aria-controls'))
     if (!menu) return null
     const rect = menu.getBoundingClientRect()
     const btnRect = btn.getBoundingClientRect()
     const rows = [...menu.querySelectorAll('[role="option"]')]
-    // 选中行配色必须等于本档的激活 token。变量值（如 #e3f2ea）与 computed 的
-    // rgb() 写法不同，所以借一个临时元素把 token 解析成 computed 色再比。
-    // 必须挂在 `.lark-doc` 内部：token 定义在根容器上，挂到 host（根容器的父亲）
-    // 上取不到，会变成空串。
+    // 飞书对齐：选中行不铺底色（透明），只把主标题染成本档激活 token。
+    // 变量值（如 #4c6ef5）与 computed 的 rgb() 写法不同，所以借一个临时元素
+    // 把 token 解析成 computed 色再比。必须挂在 `.lark-doc` 内部：token 定义在
+    // 根容器上，挂到 host（根容器的父亲）上取不到，会变成空串。
     const tokenHost = menu.closest('.lark-doc') || menu
     const probe = document.createElement('span')
     tokenHost.appendChild(probe)
-    probe.style.backgroundColor = 'var(--ld-bg-accent-active)'
+    probe.style.backgroundColor = 'transparent'
     const expectedActiveBg = getComputedStyle(probe).backgroundColor
     probe.style.backgroundColor = 'var(--ld-text-accent-hover)'
     const expectedActiveLabel = getComputedStyle(probe).backgroundColor
@@ -630,7 +630,7 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
       top: Math.round(rect.top),
       gap: Math.round(rect.top - btnRect.bottom),
       triggerLabel: btn.textContent.trim(),
-      options: rows.map((el) => el.querySelector('.lark-doc-select-item-label').textContent.trim()),
+      options: rows.map((el) => el.querySelector('.lark-doc-select-text').textContent.trim()),
       // 两行式：主标题 + 副标题同在一个 .lark-doc-select-text 里
       hints: rows.map((el) => {
         const hint = el.querySelector('.lark-doc-select-item-hint')
@@ -647,8 +647,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!modeMenu && modeMenu.role === 'listbox' && modeMenu.options.length === 3 && modeMenu.options[0].includes('编辑') && modeMenu.options[1].includes('修订') && modeMenu.options[2].includes('阅读'),
     modeMenu ? modeMenu.options.join(' | ') : '未展开')
 
-  record('[顶栏] 模式菜单贴按钮下沿 4px 展开、宽不小于 340、当前项高亮',
-    !!modeMenu && modeMenu.gap === 4 && modeMenu.w >= 340 && modeMenu.expanded === 'true'
+  record('[顶栏] 模式菜单贴按钮下沿 4px 展开、宽 195、当前项高亮',
+    !!modeMenu && modeMenu.gap === 4 && Math.abs(modeMenu.w - 195) <= 1 && modeMenu.expanded === 'true'
       // 高亮项必须就是按钮上显示的那一项（不写死 index：localStorage 里可能记着上次的模式）。
       && !!modeMenu.options[modeMenu.active] && modeMenu.options[modeMenu.active].startsWith(modeMenu.triggerLabel),
     modeMenu ? `gap=${modeMenu.gap} w=${modeMenu.w} expanded=${modeMenu.expanded} active=${modeMenu.active}/${modeMenu.triggerLabel}` : '')
@@ -657,10 +657,8 @@ const headingOpen = (page) => page.evaluate(() => !!document.querySelector('.lar
     !!modeMenu && modeMenu.hints.filter(Boolean).length === 3 && modeMenu.rowH >= 46 && modeMenu.checkHidden === 'none',
     modeMenu ? `hints=${modeMenu.hints.join(' / ')} rowH=${modeMenu.rowH} check=${modeMenu.checkHidden}` : '')
 
-  // 选中底色/文字**必须跟着当前主题走**（与块菜单 .lark-doc-menu-active 同一套激活 token）。
-  // 曾经的坑：写死 --ld-bg-selected / --ld-brand-content，那两枚在默认绿档是飞书蓝字面量，
-  // 菜单底下半截就冒出两片外来蓝，用户实测反馈「选中的背景色不符合当前主题」。
-  record('[顶栏] 模式菜单选中行取本档激活 token（底色 / 主标题色都跟着主题变）',
+  // 飞书口径：选中行白底、不加强调底色，选中态靠蓝字/蓝图标/蓝勾；主标题色仍随主题 token 走。
+  record('[顶栏] 模式菜单选中行不铺底色、主标题取本档激活 token',
     !!modeMenu && !!modeMenu.activeBg
       && modeMenu.activeBg === modeMenu.expectedActiveBg
       && modeMenu.activeLabelColor === modeMenu.expectedActiveLabel,

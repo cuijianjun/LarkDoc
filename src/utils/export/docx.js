@@ -27,13 +27,13 @@ import {
   LevelFormat, Packer, Paragraph, Shading, Table, TableCell, TableRow,
   TextRun, VerticalAlign, WidthType, TableLayoutType, CommentRangeStart, CommentRangeEnd, CommentReference,
 } from 'docx'
-import { MD_HEADING_MAX, MD_HEADING_MIN, BLOCK_SKIP, INLINE_FALLBACK, normalizeExportDocument } from './markdown.js'
+import { MD_HEADING_MAX, MD_HEADING_MIN, BLOCK_SKIP, normalizeExportDocument } from './markdown.js'
 import { mentionPlainText } from '../../core/blocks/mention'
-import { normalizeThread } from '../../core/comments/thread'
-import { clampBlockIndent, INDENT_STEP_PX } from '../../core/documentOperations'
+import { clampBlockIndent, INDENT_STEP_PX, safeUrl } from '../../core/documentOperations'
 import { CONTENT_NAMED_RGB } from '../../ui/palette'
-import { isImageDimension, normalizeImageCrop } from '../../core/media/image-crop'
+import { isImageDimension } from '../../core/media/image-crop'
 import { wordMath } from './docx-math'
+import { prepareWordDiagrams } from './docx-visuals'
 
 /** 正文字号（half-points）：21 = 10.5pt。 */
 export const DOCX_BODY_SIZE = 21
@@ -181,8 +181,9 @@ function wordColor(value) {
 
 function explicitParagraphStyle(node, options) {
   const attrs = node.attrs || {}
-  const alignment = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED }[attrs.textAlign]
-  if (alignment) options.alignment = alignment
+  if (['left', 'center', 'right', 'justify'].includes(attrs.textAlign)) {
+    options.alignment = attrs.textAlign === 'justify' ? AlignmentType.JUSTIFIED : attrs.textAlign
+  }
   const lineHeight = Number(attrs.lineHeight)
   if (/^[1-4](\.\d{1,2})?$/.test(String(attrs.lineHeight))) options.spacing = { line: Math.round(lineHeight * 240) }
   const indent = clampBlockIndent(attrs.indent)
@@ -230,7 +231,7 @@ function runFromText(node, inlineOptions) {
   options.text = String(node.text === null || node.text === undefined ? '' : node.text)
   const link = findMark(node, 'link')
   const href = link && link.attrs ? String(link.attrs.href || '') : ''
-  return href ? { href, run: new TextRun(options) } : { run: new TextRun(options) }
+  return href && !href.includes('\\') && safeUrl(href) ? { href, run: new TextRun(options) } : { run: new TextRun(options) }
 }
 
 /**
@@ -264,17 +265,19 @@ function runFromImage(node, images, extra) {
   const src = String(attrOf(node, 'src', ''))
   const data = src ? images[src] : null
   // The public collector clears crop only after producing cropped bytes. Never embed hidden pixels.
+  if (Array.isArray(node.attrs?.crop)) return new TextRun('可见裁剪图：此格式暂不支持安全导出裁剪图')
   if (!data) return null
-  if (normalizeImageCrop(node.attrs?.crop)) throw new Error('裁剪图片尚未安全处理，请使用 exportDocx 收集图片后导出')
   const measured = imageSize(data)
-  const naturalWidth = Number(attrOf(node, 'naturalWidth', measured?.[0]))
-  const naturalHeight = Number(attrOf(node, 'naturalHeight', measured?.[1]))
-  const width = Number(attrOf(node, 'width', 320)) || 320
+  const naturalWidth = Number(node.attrs?.naturalWidth ?? measured?.[0])
+  const naturalHeight = Number(node.attrs?.naturalHeight ?? measured?.[1])
+  const requestedWidth = Number(node.attrs?.width)
+  const requestedHeight = Number(node.attrs?.height)
+  const width = isImageDimension(requestedWidth) ? requestedWidth : 320
   const knownRatio = isImageDimension(naturalWidth) && isImageDimension(naturalHeight)
-  if (Number(node.attrs?.width) > 0 && !(Number(node.attrs?.height) > 0) && !knownRatio) throw new Error('无法确定图片原始比例，请等待图片加载完成后导出')
-  const height = Number(attrOf(node, 'height', knownRatio ? width * naturalHeight / naturalWidth : 180)) || 180
+  const height = isImageDimension(requestedHeight) ? requestedHeight : knownRatio ? width * naturalHeight / naturalWidth : 180
   const scale = Math.min(1, (extra?.maxWidth || 600) / width)
   return new ImageRun({
+    type: 'png',
     data,
     transformation: { width: width * scale, height: height * scale },
     altText: { title: String(node.attrs?.alt || node.attrs?.caption || '图片'), description: String(node.attrs?.caption || node.attrs?.alt || ''), name: '文档图片' },
@@ -297,12 +300,14 @@ export function buildInlineRuns(children, images, inlineOptions, extra) {
   }
   for (let i = 0; i < children.length; i += 1) {
     const source = children[i]
+    if (!source || typeof source !== 'object') continue
     if (source.type === 'inlineMath') {
       flushLink()
       runs.push(wordMath(source.attrs?.latex, false, extra?.report))
       continue
     }
-    const fallback = source.type === 'mention' ? mentionPlainText({ type: { name: 'mention' }, attrs: source.attrs }) : INLINE_FALLBACK[source.type]?.(source)
+    const fallback = source.type === 'mention' ? mentionPlainText({ type: { name: 'mention' }, attrs: source.attrs })
+      : source.type === 'emoji' ? (source.attrs?.name || '') : null
     const node = fallback == null ? source : { ...source, type: 'text', text: fallback }
     if (node.type === 'hardBreak') {
       flushLink()
@@ -520,6 +525,38 @@ function buildHorizontalRule() {
   })]
 }
 
+/**
+ * 会议议程 → Word：一项 = 一段「**时长** 标题」+ 该项自己的内容块。
+ *
+ * 与 markdown.js 的 `- **20 分钟** 标题` 同口径（时长加粗、标题跟在其后、内容挂在项下）。
+ * 为什么**不能走 default 分支**：default 只读 attrs 上的 title/latex，而标题正文在
+ * `agendaTitle` 的文本节点里、时长在 `agendaItem.attrs.durationMinutes` 上 —— 两处都读不到，
+ * 导出的 docx 里只剩内容段落、时长与标题整体消失。
+ */
+function buildAgenda(node, images, depth, extra) {
+  const out = []
+  const items = childrenOf(node)
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i] || {}
+    const kids = childrenOf(item)
+    const minutes = Number(item.attrs && item.attrs.durationMinutes)
+    const runs = []
+    if (Number.isFinite(minutes) && minutes > 0) runs.push(new TextRun({ text: `${minutes} 分钟`, bold: true, font: DOCX_FONT_BODY, size: DOCX_BODY_SIZE }))
+    for (let k = 0; k < kids.length; k += 1) {
+      if (kids[k].type !== 'agendaTitle') continue
+      const title = buildInlineRuns(childrenOf(kids[k]), images, undefined, extra)
+      if (runs.length && title.length) runs.push(new TextRun({ text: ' ', font: DOCX_FONT_BODY, size: DOCX_BODY_SIZE }))
+      for (let t = 0; t < title.length; t += 1) runs.push(title[t])
+    }
+    if (runs.length) out.push(new Paragraph({ ...paragraphOptions(extra), children: runs }))
+    for (let k = 0; k < kids.length; k += 1) {
+      if (kids[k].type === 'agendaTitle') continue
+      out.push(...buildDocxElements(childrenOf(kids[k]), images, depth + 1, extra))
+    }
+  }
+  return out
+}
+
 /** 单个块节点 → Word 元素数组。空数组 = 这个块不产出任何东西。 */
 function buildBlock(node, images, depth, extra) {
   if (!node || typeof node !== 'object') return []
@@ -553,8 +590,13 @@ function buildBlock(node, images, depth, extra) {
       return buildDocxElements(childrenOf(node), images, depth, extra)
     case 'blockMath':
       return [new Paragraph({ ...paragraphOptions(extra), alignment: AlignmentType.CENTER, children: [wordMath(node.attrs?.latex, true, extra?.report)] })]
-    default:
-      return []
+    case 'agenda':
+      return buildAgenda(node, images, depth, extra)
+    default: {
+      const attrs = node.attrs || {}, label = attrs.title || attrs.name || attrs.latex || ''
+      const nested = buildDocxElements(childrenOf(node), images, depth, extra)
+      return label ? [new Paragraph({ children: [new TextRun(String(label))] }), ...nested] : nested
+    }
   }
 }
 
@@ -614,32 +656,22 @@ export function buildDocxDocument(docOrNodes, options) {
   const images = settings.images || {}
   const flat = normalizeExportDocument(docOrNodes, { format: 'word' })
   const children = buildDocxElements(flat.content, images, 0, { report: settings.report, maxWidth: 600 })
-  const comments = (Array.isArray(settings.comments) ? settings.comments : []).map(normalizeThread).filter(Boolean)
-  const dateOf = timestamp => timestamp > 0 && Number.isFinite(new Date(timestamp).getTime()) ? new Date(timestamp) : null
-  const nativeComments = []
-  if (comments.length) {
-    children.push(new Paragraph({ text: '评论', heading: HeadingLevel.HEADING_1 }))
-    comments.forEach((thread, id) => {
-      const author = thread.author.name || thread.author.id || '匿名'
-      const replies = thread.replies.map(reply => {
-        const time = dateOf(reply.createdAt) ? ` (${dateOf(reply.createdAt).toISOString()})` : ''
-        const attachments = (reply.attachments || []).map(item => `附件：${item.name || '图片'} ${/^data:/i.test(item.url) ? '[内嵌图片]' : item.url}`).join('\n')
-        return `${reply.author.name || reply.author.id || '匿名'}${time}：${reply.content}${attachments ? `\n${attachments}` : ''}`
-      })
-      const quote = thread.quote || '[块级评论]'
-      const lines = [`引用：${quote}`, `状态：${thread.resolved ? '已解决' : '未解决'}`, ...replies]
-      nativeComments.push({ id, author, ...(dateOf(thread.createdAt) ? { date: dateOf(thread.createdAt) } : {}),
-        children: lines.map(text => new Paragraph({ children: [new TextRun(text)] })),
-      })
-      // This is an honest appendix reference, not a fabricated character range in the document.
-      children.push(new Paragraph({ children: [new CommentRangeStart(id), new TextRun(`${id + 1}. ${quote}`), new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })] }))
-      children.push(...replies.map(text => new Paragraph({ children: [new TextRun(text)] })))
-    })
+  const comments = []
+  for (const thread of Array.isArray(settings.comments) ? settings.comments : []) {
+    if (!thread || thread.tombstone || thread.deleted) continue
+    for (const reply of Array.isArray(thread.replies) ? thread.replies : []) {
+      if (!reply || reply.tombstone || reply.deleted) continue
+      const id = comments.length, author = reply.author || thread.author || {}
+      const quote = typeof thread.quote === 'string' ? thread.quote : ''
+      comments.push({ id, author: String(author.name || author.id || '作者未提供'), date: new Date(Number.isFinite(reply.createdAt) && reply.createdAt > 0 ? reply.createdAt : 0),
+        children: [new Paragraph({ children: [new TextRun(`引用：${quote || '[块级评论]'}`)] }), new Paragraph({ children: [new TextRun(typeof reply.content === 'string' ? reply.content : '')] })] })
+      children.push(new Paragraph({ children: [new CommentRangeStart(id), new TextRun(`评论引用：${quote || '[块级评论]'}`), new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })] }))
+    }
   }
   return new Document({
+    comments: { children: comments },
     title: String(settings.title || ''),
     numbering: buildNumberingConfig(),
-    ...(nativeComments.length ? { comments: { children: nativeComments } } : {}),
     sections: [{
       children: children.length ? children : [new Paragraph(buildEmptyOptions())],
     }],
@@ -650,6 +682,10 @@ export function buildDocxDocument(docOrNodes, options) {
  * ProseMirror doc → docx Blob（`Packer.toBlob`，浏览器可用）。
  */
 export async function buildDocx(docOrNodes, options) {
-  const document = buildDocxDocument(docOrNodes, options)
+  const settings = options || {}
+  const source = normalizeExportDocument(docOrNodes, { format: 'word' })
+  const report = settings.report || {}
+  const images = await prepareWordDiagrams(source, settings.images, settings, report)
+  const document = buildDocxDocument(source, { ...settings, images, report })
   return Packer.toBlob(document)
 }

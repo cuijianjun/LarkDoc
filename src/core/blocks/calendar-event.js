@@ -29,11 +29,13 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { calendarEventAttributes, safeMinutes, safeRsvp, safeTime } from './calendar-event-attrs'
 import { getNodeView } from '../nodeviews/registry'
-import { createCalendarEventNodeView } from '../nodeviews/calendar-event'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import {
   CALENDAR_EVENT_ID_PATTERN, CALENDAR_EVENT_RSVP,
   normalizeCalendarEvent, readCalendarEvent, renderCalendarEventCard,
 } from '../embed/calendar-event'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/calendar-event'), 'createCalendarEventNodeView', 'div')
 
 /**
  * 判定层与块定义同源：契约常量、读路径、markup 全在 `core/embed/calendar-event.js`，
@@ -195,7 +197,7 @@ const CalendarEvent = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('calendar_event') || createCalendarEventNodeView },
+  addNodeView() { return getNodeView('calendar_event') || renderNodeView },
 })
 
 export { CalendarEvent }

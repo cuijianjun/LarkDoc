@@ -1,12 +1,15 @@
 import { getMarkRange } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { BLOCK_ID_PATTERN, safeUrl, normalizeLinkUrl } from '../../../core/documentOperations'
-import { createLazyView } from '../../../ui/lazy'
+import { createLinkTools } from '../../../ui/linkTools'
 import { isCommandEnabled } from '../larkDocConfig'
 import { readBookmarkHost, readBookmarkMeta } from '../../../core/embed/bookmark'
+import { appPreviewKindForLink, readAppLinkPreview } from '../../../core/embed/app-preview'
+import { createNetworkPolicy } from '../../../core/policy/network'
 
 export default {
   watch: {
+    session() { if (this._appLinkPreview) this.closeLinkTools() },
     effectiveReadonly() { this._linkTitleRequest = null; this.closeLinkTools() },
     larkDocConfig() { this._linkTitleRequest = null; this.closeLinkTools() },
     commentEntryVisible() { this.refreshLinkTools() },
@@ -16,8 +19,11 @@ export default {
     linkDialog(value) { if (!value) { this._linkDialogTarget = null; this._linkInsertDoc = null; this.linkEditing = false } },
   },
   methods: {
+    // 原生宿主复用既有 root hover 监听；统一到真实链接工具，避免旧浮层和同名动作竞争。
+    onPaperLinkMouseOver(event) { this.onLinkMouseOver(event) },
+    onPaperLinkMouseOut(event) { this.onLinkMouseOut(event) },
     mountLinkTools() {
-      this._linkToolsUi = createLazyView(() => import('../../../ui/linkTools'), 'createLinkTools', {
+      this._linkToolsUi = createLinkTools({
         host: this.$refs.panelHost,
         handlers: {
           onEdit: () => this.editHoveredLink(), onRemove: () => this.removeHoveredLink(),
@@ -30,7 +36,7 @@ export default {
           onKeep: () => clearTimeout(this._linkHideTimer),
           onLeave: () => this.scheduleLinkHide(),
         },
-      }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } })
+      })
     },
     linkTargetAt(element) {
       const view = this.editor?.view
@@ -63,10 +69,13 @@ export default {
       this.loadLinkMetadata(target.href)
     },
     onLinkMouseOut(event) {
+      if (this._linkTouchOpen) return
       if (this._linkTarget?.element.contains(event.relatedTarget) || this._linkToolsUi?.el?.contains(event.relatedTarget)) return
+
       this.scheduleLinkHide()
     },
     scheduleLinkHide() {
+      if (this._linkTouchOpen) return
       clearTimeout(this._linkHideTimer)
       this._linkHideTimer = setTimeout(() => this.closeLinkTools(), 180)
     },
@@ -74,6 +83,9 @@ export default {
       const target = this._linkTarget
       if (!target || target.doc !== this.editor?.state.doc || !target.element.isConnected) { this.closeLinkTools(); return }
       const rect = target.element.getBoundingClientRect()
+      const win = target.element.ownerDocument.defaultView
+      if (rect.height > 0 && (rect.bottom <= 0 || rect.top >= win.innerHeight)) { this.closeLinkTools(); return }
+      const appPreview = this.appLinkPreview(target)
       const meta = this._linkMetadata?.get(target.href)
       const extension = this.editor.extensionManager.extensions.find(item => item.name === 'linkEmbed')
       const http = /^https?:\/\//i.test(target.href)
@@ -83,8 +95,49 @@ export default {
         if (extension?.options.canEmbed && extension.options.canEmbed(target.href) === false) preview = false
       } catch (_) { preview = false }
       const views = ['link', 'title', ...(http ? ['card'] : []), ...(preview ? ['preview'] : [])]
-      this._linkToolsUi?.update({ open: true, ...target, views, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, readonly: !this.linkCommandEnabled(),
-        commentVisible: !!this.commentEntryVisible, canComment: !!this.commentEntryAvailable, shareVisible: !!this.selectionShareEntryAvailable })
+      this._linkToolsUi?.update({ open: true, ...target, appPreview, views, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, readonly: !this.linkCommandEnabled(),
+        commentVisible: !!this.commentEntryVisible, canComment: !!this.commentEntryAvailable && typeof this.beginCommentComposer === 'function', shareVisible: !!this.selectionShareEntryAvailable })
+    },
+    appLinkPreview(target) {
+      const kind = !target.node && appPreviewKindForLink(target.href)
+      const previous = this._appLinkPreview
+      if (!kind) {
+        previous?.cancel?.()
+        this._appLinkPreview = null
+        return null
+      }
+      const session = this.session
+      const readScope = () => [createNetworkPolicy(this.larkDocConfig?.network).allows(target.href) ? session?.getProvider?.('appPreview') : null,
+        session?.can?.('canView') === true, session?.tenantId,
+        session?.documentId, session?.user?.id, session?._identityGeneration, session?._privateIdentityGeneration, session?._authorizationGeneration]
+      const scope = readScope()
+      if (previous?.session === session && previous?.element === target.element && previous.href === target.href && scope.every((part, i) => part === previous.scope[i])) return previous.preview
+      previous?.cancel?.()
+
+      const [provider, canView, tenantId, documentId, principalId] = scope
+      const request = { session, element: target.element, href: target.href, scope, preview: { status: !provider ? 'unavailable' : !canView ? 'denied' : 'loading' } }
+      this._appLinkPreview = request
+      if (!provider || !canView) return request.preview
+      const controller = new AbortController()
+      const current = () => {
+        if (controller.signal.aborted || this._appLinkPreview !== request) return false
+        if (this.session === session && this.editor?.state.doc === target.doc && target.element.isConnected &&
+          readScope().every((part, i) => part === scope[i])) return true
+        if (this._appLinkPreview === request) this.closeLinkTools()
+        return false
+      }
+      const settle = preview => {
+        if (!current()) return
+        request.cancel()
+        request.preview = preview
+        this.refreshLinkTools()
+      }
+      const timer = setTimeout(() => settle({ status: 'error' }), 8000)
+      request.cancel = () => { clearTimeout(timer); controller.abort() }
+      Promise.resolve().then(() => {
+        if (current()) return provider({ url: target.href, kind, tenantId, documentId, principalId, signal: controller.signal })
+      }).then(readAppLinkPreview).then(settle, () => settle({ status: 'error' }))
+      return request.preview
     },
     shareHoveredLink() {
       const target = this._linkTarget
@@ -98,6 +151,7 @@ export default {
       const target = this._linkTarget
       if (!this.commentEntryAvailable || !target?.node || !['card', 'preview'].includes(target.view)
         || target.doc !== this.editor?.state.doc || !target.element.isConnected || this.editor.state.doc.nodeAt(target.from) !== target.node) return false
+      if (typeof this.beginCommentComposer !== 'function') { this.error = '当前链接卡片的评论锚点暂不可用'; return false }
       const opened = this.beginCommentComposer(target.from)
       if (opened) this.closeLinkTools()
       return opened
@@ -141,8 +195,23 @@ export default {
     },
     closeLinkTools() {
       clearTimeout(this._linkHideTimer)
+      this._appLinkPreview?.cancel?.()
+      this._appLinkPreview = null
+      this._linkTouchOpen = false
       this._linkTarget = null
       this._linkToolsUi?.update({ open: false })
+    },
+    onEditorLinkTouchClick(event) {
+      const win = this.editor?.view.dom.ownerDocument.defaultView
+      const touch = event.pointerType === 'touch' || win?.matchMedia?.('(pointer: coarse) and (hover: none)').matches
+      if (!touch || event.button > 0 || !this.editor?.isEditable || this.effectiveReadonly) return
+      const anchor = event.target.closest?.('a[href]')
+      if (anchor?.hasAttribute('download') || !this.linkTargetAt(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const selection = this.editor.state.selection
+      if (selection.empty || selection.node) { this._linkTouchOpen = true; this.onLinkMouseOver(event) }
+      else this.closeLinkTools()
     },
     onEditorLinkClick(event) {
       const anchor = event.target.closest?.('a[href]')
@@ -243,6 +312,7 @@ export default {
       view.dispatch(closeHistory(tr))
       this.closeLinkTools()
       this.linkDialog = false
+      this.editor.commands.focus()
       return true
     },
     setLinkEmbedView(kind) {

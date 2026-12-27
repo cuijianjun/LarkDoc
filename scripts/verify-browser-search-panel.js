@@ -11,6 +11,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const configured = process.env.LARK_DOC_CHROMIUM
   if (configured && fs.existsSync(configured)) return configured
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')

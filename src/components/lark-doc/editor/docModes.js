@@ -26,21 +26,10 @@ export const DOC_MODES = [
 
 export const DOC_MODE_IDS = ['edit', 'suggest', 'read']
 
-/**
- * 顶栏按钮图标：阅读复用工具栏已有的 `reading`（书本），另两个是 P4-06 新画。
- * 只借来「语义最贴」的线性符号 —— 03 只采集了图标位尺寸（16×22 位置框、字形 16），
- * 没采集字形路径，所以这里不声称与飞书逐像素一致。
- */
-export const MODE_ICONS = { edit: 'mode-edit', suggest: 'mode-comment', read: 'reading' }
+export const MODE_ICONS = { edit: 'document-mode-edit', suggest: 'mode-suggest', read: 'mode-read' }
 
-/**
- * 下拉最小宽度。旧实现是手搓的 180×160 定宽弹层（每项 170×50、副标题居中两行）；
- * 现在改用共享下拉原语（`src/ui/select.js`，与工具栏「字号」同一套交互与弹层 UI），
- * 高度由「三项 × 两行」自然撑开，宽度只保一个下限：最长一句「仅查看或评论文档」
- * 配上 14px/12px 两行排版，340 刚好不折行。改这个值要同步看 `topBar.js` 的
- * `menuMinWidth`（它从这里取，不另写一份）。
- */
-export const MODE_MENU_MIN_WIDTH = 340
+/** 008-P02 实测三态弹层外框宽 195 CSS px。 */
+export const MODE_MENU_MIN_WIDTH = 195
 
 /** 切换成功后的提示文案（07 §1.1「页面出现『已切换为修订模式』提示」）。 */
 export const MODE_TOAST = {

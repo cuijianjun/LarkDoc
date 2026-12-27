@@ -22,6 +22,10 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 
 <FeatureDemo name="import-export" />
 
+## 文件类型与确认
+
+`md` 接受 .md、.markdown、.mark、.txt，`docx` 接受 .doc 和 .docx。旧 Word 仅提取文字。需导入 Confluence HTML ZIP 时显式加入 `confluence`。选择文件后先确认替换内容。取消时不读取正文，确认后锁定编辑并复核权限、文档和会话。导入遇到可恢复的失败项时，按界面提示重试或回滚。
+
 ## API
 
 | 参数 | 说明 | 类型 | 可选值 | 默认值 |
@@ -29,7 +33,7 @@ import FeatureDemo from '../examples/FeatureDemo.vue'
 | `features.importExport` | 一起开关导入、导出入口 | `boolean` | true / false | true |
 | `importExport.importEnabled` | 显示导入入口 | `boolean` | true / false | true |
 | `importExport.exportEnabled` | 显示导出入口 | `boolean` | true / false | true |
-| `importExport.importFormats` | 可导入的格式和排列顺序 | `string[]` | html / json / md / docx | 全部 |
+| `importExport.importFormats` | 可导入的格式和排列顺序 | `string[]` | html / json / md / docx / confluence | html / json / md / docx |
 | `importExport.exportFormats` | 可导出的格式和排列顺序 | `string[]` | html / json / md / txt / docx / pdf（兼容 print） | 全部 |
 
 ## 配置

@@ -17,13 +17,14 @@
  * 操作（一次 attrs 变化 = 一次重建），而增量同步 DOM（换子节点 + 重挂监听）要维护
  * 「哪些节点带监听」这份影子状态，一旦漏掉就是「按钮点了没反应」。重造没有这类残影。
  */
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { isFutureCard, readCard } from '../embed/card'
 
 /** 动作按钮的定位选择器（由 `renderHTML` 写入，导出产物里也在，不影响静态快照）。 */
 const ACTION_SELECTOR = '[data-card-action]'
 
-export function createCardEmbedNodeView(props) {
+export function createCardEmbedNodeView(props, target) {
   const { node, extension } = props
   const options = (extension && extension.options) || {}
 
@@ -110,7 +111,7 @@ export function createCardEmbedNodeView(props) {
     dom.setAttribute('data-card-state', readOnly() ? 'readonly' : 'active')
   }
 
-  const dom = renderElement() || document.createElement('div')
+  const dom = attachAtomDom(target, renderElement() || document.createElement('div'))
   bindActions()
   syncState()
 

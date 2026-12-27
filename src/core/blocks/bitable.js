@@ -24,11 +24,13 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { BLOCK_ID_PATTERN } from '../documentOperations'
 import { validateAttribute } from './shared'
 import { getNodeView } from '../nodeviews/registry'
-import { createBitableNodeView } from '../nodeviews/bitable'
+import { lazyAtomView } from '../nodeviews/lazy-atom'
 import {
   BITABLE_LIMITS, BITABLE_VIEW_IDS, byteLength, defaultBitable, encodeBitable,
   gridRows, gridWidths, readBitable, recordCountText, viewOfCommand, withView,
 } from './bitable-render'
+
+const renderNodeView = lazyAtomView(() => import('../nodeviews/bitable'), 'createBitableNodeView', 'div')
 
 /**
  * 判定层与块定义同源：几何常量与纯函数都在 `./bitable-render.js`，这里原样再导一次，
@@ -225,7 +227,7 @@ const Bitable = Node.create({
   },
 
   // NodeView 先查注册表（三端可覆盖），没有再落 core 的纯 DOM 实现。
-  addNodeView() { return getNodeView('bitable') || createBitableNodeView },
+  addNodeView() { return getNodeView('bitable') || renderNodeView },
 })
 
 export { Bitable }

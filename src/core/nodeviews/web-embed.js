@@ -16,7 +16,9 @@
  *     静止与 hover 后 `display` 均为 `none`，类名带 `is-iframe-free-width`（宽度受正文约束）。
  *     1:1 就是不画手柄；块高只由 `height` / `aspect` / 桥 `resize` 决定。
  */
+import { attachAtomDom } from './lazy-atom'
 import { safeUrl } from '../documentOperations'
+import { syncAsyncBlockDomState } from '../blocks/shared'
 import { createEmbedBridge } from '../embed/bridge'
 import {
   GENERIC_PROVIDER_ID, safeEmbedSrc, resolveEmbedHeight,
@@ -56,7 +58,7 @@ function markUi(element) {
 
 const safePoster = (value) => typeof value === 'string' && value && safeUrl(value, true)
 
-export function createWebEmbedNodeView(props) {
+export function createWebEmbedNodeView(props, target) {
 
   const { node, extension } = props
   const options = (extension && extension.options) || {}
@@ -82,9 +84,9 @@ export function createWebEmbedNodeView(props) {
   }
 
   /* ---------- DOM 骨架：figure > iframe-container > iframe-content ---------- */
-  const dom = el('figure', 'lark-doc-embed docx-iframe-block', {
+  const dom = attachAtomDom(target, el('figure', 'lark-doc-embed docx-iframe-block', {
     'data-type': 'web-embed', 'data-block-type': 'iframe', contenteditable: 'false',
-  })
+  }))
   const frame = markUi(el('div', 'iframe-container lark-doc-embed-frame'))
   const content = markUi(el('div', 'iframe-content lark-doc-embed-content'))
   /**
@@ -298,6 +300,7 @@ export function createWebEmbedNodeView(props) {
 
   /* ---------- 唯一同步出口 ---------- */
   function syncAll() {
+    syncAsyncBlockDomState(dom, attrs().asyncState)
     const src = embedSrc()
     dom.setAttribute('data-provider-id', attrs().providerId || GENERIC_PROVIDER_ID)
     if (src) dom.setAttribute('data-src', src)

@@ -5,7 +5,8 @@ import { rollup } from 'rollup'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getRollupConfig, isRuntimeChunk, mermaidTarget, MERMAID_FILES, PM_NAMES } from '../rollup.config.mjs'
+import { elementPackNames, elementPackStyles, FEATURE_TARGETS, featureNames, getRollupConfig, isRuntimeChunk, mermaidTarget, MERMAID_FILES, PM_NAMES } from '../rollup.config.mjs'
+import { compressDelivery } from './compress-dist.mjs'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DIST = resolve(ROOT, 'dist')
@@ -19,6 +20,8 @@ try {
 } catch (_) { /* 首次构建或缓存损坏时重新生成。 */ }
 const rollupCaches = new Map()
 const verifiedBuilds = new Map()
+// 构建图的单一写入者：所有目标往这份对象上记，main 末尾一次落盘。
+let graphState = null
 const runtimeAssets = [
   ['src/styles', 'src/styles'],
   ['src/components/lark-doc', 'src/components/lark-doc'],
@@ -95,8 +98,14 @@ export function realInputFiles(files) {
 
 export function rollupCacheGroup(name) {
   if (name === 'full' || name === 'fullCjs' || MERMAID_FILES[name]) return null
-  // UMD 必须内联 vendor，不能沿用 ESM 已缓存的 external 解析结果。
-  if (name.endsWith(':umd')) return 'featureUmd'
+  // Browser 协同内联 peers，不能继承 ESM/CJS 外置 peers 的 resolvedIds。
+  if (name === 'collabBrowser') return 'collabBrowser'
+  // 独立 UMD 内联 PM；Element ESM 与协同浏览器入口必须使用同一个外置 PM。
+  if (name === 'elementRuntime') return 'elementRuntime'
+  // polyfill 包只装 core-js，与 featureUmd 无共享解析，单独成组避免污染缓存。
+  if (name === 'elementPolyfills') return 'elementPolyfills'
+  // UMD 特性包各自选择 vendor、stub 或宿主转发，不能复用其它目标的 resolvedIds。
+  if (name.endsWith(':umd')) return null
   return name === 'lite' || name === 'element' || name === 'pm' ? name : name.startsWith('plugin') ? 'plugin' : name.startsWith('collab') ? 'collab' : 'default'
 }
 
@@ -142,17 +151,19 @@ export function canReuseBuild(name, previous, { root = ROOT, dist = DIST } = {})
       if (JSON.stringify(fileHash(resolve(dist, file))) !== JSON.stringify(previous.outputHashes[file])) return false
     }
     const graph = readGraph(dist)[name]
+    // 构建图只收录 chunk；样式表这类静态资源不在图里，跳过。
     return Boolean(graph && Object.keys(graph).length && graphFingerprint(graph) === previous.graphHash &&
-      expectedFiles(name).every(file => graph[file]?.entry))
+      expectedFiles(name).filter(file => /\.m?js$/.test(file)).every(file => graph[file]?.entry))
   } catch (_) { return false }
 }
 
 export function assertStableInputs(started, inputs, root = ROOT) {
-  const before = Object.fromEntries(inputs.map(file => [file, started[file]]))
+  // watchFiles 里可能有插件显式 addWatchFile 但从不 load 的文件（虚拟入口的源文件），
+  // 它们在 started 里没有读数；补一次当场读数，当作基线。
+  const before = Object.fromEntries(inputs.map(file => [file, started[file] || fileHash(resolve(root, file))]))
   const after = fileRecords(root, inputs)
-  if (inputs.some(file => !before[file]) || recordsFingerprint(before) !== recordsFingerprint(after)) {
-    throw new Error('构建期间输入发生变化，未写入缓存；请在文件稳定后重新构建')
-  }
+  const moved = inputs.filter(file => before[file].hash !== after[file].hash)
+  if (moved.length) throw new Error(`构建期间输入发生变化（${moved.slice(0, 3).join('、')}${moved.length > 3 ? ` 等 ${moved.length} 个` : ''}），未写入缓存；请在文件稳定后重新构建`)
   return recordsFingerprint(after)
 }
 
@@ -164,15 +175,16 @@ function assertNodeVersion() {
 export function targetsFor(name) {
   if (name.includes(',')) return [...new Set(name.split(',').map(target => target.trim()).filter(Boolean).flatMap(targetsFor))]
   let names
-  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'plugin', 'pluginCjs', ...['math', 'mermaid', 'highlight', 'markdown', 'office'].flatMap((feature) => [`feature:${feature}`, `feature:${feature}:umd`])]
+  if (name === 'all') names = ['esm', 'cjs', 'full', 'fullCjs', 'element', 'elementRuntime', 'elementPolyfills', 'elementEsm', 'legacy', 'legacyEsm', 'lite', 'adapters', 'collab', 'collabCjs', 'collabBrowser', 'collabAnchors', 'collabAnchorsCjs', 'plugin', 'pluginCjs', ...FEATURE_TARGETS]
+  else if (name === 'element' || name === 'elementRuntime') names = [...(name === 'element' ? ['element'] : []), 'elementRuntime', 'elementPolyfills', ...elementPackNames.map(feature => `feature:${feature}:umd`)]
   else if (name === 'full') names = ['full', 'fullCjs']
   else if (name === 'core') names = ['esm', 'cjs']
-  else if (name === 'features') names = ['math', 'mermaid', 'highlight', 'markdown', 'office'].flatMap((feature) => [`feature:${feature}`, `feature:${feature}:umd`])
+  else if (name === 'features') names = FEATURE_TARGETS
   else if (name === 'plugin') names = ['plugin', 'pluginCjs']
   else if (name === 'vue2' || name === 'legacy') names = ['legacy', 'legacyEsm']
-  else if (name === 'collab') names = ['collab', 'collabCjs']
+  else if (name === 'collab') names = ['collab', 'collabCjs', 'collabAnchors', 'collabAnchorsCjs']
   else names = [name]
-  const needsPM = names.some(target => ['esm', 'full', 'lite', 'legacyEsm', 'elementEsm', 'adapters', 'plugin'].includes(target) ||
+  const needsPM = names.some(target => ['esm', 'full', 'lite', 'legacyEsm', 'elementEsm', 'adapters', 'plugin', 'collabBrowser'].includes(target) ||
     (target.startsWith('feature:') && !target.endsWith(':umd')))
   return [...new Set([...(needsPM ? ['pm'] : []), ...names.map(mermaidTarget).filter(Boolean), ...names])]
 }
@@ -186,20 +198,27 @@ function expectedFiles(name) {
     fullCjs: ['lark-doc-full.common.js'],
     lite: ['lark-doc-lite.esm.js'],
     element: ['lark-doc-element.umd.min.js'],
-    elementRuntime: ['lark-doc-element.runtime.umd.min.js'],
+    elementRuntime: ['lark-doc-element.runtime.umd.min.js', 'lark-doc-element.css'],
+    elementPolyfills: ['lark-doc-element.polyfills.umd.min.js'],
     elementEsm: ['lark-doc-element.esm.js'],
     legacy: ['lark-doc-vue2.common.js'],
     legacyEsm: ['lark-doc-vue2.esm.js'],
     adapters: ['lark-doc-vue3.mjs', 'lark-doc-react.mjs', 'lark-doc-templates.mjs', 'lark-doc-comments.mjs', 'lark-doc-versioning.mjs', 'lark-doc-providers.mjs', 'lark-doc-migrations.mjs'],
     collab: ['lark-doc-collab.esm.js'],
     collabCjs: ['lark-doc-collab.common.js'],
+    collabBrowser: ['lark-doc-collab.browser.esm.js'],
+    collabAnchors: ['lark-doc-collab-anchors.esm.js'],
+    collabAnchorsCjs: ['lark-doc-collab-anchors.common.js'],
     pm: PM_NAMES.map(name => `pm/${name}.js`),
     plugin: ['plugin.mjs'],
     pluginCjs: ['plugin.cjs'],
   }
   if (name.startsWith('feature:')) {
     const [, feature, variant] = name.split(':')
-    return [variant === 'umd' ? `lark-doc-element.umd.min.${feature}.js` : `features/${feature}.js`]
+    if (variant !== 'umd') return [`features/${feature}.js`]
+    // ui 组的样式独立成表，由 element 通道在拉脚本时同目录注入 <link>。
+    const stylesheet = elementPackStyles[feature]
+    return [`lark-doc-element.umd.min.${feature}.js`, ...(stylesheet ? [stylesheet] : [])]
   }
   return files[name] || []
 }
@@ -215,10 +234,15 @@ async function buildOne(name) {
   }
   const sources = filesUnder(ROOT, 'src')
   const started = fileRecords(ROOT, [...commonInputs, ...sources])
+  // 指纹只记真正读到的文件。`started` 仍然从 src 全集起手，那是为了在「读取前就已被
+  // 改动」时留下基线；若把它整体写进指纹，任何一个 src 文件的变化都会让 38 个目标全部
+  // 失效——实测每个目标的 inputs 因此都是 492~792 条，而真实依赖面中位数只有 5~10 个目标。
+  const captured = new Set(commonInputs)
   const scannedCss = new Set()
   const captureInput = file => {
     if (!existsSync(file) || !statSync(file).isFile()) return
     const key = relative(ROOT, file)
+    captured.add(key)
     if (!started[key]) started[key] = fileHash(file)
     // 内联器会直接读子 CSS，必须在读取前记录，不能只依赖 Rollup 的模块 load。
     if (file.endsWith('.css') && !scannedCss.has(file)) {
@@ -245,16 +269,24 @@ async function buildOne(name) {
     const outputs = output.map(item => item.fileName)
     assertExpectedOutputs(name, outputs, DIST)
     if (JSON.stringify(filesUnder(ROOT, 'src')) !== JSON.stringify(sources)) throw new Error('构建期间源码文件清单发生变化，未写入缓存')
-    const inputs = [...new Set([...Object.keys(started), ...realInputFiles(bundle.watchFiles).map(file => relative(ROOT, file))])].sort()
+    // 直接读源码的插件（presentation 形状、共享宿主 shim、reaction catalog）都调了
+    // addWatchFile，所以 watchFiles 就是完整闭包；captured 补充 load 之外的内联 CSS。
+    const inputs = [...new Set([...captured, ...realInputFiles(bundle.watchFiles).map(file => relative(ROOT, file))])].sort()
     const fingerprint = assertStableInputs(started, inputs)
     if (cacheGroup !== null) rollupCaches.set(cacheGroup, bundle.cache)
-    const graph = readGraph()
-    graph[name] = Object.fromEntries(output.filter(item => item.type === 'chunk').map(item => [item.fileName, {
-      entry: item.isEntry, runtime: isRuntimeChunk(item), modules: Object.keys(item.modules).map(id => id.replace(`${ROOT}/`, '')).sort(),
-      imports: item.imports, dynamicImports: item.dynamicImports, assets: item.referencedFiles || [],
-    }]))
-    writeFileSync(resolve(DIST, 'lark-doc-graph.json'), `${JSON.stringify(graph, null, 2)}\n`)
-    verifiedBuilds.set(name, { inputs, sources, fingerprint, outputs, graphHash: graphFingerprint(graph[name]) })
+    const chunkGraph = Object.fromEntries(output.filter(item => item.type === 'chunk' || item.type === 'asset').map(item => [item.fileName,
+      item.type === 'chunk'
+        ? {
+            entry: item.isEntry, runtime: isRuntimeChunk(item), modules: Object.keys(item.modules).map(id => id.replace(`${ROOT}/`, '')).sort(),
+            imports: item.imports, dynamicImports: item.dynamicImports,
+          }
+        // 样式表是真实产物但不是入口：单独记账，供体积门禁按单文件计量，
+        // 不能挂到入口链上，否则内核预算会把并行下载的样式一起吞进去。
+        : { entry: false, asset: true, modules: [], imports: [], dynamicImports: [] },
+    ]))
+    // 图上账走内存：38 个目标各自 read-modify-write 一次既慢，并行时还会互相覆盖。
+    graphState[name] = chunkGraph
+    verifiedBuilds.set(name, { inputs, sources, fingerprint, outputs, graphHash: graphFingerprint(chunkGraph) })
   } finally {
     await bundle.close()
   }
@@ -293,41 +325,76 @@ function copyRuntimeAssets() {
 }
 
 function writeManifest(names) {
-  const assets = [...new Set(Object.values(readGraph()).flatMap(graph => Object.values(graph).flatMap(chunk => chunk.assets || [])))].sort()
   const manifest = {
     version: JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).version,
     generatedBy: 'rollup',
-    core: { esm: 'lark-doc.esm.js', cjs: 'lark-doc.common.js', element: 'lark-doc-element.umd.min.js', elementEsm: 'lark-doc-element.esm.js' },
+    core: { esm: 'lark-doc.esm.js', cjs: 'lark-doc.common.js', element: 'lark-doc-element.umd.min.js', elementRuntime: 'lark-doc-element.runtime.umd.min.js', elementPolyfills: 'lark-doc-element.polyfills.umd.min.js', elementEsm: 'lark-doc-element.esm.js' },
     vue2: { cjs: 'lark-doc-vue2.common.js', esm: 'lark-doc-vue2.esm.js' },
     adapters: { vue3: 'lark-doc-vue3.mjs', react: 'lark-doc-react.mjs' },
-    features: Object.fromEntries(['math', 'mermaid', 'highlight', 'markdown', 'office'].map((name) => [name, {
-      esm: `features/${name}.js`,
+    // uiPanels 只有 UMD 形态：它在 Element 宿主里与 ui 分包，非 Element 宿主
+    // 从 features/ui.js 取全集，所以清单里只登记 umd，不写 esm。
+    features: Object.fromEntries(elementPackNames.map((name) => [name, {
+      ...(featureNames.includes(name) ? { esm: `features/${name}.js` } : {}),
       umd: `lark-doc-element.umd.min.${name}.js`,
     }])),
     full: { esm: 'lark-doc-full.esm.js', cjs: 'lark-doc-full.common.js' },
-    collab: { esm: 'lark-doc-collab.esm.js', cjs: 'lark-doc-collab.common.js' },
+    collab: { esm: 'lark-doc-collab.esm.js', cjs: 'lark-doc-collab.common.js', browser: 'lark-doc-collab.browser.esm.js', anchors: 'lark-doc-collab-anchors.esm.js', anchorsCjs: 'lark-doc-collab-anchors.common.js' },
     pm: Object.fromEntries(PM_NAMES.map(name => [name, `pm/${name}.js`])),
     mermaid: MERMAID_FILES,
     built: names,
-    assets: fileRecords(DIST, assets),
   }
   writeFileSync(resolve(DIST, 'lark-doc-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+}
+
+function writeGraphFile() {
+  writeFileSync(resolve(DIST, 'lark-doc-graph.json'), `${JSON.stringify(graphState, null, 2)}\n`)
+}
+
+/**
+ * 目标按 cacheGroup 串行执行。
+ *
+ * 同一 cacheGroup 的目标共用一份 rollup cache，后一个靠前一个的 AST 省掉解析与转换，
+ * 组内顺序不能打乱。组与组之间理论上可以并行，但实测并发（同进程 Promise 并发、以及
+ * 2~4 个子进程）都会把沙箱的文件服务 IPC 打崩：`write EPIPE`，50~100 秒内必现；
+ * 串行则稳定。所以这里不并行，构建速度的收益改由「按目标收窄输入指纹」提供——
+ * 改一个文件只重建真正依赖它的那几个目标，那才是日常改动的主场景。
+ */
+async function runBuilds(names) {
+  const units = new Map()
+  const heavy = []
+  for (const name of names) {
+    const group = rollupCacheGroup(name)
+    if (group === null) heavy.push(name)
+    else units.set(group, [...(units.get(group) || []), name])
+  }
+  for (const list of units.values()) for (const name of list) await buildOne(name)
+  // 无缓存的目标会清理共享 AST，放在最后执行。
+  for (const name of heavy) await buildOne(name)
 }
 
 async function main() {
   assertNodeVersion()
   mkdirSync(DIST, { recursive: true })
+  graphState = readGraph()
   const recorded = [
-    ...Object.values(readGraph()).flatMap(graph => graph && typeof graph === 'object' ? Object.keys(graph) : []),
+    ...Object.values(graphState).flatMap(graph => graph && typeof graph === 'object' ? Object.keys(graph) : []),
     ...Object.values(inputCache).flatMap(entry => Array.isArray(entry?.outputs) ? entry.outputs : []),
   ]
   const names = targetsFor(target)
-  for (const name of names) await buildOne(name)
+  await runBuilds(names)
+  // 先落图：后面的复用校验要按磁盘上的图核对产物与图是否一致。
+  writeGraphFile()
   copyRuntimeAssets()
   inlinePublishedCssImports()
   writeManifest(names)
+  // 预压缩放在构建里、而不是单独的 npm script：ensure-artifacts 的产物指纹覆盖
+  // 整个 dist 目录，拿到构建之外去写 .br 会让指纹和目录内容永远对不上，
+  // 每次 prepack 都误判成「产物变脏」而重跑三分钟。
+  compressDelivery({ allowMissing: true, prune: target === 'all' })
   const assets = runtimeAssets.flatMap(([source, target]) => filesUnder(ROOT, source).map(file => `${target}${file.slice(source.length)}`))
-  for (const [name, entry] of verifiedBuilds) {
+  for (const name of names) {
+    const entry = verifiedBuilds.get(name) || inputCache[name]
+    if (!entry || !Array.isArray(entry.outputs) || !entry.fingerprint) continue
     if (JSON.stringify(filesUnder(ROOT, 'src')) !== JSON.stringify(entry.sources) || inputFingerprint(entry.inputs) !== entry.fingerprint) {
       throw new Error(`Rollup ${name} 构建期间输入发生变化，未写入缓存`)
     }

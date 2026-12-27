@@ -19,7 +19,7 @@
  */
 import { buildMessages } from './prompt'
 import { createFrameParser, extractWholeBody, httpAcceptFor } from './protocol'
-import { createSseDecoder, postStream } from './transport'
+import { createSseDecoder } from './transport'
 import { previewToHtml } from './markdown'
 
 export const AI_KINDS = Object.freeze(['stream', 'endpoint'])
@@ -101,6 +101,7 @@ function createStreamProvider(config, hook) {
     kind: 'stream',
     protocol: config.protocol || 'custom',
     contentFormat: normalizeContentFormat(config.contentFormat),
+    config,
     stream(args) {
       const handle = hook.call(config, args)
       if (typeof handle === 'function') return { cancel: handle }
@@ -158,6 +159,7 @@ export function buildAIRequest(config, protocol, args) {
       prompt: args.prompt,
       language: args.language,
       range: args.range,
+      ...(config.supportsDocumentContext === true && args.context?.docContext ? { docContext: args.context.docContext } : {}),
       ...(args.images?.length ? { images: args.images } : {}),
       ...(isPlainObject(config.params) ? config.params : {}),
     }
@@ -173,8 +175,6 @@ export function buildAIRequest(config, protocol, args) {
   }
   return request
 }
-
-const buildRequest = buildAIRequest
 
 function decideMode(text, forceWhole) {
   if (forceWhole) return 'whole'
@@ -194,132 +194,41 @@ function decideMode(text, forceWhole) {
   return text.length >= 4096 ? 'plain' : null
 }
 
+let nativeAiTransport
+
+export function loadNativeAiTransport() {
+  return import('./http.js').then(module => { nativeAiTransport = module; return module })
+}
+
 function runEndpointStream(config, protocol, args) {
   const callbacks = args || {}
-  const onStart = typeof callbacks.onStart === 'function' ? callbacks.onStart : null
-  const onChunk = typeof callbacks.onChunk === 'function' ? callbacks.onChunk : null
-  const onDone = typeof callbacks.onDone === 'function' ? callbacks.onDone : null
-  const onCancelled = typeof callbacks.onCancelled === 'function' ? callbacks.onCancelled : null
-  const onError = typeof callbacks.onError === 'function' ? callbacks.onError : null
-
+  const fail = error => {
+    if (typeof callbacks.onError === 'function') callbacks.onError(redactProviderError(error, config, request))
+  }
   let request
   try {
-    request = buildRequest(config, protocol, callbacks)
+    request = buildAIRequest(config, protocol, callbacks)
   } catch (error) {
-    if (onError) onError(redactProviderError(error, config))
+    fail(error)
     return { cancel() {} }
   }
+  const start = module => module.runHttpStream(config, request, callbacks, { decideMode, redactProviderError })
+  if (nativeAiTransport) return start(nativeAiTransport)
 
-  const parser = createFrameParser(request.protocol)
-  const decoder = createSseDecoder({
-    onEvent(event) {
-      if (settled) return
-      const result = parser.parse(event.data, event.event)
-      if (result.error) { fail(result.error); return }
-      if (result.delta) emit(result.delta)
-      if (result.done) complete()
-    },
+  let handle, pending = true
+  loadNativeAiTransport().then(module => {
+    if (pending) handle = start(module)
+  }).catch(error => {
+    if (!pending) return
+    pending = false
+    fail(error)
   })
-
-  let settled = false
-  let cancelled = false
-  let started = false
-  let mode = config.stream === false ? 'whole' : null
-  let pending = ''
-  let raw = ''
-
-  function start() {
-    if (started) return
-    started = true
-    if (onStart) onStart()
-  }
-
-  function emit(text) {
-    if (!text) return
-    start()
-    if (onChunk) onChunk(text)
-  }
-
-  function complete() {
-    if (settled) return
-    settled = true
-    start()
-    if (onDone) onDone()
-  }
-
-  function fail(error) {
-    if (settled) return
-    settled = true
-    if (onError) onError(redactProviderError(error, config, request))
-  }
-
-  function feed(chunk) {
-    if (settled) return
-    if (mode === 'sse') { decoder.push(chunk); return }
-    if (mode === 'whole') { raw += chunk; return }
-    if (mode === 'plain') { emit(chunk); return }
-    pending += chunk
-    const decided = decideMode(pending, false)
-    if (!decided) return
-    mode = decided
-    const buffered = pending
-    pending = ''
-    if (mode === 'sse') decoder.push(buffered)
-    else if (mode === 'whole') raw += buffered
-    else emit(buffered)
-  }
-
-  const handle = postStream({
-    url: request.url,
-    method: request.method || 'POST',
-    headers: request.headers,
-    body: request.body,
-    withCredentials: config.withCredentials === true,
-    timeout: Number(config.timeout) || 0,
-    onOpen() { start() },
-    onText: feed,
-    onDone() {
-      if (settled) return
-      if (cancelled) {
-        settled = true
-        if (onCancelled) onCancelled()
-        return
-      }
-      try {
-        if (mode === 'sse') {
-          decoder.end()
-        } else if (mode === 'whole' || mode === null) {
-          const whole = extractWholeBody(raw || pending)
-          if (whole) emit(whole)
-        }
-      } catch (error) {
-        fail(error)
-        return
-      }
-      complete()
-    },
-    onError(error) {
-      if (cancelled) {
-        if (onCancelled) onCancelled()
-        settled = true
-        return
-      }
-      if (error && error.name === 'AbortError') {
-        settled = true
-        if (onCancelled) onCancelled()
-        return
-      }
-      fail(error)
-    },
-  })
-
   return {
     cancel() {
-      if (settled) return
-      cancelled = true
-      settled = true
-      handle.cancel()
-      if (onCancelled) onCancelled()
+      if (handle) { handle.cancel(); return }
+      if (!pending) return
+      pending = false
+      if (typeof callbacks.onCancelled === 'function') callbacks.onCancelled()
     },
   }
 }
@@ -414,6 +323,7 @@ function runDirectRequestStream(config, protocol, args) {
   const finishBody = () => {
     if (settled || cancelled) return
     try {
+      if (config.requireTerminal) throw new Error('AI 服务未完成响应，请重试。')
       if (mode === 'sse') decoder.end()
       else if (mode === 'whole' || mode === null) {
         const whole = extractWholeBody(raw || pending)
@@ -466,5 +376,5 @@ export function normalizePreviewHtml(text, contentFormat) {
 
 export { previewToHtml, markdownToHtml, looksLikeMarkdown, plainTextToHtml, singleParagraphInner } from './markdown'
 export { buildMessages, buildUserPrompt, resolveSystemPrompt, ACTION_PROMPTS } from './prompt'
-export { createSseDecoder, postStream, looksLikeSse } from './transport'
+export { createSseDecoder, looksLikeSse } from './transport'
 export { createFrameParser, extractWholeBody, pickText, PROTOCOL_NAMES } from './protocol'

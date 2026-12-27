@@ -33,6 +33,192 @@ function mountFileBlock(attrs, options) {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+describe('059 视频解析反馈', () => {
+  it.each(['loadedmetadata', 'loadeddata', 'error'])('仅等待当前视频就绪，%s 后退出解析', async event => {
+    const editor = mountFileBlock({ src: 'https://cdn.example.com/movie.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
+    try {
+      await vi.dynamicImportSettled()
+      const root = editor.view.dom
+      const parsing = root.querySelector('.lark-doc-video-parsing')
+      expect(parsing?.getAttribute('role')).toBe('status')
+      expect(parsing.getAttribute('aria-label')).toBe('视频解析中')
+      root.querySelector('video').dispatchEvent(new Event(event))
+      expect(root.contains(parsing)).toBe(false)
+      expect(!!root.querySelector('.lark-doc-video-center-play')).toBe(event !== 'error')
+      expect(!!root.querySelector('.lark-doc-file-fallback')).toBe(event === 'error')
+    } finally { editor.destroy() }
+  })
+})
+
+describe('030 飞书桌面视频卡片', () => {
+  function card(options = {}) {
+    const editor = mountFileBlock({ src: 'https://cdn.example.com/movie.mp4', name: '课堂.mp4',
+      mimeType: 'video/mp4', viewType: 'Card', size: 3103785 }, options)
+    const root = document.createElement('div')
+    root.className = 'lark-doc'; root.dataset.themePreset = 'feishu'; document.body.append(root); root.append(editor.view.dom)
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+    return { root, editor, play, destroy() { play.mockRestore(); editor.destroy(); root.remove() } }
+  }
+
+  it('卡片直接播放，剧场加载和退出不改正文，退出还焦', async () => {
+    const { editor, root, play, destroy } = card()
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.lark-doc-file-card')).toBeTruthy())
+      const button = root.querySelector('.lark-doc-file-card button[aria-label="播放视频"]')
+      expect(button).toBeTruthy()
+      expect(root.querySelector('.lark-doc-file-card-sub').textContent).toBe('2.96MB')
+      const before = editor.getJSON()
+      button.click()
+      const dialog = root.querySelector('dialog')
+      expect(dialog.querySelector('header').textContent).toContain('2.96 MB')
+      expect(dialog.querySelector('header').textContent).toContain('课堂.mp4')
+      expect(play).toHaveBeenCalledOnce()
+      dialog.querySelector('video').dispatchEvent(new Event('loadedmetadata'))
+      expect(dialog.isConnected).toBe(true)
+      const rootKey = vi.fn()
+      root.addEventListener('keydown', rootKey)
+      dialog.querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(rootKey).not.toHaveBeenCalled()
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+      expect(root.querySelector('dialog')).toBeNull()
+      expect(document.activeElement).toBe(button)
+      expect(editor.getJSON()).toEqual(before)
+    } finally { destroy() }
+  })
+
+  it('剧场内撤回预览权限后不可继续播放，卸载媒体并拒绝旧控件', async () => {
+    let allowed = true
+    const { root, play, destroy } = card({ allowFileAction: action => action !== 'preview' || allowed })
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.lark-doc-video-card-play')).toBeTruthy())
+      root.querySelector('.lark-doc-video-card-play').click()
+      const video = root.querySelector('dialog video')
+      video.dispatchEvent(new Event('loadedmetadata'))
+      allowed = false
+      video.click()
+      expect(play).toHaveBeenCalledOnce()
+      expect(root.querySelector('dialog')).toBeNull()
+      expect(video.hasAttribute('src')).toBe(false)
+      allowed = true
+      video.click()
+      expect(play).toHaveBeenCalledOnce()
+    } finally { destroy() }
+  })
+
+  it('权限复核，媒体失败可退出重试，切换视图清理剧场', async () => {
+    let allowed = true
+    const { editor, root, play, destroy } = card({ allowFileAction: action => action !== 'download' && allowed })
+    try {
+      await vi.waitFor(() => expect(root.querySelector('.lark-doc-file-card')).toBeTruthy())
+      const button = root.querySelector('.lark-doc-file-card button')
+      allowed = false; button.click()
+      expect(root.querySelector('dialog')).toBeNull()
+      expect(play).not.toHaveBeenCalled()
+      allowed = true; button.click()
+      expect(root.querySelector('dialog header button:last-child').disabled).toBe(true)
+      root.querySelector('dialog video').dispatchEvent(new Event('error'))
+      expect(root.querySelector('dialog [role=alert]').textContent).toContain('加载失败')
+      root.querySelector('dialog [aria-label="退出剧场"]').click()
+      button.click()
+      expect(root.querySelector('dialog video')).toBeTruthy()
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...editor.state.doc.firstChild.attrs, viewType: 'Inline' }))
+      expect(root.querySelector('dialog')).toBeNull()
+      expect(root.querySelector('.lark-doc-file-inline-link')).toBeTruthy()
+    } finally { destroy() }
+  })
+})
+
+it('025 行内视频双击进入剧场，退出和销毁卸载播放器，不改文档', async () => {
+  const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', name: '课堂.mp4', mimeType: 'video/mp4', viewType: 'Inline' })
+  const root = document.createElement('div')
+  root.className = 'lark-doc'; root.dataset.themePreset = 'feishu'
+  document.body.append(root); root.append(editor.view.dom)
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  const before = editor.getJSON()
+  try {
+    const link = await vi.waitFor(() => { const node = root.querySelector('.lark-doc-file-inline-link'); expect(node).toBeTruthy(); return node })
+    link.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    const dialog = root.querySelector('dialog')
+    expect(dialog.querySelector('video').getAttribute('src')).toBe('https://cdn.example.com/a.mp4')
+    expect(dialog.textContent).toContain('课堂.mp4')
+    dialog.querySelector('[aria-label="退出剧场"]').click()
+    expect(root.querySelector('dialog')).toBeNull()
+    expect(document.activeElement).toBe(link)
+    expect(editor.getJSON()).toEqual(before)
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    expect(root.querySelector('dialog video')).not.toBeNull()
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...editor.state.doc.firstChild.attrs, viewType: 'Preview' }))
+    expect(root.querySelector('dialog')).toBeNull()
+    expect(root.querySelector('.lark-doc-file-preview video')).toBeTruthy()
+  } finally { play.mockRestore(); if (!editor.isDestroyed) editor.destroy(); root.remove() }
+})
+
+it('028 飞书桌面工具顺序、缩放、收起、撤销及默认工具恢复', async () => {
+  const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', name: '课堂.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
+  const root = document.createElement('div')
+  root.dataset.themePreset = 'feishu'; document.body.append(root); root.append(editor.view.dom)
+  try {
+    await vi.waitFor(() => expect(root.querySelector('video')).toBeTruthy())
+    const figure = root.querySelector('.lark-doc-file')
+    const bar = figure.querySelector('.lark-doc-file-block-toolbar')
+    const hover = () => figure.dispatchEvent(new Event('pointerenter'))
+    hover()
+    const names = () => [...bar.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
+    expect(names().slice(0, 9)).toEqual(['问问豆包', '缩小', '下载', '收起为行内链接', '适应宽度', '全屏', '复制链接', '引用', '评论'])
+    expect(bar.querySelector('button:not([data-tooltip-none])')).toBeNull()
+    const click = label => bar.querySelector('[aria-label="' + label + '"]').click()
+    click('缩小')
+    expect(figure.classList.contains('is-small-video')).toBe(true)
+    click('放大')
+    expect(figure.classList.contains('is-small-video')).toBe(false)
+    click('收起为行内链接')
+    expect(editor.state.doc.firstChild.attrs.viewType).toBe('Inline')
+    expect(bar.querySelector('[data-name="text view"]').disabled).toBe(true)
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.firstChild.attrs.viewType).toBe('Preview')
+    click('收起为行内链接')
+    delete root.dataset.themePreset
+    hover()
+    click('预览视图')
+    const player = root.querySelector('.lark-doc-video-player')
+    player.requestFullscreen = vi.fn(async () => {})
+    click('全屏')
+    expect(player.requestFullscreen).toHaveBeenCalledOnce()
+    expect(names()).toEqual(['全屏', '下载', '文本视图', '卡片视图', '预览视图', '复制链接', '删除'])
+    expect(bar.querySelector('[data-tooltip-none]')).toBeNull()
+  } finally { editor.destroy(); root.remove() }
+})
+
+it('025 视频章节按真实时间跳转，字幕可切换，扩展操作仅传当前节点', async () => {
+  const run = vi.fn(), track = { mode: 'disabled', addCue: vi.fn() }
+  vi.stubGlobal('VTTCue', class { constructor(start, end, text) { this.text = text } })
+  const spy = vi.spyOn(HTMLMediaElement.prototype, 'addTextTrack').mockReturnValue(track)
+  const editor = mountFileBlock({ token: 'course', mimeType: 'video/mp4', viewType: 'Preview' }, {
+    getVideoActions: () => ({ 'video-comment': run }),
+    resolveFileUrl: async () => ({ url: 'https://cdn.example.com/a.mp4', chapters: [{ title: '第二章', startTime: 30 }],
+      subtitles: [{ startTime: 1, endTime: 3, text: '内容' }] }),
+  })
+  const root = document.createElement('div')
+  root.dataset.themePreset = 'feishu'; document.body.append(root); root.append(editor.view.dom)
+  try {
+    await vi.waitFor(() => expect(root.querySelector('video')).toBeTruthy())
+    const query = label => root.querySelector('[aria-label="' + label + '"]')
+    query('章节').value = '30'; query('章节').dispatchEvent(new Event('change'))
+    expect(root.querySelector('video').currentTime).toBe(30)
+    query('字幕').click()
+    expect(track.mode).toBe('showing')
+    expect(track.addCue).toHaveBeenCalledOnce()
+    root.querySelector('.lark-doc-file').dispatchEvent(new Event('pointerenter'))
+    query('适应宽度').click()
+    expect(root.querySelector('.lark-doc-file.is-small-video')).toBeTruthy()
+    query('适应宽度').click()
+    expect(query('适应宽度').getAttribute('aria-pressed')).toBe('true')
+    query('评论').click()
+    expect(run).toHaveBeenCalledWith(0, editor.state.doc.firstChild)
+    expect(query('引用').disabled).toBe(true)
+  } finally { editor.destroy(); spy.mockRestore(); vi.unstubAllGlobals(); root.remove() }
+})
+
 describe('fileKindOf：三种呈现形态由 mimeType 分流', () => {
   it('video/* 走播放器，大小写与空白不敏感', () => {
     for (const type of ['video/mp4', 'video/quicktime', 'VIDEO/MP4', ' video/webm ']) {
@@ -261,9 +447,10 @@ describe('schema：fileBlock 是原子块，blockId 可写', () => {
 })
 
 describe('NodeView：一个块壳三形态', () => {
-  it('video/mp4 落播放器 + footer（名字 · 大小）', () => {
+  it('video/mp4 落播放器 + footer（名字 · 大小）', async () => {
     const editor = mountFileBlock({ token: 'tk', src: 'https://cdn.example.com/a.mp4', name: 'a.mp4', size: 40016, mimeType: 'video/mp4', viewType: 'Preview' })
     try {
+      await vi.dynamicImportSettled()
       const figure = editor.view.dom.querySelector('figure.lark-doc-file')
       expect(figure).toBeTruthy()
       expect(figure.getAttribute('data-block-type')).toBe('file')
@@ -279,9 +466,34 @@ describe('NodeView：一个块壳三形态', () => {
     } finally { editor.destroy() }
   })
 
-  it('视频落飞书式播放器：静态键/时长徽标 + 悬浮文件名/控制条齐全，且默认 aspect-ratio 兜底', () => {
+  it('022 画中画只响应真实进入退出事件，拒绝时不切换，文档内容不变', async () => {
+    const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', name: '课堂.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
+    try {
+      await vi.dynamicImportSettled()
+      const shell = editor.view.dom.querySelector('.lark-doc-video-player')
+      const video = shell.querySelector('video'), button = shell.querySelector('[aria-label="画中画"]')
+      const original = editor.getJSON()
+      video.requestPictureInPicture = vi.fn().mockRejectedValue(new Error('unavailable'))
+      button.click()
+      await Promise.resolve()
+      expect(shell.classList.contains('is-pip')).toBe(false)
+      const notice = shell.querySelector('.lark-doc-video-pip-status')
+      expect(notice.textContent).toContain('正在以画中画形式播放')
+      video.dispatchEvent(new Event('enterpictureinpicture'))
+      expect(shell.classList.contains('is-pip')).toBe(true)
+      expect(button.getAttribute('aria-label')).toBe('退出画中画')
+      expect(notice.textContent).toContain('课堂.mp4')
+      video.dispatchEvent(new Event('leavepictureinpicture'))
+      expect(shell.classList.contains('is-pip')).toBe(false)
+      expect(button.getAttribute('aria-label')).toBe('画中画')
+      expect(editor.getJSON()).toEqual(original)
+    } finally { editor.destroy() }
+  })
+
+  it('视频落飞书式播放器：静态键/时长徽标 + 悬浮文件名/控制条齐全，且默认 aspect-ratio 兜底', async () => {
     const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', name: 'a.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
     try {
+      await vi.dynamicImportSettled()
       const shell = editor.view.dom.querySelector('.lark-doc-video-player')
       expect(shell).toBeTruthy()
       // 中央播放键 + 右下角时长（静态态）都走 markUi，事件不进 ProseMirror。
@@ -315,14 +527,16 @@ describe('NodeView：一个块壳三形态', () => {
     } finally { editor.destroy() }
   })
 
-  it('视频控制悬停切换弹层，进入菜单可选倍速，离开后收起', () => {
+  it('视频控制延迟加载仍保留首个动作，支持悬停切换倍速与音量', async () => {
     const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
     vi.useFakeTimers()
     try {
+      await vi.dynamicImportSettled()
       const shell = editor.view.dom.querySelector('.lark-doc-video-player')
       const rate = shell.querySelector('[aria-label="播放速度"]')
       const quality = shell.querySelector('[aria-label="清晰度"]')
       rate.dispatchEvent(new Event('pointerenter'))
+      await vi.dynamicImportSettled()
       const rateMenu = shell.querySelector('[role="menu"]')
       expect(rateMenu?.getAttribute('aria-label')).toBe('播放速度')
       rate.dispatchEvent(new Event('pointerleave'))
@@ -347,6 +561,129 @@ describe('NodeView：一个块壳三形态', () => {
     } finally { editor.destroy(); vi.useRealTimers() }
   })
 
+  it('按 token 切换实际视频源，确认加载后更新档位，失败时恢复上一个源', async () => {
+    const original = 'https://cdn.example.com/original.mp4'
+    const low = 'https://cdn.example.com/360.mp4'
+    const medium = 'https://cdn.example.com/480.mp4'
+    const editor = mountFileBlock({ token: 'video-token', mimeType: 'video/mp4', viewType: 'Preview' }, {
+      resolveFileUrl: () => ({ url: original, videoSources: { '360p': low, '480p': medium } }),
+    })
+    try {
+      await tick()
+      await vi.dynamicImportSettled()
+      const shell = editor.view.dom.querySelector('.lark-doc-video-player')
+      const video = shell.querySelector('video')
+      const quality = shell.querySelector('[aria-label="清晰度"]')
+      const pick = label => {
+        quality.click()
+        Array.from(shell.querySelectorAll('[role="menuitemradio"]')).find(row => row.textContent.endsWith(label)).click()
+      }
+      video.currentTime = 3.5
+      video.playbackRate = 1.5
+      expect(video.src).toBe(medium)
+      pick('360p')
+      expect(video.src).toBe(low)
+      expect(quality.textContent).toBe('480p')
+      video.dispatchEvent(new Event('loadedmetadata'))
+      expect(quality.textContent).toBe('480p')
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(quality.textContent).toBe('360p')
+      expect(video.currentTime).toBe(3.5)
+      expect(video.paused).toBe(true)
+      expect(video.playbackRate).toBe(1.5)
+      pick('原画')
+      expect(video.src).toBe(original)
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('error'))
+      expect(video.src).toBe(low)
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(quality.textContent).toBe('360p')
+      expect(video.currentTime).toBe(3.5)
+      expect(editor.view.dom.querySelector('.lark-doc-file-download').href).toBe(original)
+      expect(editor.getJSON().content[0].attrs.src).toBeNull()
+    } finally { editor.destroy() }
+  })
+
+  it('首选 480p 解码失败后使用原画，同身份续期仍能切换并保留进度', async () => {
+    let authorization = 0
+    const resolveFileUrl = vi.fn(() => ({
+      url: `https://cdn.example.com/original.mp4?authorization=${authorization}`,
+      videoSources: { '480p': `https://cdn.example.com/480.mp4?authorization=${authorization}`, '360p': 'https://cdn.example.com/360.mp4' },
+    }))
+    const editor = mountFileBlock({ token: 'video-token', mimeType: 'video/mp4', viewType: 'Preview' }, {
+      resolveFileUrl,
+      captureFileOwner: scope => { const captured = authorization; return () => scope === 'asset' || captured === authorization },
+    })
+    try {
+      await tick()
+      await vi.dynamicImportSettled()
+      const shell = editor.view.dom.querySelector('.lark-doc-video-player')
+      const video = shell.querySelector('video')
+      const quality = shell.querySelector('[aria-label="清晰度"]')
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('error'))
+      expect(video.src).toContain('/original.mp4?authorization=0')
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(quality.textContent).toBe('原画')
+      video.currentTime = 4
+      video.playbackRate = 1.5
+      authorization++
+      quality.click()
+      const low = Array.from(shell.querySelectorAll('[role="menuitemradio"]')).find(row => row.textContent.endsWith('360p'))
+      low.click()
+      video.dispatchEvent(new Event('loadedmetadata'))
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(resolveFileUrl).toHaveBeenCalledTimes(1)
+      expect(video.src).toBe('https://cdn.example.com/360.mp4')
+      expect(video.currentTime).toBe(4)
+      expect(video.playbackRate).toBe(1.5)
+    } finally { editor.destroy() }
+  })
+
+  it('不提供不可用、出网受限或重复的转码档位', async () => {
+    const original = 'https://cdn.example.com/original.mp4'
+    const editor = mountFileBlock({ token: 'video-token', mimeType: 'video/mp4', viewType: 'Preview' }, {
+      resolveFileUrl: () => ({ url: original, videoSources: { '360p': '/\\other.example.com/360.mp4', '480p': original } }),
+      allowFileAction: (action, url) => action !== 'preview' || !url || url === original || url.startsWith('/'),
+    })
+    try {
+      await tick()
+      await vi.dynamicImportSettled()
+      const shell = editor.view.dom.querySelector('.lark-doc-video-player')
+      shell.querySelector('[aria-label="清晰度"]').click()
+      const rows = Array.from(shell.querySelectorAll('[role="menuitemradio"]'))
+      expect(rows.map(row => row.disabled)).toEqual([true, true, false])
+      expect(rows.map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    } finally { editor.destroy() }
+  })
+
+  it('已插入附件等待转码时跨越同身份续期，重新读取受权档位', async () => {
+    let lease = 0
+    let canView = true
+    let finish
+    const resolveFileUrl = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ url: 'https://cdn.example.com/original.mp4', videoSources: { '480p': 'https://cdn.example.com/480.mp4' } })
+    const editor = mountFileBlock({ token: 'video-token', mimeType: 'video/mp4', viewType: 'Preview' }, {
+      resolveFileUrl, captureFileOwner: scope => { const captured = lease; return () => scope === 'asset' || captured === lease },
+      allowFileAction: action => action !== 'preview' || canView,
+    })
+    try {
+      await tick()
+      lease++
+      canView = false
+      finish('https://cdn.example.com/stale.mp4')
+      await tick()
+      expect(resolveFileUrl).toHaveBeenCalledTimes(1)
+      expect(editor.view.dom.querySelector('video')).toBeNull()
+      canView = true
+      await vi.waitFor(() => expect(editor.view.dom.querySelector('video')?.getAttribute('src')).toBe('https://cdn.example.com/480.mp4'))
+      expect(resolveFileUrl).toHaveBeenCalledTimes(2)
+    } finally { editor.destroy() }
+  })
+
   it('下载真落盘：fetch 取字节 → a[download=文件名] 点击，仍不开新页', async () => {
     const source = readFileSync(resolve(process.cwd(), 'src/core/nodeviews/file-block.js'), 'utf8')
     expect(source).not.toMatch(/window\.open\s*\(/)
@@ -365,6 +702,7 @@ describe('NodeView：一个块壳三形态', () => {
     try {
       const figure = editor.view.dom.querySelector('figure.lark-doc-file')
       figure.querySelector('.lark-doc-file-block-toolbar [data-name="download"]').click()
+      await vi.dynamicImportSettled()
       await tick()
       expect(fetchStub).toHaveBeenCalledWith('https://cdn.example.com/a.mp4', { credentials: 'same-origin' })
       expect(createObjectURL).toHaveBeenCalledTimes(1)
@@ -391,6 +729,7 @@ describe('NodeView：一个块壳三形态', () => {
     try {
       const figure = editor.view.dom.querySelector('figure.lark-doc-file')
       figure.querySelector('.lark-doc-file-block-toolbar [data-name="download"]').click()
+      await vi.dynamicImportSettled()
       await tick()
       const frames = [...editor.view.dom.ownerDocument.body.querySelectorAll('iframe')]
       expect(frames.some(f => f.src === 'https://cdn.example.com/a.mp4' && f.style.display === 'none')).toBe(true)
@@ -575,6 +914,166 @@ describe('NodeView：一个块壳三形态', () => {
       const figure = editor.view.dom.querySelector('figure.lark-doc-file')
       expect(figure.querySelector('video').getAttribute('src')).toBe('https://cdn.example.com/signed.mp4')
       expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/signed.mp4')
+    } finally { editor.destroy() }
+  })
+
+  it.each([true, false])('token-only 换源立即退役旧地址，并在 editable=%s 时预览新文件', async (editable) => {
+    const calls = []
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, name: 'a.mp4', mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: (token) => { calls.push(token); return `https://cdn.example.com/${token}.mp4` } },
+    )
+    try {
+      editor.setEditable(editable)
+      await tick()
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      expect(figure.querySelector('video').getAttribute('src')).toBe('https://cdn.example.com/token-a.mp4')
+      const file = editor.state.doc.firstChild
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...file.attrs, token: 'token-b' }))
+      const documentAfterUpdate = editor.getJSON()
+      expect(editor.view.dom.querySelector('figure.lark-doc-file')).toBe(figure)
+      expect(figure.querySelector('video')).toBeNull()
+      expect(figure.querySelector('.lark-doc-file-download').hasAttribute('href')).toBe(false)
+      await tick()
+      expect(calls).toEqual(['token-a', 'token-b'])
+      expect(figure.querySelector('video').getAttribute('src')).toBe('https://cdn.example.com/token-b.mp4')
+      expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/token-b.mp4')
+      expect(editor.getJSON()).toEqual(documentAfterUpdate)
+      expect(editor.state.doc.firstChild.attrs.src).toBeNull()
+    } finally { editor.destroy() }
+  })
+
+  it('pending token A 换成 B 后，迟到的 A 不得恢复旧预览或下载地址', async () => {
+    const pending = new Map()
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: (token) => new Promise((resolve) => pending.set(token, resolve)) },
+    )
+    try {
+      await tick()
+      const file = editor.state.doc.firstChild
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...file.attrs, token: 'token-b' }))
+      await tick()
+      expect([...pending.keys()]).toEqual(['token-a', 'token-b'])
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      pending.get('token-a')('https://cdn.example.com/a.mp4')
+      await tick()
+      expect(figure.querySelector('video')).toBeNull()
+      expect(figure.querySelector('.lark-doc-file-download').hasAttribute('href')).toBe(false)
+      pending.get('token-b')('https://cdn.example.com/b.mp4')
+      await tick()
+      expect(figure.querySelector('video').getAttribute('src')).toBe('https://cdn.example.com/b.mp4')
+      expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/b.mp4')
+    } finally { editor.destroy() }
+  })
+
+  it('pending token 换为直接地址后，旧请求失败不得损坏新文件预览', async () => {
+    let rejectOld
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: () => new Promise((resolve, reject) => { rejectOld = reject }) },
+    )
+    try {
+      await tick()
+      const file = editor.state.doc.firstChild
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...file.attrs, token: 'token-b', src: 'https://cdn.example.com/b.mp4' }))
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      const video = figure.querySelector('video')
+      video.dispatchEvent(new Event('loadeddata'))
+      rejectOld(new Error('retired A failed'))
+      await tick()
+      expect(figure.querySelector('video')).toBe(video)
+      expect(video.getAttribute('src')).toBe('https://cdn.example.com/b.mp4')
+      expect(figure.querySelector('.lark-doc-file-fallback')).toBeNull()
+      expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/b.mp4')
+    } finally { editor.destroy() }
+  })
+
+  it('销毁后迟到的换票结果不再挂预览或修改原下载入口', async () => {
+    let resolvePending
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: () => new Promise((resolve) => { resolvePending = resolve }) },
+    )
+    try {
+      await tick()
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      editor.destroy()
+      const afterDestroy = figure.innerHTML
+      resolvePending('https://cdn.example.com/late.mp4')
+      await tick()
+      expect(figure.innerHTML).toBe(afterDestroy)
+      expect(figure.querySelector('video')).toBeNull()
+    } finally { if (!editor.isDestroyed) editor.destroy() }
+  })
+
+  it.each(['error', 'loadeddata'])('换源后旧视频的 %s 事件不得改变新文件状态', async (eventType) => {
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: (token) => `https://cdn.example.com/${token}.mp4` },
+    )
+    try {
+      await tick()
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      const oldVideo = figure.querySelector('video')
+      const file = editor.state.doc.firstChild
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...file.attrs, token: 'token-b' }))
+      await tick()
+      const currentVideo = figure.querySelector('video')
+      expect(currentVideo).not.toBe(oldVideo)
+      expect(currentVideo.getAttribute('src')).toBe('https://cdn.example.com/token-b.mp4')
+      if (eventType === 'loadeddata') {
+        currentVideo.dispatchEvent(new Event('error'))
+        expect(figure.querySelector('.lark-doc-file-fallback')).toBeTruthy()
+      }
+      const beforeOldEvent = figure.innerHTML
+      const documentBeforeOldEvent = editor.getJSON()
+      oldVideo.dispatchEvent(new Event(eventType))
+      expect(figure.innerHTML).toBe(beforeOldEvent)
+      expect(editor.getJSON()).toEqual(documentBeforeOldEvent)
+      expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/token-b.mp4')
+    } finally { editor.destroy() }
+  })
+
+  it.each(['error', 'loadeddata'])('销毁已挂载视频后，旧 %s 事件不得修改退役 DOM', async (eventType) => {
+    const editor = mountFileBlock({ src: 'https://cdn.example.com/a.mp4', mimeType: 'video/mp4', viewType: 'Preview' })
+    try {
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      const video = figure.querySelector('video')
+      editor.destroy()
+      const afterDestroy = figure.innerHTML
+      video.dispatchEvent(new Event(eventType))
+      expect(figure.innerHTML).toBe(afterDestroy)
+      expect(figure.querySelector('video')).toBeNull()
+    } finally { if (!editor.isDestroyed) editor.destroy() }
+  })
+
+  it('相同 src 和 token 的元数据更新保留已解析播放器且不重复换票', async () => {
+    const calls = []
+    const editor = mountFileBlock(
+      { token: 'token-a', src: null, name: 'a.mp4', mimeType: 'video/mp4', viewType: 'Preview' },
+      { resolveFileUrl: (token) => { calls.push(token); return 'https://cdn.example.com/a.mp4' } },
+    )
+    try {
+      await tick()
+      const figure = editor.view.dom.querySelector('figure.lark-doc-file')
+      const video = figure.querySelector('video')
+      const file = editor.state.doc.firstChild
+      video.dispatchEvent(new Event('enterpictureinpicture'))
+      editor.view.dispatch(editor.state.tr.setNodeMarkup(0, undefined, { ...file.attrs, name: 'renamed.mp4' }))
+      await tick()
+      expect(calls).toEqual(['token-a'])
+      expect(figure.querySelector('video')).toBe(video)
+      expect(figure.querySelector('.lark-doc-file-name').textContent).toBe('renamed.mp4')
+      expect(figure.querySelector('.is-pip .lark-doc-video-pip-status span').textContent).toBe('renamed.mp4')
+      expect(figure.querySelector('.lark-doc-video-name').textContent).toBe('renamed.mp4')
+      expect(video.getAttribute('aria-label')).toBe('renamed.mp4')
+      expect(figure.querySelector('.lark-doc-file-download').getAttribute('href')).toBe('https://cdn.example.com/a.mp4')
+      video.dispatchEvent(new Event('loadeddata'))
+      expect(figure.querySelector('video')).toBe(video)
+      video.dispatchEvent(new Event('error'))
+      expect(figure.querySelector('video')).toBeNull()
+      expect(figure.querySelector('.lark-doc-file-fallback')).toBeTruthy()
     } finally { editor.destroy() }
   })
 

@@ -29,6 +29,77 @@ export const TEXT_COLOR_OPTIONS = [
   { label: '蓝色', value: '#3491fa' }, { label: '紫色', value: '#722ed1' },
 ]
 
+// 飞书桌面自然段，采集 FR-563–565、571–572。透明只清除背景。
+export const PARAGRAPH_TEXT_COLORS = TEXT_COLOR_OPTIONS.map(({ label }, i) => ({
+  label, value: ['#202328', '#90959d', '#c7463a', '#d17d2d', '#d29d36', '#539e38', '#325cd3', '#5c2fc8'][i],
+}))
+export const PARAGRAPH_BACKGROUNDS = [
+  { label: '透明', value: '' }, { label: '浅灰', value: '#f6f6f7' }, { label: '浅红', value: '#f9e3e3' },
+  { label: '浅橙', value: '#fbead5' }, { label: '浅黄', value: '#ffffd1' }, { label: '浅绿', value: '#def4d9' },
+  { label: '浅蓝', value: '#e3eafd' }, { label: '浅紫', value: '#eae3fc' },
+  { label: '灰白', value: '#e8e9eb' }, { label: '灰色', value: '#dddfe1' }, { label: '中红', value: '#f2c1be' },
+  { label: '中橙', value: '#f7d5aa' }, { label: '中黄', value: '#fffbae' }, { label: '中绿', value: '#c2ebb6' },
+  { label: '中蓝', value: '#becef9' }, { label: '中紫', value: '#c8b4f5' },
+]
+
+// Android Feishu 8.6.9, physical App sheet captured 2026-11-14. Flat swatches
+// and dominant glyph ink sampled from phone-real-native-color-panel.png.
+export const MOBILE_TEXT_COLOR_OPTIONS = TEXT_COLOR_OPTIONS.map((item, index) => ({ ...item, value:
+  ['#1f2329', '#8f959e', '#d83931', '#de7802', '#dc9b04', '#2ea121', '#245bdb', '#6425d0'][index] }))
+export const MOBILE_TEXT_BACKGROUND_ROWS = [
+  [
+    { label: '默认', value: '' }, { label: '浅灰', value: '#e5e6e9' },
+    { label: '浅红', value: '#fbbfbc' }, { label: '浅橙', value: '#feddb6' },
+    { label: '浅黄', value: '#fff895' }, { label: '浅绿', value: '#c5f1c1' },
+    { label: '浅蓝', value: '#cfddfe' }, { label: '浅紫', value: '#dcc9fc' },
+  ],
+  [
+    { label: '灰白', value: '#f2f3f5' }, { label: '灰色', value: '#bbbfc4' },
+    { label: '红色', value: '#f76964' }, { label: '橙色', value: '#ffa53d' },
+    { label: '黄色', value: '#ffe928' }, { label: '绿色', value: '#62d256' },
+    { label: '蓝色', value: '#9ebbfe' }, { label: '紫色', value: '#c4a4fa' },
+  ],
+]
+
+// Compact desktop selection palette sampled in Chrome. Preserve alpha when
+// applying it to text so the same color works on a tinted document background.
+export const COMPACT_TEXT_BACKGROUND_ROWS = [
+  [
+    { label: '默认', value: '' }, { label: '灰白', value: '#f2f3f5' }, { label: '浅红', value: '#fbbfbc' },
+    { label: '浅橙', value: 'rgba(254, 212, 164, 0.8)' }, { label: '浅黄', value: 'rgba(255, 246, 122, 0.8)' },
+    { label: '浅绿', value: 'rgba(183, 237, 177, 0.8)' }, { label: '浅蓝', value: 'rgba(186, 206, 253, 0.7)' },
+    { label: '浅紫', value: 'rgba(205, 178, 250, 0.7)' }, { label: '浅青', value: '#aee9e4' },
+  ],
+  [
+    { label: '浅灰', value: 'rgba(222, 224, 227, 0.8)' }, { label: '灰色', value: '#bbbfc4' }, { label: '红色', value: '#f76964' },
+    { label: '橙色', value: '#ffa53d' }, { label: '黄色', value: '#ffe928' }, { label: '绿色', value: '#62d256' },
+    { label: '蓝色', value: 'rgba(78, 131, 253, 0.55)' }, { label: '紫色', value: 'rgba(147, 90, 246, 0.55)' },
+    { label: '薄荷', value: '#ddf7f4' },
+  ],
+]
+
+export const COMPACT_TEXT_COLOR_OPTIONS_DARK = TEXT_COLOR_OPTIONS.map((item, index) => ({
+  ...item,
+  value: ['#ebebeb', '#757575', '#fa7873', '#f5a54a', '#fcd456', '#6dd162', '#70a0ff', '#a472fc'][index],
+  ...(index === 0 ? { label: '默认', clear: true } : {}),
+}))
+
+export const COMPACT_TEXT_BACKGROUND_ROWS_DARK = [
+  [
+    { label: '默认', value: '' }, { label: '灰白', value: 'rgba(67, 67, 67, 0.4)' }, { label: '浅红', value: 'rgba(240, 91, 86, 0.28)' },
+    { label: '浅橙', value: 'rgba(242, 150, 44, 0.22)' }, { label: '浅黄', value: 'rgba(245, 226, 49, 0.16)' },
+    { label: '浅绿', value: 'rgba(84, 194, 72, 0.22)' }, { label: '浅蓝', value: 'rgba(76, 136, 255, 0.28)' },
+    { label: '浅紫', value: 'rgba(151, 98, 245, 0.31)' }, COMPACT_TEXT_BACKGROUND_ROWS[0][8],
+  ],
+  [
+    { label: '浅灰', value: 'rgba(80, 80, 80, 0.5)' }, { label: '灰色', value: 'rgba(95, 95, 95, 0.6)' },
+    { label: '红色', value: 'rgba(240, 91, 86, 0.47)' }, { label: '橙色', value: 'rgba(242, 150, 44, 0.36)' },
+    { label: '黄色', value: 'rgba(245, 226, 49, 0.26)' }, { label: '绿色', value: 'rgba(84, 194, 72, 0.36)' },
+    { label: '蓝色', value: 'rgba(76, 136, 255, 0.46)' }, { label: '紫色', value: 'rgba(151, 98, 245, 0.51)' },
+    COMPACT_TEXT_BACKGROUND_ROWS[1][8],
+  ],
+]
+
 /* ---- 深色档（T3-03 / M5）：整组替换，不与浅色混用 ----
    取值全部落在 06 §1.5.1 batch91 实测的三行深档上，深纸上不发光（低饱和深底）：
      边框档    灰 #434343 红 #9E3836 橙 #BD7017 黄 #C7B300 绿 #339428 蓝 #2851A3 紫 #6533BD
@@ -98,8 +169,56 @@ export const DEFAULT_CELL_BACKGROUND = '#f2faf6'
 export const DEFAULT_BUTTON_COLOR = '#e1eaff'
 
 /* ---- 多色图标资源 ---- */
+/** Multicolor sharing resources keep their measured logo colors. */
+export const SHARE_ICON_COLORS = {
+  larkTeal: "#00D6B9",
+  larkBlue: "#3370FF",
+  larkDeepBlue: "#133C9A",
+  subscriptionWhite: "#fff",
+  subscriptionLightPurple: "#827CFF",
+  subscriptionPurple: "#675FF6",
+  subscriptionMediumPurple: "#5B53F7",
+  subscriptionDeepPurple: "#3B31E2",
+  wechatDarkGreen: "#187E28",
+  wechatGray: "#858C8C",
+  wechatGreen: "#78D431",
+  wechatLightGreen: "#9EEE69",
+  wechatLightGray: "#E4E6E6",
+  wechatWhite: "#F5F5FF",
+}
+
 /** 高亮笔图标：黄色色块打底 + 深褐 A（其余图标一律 currentColor） */
-export const ICON_PALETTE = { highlightSwatch: '#ffd50a', highlightGlyph: '#4a3b06' }
+export const ICON_PALETTE = { highlightSwatch: '#ffd50a', highlightGlyph: '#4a3b06',
+  reactionThumb: '#ffd58e', reactionThumbCuff: '#e47954', reactionThumbOutline: '#aa5c30' }
+
+/** 通知类多色图标资源（飞书截图实测取色）：云文档助手 logo、文档更新成功勾、通知空态插图。
+ *  三处共用同一支「品牌蓝底 + 白前景」——这是图标资产的固有色，不是皮肤色，故不进 --ld-*。
+ *  刻意拆成扁平字符串常量而不是一个对象：打包时字符串常量会在使用处被内联，
+ *  对象字面量则会把整个对象搬进每个引用它的特性包（实测 uiOverlays 因此超预算 12 B）。 */
+export const NOTIFY_BRAND_BLUE = '#3370FF'
+// 空态插图里那两支深蓝/青绿弧线的实测值（截图 932×1286 直方图：#0D296E 1211 px、#01D6B9 3238 px）。
+// 早前写的 #1F55D8 / #00D6A5 是目测近似，整图比对时会把弧线压出肉眼可见的偏色。
+export const NOTIFY_DEEP_BLUE = '#0D296E'
+export const NOTIFY_TEAL = '#01D6B9'
+export const NOTIFY_SUCCESS_GREEN = '#34A853'
+// 飞书 ud__notice-success  toast 固有色（真身截图直方图：底 228,250,225 / 边 49,166,69）。
+// 与 NOTIFY_SUCCESS_GREEN（通知插图绿）不是同一个值，别复用。
+export const TOAST_SUCCESS_BG = '#E4FAE1'
+export const TOAST_SUCCESS_BORDER = '#32A645'
+// 文档卡底色与卡内两条灰线：截图取样 #E1E2E4 / #8F959E（不是 #D8DADE / #F7F8FA）。
+export const NOTIFY_CARD = '#E1E2E4'
+export const NOTIFY_CARD_LINE = '#8F959E'
+/** 品牌色底上的白（logo 页面 / 成功勾）。 */
+export const NOTIFY_ON_BRAND = '#fff'
+
+/** 二维码模块色：内容色而不是皮肤色——两档主题都不得反色，否则相机扫不出。
+ *  所以不取 --ld-bg-*，刻意写死（与 SAMPLE_CONTENT_BRAND 同理）。 */
+export const QR_CODE_LIGHT = '#ffffff'
+export const QR_CODE_DARK = '#000000'
+
+/* Canvas and exported image colors are independent of the editor theme. */
+export const IMAGE_ANNOTATION_STROKE = '#e04444'
+export const DOCUMENT_LIKE_CONFETTI_COLORS = ['#00d6b9', '#f76964', '#14c0ff', '#ffc60a', '#34c724', '#ff8800', '#4e83fd']
 
 /* ---- 示例文档内容色（templates.js 的 sample 模板） ---- */
 /** 示例段落里「绿色主题」四字的行内色（= 品牌绿）。属用户内容色：写进文档 inline style，随文档走不随主题变。 */

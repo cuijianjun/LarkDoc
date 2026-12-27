@@ -141,4 +141,3 @@ Windows 11 Parallels guest 已实际复验：
 ## 回滚
 
 保留原应用的 `package-lock.json` 或 `pnpm-lock.yaml`。回滚时恢复原锁文件和 `package.json` 中的 `lark-doc` 版本，再执行对应包管理器的离线安装与构建。不要覆盖旧 SDK ZIP，也不要复用不同版本的 `vendor/lark-doc-*.tgz`。
-

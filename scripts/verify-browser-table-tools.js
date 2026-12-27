@@ -18,8 +18,8 @@
  *   ② 根 `div[role=toolbar][aria-label=表格工具]` position:fixed，**不再有** `data-mode`、
  *      `.is-text-mode`、`.is-table-mode`。两种选区（表格内非空文字选区 / 点行列选择条
  *      产生的整行整列 CellSelection）弹出的是**同一个浮窗 DOM 根节点**，items 按上下文
- *      用 syncChildren 在同一条 bar 上真摘除/插入：v12c 后文字态 11 个 data-cmd、
- *      选择条态 14 个 data-cmd（B 比 A 多 3 颗表格专属按钮、去掉 link、末尾多 remove）。
+ *      用 syncChildren 在同一条 bar 上真摘除/插入：v12c 后文字态 12 个 data-cmd、
+ *      选择条态 15 个 data-cmd（B 比 A 多 3 颗表格专属按钮、去掉 link、末尾多 remove）。
  *      v12 反馈④（「选中两个单元格或者多个，功能栏浮窗的按钮不对」）后共有**三种上下文**
  *      （`buildTableToolsState().cellKind`）：文字态 text 11 项 / 整行整列 line 14 项 /
  *      **拖选两个及以上单元格 multi 12 项**（局部 CellSelection，飞书形态 E：开头 合并/背景、
@@ -76,39 +76,33 @@ const results = []
 // 的 toolbarItems() 逐项展开）、5 个 mark 按钮 / 3 颗表格专属按钮 / 4 个 caret 菜单按钮、
 // 两态菜单按钮集合、「更多」保留 2 项与被删 5 项、「转换为」11 个菜单项、对齐 8 个菜单项。
 const EXPECTED_CMDS_A = [
-  'ask-ai',   'turninto', 'align', 'bold', 'strike', 'italic', 'underline',
-  'link', 'code', 'highlight', 'more',
+  'ask-ai', 'turninto', 'align', 'bold', 'strike', 'italic', 'underline',
+  'link', 'code', 'highlight', 'more', 'share-link',
 ]
 const EXPECTED_CMDS_B = [
-  'ask-ai',   'table-header', 'merge-cell', 'cell-bg', 'turninto', 'align',
-  'bold', 'strike', 'italic', 'underline', 'code', 'highlight', 'more', 'remove',
+  'ask-ai', 'table-header', 'merge-cell', 'cell-bg', 'turninto', 'align',
+  'bold', 'strike', 'italic', 'underline', 'code', 'highlight', 'more', 'share-link', 'remove',
 ]
-// toolbarItems('text') = [TURN, ALIGN, DIV, ...MARKS, FULL_DIV, ...TAIL]
-// → 10 button + 2 span（其中 1 条 .is-full）；toolbarItems('line') 多一组 CELL_* 与前置
-// DIV、末尾 REMOVE → 13 button + 3 span。条数由 tag 序列推导，不沿用 v10 的 18 按钮 / 4 分隔线。
+const EXPECTED_CMDS_E = [
+  'ask-ai', 'merge-cell', 'cell-bg', 'turninto', 'align', 'bold', 'strike',
+  'italic', 'underline', 'code', 'highlight', 'more', 'share-link',
+]
 const EXPECTED_BAR_TAGS_A = [
-  'button', 'span',   'button', 'button', 'span', 'button', 'button', 'button', 'button', 'button',
-  'button', 'button', 'span', 'button',
+  'button', 'span', 'button', 'button', 'span', 'button', 'button', 'button',
+  'button', 'button', 'button', 'button', 'span', 'button', 'button',
 ]
 const EXPECTED_BAR_TAGS_B = [
-  'button', 'span',   'button', 'button', 'button', 'span', 'button', 'button', 'span', 'button',
-  'button', 'button', 'button', 'button', 'button', 'span', 'button', 'button',
+  'button', 'span', 'button', 'button', 'span', 'button', 'span', 'button',
+  'span', 'button', 'span', 'button', 'button', 'button', 'button', 'button',
+  'button', 'span', 'button', 'button', 'span', 'button',
 ]
-const SEP_A = EXPECTED_BAR_TAGS_A.filter((t) => t === 'span').length
-const SEP_B = EXPECTED_BAR_TAGS_B.filter((t) => t === 'span').length
-// v12 形态 E / v12c：拖选两个及以上单元格（局部 CellSelection，cellKind='multi'）→ 11 项。
-// 开头是 合并单元格 / 单元格背景（🔴 没有 table-header），末尾是 more（🔴 不是 remove、也不是已下线的评论）。
-const EXPECTED_CMDS_E = [
-  'ask-ai',   'merge-cell', 'cell-bg', 'turninto', 'align', 'bold', 'strike',
-  'italic', 'underline', 'code', 'highlight', 'more',
-]
-// toolbarItems('multi') = [MERGE, BG, DIV, TURN, ALIGN, DIV, ...MARKS(去 link),
-// FULL_DIV, ...TAIL] → 11 button + 3 span（其中 1 条 .is-full）。
 const EXPECTED_BAR_TAGS_E = [
-  'button', 'span',   'button', 'button', 'span', 'button', 'button', 'span', 'button', 'button',
-  'button', 'button', 'button', 'button', 'span', 'button',
+  'button', 'span', 'button', 'button', 'span', 'button', 'button', 'span',
+  'button', 'button', 'button', 'button', 'button', 'button', 'span', 'button', 'button',
 ]
-const SEP_E = EXPECTED_BAR_TAGS_E.filter((t) => t === 'span').length
+const SEP_A = EXPECTED_BAR_TAGS_A.filter(tag => tag === 'span').length
+const SEP_B = EXPECTED_BAR_TAGS_B.filter(tag => tag === 'span').length
+const SEP_E = EXPECTED_BAR_TAGS_E.filter(tag => tag === 'span').length
 const MARK_CMDS = ['bold', 'strike', 'italic', 'underline', 'code']
 const TABLE_ONLY_CMDS = ['table-header', 'merge-cell', 'cell-bg']
 const CARET_CMDS = ['turninto', 'align', 'highlight']
@@ -126,6 +120,7 @@ const ALIGN_ITEMS = [
 ]
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -489,7 +484,9 @@ const cellDragPoints = () => {
 }
 
 ;(async () => {
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: findChromium() || undefined })
+  // 本地 Chrome for Testing 环境开 Chromium 沙箱必崩（Target crashed）；
+  // Playwright 默认就是关沙箱，与 verify-browser-overlays.js 等脚本保持一致。
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
   const errors = []
@@ -649,7 +646,7 @@ const cellDragPoints = () => {
       && nodeA.rootChildTags.every((t) => t === 'div'),
     nodeA ? `mode=${nodeA.mode} hasModeAttr=${nodeA.hasModeAttr} [${nodeA.classes.join('.')}] root=[${nodeA.rootChildClasses.join(' | ')}] menu=${nodeA.menuCount}` : '没渲染')
 
-  record('[状态 A] 11 个 data-cmd 齐全且顺序符合默认文字态',
+  record('[状态 A] 12 个 data-cmd 齐全且顺序符合默认文字态',
     !!nodeA && JSON.stringify(nodeA.cmds) === JSON.stringify(EXPECTED_CMDS_A),
     nodeA ? nodeA.cmds.join(',') : '没渲染')
 
@@ -661,14 +658,14 @@ const cellDragPoints = () => {
   record('[当前飞书] 工具条首项为唯一问问AI入口',
     askAiAudit.count === 1 && askAiAudit.first === 'ask-ai' && askAiAudit.label === '问问AI', JSON.stringify(askAiAudit))
 
-  record('[状态 A] bar 内 11 按钮 + 3 条 sep（其中 1 条 .is-full），子节点序列精确 = toolbarItems(text)',
+  record('[状态 A] bar 内 12 按钮 + 3 条 sep（其中 1 条 .is-full），子节点序列精确 = toolbarItems(text)',
     !!nodeA && JSON.stringify(nodeA.barChildTags) === JSON.stringify(EXPECTED_BAR_TAGS_A)
       && nodeA.buttons.length === EXPECTED_CMDS_A.length && nodeA.separators === SEP_A && nodeA.fullSeparators === 1,
     nodeA ? `${nodeA.barChildTags.join(',')} sep=${nodeA.separators} full=${nodeA.fullSeparators}` : '没渲染')
 
   record('[状态 A syncChildren] 文字态真摘除表格专属 3 颗与 remove（不在 DOM），link 挂在（B 态才反）',
     !!nodeA && TABLE_ONLY_CMDS.every((cmd) => !nodeA.cmds.includes(cmd)) && !nodeA.cmds.includes('remove')
-      && nodeA.cmds.includes('link') && !nodeA.cmds.includes('share-link') && !nodeA.cmds.includes('comment')
+      && nodeA.cmds.includes('link') && nodeA.cmds.includes('share-link') && !nodeA.cmds.includes('comment')
       && (await page.evaluate(() => document.querySelectorAll('.lark-doc-table-tools-btn[data-cmd="table-header"], .lark-doc-table-tools-btn[data-cmd="remove"]').length)) === 0,
     nodeA ? `[${nodeA.cmds.join(',')}]` : '没渲染')
 
@@ -722,7 +719,7 @@ const cellDragPoints = () => {
   record('[飞书尺寸] 浮窗按钮24×24、主图标18×18、bar24、外框42；顶部项目按钮保留原尺寸',
     !!v12cSize.fbtn && !!v12cSize.tbtn
       && v12cSize.fbtn.w === 24 && v12cSize.fbtn.h === 24
-      && v12cSize.tbtn.w === 30 && v12cSize.tbtn.h === 30
+      && v12cSize.tbtn.w === 28 && v12cSize.tbtn.h === 28
       && v12cSize.ficon?.w === 18 && v12cSize.ficon?.h === 18
       && v12cSize.ticon?.w === 16 && v12cSize.ticon?.h === 16
       && v12cSize.bar?.h === 24 && v12cSize.float?.h === 42
@@ -740,8 +737,8 @@ const cellDragPoints = () => {
         || (b.getAttribute('aria-label') || '').trim() === label).length)
     return { byCmd, byLabel, cmds, names }
   })
-  record('[配置门禁] 默认未挂载分享、评论和旧复制选区链接',
-    JSON.stringify(v12cRemoved.byCmd) === '[0,0]' && v12cRemoved.byLabel.every((n) => n === 0),
+  record('[配置门禁] 已挂载选区分享，未挂载评论和旧复制选区链接',
+    JSON.stringify(v12cRemoved.byCmd) === '[1,0]' && v12cRemoved.byLabel.every((n) => n === 0),
     `byCmd=${JSON.stringify(v12cRemoved.cmds.map((c, i) => `${c}:${v12cRemoved.byCmd[i]}`))} byLabel=${JSON.stringify(v12cRemoved.names.map((c, i) => `${c}:${v12cRemoved.byLabel[i]}`))}`)
 
   record('[v11 图标] 4 个 caret 按钮的箭头是 12px SVG（span.lark-doc-caret.lark-doc-icon > svg），无字符 .lark-doc-table-tools-caret 节点',
@@ -951,8 +948,8 @@ const cellDragPoints = () => {
       || (b.getAttribute('aria-label') || '').trim() === label).length)
     return { byCmd, menuCopy, commentMenu, labelControls }
   })
-  record('[配置门禁复查] 打开更多时分享、评论和旧复制入口均为零',
-    moreSnap.node?.menuName === 'more' && JSON.stringify(downlineAudit.byCmd) === '[0,0]'
+  record('[配置门禁复查] 打开更多时保留单个分享入口且没有评论或旧复制选区链接',
+    moreSnap.node?.menuName === 'more' && JSON.stringify(downlineAudit.byCmd) === '[1,0]'
       && downlineAudit.menuCopy === 0 && downlineAudit.commentMenu === 0
       && downlineAudit.labelControls.every((n) => n === 0),
     `menu=${moreSnap.node?.menuName} byCmd=[${downlineAudit.byCmd.join(',')}] menuCopy=${downlineAudit.menuCopy} commentMenu=${downlineAudit.commentMenu} labelControls=[${downlineAudit.labelControls.join(',')}]`)
@@ -1169,13 +1166,13 @@ const cellDragPoints = () => {
     nodeB ? `marker=${nodeB.rootMarker} A=[${cmdsA.join(',')}] B=[${nodeB.cmds.join(',')}] mode=${nodeB.mode} [${nodeB.classes.join('.')}]` : '没渲染')
 
   const boldSameNode = await page.evaluate(() => !!document.querySelector('.lark-doc-table-tools-btn[data-cmd="bold"][data-verify-btn="1"]'))
-  record('[状态 B syncChildren] 按钮节点一次建好、按上下文挂摘：A 标记的 bold 仍是同一节点，link 真摘除、分享和评论入口为零、表格专属 3 颗 + remove 真插入',
+  record('[状态 B syncChildren] 按钮节点一次建好、按上下文挂摘：A 标记的 bold 仍是同一节点，link 真摘除、分享保留、评论隐藏、表格专属 3 颗 + remove 真插入',
     !!nodeB && boldSameNode
-      && !nodeB.cmds.includes('link') && !nodeB.cmds.includes('share-link') && !nodeB.cmds.includes('comment')
+      && !nodeB.cmds.includes('link') && nodeB.cmds.includes('share-link') && !nodeB.cmds.includes('comment')
       && TABLE_ONLY_CMDS.every((cmd) => nodeB.cmds.includes(cmd)) && nodeB.cmds.includes('remove'),
     nodeB ? `boldSame=${boldSameNode} A=[${cmdsA.join(',')}] B=[${nodeB.cmds.join(',')}]` : '没渲染')
 
-  record('[状态 B] 14 个 data-cmd 齐全且顺序 = v12c 选择条态工具条',
+  record('[状态 B] 15 个 data-cmd 齐全且顺序 = v12c 选择条态工具条',
     !!nodeB && JSON.stringify(nodeB.cmds) === JSON.stringify(EXPECTED_CMDS_B),
     nodeB ? nodeB.cmds.join(',') : '没渲染')
 
@@ -1234,7 +1231,7 @@ const cellDragPoints = () => {
       && TABLE_ONLY_CMDS.every((cmd) => nodeB.buttons.some((b) => b.cmd === cmd && !b.hasCaret && !b.hasCaretSpan)),
     nodeB ? `caret=[${nodeB.buttons.filter((b) => b.hasCaret).map((b) => b.cmd).join(',')}] tableOnly=[${TABLE_ONLY_CMDS.map((c) => `${c}:${nodeB.buttons.find((b) => b.cmd === c)?.hasCaret}`).join(',')}]` : '没渲染')
 
-  record('[状态 B 统一] 14 按钮 + 4 条 sep（其中 1 条 .is-full），bar 子节点序列精确 = toolbarItems(line)',
+  record('[状态 B 统一] 15 按钮 + 7 条 sep（其中 1 条 .is-full），bar 子节点序列精确 = toolbarItems(line)',
     !!nodeB && nodeB.buttons.length === EXPECTED_CMDS_B.length && nodeB.separators === SEP_B && nodeB.fullSeparators === 1
       && JSON.stringify(nodeB.barChildTags) === JSON.stringify(EXPECTED_BAR_TAGS_B)
       && MARK_CMDS.every((cmd) => nodeB.buttons.some((b) => b.cmd === cmd))
@@ -1303,7 +1300,7 @@ const cellDragPoints = () => {
   await setDoc(page)
   const geoB3 = await page.evaluate(tableGeometry)
   snapB = await openCellSelection(page, geoB3, 'row', 0)
-  record('[状态 B] 点第 1 条行选择条 → 也是**同一个统一浮窗**（整行 CellSelection，14 个 data-cmd、无 mode）',
+  record('[状态 B] 点第 1 条行选择条 → 也是**同一个统一浮窗**（整行 CellSelection，15 个 data-cmd、无 mode）',
     snapB.count === 1 && !!snapB.node && snapB.node.mode === null
       && snapB.node.rootMarker === 'A1'
       && JSON.stringify(snapB.node.cmds) === JSON.stringify(EXPECTED_CMDS_B),
@@ -1312,14 +1309,14 @@ const cellDragPoints = () => {
   // 从 B 切回 A：syncChildren 真摘除表格专属 3 颗 + remove、插回 link；
   // v12c 已下线的 share-link / comment 不得被 syncBar 顺手挂回来。
   const snapBack = await openTextSelection(page, geoB3)
-  record('[统一浮窗] B → A → 回到 11 个 data-cmd、items 真摘除/插回、无 mode 属性、bar 序列精确、分享与评论入口为零',
+  record('[统一浮窗] B → A → 回到 12 个 data-cmd、items 真摘除/插回、无 mode 属性、bar 序列精确、分享保留、评论隐藏',
     snapBack.count === 1 && !!snapBack.node && snapBack.node.mode === null && !snapBack.node.hasModeAttr
       && JSON.stringify(snapBack.node.cmds) === JSON.stringify(cmdsA)
       && JSON.stringify(snapBack.node.barChildTags) === JSON.stringify(EXPECTED_BAR_TAGS_A)
       && snapBack.node.buttons.length === EXPECTED_CMDS_A.length && snapBack.node.separators === SEP_A
       && !snapBack.node.cmds.includes('remove') && TABLE_ONLY_CMDS.every((c) => !snapBack.node.cmds.includes(c))
       && snapBack.node.cmds.includes('link')
-      && !snapBack.node.cmds.includes('share-link') && !snapBack.node.cmds.includes('comment')
+      && snapBack.node.cmds.includes('share-link') && !snapBack.node.cmds.includes('comment')
       && !snapBack.node.hasLabel && snapBack.node.selectCount === 0,
     snapBack.node ? `mode=${snapBack.node.mode} cmds=${snapBack.node.cmds.length} sep=${snapBack.node.separators} [${snapBack.node.cmds.join(',')}]` : '没渲染')
 
@@ -1366,18 +1363,18 @@ const cellDragPoints = () => {
       dragInfo.selectedCells >= 2 && snap.count === 1 && snap.legacy === 0,
       `selectedCell=${dragInfo.selectedCells} tools=${snap.count} legacy=${snap.legacy}`)
 
-    record('[状态 E] 12 个 data-cmd 齐全且顺序 = 当前多格拖选形态 E（开头 合并/背景、无 table-header、末尾 more）',
+    record('[状态 E] 13 个 data-cmd 齐全且顺序 = 当前多格拖选形态 E（开头 合并/背景、无 table-header、末尾更多与分享）',
       !!nodeE && JSON.stringify(cmdsE) === JSON.stringify(EXPECTED_CMDS_E),
       nodeE ? nodeE.cmds.join(',') : `没渲染（selectedCell=${dragInfo.selectedCells} tools=${snap.count}）`)
 
-    record('[状态 E] 末尾为更多；分享、评论、table-header 和 remove 数量为零',
-      !!nodeE && cmdsE[cmdsE.length - 1] === 'more'
+    record('[状态 E] 末尾为更多与分享；评论、表头和删除未挂载',
+      !!nodeE && cmdsE.slice(-2).join(',') === 'more,share-link'
         && !cmdsE.includes('table-header') && !cmdsE.includes('remove')
-        && !cmdsE.includes('comment') && !cmdsE.includes('share-link')
+        && !cmdsE.includes('comment') && cmdsE.includes('share-link')
         && (await page.evaluate(() => document.querySelectorAll('.lark-doc-table-tools-btn[data-cmd="table-header"], .lark-doc-table-tools-btn[data-cmd="remove"]').length)) === 0,
       nodeE ? `末尾=${cmdsE[cmdsE.length - 1]} header/remove/下线两按钮皆无` : '没渲染')
 
-    record('[状态 E] bar 内 12 按钮 + 4 条 sep（其中 1 条 .is-full），子节点序列精确 = toolbarItems(multi)',
+    record('[状态 E] bar 内 13 按钮 + 4 条 sep（其中 1 条 .is-full），子节点序列精确 = toolbarItems(multi)',
       !!nodeE && nodeE.buttons.length === EXPECTED_CMDS_E.length && nodeE.separators === SEP_E && nodeE.fullSeparators === 1
         && JSON.stringify(nodeE.barChildTags) === JSON.stringify(EXPECTED_BAR_TAGS_E),
       nodeE ? `${nodeE.barChildTags.join(',')} sep=${nodeE.separators} full=${nodeE.fullSeparators}` : '没渲染')
@@ -1788,28 +1785,31 @@ const cellDragPoints = () => {
   const narrowToolbar = page.locator('.lark-doc-table-tools')
   const narrowLayout = await narrowToolbar.evaluate(el => {
     const bar = el.querySelector('.lark-doc-table-tools-bar')
-    const edge = el.getBoundingClientRect().right
+    const rect = el.getBoundingClientRect()
     return {
-      fits: bar.scrollWidth <= bar.clientWidth + 1 && [...bar.querySelectorAll('button')]
-        .every(button => button.getBoundingClientRect().right <= edge && button.getBoundingClientRect().right <= innerWidth),
-      barHeight: Math.round(bar.getBoundingClientRect().height),
+      fits: rect.left >= 0 && rect.right <= innerWidth + 1,
+      scrolls: getComputedStyle(bar).overflowX === 'auto' && bar.scrollWidth > bar.clientWidth,
+      buttonHeight: bar.querySelector('button').getBoundingClientRect().height,
     }
   })
-  record('[窄屏] 表格工具条换行，全部按钮位于浮窗内', narrowLayout.fits && narrowLayout.barHeight > 24, JSON.stringify(narrowLayout))
+  record('[窄屏] 表格浮窗在视口内，44px 按钮可横向滚动',
+    narrowLayout.fits && narrowLayout.scrolls && narrowLayout.buttonHeight === 44, JSON.stringify(narrowLayout))
   const convert = narrowToolbar.locator('[data-cmd="turninto"]')
   const convertMenu = narrowToolbar.locator('[data-menu="turninto"]')
   await convert.hover()
-  const convertBox = await convert.boundingBox()
+  const toolbarBox = await narrowToolbar.boundingBox()
   const convertMenuBox = await convertMenu.boundingBox()
-  const gapFromButton = convertMenuBox.y - convertBox.y - convertBox.height
-  record('[窄屏] 第一行下拉紧贴实际按钮', gapFromButton >= 3 && gapFromButton <= 6, `gap=${gapFromButton}`)
+  const gapFromToolbar = convertMenuBox.y - toolbarBox.y - toolbarBox.height
+  record('[窄屏] 下拉紧贴单行浮窗下沿', gapFromToolbar >= 3 && gapFromToolbar <= 6, `gap=${gapFromToolbar}`)
   const paragraph = await convertMenu.locator('[data-value="paragraph"]').boundingBox()
   await page.mouse.move(paragraph.x + paragraph.width / 2, paragraph.y + paragraph.height / 2, { steps: 12 })
   await page.waitForTimeout(200)
   record('[窄屏] 连续移入第一行下拉菜单，保持当前菜单可选', await convertMenu.isVisible())
   await page.mouse.click(paragraph.x + paragraph.width / 2, paragraph.y + paragraph.height / 2)
   await narrowToolbar.locator('[data-cmd="more"]').click()
-  record('[窄屏] 点击末尾更多打开菜单', await narrowToolbar.locator('[data-menu="more"]').isVisible())
+  record('[窄屏] 横滚后点击末尾更多打开菜单',
+    await narrowToolbar.locator('[data-menu="more"]').isVisible() &&
+      await narrowToolbar.locator('.lark-doc-table-tools-bar').evaluate(bar => bar.scrollLeft > 0))
   await page.keyboard.press('Escape')
   await page.setViewportSize(desktop)
 

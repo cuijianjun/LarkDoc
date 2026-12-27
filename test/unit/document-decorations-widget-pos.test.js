@@ -28,6 +28,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getSchema } from '@tiptap/core'
 import { EditorState } from '@tiptap/pm/state'
+import { EditorView } from '@tiptap/pm/view'
+import { collectFoldRanges, foldableIdPositions, foldedRange } from '../../src/core/documentOperations'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import {
   createDocumentDecorations,
@@ -44,6 +46,47 @@ const h = (level, value, attrs = {}) => ({
   type: 'heading',
   attrs: { level, numbering: false, numberingStart: null, ...attrs },
   content: [text(value)],
+})
+
+describe('平级正文的标题章节折叠', () => {
+  it('includes ordinary paragraphs and deeper headings until the next same or higher heading', () => {
+    const doc = schema.nodeFromJSON({ type: 'doc', content: [
+      h(1, '第一章', { blockId: 'chapter-1' }), p('正文', { blockId: 'body-1' }),
+      h(2, '子节', { blockId: 'section-1' }), p('子节正文', { blockId: 'body-2' }),
+      h(2, '同级子节', { blockId: 'section-2' }), p('同级正文', { blockId: 'body-3' }),
+      h(1, '第二章', { blockId: 'chapter-2' }), p('后续正文', { blockId: 'body-4' }),
+    ] })
+    const first = posOf(doc, 'chapter-1'), section = posOf(doc, 'section-1')
+    const expected = { from: first + doc.nodeAt(first).nodeSize, to: posOf(doc, 'chapter-2') }
+    expect(foldedRange(doc, first)).toEqual(expected)
+    expect(collectFoldRanges(doc).get(first)).toMatchObject(expected)
+    expect(foldedRange(doc, section)).toEqual({ from: section + doc.nodeAt(section).nodeSize, to: posOf(doc, 'section-2') })
+  })
+
+  it('keeps empty headings empty and preserves paragraph indentation boundaries', () => {
+    const doc = schema.nodeFromJSON({ type: 'doc', content: [
+      h(1, '空章', { blockId: 'empty' }), h(1, '下一章', { blockId: 'next' }),
+      p('父段', { blockId: 'parent' }), p('缩进子段', { blockId: 'child', indent: 1 }), p('同级段', { blockId: 'peer' }),
+    ] })
+    expect(foldedRange(doc, posOf(doc, 'empty'))).toBeNull()
+    const parent = posOf(doc, 'parent')
+    expect(foldedRange(doc, parent)).toEqual({ from: parent + doc.nodeAt(parent).nodeSize, to: posOf(doc, 'peer') })
+  })
+
+  it('stops at its nested parent boundary and preserves isolated-container rules', () => {
+    const doc = schema.nodeFromJSON({ type: 'doc', content: [
+      { type: 'orderedList', content: [
+        { type: 'listItem', attrs: { blockId: 'item' }, content: [p('条目'), h(1, '内部标题', { blockId: 'nested' }), p('内部正文')] },
+        { type: 'listItem', content: [p('下一条目')] },
+      ] },
+      p('外部正文', { blockId: 'outside' }),
+      { type: 'blockquote', content: [h(1, '隔离标题', { blockId: 'isolated' }), p('引用正文')] },
+    ] })
+    const at = posOf(doc, 'nested'), item = posOf(doc, 'item')
+    expect(foldedRange(doc, at)).toEqual({ from: at + doc.nodeAt(at).nodeSize, to: item + doc.nodeAt(item).nodeSize - 1 })
+    expect(collectFoldRanges(doc).get(at)).toMatchObject(foldedRange(doc, at))
+    expect(foldedRange(doc, posOf(doc, 'isolated'))).toBeNull()
+  })
 })
 
 /**
@@ -201,6 +244,22 @@ describe('飞书列表编号与圆点', () => {
     expect(previousSiblingOrderedList(doc, inner)).toBeNull()
     expect(computeOrderedListNumbers(doc).get(inner + 1).label).toBe('1.')
   })
+  it('普通段落保持续号，含列表的其他容器截断同父列表续号', () => {
+    const doc = documentOf([
+      ordered(['一', '二'], { start: 7 }),
+      { type: 'blockquote', content: [ordered(['引用内'], { start: 50 })] },
+      p('分隔正文'), ordered(['九'], { continueFrom: true }),
+      p('另一段'), ordered(['十'], { continueFrom: true }),
+    ])
+    const [first, inner, second, third] = listPositions(doc)
+    expect(previousSiblingOrderedList(doc, second)).toBeNull()
+    expect(previousSiblingOrderedList(doc, third)?.pos).toBe(second)
+    const numbers = computeOrderedListNumbers(doc)
+    expect(numbers.get(first + 1).label).toBe('7.')
+    expect(numbers.get(inner + 1).label).toBe('50.')
+    expect(numbers.get(second + 1).label).toBe('1.')
+    expect(numbers.get(third + 1).label).toBe('2.')
+  })
   it('二级无序列表渲染源空心圆，一级保持实心圆', () => {
     const doc = documentOf([{ type: 'bulletList', content: [{ type: 'listItem', content: [p('一级'), { type: 'bulletList', content: [{ type: 'listItem', content: [p('二级')] }] }] }] }])
     const state = EditorState.create({ schema, doc })
@@ -248,5 +307,61 @@ describe('widget 装饰的点击目标跟随当前位置（P7-01 回归）', () 
       expect(toggleLarkDocFold).toHaveBeenCalledWith(arrow.from - 1)
     })
     expect(toggleLarkDocFold).toHaveBeenCalledWith(posOf(next.doc, 'fh'))
+  })
+})
+
+
+describe('结构编辑后的装饰DOM身份', () => {
+  it('前方新增段落后，全量重建保留未变块的fold/heading/list DOM，点击仍定位当前位置', () => {
+    const json = docFixture().toJSON()
+    json.content.find(node => node.type === 'orderedList').content[0].attrs = { blockId: 'stable-item' }
+    let state = EditorState.create({ schema, doc: schema.nodeFromJSON(json) })
+    const storage = fakeStorage(), onHeadingNumberMenu = vi.fn(), onListNumberMenu = vi.fn(), toggleLarkDocFold = vi.fn()
+    const editor = { state, storage: { larkDoc: storage }, isEditable: true, commands: { toggleLarkDocFold, setTextSelection: vi.fn() } }
+    const host = document.createElement('div'); document.body.appendChild(host)
+    const view = new EditorView(host, { state, decorations: current => createDocumentDecorations({ state: current, storage, editor, enabled: () => true, options: { onHeadingNumberMenu, onListNumberMenu } }) })
+    editor.view = view
+    try {
+      const controls = [...view.dom.querySelectorAll('.lark-doc-heading-fold-toggle,.lark-doc-heading-number,.lark-doc-list-number')]
+      expect(controls.length).toBeGreaterThanOrEqual(4)
+      const heading = view.dom.querySelector('.lark-doc-heading-number'), list = view.dom.querySelector('.lark-doc-list-number')
+      const added = schema.nodes.paragraph.create({ blockId: 'prepend' }, schema.text('new prefix'))
+      state = state.apply(state.tr.insert(0, added)); editor.state = state; view.updateState(state)
+      controls.forEach(control => expect(view.dom.contains(control)).toBe(true))
+      heading.click(); expect(onHeadingNumberMenu.mock.calls[0][0].pos).toBe(posOf(state.doc, 'h'))
+      list.click(); expect(onListNumberMenu.mock.calls[0][0].pos).toBe(listItemPosOf(state.doc, 'li'))
+    } finally { view.destroy(); host.remove() }
+  })
+})
+
+
+describe('结构重建的widget标识边界', () => {
+  it('重复与数字blockId不和位置fallback混用，级别/显示变化更新控件', () => {
+    const storage = fakeStorage()
+    const state = EditorState.create({ schema, doc: schema.nodeFromJSON({ type: 'doc', content: [
+      h(1, 'First', { numbering: true, numberingStart: 1, blockId: 'same' }), p('body'),
+      h(1, 'Second', { numbering: true, numberingStart: 1, blockId: 'same' }), p('body'),
+      h(1, 'Numeric', { numbering: true, numberingStart: 1, blockId: '0' }), p('body'),
+    ] }) })
+    const editor = { state, storage: { larkDoc: storage }, isEditable: true }
+    const decorations = createDocumentDecorations({ state, storage, editor, enabled: () => true, options: {} }).find()
+    const keys = decorations.filter(d => d.spec.key).map(d => d.spec.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    const number = decorations.find(d => d.spec.category === 'heading-number' && d.from === 1)
+    const next = state.apply(state.tr.setNodeMarkup(0, undefined, { ...state.doc.child(0).attrs, level: 2 }))
+    editor.state = next
+    const changed = createDocumentDecorations({ state: next, storage, editor, enabled: () => true, options: {} }).find().find(d => d.spec.category === 'heading-number' && d.from === 1)
+    expect(changed.spec.key).not.toBe(number.spec.key)
+  })
+})
+
+
+describe('派生标识与折叠范围共用遍历', () => {
+  it('收集可选块标识时保留原折叠范围及重复ID归属，不要求调用方传新参数', () => {
+    const doc = docFixture(), ids = new Map(), expected = foldableIdPositions(doc)
+    const ordinary = collectFoldRanges(doc), combined = collectFoldRanges(doc, ids)
+    expect([...ids]).toEqual([...expected])
+    expect([...combined]).toEqual([...ordinary])
+    expect(() => collectFoldRanges(doc, 2)).not.toThrow()
   })
 })

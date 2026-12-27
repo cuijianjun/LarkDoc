@@ -245,6 +245,21 @@ el.options = { ...el.options, uploader: nextUploader }
 - 编辑器销毁、切文档或变只读时，取消自身任务并阻止晚写回。同一 Provider 被多个编辑器使用时，销毁一个不取消另一个。
 - 取消是幂等的，终态后不再改变状态；异步 beforeUpload 等待期间也能取消，晚到返回不能复活任务。
 
+## 非图片附件与 token 换票
+
+附件继续使用独立的 `uploadFile` 通道，优先于 `uploader.upload` / `uploader: fn`，不回落到 `uploadImage`，也不自动复用图片 HTTP 配置或图片回调。宿主返回 `{ token?, url?, name?, size?, mimeType? }`；只有 token 时，必须提供 `resolveFileUrl(token)`，或 `file.resolveUrl(token)`，换取可播放、可预览的地址。
+
+```js
+const doc = new LarkDoc({
+  element: '#editor',
+  uploader, // 上文的图片上传配置
+  uploadFile: file => attachmentService.upload(file),
+  resolveFileUrl: token => attachmentService.resolveUrl(token),
+})
+```
+
+`attachmentService` 由宿主实现；图片和 PDF / 视频等附件不共用 MIME 限制。
+
 ## 验证范围
 
 同一包已在 Vue2/CLI5/Webpack5、Vue3/Vite7、React18/Vite7，以及三个真实适配器、原生 default/full/lite+features、Element ESM、CDN UMD、Webpack4.47 中验证。覆盖初始化配置、真实 multipart、图片加载、五来源、URL/base64、适用回调、重试、取消、超时和失败；图表、公式及本地字体同时回归。
@@ -295,7 +310,7 @@ new LarkDoc({
 
 播放器控制条包含播放/暂停、`当前时间 / 总时长`、倍速、清晰度、画中画、音量与全屏；进度条通栏贴在播放器顶部，拖拽与键盘均可操作。控制条只在鼠标进入播放器或聚焦时显示。
 
-按飞书 1:1，每个按钮浮上去都有对应的自绘弹层，统一挂在播放器壳内、`bottom: 52px` 贴控制栏上沿：
+倍速、清晰度和音量可在播放器控制条上方分别调整：
 
 | 按钮 | 交互 |
 | --- | --- |

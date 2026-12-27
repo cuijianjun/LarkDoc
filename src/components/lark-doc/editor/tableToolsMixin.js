@@ -4,9 +4,9 @@
  * selectionPacingMixin 的 onSelectionUpdate 与主组件的 onDocumentScroll 会调用 updateTableBoundary/clearTableBoundaryHover。
  * 采用 mixin 而非子组件：表格边界 overlay 与工具条模板留在主 SFC，依赖 Vue 2 选项合并语义。
  */
-import { closeHistory } from '@tiptap/pm/history'
 import { selectedRect } from '@tiptap/pm/tables'
 import { TextSelection } from '@tiptap/pm/state'
+import { withIsolatedHistory } from '../../../core/editorHistory'
 import { tableActions } from './constants'
 
 function destroyTableClipObserver() {
@@ -15,6 +15,41 @@ function destroyTableClipObserver() {
   this._tableClipRoot = null
   this._observedTableClips?.clear()
   this._visibleTableClips?.clear()
+}
+
+const tableColWidthDocs = new WeakMap()
+
+/**
+ * Tiptap 的 `updateColumns` 在没有列宽时只写 `min-width`，从不删 `<col>` 上残留的
+ * `width:141px`，于是撤销列宽后文档已经清空、表格仍按加宽后的宽度渲染 —— 撤销看着没生效，
+ * 而且后续任何编辑都不会自愈。这里按文档真值把 `<col>` 的内联 `width` 对齐回来：
+ * 文档没有该列列宽就删掉。只在文档对象真的换过时跑一次，避免拖拽期间的 meta 事务
+ * （setHandle / setDragging）把现场预览宽打回原形。
+ */
+function syncTableColWidths(view, editorDom) {
+  const doc = view?.state?.doc
+  if (!doc || tableColWidthDocs.get(view) === doc || typeof view.posAtDOM !== 'function') return
+  tableColWidthDocs.set(view, doc)
+  editorDom.querySelectorAll('.tableWrapper > table').forEach(table => {
+    let node = null
+    try {
+      const $pos = doc.resolve(view.posAtDOM(table, 0))
+      for (let depth = $pos.depth; depth > 0; depth -= 1) {
+        if ($pos.node(depth).type.name === 'table') { node = $pos.node(depth); break }
+      }
+    } catch { return }
+    const firstRow = node?.firstChild
+    if (!firstRow) return
+    const widths = []
+    firstRow.forEach(cell => { for (let i = 0; i < (cell.attrs.colspan || 1); i += 1) widths.push(cell.attrs.colwidth?.[i] || 0) })
+    table.querySelectorAll('colgroup > col').forEach((col, index) => {
+      const width = widths[index] || 0
+      const css = width ? `${width}px` : ''
+      if ((col.style.width || '') === css) return
+      if (width) col.style.width = css
+      else col.style.removeProperty('width')
+    })
+  })
 }
 
 export default {
@@ -68,7 +103,7 @@ export default {
         return
       }
       // hover 已经展开时点击不关（飞书行为：hover 弹层靠移开鼠标收），与「图表」下拉一致。
-      if (this._tablePickerHoverOpened && this.tablePicker) return
+      if (this._tablePickerHoverOpened && this.tablePicker) { this._dialogsUi?.table.focusTableGrid(); return }
       this._tablePickerHoverOpened = false
       this.cancelPopupHoverClose('tablePicker')
       if (this.tablePicker) this.closeTablePicker()
@@ -92,11 +127,20 @@ export default {
       if (this.isActive('table')) return
       this.schedulePopupHoverClose(() => { this._tablePickerHoverOpened = false; if (this.tablePicker) this.closeTablePicker() }, 'tablePicker')
     },
-    closeTablePicker() {
+    closeTablePicker({ restoreFocus = false } = {}) {
+      if (!this.tablePicker && !this._tablePickerHoverOpened) return
+      const root = this.$refs.root
+      const panel = root?.querySelector('.lark-doc-table-picker')
+      const focusOwner = root?.getRootNode().activeElement
       this.cancelPopupHoverClose('tablePicker')
       this._tablePickerHoverOpened = false
       this.tablePicker = false
       this.tablePickerStyle = {}
+      if (restoreFocus && focusOwner && panel?.contains(focusOwner)) {
+        const trigger = root?.querySelector('.lark-doc-toolbar button[aria-label="插入表格"], .lark-doc-toolbar button[aria-label="表格工具"]')
+          || root?.querySelector('.lark-doc-toolbar button[aria-label="更多"]')
+        trigger?.focus({ preventScroll: true })
+      }
     },
     /** 贴按钮下沿定位，（与「图表」下拉同一套 `positionToolbarPopup`：向下优先、不够翻上）。 */
     positionTablePicker() {
@@ -372,12 +416,7 @@ export default {
       // excludes cells spanning from earlier rows and cannot locate the new cell.
       Object.assign(boundary, { rowIndex: rect.top, columnIndex: rect.left, rowSpan: rect.bottom - rect.top, columnSpan: rect.right - rect.left })
       this.clearTableBoundaryHover()
-      // 行/列操作要和相邻的表格变更分开记录，确保每次点击都对应一次撤销。
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.tableAction(id)
-      // Close the structural transaction after it is applied as well, so text typed
-      // into the newly created cell starts its own undo group.
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
       this.$nextTick(() => {
         this.focusTableBoundaryCell(id, boundary)
         this.updateTableBoundary()
@@ -398,13 +437,14 @@ export default {
     },
     tableAction(id) {
       if (!this.writable() || !this.featureEnabled('tables')) return
-      if (['addRowBefore', 'addRowAfter', 'deleteRow', 'addColumnBefore', 'addColumnAfter', 'deleteColumn', 'mergeCells', 'splitCell', 'toggleHeaderRow', 'toggleHeaderColumn', 'clearCellContent', 'distributeColumns', 'deleteTable'].includes(id)) this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      const rect = this.editor.isActive('table') ? selectedRect(this.editor.state) : null
-      if (id === 'clearCellContent') this.clearCellContent()
-      else if (id === 'distributeColumns') this.distributeColumns()
-      else if (id === 'deleteRow' && (this.activeTableNode()?.childCount <= 1 || (rect && rect.top === 0 && rect.bottom === rect.map.height))) this.deleteActiveTable()
-      else if (id === 'deleteColumn' && (rect?.map.width <= 1 || (rect && rect.left === 0 && rect.right === rect.map.width))) this.deleteActiveTable()
-      else this.run(id)
+      withIsolatedHistory(this.editor, () => {
+        const rect = this.editor.isActive('table') ? selectedRect(this.editor.state) : null
+        if (id === 'clearCellContent') this.clearCellContent()
+        else if (id === 'distributeColumns') this.distributeColumns()
+        else if (id === 'deleteRow' && (this.activeTableNode()?.childCount <= 1 || (rect && rect.top === 0 && rect.bottom === rect.map.height))) this.deleteActiveTable()
+        else if (id === 'deleteColumn' && (rect?.map.width <= 1 || (rect && rect.left === 0 && rect.right === rect.map.width))) this.deleteActiveTable()
+        else this.run(id)
+      })
       if (id === 'deleteTable') { this.tableToolsOpen = false; this.tableBoundary.visible = false }
       this.$nextTick(() => this.updateTableBoundary())
     },
@@ -423,9 +463,12 @@ export default {
      */
     destroyTableClipObserver,
     syncTableClip(renderedBlocks) {
-      if (this._isBeingDestroyed || this._isDestroyed || this.editor?.isDestroyed) { destroyTableClipObserver.call(this); return }
-      const editorDom = this.editor && this.editor.view && this.editor.view.dom
+      if (!this.editor || this._isBeingDestroyed || this._isDestroyed || this.editor.isDestroyed) { destroyTableClipObserver.call(this); return }
+      const view = this.editor?.view
+      const editorDom = view?.dom
+
       if (!editorDom || typeof editorDom.querySelectorAll !== 'function') return
+      syncTableColWidths(view, editorDom)
       const measure = wrapper => {
         const clipped = wrapper.scrollWidth > wrapper.clientWidth + 1
         if (clipped === wrapper.classList.contains('is-clipped')) return
@@ -449,7 +492,7 @@ export default {
           this._tableClipRoot = editorDom
           const observer = new Observer(entries => {
             if (this._tableClipObserver !== observer) return
-            if (this._isBeingDestroyed || this._isDestroyed || this.editor?.isDestroyed) { destroyTableClipObserver.call(this); return }
+            if (!this.editor || this._isBeingDestroyed || this._isDestroyed || this.editor.isDestroyed) { destroyTableClipObserver.call(this); return }
             entries.forEach(({ target, isIntersecting }) => {
               if (!this._observedTableClips.has(target) || !editorDom.contains(target)) return
               if (isIntersecting) { this._visibleTableClips.add(target); measure(target) }

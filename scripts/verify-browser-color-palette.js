@@ -2,7 +2,7 @@
 /**
  * 浏览器级验证：颜色面板（`editor/ColorPalette.vue`，阶段 5 批次 5G）。
  *
- * 这是**两态共用一个壳**的浮层：字色态（宽 280）与高亮块态（宽 232）子树完全不同。
+ * 这是**两态共用一个壳**的浮层：字色态（宽 256）与高亮块态（宽 232）子树完全不同。
  * 原生化时要逐条守住下面五件事（与 `src/ui/colorPalette.js` 文件头同口径）：
  *   ① 根是 **`v-if`** —— 关掉 / 只读时整棵**真出 DOM**，不是 `display:none`；
  *   ② `aria-label` 是 `${title}面板`（「文字颜色面板」/「高亮块文字颜色面板」），
@@ -38,6 +38,7 @@ const TRIGGER = '.lark-doc-toolbar label.lark-doc-color'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
   if (!fs.existsSync(cache)) return null
   const dirs = fs.readdirSync(cache).filter((name) => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
@@ -209,7 +210,7 @@ async function main() {
     record('① 悬停触发器后面板进 DOM', snap.inDom === true, `inDom=${snap.inDom}`)
     record('② 字色态带 -text 类', snap.isText === true, `isText=${snap.isText}`)
     record('② role=menu 且 aria-label=`文字颜色面板`', snap.role === 'menu' && snap.label === '文字颜色面板', `${snap.role} / ${snap.label}`)
-    record('字色态宽 280px 且定位夹在视口内（top/left ≥ 8）', snap.width === '280px' && snap.top >= 8 && snap.left >= 8, `${snap.width} @ ${snap.top},${snap.left}`)
+    record('字色态宽 256px 且定位夹在视口内（top/left ≥ 8）', snap.width === '256px' && snap.top >= 8 && snap.left >= 8, `${snap.width} @ ${snap.top},${snap.left}`)
 
     // ---- ⑤ 两态子树顺序（字色态，无最近）----
     const textOrder = snap.structure.map((item) => `${item.tag}:${item.cls}:${item.small}`)
@@ -410,9 +411,10 @@ async function main() {
     record('高亮块态的最近节**不带** text-recent 类（两态 class 不同）',
       calloutRecent.exists === true && calloutRecent.textRecentClass === false,
       `exists=${calloutRecent.exists} class=${calloutRecent.textRecentClass}`)
-    record('高亮块态最近项记的是刚应用的色（#263b35）',
-      calloutRecent.exists && calloutRecent.items[0] && calloutRecent.items[0].title === '#263b35',
-      calloutRecent.items && calloutRecent.items[0] && calloutRecent.items[0].title)
+    const recentColor = calloutRecent.items?.[0]
+    record('高亮块态最近项记的是刚应用的色（#263b35），只提供读屏标签',
+      calloutRecent.exists && recentColor?.label === '最近颜色 #263b35' && recentColor.title === null,
+      recentColor?.label)
 
     await page.screenshot({ path: path.join(__dirname, '..', '.verify-shots', 'color-palette-01-callout.png') }).catch(() => {})
     record('无页面脚本错误', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '))

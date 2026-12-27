@@ -48,7 +48,7 @@ lark-doc 是一个**前端库**（Tiptap 3 + 原生 DOM 的 npm 包），不是�
 |---|---|---|---|---|
 | **ESM**（推荐） | `import { LarkDoc } from 'lark-doc'` | `dist/lark-doc.esm.js`（`module`） | Webpack4 / Webpack5 / Vite / Rollup | 是 |
 | **CJS** | `require('lark-doc')` | `dist/lark-doc.common.js`（`main`） | Node / SSR / 只读 `main` 的老打包器 | 是 |
-| **Web Component** | npm import 或独立 script 注册标签 | ESM: `lark-doc/element`；静态: `dist/lark-doc-element.umd.min.js` | 任意框架 / 无框架，**无 Vue 运行时，样式随 JS 注入** | 否（可直接 `<script>`） |
+| **Web Component** | npm import 或独立 script 注册标签 | ESM: `lark-doc/element`；静态: `dist/lark-doc-element.umd.min.js` | 任意框架 / 无框架，**无 Vue 运行时，UMD 样式由 loader 自动注入 `<link>`** | 否（可直接 `<script>`） |
 | **legacy options** | `import { LarkDocEditor, LarkDocWorkspace } from 'lark-doc/vue2'` | `dist/lark-doc-vue2.esm.js` / `dist/lark-doc-vue2.common.js` | 既有 Vue2 宿主注册普通 options 对象；产物不 import Vue | 是 |
 
 > **选型建议**：有打包器选根 ESM；静态页选 Element UMD；Node require 选 CJS。CJS 通过相对 `require()` 加载兄弟 chunk，不是内联所有重依赖的单文件；各入口均无 Vue runtime。当前不再独立生成 `lark-doc.umd.min.js`，`unpkg` / `jsdelivr` 指向 Element。体积与预算以 `npm run size` 和[产物说明](/guide/build-artifacts)为准；ESM 首屏还需计算 `tiptap` / `vendor` 初始区块，不能只报主文件。
@@ -625,7 +625,7 @@ import 'lark-doc/dist/lark-doc-element.umd.min.js'
 要做协同 → 需要**两个**东西：
 
 1. 一个 WebSocket 服务端（独立包 `@lark-doc/collab-server`，**不在本仓库**）
-2. 宿主自行对接实时同步客户端。当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+2. 宿主自行对接实时同步客户端。本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。
 
 ### 6.2 服务端契约（给运维/后端对齐用）
 

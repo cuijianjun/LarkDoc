@@ -14,7 +14,7 @@
  * 混成一件事，宿主再也分不清该不该提示升级。
  */
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import { COMMANDS, filterCommands } from '../../src/core/commands'
@@ -39,7 +39,11 @@ function mountCard(card) {
   return editor
 }
 
-const cardDom = (editor) => editor.view.dom.querySelector('[data-type="card-embed"]')
+async function cardDom(editor) {
+  const selector = '[data-type="card-embed"]'
+  await vi.waitFor(() => expect(editor.view.dom.querySelector(selector)).not.toBeNull())
+  return editor.view.dom.querySelector(selector)
+}
 
 /** 一张「外部服务同步下来」的企业卡：标题 / 描述 / 字段 / 一个动作都齐全。 */
 const externalCard = (providerId) => ({
@@ -111,10 +115,10 @@ describe('真值表：9 项、逐项来自 17 §17.4.2', () => {
 })
 
 describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不少', () => {
-  it('🔴 9 项渲染结构完全一致（同 class、同 data-enterprise、同一条提示）', () => {
-    const shapes = ENTERPRISE_PROVIDERS.map((item) => {
+  it('🔴 9 项渲染结构完全一致（同 class、同 data-enterprise、同一条提示）', async () => {
+    const shapes = await Promise.all(ENTERPRISE_PROVIDERS.map(async (item) => {
       const editor = mountCard(externalCard(item.id))
-      const dom = cardDom(editor)
+      const dom = await cardDom(editor)
       expect(dom.getAttribute('data-enterprise')).toBe('true')
       expect(dom.getAttribute('data-enterprise-provider')).toBe(item.id)
       expect(dom.querySelector('.lark-doc-card-note').textContent).toBe(ENTERPRISE_TOOLTIP)
@@ -123,16 +127,16 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
         note: dom.querySelector('.lark-doc-card-note').textContent,
         hasTitle: Boolean(dom.querySelector('.lark-doc-card-title')),
       }
-    })
+    }))
     // 同一种卡：class 与提示文案逐项相同
     expect(new Set(shapes.map((shape) => shape.cls)).size).toBe(1)
     expect(new Set(shapes.map((shape) => shape.note)).size).toBe(1)
     expect(shapes.every((shape) => shape.hasTitle)).toBe(true)
   })
 
-  it('payload 原样：title / desc / 两个字段都在 DOM 里', () => {
+  it('payload 原样：title / desc / 两个字段都在 DOM 里', async () => {
     const editor = mountCard(externalCard('jira_issue'))
-    const dom = cardDom(editor)
+    const dom = await cardDom(editor)
     expect(dom.querySelector('.lark-doc-card-title').textContent).toBe('PROJ-128 首页加载慢')
     expect(dom.querySelector('.lark-doc-card-desc').textContent).toBe('状态：进行中，剩余 3 天')
     const labels = Array.prototype.map.call(
@@ -142,10 +146,10 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
     expect(dom.querySelector('.lark-doc-card-fields').textContent).toContain('张明')
   })
 
-  it('🔴 payload 不失真：`data-card` 整串读回，字段与动作一个不丢', () => {
+  it('🔴 payload 不失真：`data-card` 整串读回，字段与动作一个不丢', async () => {
     const source = externalCard('meego_detail')
     const editor = mountCard(source)
-    const round = readCard(cardDom(editor).getAttribute('data-card'))
+    const round = readCard((await cardDom(editor)).getAttribute('data-card'))
     expect(round.providerId).toBe('meego_detail')
     expect(round.resourceId).toBe('ext_1')
     expect(round.payload).toEqual(source.payload)
@@ -153,16 +157,16 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
     expect(round.actions).toEqual(source.actions)
   })
 
-  it('动作按钮一律不画：置灰 = 点不动，而不是「画了再禁用」', () => {
+  it('动作按钮一律不画：置灰 = 点不动，而不是「画了再禁用」', async () => {
     for (const item of ENTERPRISE_PROVIDERS) {
       const editor = mountCard(externalCard(item.id))
-      const dom = cardDom(editor)
+      const dom = await cardDom(editor)
       expect(dom.querySelectorAll('[data-card-action]')).toHaveLength(0)
       expect(dom.querySelector('.lark-doc-card-actions')).toBe(null)
     }
   })
 
-  it('payload.title 为空时用真值表的中文名兜底，不落到「未命名卡片」', () => {
+  it('payload.title 为空时用真值表的中文名兜底，不落到「未命名卡片」', async () => {
     // 不走 encodeCard：我们的**写**路径不允许空 title（`normalizeCard` 会抛）。
     // 这条模拟的是「别人写的、比我们宽松」的数据 —— 读路径宽容，渲染层要能兜住。
     const raw = JSON.stringify({
@@ -177,10 +181,10 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
     })
     mounted.push({ cleanup: () => editor.destroy() })
     document.body.appendChild(editor.view.dom)
-    expect(cardDom(editor).querySelector('.lark-doc-card-title').textContent).toBe('知识库动态')
+    expect((await cardDom(editor)).querySelector('.lark-doc-card-title').textContent).toBe('知识库动态')
   })
 
-  it('🔴 不认识的 providerId 仍走「不支持的卡片来源」，不被企业分支吞掉', () => {
+  it('🔴 不认识的 providerId 仍走「不支持的卡片来源」，不被企业分支吞掉', async () => {
     const editor = new Editor({
       extensions: createLarkDocExtensions({ embedProviders: ['my_business_card'] }),
       content: {
@@ -190,12 +194,12 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
     })
     mounted.push({ cleanup: () => editor.destroy() })
     document.body.appendChild(editor.view.dom)
-    const dom = cardDom(editor)
+    const dom = await cardDom(editor)
     expect(dom.getAttribute('data-enterprise')).toBe(null)
     expect(dom.textContent).toContain('不支持的卡片来源')
   })
 
-  it('宿主声明 providers 也不影响企业卡：它们是我们明确认识的 9 项', () => {
+  it('宿主声明 providers 也不影响企业卡：它们是我们明确认识的 9 项', async () => {
     const editor = new Editor({
       extensions: createLarkDocExtensions({ embedProviders: ['my_business_card'] }),
       content: {
@@ -205,7 +209,7 @@ describe('渲染：9 个变体是同一种置灰卡，payload 一个字段都不
     })
     mounted.push({ cleanup: () => editor.destroy() })
     document.body.appendChild(editor.view.dom)
-    const dom = cardDom(editor)
+    const dom = await cardDom(editor)
     expect(dom.getAttribute('data-enterprise')).toBe('true')
     expect(dom.textContent).not.toContain('不支持的卡片来源')
   })

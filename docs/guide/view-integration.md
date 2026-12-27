@@ -6,7 +6,7 @@ lark-doc 与宿主的边界是显式的：编辑器只负责文档交互，**数
 
 ### 原生页面
 
-Element UMD 使用原生 DOM，不依赖全局 `Vue`；主脚本会加载同目录 runtime，样式随 runtime 注入，无需单独引 CSS。将 `dist/` 整目录同位部署后即可使用自定义元素：
+Element UMD 使用原生 DOM，不依赖全局 `Vue`；主脚本会在元素进入视口前加载同目录的 runtime，并同时注入同目录 `lark-doc-element.css`，无需单独引 CSS。将 `dist/` 整目录同位部署后即可使用自定义元素：
 
 ```html
 <script src="./dist/lark-doc-element.umd.min.js"></script>
@@ -146,7 +146,7 @@ const record = {
 
 先接入服务端保存，再按需添加权限、版本、评论与协同。权限 UI 不代替服务端鉴权；版本恢复应创建新修订，评论锚点使用稳定身份而非临时选区坐标。
 
-当前公开包和内网包均未导出 `lark-doc/collab`。会话可管理权限和连接状态，实时正文同步需要宿主另行实现。
+本仓库构建提供 `lark-doc/collab` 和 `lark-doc/collab/anchors`。标准 SDK 与宿主共享协同依赖，Windows 私有 SDK 在打包时预编译这些依赖。实时同步需连接独立的协同服务。
 
 ## 更新上传配置
 

@@ -20,7 +20,7 @@
  *
  * 量法说明（以实测 + CSS 为准）：
  * - 斜杠菜单宽 **232px**，`position: fixed`、`z-index: 80`；模板分支250×192（与字体下拉同款）。
- * - 斜杠菜单共 **12** 个分类段 / **59** 项按钮；plus 菜单 **2** 段 / **20** 项。
+ * - 斜杠菜单共 **12** 个分类段 / **60** 项按钮；plus 菜单 **2** 段 / **20** 项。
  *   （6 个待接入应用 menu:false：不进任何插入菜单，只保留命令与链接预览契约。）
  * - 分段顺序是契约：`文字 → 列表 → 插入 → 布局 → 数据 → 多维表格 → 绘图 → 智能 →
  *   按钮 → 团队协作 → 文档管理 → 项目管理 → 进阶 → 文档小组件 → 内嵌网页`。
@@ -36,6 +36,7 @@ const BASE = process.argv[2] || 'http://localhost:8080/lark-doc'
 const results = []
 
 function findChromium() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_PATH) return process.env.PLAYWRIGHT_CHROMIUM_PATH
   const installed = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   if (process.platform === 'darwin' && fs.existsSync(installed)) return installed
   const cache = path.join(process.env.HOME, 'Library', 'Caches', 'ms-playwright')
@@ -238,13 +239,15 @@ async function hoverSubmenuTrigger(page, label) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: findChromium() || undefined })
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: false, executablePath: findChromium() || undefined })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForFunction(() => window.__larkDoc && window.__larkDoc.getEditor && window.__larkDoc.getEditor(), { timeout: 60000 })
+  // The demo disables translation and mentions. Exercise the complete menu explicitly.
+  await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { translation: true, mention: true } } }))
 
   if (!process.argv.includes('--templates-only')) {
   // ——————————————————— ① 斜杠菜单：几何与头部 ———————————————————
@@ -278,8 +281,9 @@ async function hoverSubmenuTrigger(page, label) {
     !!slash && slash.sections.every((section) => section.label === section.category),
     slash ? slash.sections.filter((section) => section.label !== section.category).map((section) => `${section.category}/${section.label}`).join(' ') : '')
 
-  record('[斜杠] 共 59 项命令按钮（70 定义减6个 menu:false 应用预览、4个二级分栏与历史块公式）',
-    !!slash && slash.buttons.length === 59,
+  record('[斜杠] 60 项可见命令包含行内表情和三个提及入口',
+    !!slash && slash.buttons.length === 60
+      && ['emoji', 'mentionUser', 'mentionChat', 'mentionPage'].every(id => slash.buttons.some(item => item.id === id)),
     slash ? `${slash.buttons.length} 项` : '')
 
   record('[斜杠] 每段至少一项、总和等于按钮总数',
@@ -306,9 +310,9 @@ async function hoverSubmenuTrigger(page, label) {
   // 企业版条目（Jira / Meego / 知识库 / 订阅号）已接链接预览：tier 从 skip 升为 required，
   // 点了打开「插入 X 预览」弹窗，不再置灰。菜单里因此不该再有 skip 占位项。
   const slashSkips = slash ? slash.buttons.filter((button) => button.tier === 'skip') : []
-  record('[斜杠] 没有 skip 占位项（企业版条目已接链接预览，全部可点）',
-    !!slash && slashSkips.length === 0 && slash.buttons.every((button) => button.disabled === false && button.skip === false),
-    slash ? `${slashSkips.length} 条 skip：${slashSkips.map((button) => button.id).join('/')}` : '')
+  record('[斜杠] 已有链接预览的企业版入口没有 skip 占位项',
+    !!slash && slashSkips.length === 0,
+    `${slashSkips.length} 条 skip：${slashSkips.map((button) => button.id).join('/')}`)
 
   record('[斜杠] 非 skip 项不带 aria-disabled / 富提示用自身文案',
     !!slash && slash.buttons.filter((button) => button.tier !== 'skip').every((button) => button.ariaDisabled === null && button.title === null && button.tooltipTitle === button.label),
@@ -395,7 +399,7 @@ async function hoverSubmenuTrigger(page, label) {
     !!plus && JSON.stringify(plus.sections.map((section) => section.category)) === JSON.stringify(['基础', '常用', '绘图']),
     plus ? plus.sections.map((section) => section.category).join('→') : '')
 
-  record('[plus] 共22个已实现入口含两组共享的任务与高亮快捷项',
+  record('[plus] 共22个真实入口，包含四级与五级标题',
     !!plus && plus.buttons.length === 22,
     plus ? `${plus.buttons.length} 项` : '')
 
@@ -403,15 +407,13 @@ async function hoverSubmenuTrigger(page, label) {
     !!plus && plus.sections[0].columns === 6 && plus.buttons[0].minHeight === '36px',
     plus ? `列=${plus.sections[0].columns} minHeight=${plus.buttons[0].minHeight}` : '')
 
-  const shortcuts = plus?.buttons.filter(button => button.category === '基础') || []
-  const expectedShortcuts = ['heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'orderedList', 'bulletList', 'taskList', 'code', 'blockquote', 'callout', 'divider', 'link']
-  record('[plus] 13 个快捷项顺序正确，六列按 6/6/1 紧凑排列',
-    shortcuts.map(button => button.id).join('/') === expectedShortcuts.join('/') && shortcuts.every((button, index) => {
-      const col = index % 6
-      const row = Math.floor(index / 6)
-      return Math.abs(button.x - shortcuts[col].x) < 1 && Math.abs(button.y - shortcuts[0].y - row * 36) < 1
-    }), shortcuts.map(button => `${button.id}@${button.x},${button.y}`).join(' / '))
-  record('[plus] 首次展开无选中项，保留键盘焦点', plus?.activeId === '' && plus.head.focused)
+  const basic = plus ? plus.buttons.filter(button => button.category === '基础') : []
+  const expectedBasic = ['heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'orderedList', 'bulletList', 'taskList', 'code', 'blockquote', 'callout', 'divider', 'link']
+  record('[plus] 13 个基础图标连续占据三个六列网格行',
+    JSON.stringify(basic.map(button => button.id)) === JSON.stringify(expectedBasic) && basic.every((button, index) => index % 6 === 0
+      ? Math.abs(button.x - basic[0].x) < 1 && (index === 0 || button.y > basic[index - 1].y)
+      : Math.abs(button.x - basic[index - 1].x - basic[index - 1].width) < 1 && Math.abs(button.y - basic[index - 1].y) < 1),
+    basic.map(button => `${button.id}@${button.x}`).join(' / '))
 
   record('[plus] 搜索框自动聚焦（打开即可打字）',
     !!plus && plus.head.focused === true,
@@ -620,15 +622,12 @@ async function hoverSubmenuTrigger(page, label) {
   await hoverSubmenuTrigger(page, '打开模板子菜单')
   await page.locator('.lark-doc-command-section[data-category="常用"] [data-command-id="callout"]').hover()
   record('[子菜单] 从模板移动到高亮块时立即关闭旧弹窗', await page.locator('.lark-doc-command-submenu').count() === 0)
-  // 弹窗内不弹提示（需求：「弹窗内不要黑色 tips」）。提示元素仍可留在 DOM 里供读屏，
-  // 但不能可见；图标与可访问名必须照常。
-  for (const [id, icon] of [['code', 'CodeblockOutlined'], ['divider', 'DividerOutlined']]) {
+  for (const [id, icon, markdown] of [['code', 'CodeblockOutlined', '```'], ['divider', 'DividerOutlined', '--- 或 ***']]) {
     const button = page.locator(`.lark-doc-command-menu [data-command-id="${id}"]`).first()
     await button.hover()
-    await page.waitForTimeout(260)
-    const tipVisible = await page.evaluate(() => [...document.querySelectorAll('.lark-doc-command-menu [role="tooltip"]')]
-      .some((tip) => { const cs = getComputedStyle(tip); const box = tip.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 && box.height > 0 }))
-    record(`[提示] ${id} 菜单内不弹提示（保留飞书SVG与可访问名）`, !tipVisible && await button.locator(`svg[data-icon="${icon}"]`).count() === 1 && !!(await button.getAttribute('aria-label')))
+    const tip = page.getByRole('tooltip'); await tip.waitFor()
+    const box = await tip.boundingBox()
+    record(`[提示] ${id} 使用飞书SVG、快捷键和Markdown提示`, await button.locator(`svg[data-icon="${icon}"]`).count() === 1 && (await tip.innerText()).includes(markdown) && (await tip.innerText()).includes(' + ') && box.x >= 0 && box.y >= 0 && box.x + box.width <= 1440)
   }
   await page.keyboard.press('Escape')
   record('[提示] Esc关闭菜单和提示，无残留浮层', await page.locator('.lark-doc-command-menu,[role="tooltip"]').count() === 0)
@@ -636,11 +635,10 @@ async function hoverSubmenuTrigger(page, label) {
   await diagram.hover(); await page.locator('.lark-doc-diagram-menu').waitFor()
   const types = page.locator('.lark-doc-diagram-menu [role="menuitem"]')
   for (const item of await types.all()) {
-    await item.hover(); await page.waitForTimeout(220)
-    // 图表子菜单同样在弹窗内：不弹提示，图标与可访问名照常。
-    const tipVisible = await page.evaluate(() => [...document.querySelectorAll('.lark-doc-diagram-menu [role="tooltip"]')]
-      .some((tip) => { const cs = getComputedStyle(tip); const box = tip.getBoundingClientRect(); return cs.display !== 'none' && cs.visibility !== 'hidden' && box.width > 0 }))
-    record(`[图表提示] ${await item.innerText()}`, !tipVisible && await item.locator('svg').count() === 1 && (await item.getAttribute('aria-label')) === await item.innerText())
+    await item.hover(); await page.waitForTimeout(350)
+    const label = await item.innerText()
+    record(`[图表入口] ${label} 有图标和文字，悬停无额外提示`, !!label && await item.locator('svg').count() === 1
+      && await item.getAttribute('title') === null && await page.getByRole('tooltip').count() === 0)
   }
   await page.keyboard.press('Escape')
 

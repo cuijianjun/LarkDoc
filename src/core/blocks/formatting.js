@@ -4,6 +4,7 @@
  */
 import { Extension } from '@tiptap/core'
 import { clampBlockIndent, INDENT_STEP_PX, MAX_BLOCK_INDENT, safeColor, stepBlockIndent } from '../documentOperations'
+import { withIsolatedHistory } from '../editorHistory'
 
 /**
  * 块级缩进的下一步层级。
@@ -50,7 +51,8 @@ const Formatting = Extension.create({
       if (!this.editor.isEditable || this.editor.view.composing) return false
       if (command === 'sinkListItem' && listDepth() >= MAX_BLOCK_INDENT) return true
       const type = this.editor.isActive('taskItem') ? 'taskItem' : 'listItem'
-      return this.editor.commands[command](type)
+      if (!this.editor.can()[command](type)) return false
+      return withIsolatedHistory(this.editor, () => this.editor.commands[command](type))
     }
     const indentCommand = (delta) => {
       if (!this.editor.isEditable || this.editor.view.composing) return this.editor.isActive('codeBlock')

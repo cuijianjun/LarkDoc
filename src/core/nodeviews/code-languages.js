@@ -1,3 +1,5 @@
+import { loadFeature } from '../features/registry'
+
 /** Feishu language picker order and literal, case-insensitive subsequence search. */
 export const CODE_BLOCK_LANGUAGES = Object.freeze([
   ['plaintext', 'Plain Text'], ['abap', 'ABAP'], ['ada', 'Ada'], ['apache', 'Apache'],
@@ -48,3 +50,24 @@ export function normalizeCodeLanguage(value) {
   if (!raw || raw === 'text' || raw === 'plain' || raw === 'none') return 'plaintext'
   return LANGUAGE_ALIASES[raw] || raw
 }
+
+// Keep picker metadata cheap. Real definitions are owned by the optional highlight feature.
+const LANGUAGE_NAMES = [
+  'abap', 'ada', 'apache', 'apex', 'armasm', 'bash', 'csharp', 'cpp',
+  'cmake', 'cobol', 'css', 'coffeescript', 'd', 'dart', 'delphi', 'diff',
+  'django', 'dockerfile', 'erlang', 'fortran', 'gherkin', 'go', 'graphql', 'groovy',
+  'handlebars', 'http', 'haskell', 'json', 'java', 'julia', 'kotlin', 'latex',
+  'lisp', 'lua', 'matlab', 'makefile', 'markdown', 'nginx', 'objectivec', 'glsl',
+  'php', 'perl', 'powershell', 'prolog', 'properties', 'protobuf', 'python', 'r',
+  'ruby', 'rust', 'sas', 'scss', 'sql', 'scala', 'scheme', 'shell',
+  'solidity', 'swift', 'ini', 'thrift', 'typescript', 'vbscript', 'vhdl', 'verilog',
+  'vbnet', 'xml', 'yaml',
+]
+export const languageLoaders = Object.fromEntries(LANGUAGE_NAMES.map(name => [name, () =>
+  loadFeature('highlight.languages', () =>
+    // Element first loads its same-directory highlight script; normal modules retain
+    // a real local fallback. Lite without the feature keeps the existing plain-text fallback.
+    loadFeature('highlight', () => import(/* webpackChunkName: "highlight" */ '../../features/highlight'))
+      .then(() => loadFeature('highlight.languages', () => import(/* webpackChunkName: "highlight" */ '../../features/highlight'))),
+  ).then(api => api.loadLanguage(name)),
+]))

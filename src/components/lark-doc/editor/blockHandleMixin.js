@@ -4,33 +4,29 @@
  * （菜单开合会调用本组的 setHandleHighlight/closeBlockMenu 相关方法，this 上均可直接访问）。
  * 采用 mixin 而非子组件：句柄与高亮 overlay 的 DOM 操作依赖主组件模板与 Vue 2 选项合并语义。
  */
-import { closeHistory } from '@tiptap/pm/history'
 import { headingActionRange, moveBlockRange, nodeAtSafe, resolveBlockTargetRange, resolveHeadingHighlightSection } from '../documentOperations'
 import { moveDepthAllowed } from '../../../core/blocks/container-depth'
 
 // 整框高亮的块：容器与原子对象对完整外框高亮，不给内部每行重复叠加背景。
 // tableWrapper 是 ProseMirror 表格节点的实际 DOM（nodeDOM 返回包装层），必须一起识别。
 const FRAME_BLOCK_SELECTOR = '.lark-doc-code, [data-type="codeBlock"], [data-type="callout"], blockquote, [data-type="columns"], [data-type="column"], table, .tableWrapper, figure[data-type="image"], figure[data-type="file"], hr'
-const COLUMN_INSERT = { width: 28, height: 26, handleWidth: 24, gap: 4 }
-const BLOCK_HANDLE_GUTTER = 60
 
 export default {
   data() { return {
     blockHandlePosition: { top: 200, left: 0 }, handleRange: null, handleHideTimer: null,
-    dragging: null, handlePressed: false, handleHovering: false, dropPosition: null, dropLineTop: 0,
+    dragging: null, handlePressed: false, handleHovering: false, commentActionHovering: false, commentActionFocused: false,
+    dropPosition: null, dropLineTop: 0,
   } },
   computed: {
     blockHandleStyle() {
       const { top, left, columnLine } = this.blockHandlePosition
-      // Bridge the gap and the column's 2px content padding.
-      return { top: `${top}px`, left: `${left}px`, paddingRight: columnLine ? `${COLUMN_INSERT.gap + 3}px` : '' }
+      return { top: `${top}px`, left: `${left}px`, paddingRight: columnLine ? '7px' : '' }
     },
     handleIsEmptyParagraph() {
       if (!this.editor || !this.handleRange) return false
       const node = nodeAtSafe(this.editor?.state?.doc, this.handleRange.from)
       return this.handleBlockNode() === node && node?.type.name === 'paragraph' && node.content.size === 0
     },
-    // 表格是整块目标（resolveBlockTargetRange 已把范围收敛成整表），句柄菜单走表格分支
     handleIsTable() {
       if (!this.editor || !this.handleRange) return false
       return nodeAtSafe(this.editor?.state?.doc, this.handleRange.from)?.type?.name === 'table'
@@ -40,7 +36,7 @@ export default {
       const doc = this.editor.state.doc
       const directNode = nodeAtSafe(doc, this.handleRange.from)
       const node = this.handleBlockNode() || directNode
-      const glyphs = { paragraph: 'T', heading: 'H', bulletList: '•', orderedList: '1≡', taskList: '☑', listItem: '•', blockquote: '❝', codeBlock: '{}', horizontalRule: '≡', callout: '▤', details: '▾', columns: 'Ⅱ', table: '▦', image: '▧', fileBlock: '附件', file: '附件' }
+      const glyphs = { paragraph: 'T', heading: 'H', bulletList: '•', orderedList: '1≡', taskList: '☑', listItem: '•', blockquote: '❝', codeBlock: '{}', horizontalRule: '≡', callout: '▤', details: '▾', columns: 'Ⅱ', table: '▦', image: '▧' }
       if (['listItem', 'taskItem'].includes(node?.type.name)) {
         const $pos = doc.resolve(Math.min(doc.content.size, this.handleRange.from + 1))
         for (let depth = $pos.depth; depth > 0; depth -= 1) {
@@ -74,8 +70,6 @@ export default {
         paragraph: 'block-text', bulletList: 'block-bullet', orderedList: 'block-ordered', taskList: 'block-task',
         blockquote: 'block-quote', codeBlock: 'block-code', horizontalRule: 'horizontal-rule', callout: 'block-callout',
         details: 'block-details', columns: 'block-columns', column: 'block-columns', table: 'block-table', image: 'block-image',
-        // 文件 / 视频块：飞书句柄左槽是 AttachmentOutlined（回形针），不是正文的 T。
-        fileBlock: 'block-attachment', file: 'block-attachment',
       }[type] || 'block-text'
     },
     currentBlockRange() {
@@ -102,8 +96,6 @@ export default {
       return node?.type.name === 'heading' ? headingActionRange(this.editor.state.doc, range.from) : null
     },
     rangeAt(from, to = from) {
-      // 上下层包含规则统一收敛在 documentOperations.resolveBlockTargetRange：
-      // 表格整表、列表当前 item、容器整块、其余为顶层块，父子不会同时命中。
       const doc = this.editor.state.doc, range = resolveBlockTargetRange(doc, from, to)
       if (range?.container === 'columns' && from === to) {
         const cursor = doc.resolve(from)
@@ -142,33 +134,39 @@ export default {
     },
     syncBlockHandleVisibility() {
       if (!this.handleRange) { this._blockHandleAnchor = null; return }
+      const view = this.editor.view, anchor = this._blockHandleAnchor
+      const trackHover = window.innerWidth > 760 && !this.handlePressed && !this.dragging && !this._keepMenuThroughRender
       const context = this._tableHandleContext
       if (context && context.doc !== this.editor.state.doc) {
-        const current = this.rangeAt(this.editor.state.selection.from)
-        this.positionBlockHandle(this.handleRange.from === context.table.from ? this.tableRangeFor(current) || current : current)
+        let position = this.editor.state.selection.from
+        if (trackHover) {
+          if (this.blockHandleAnchorHidden(anchor, false)) { this.hideBlockHandle(); return }
+          position = view.posAtDOM(anchor, 0)
+        }
+        const current = this.rangeAt(position)
+        this.positionBlockHandle(this.handleRange.from === context.table.from ? this.tableRangeFor(current) || current : current, true)
         return
       }
-      // Window retirement only needs ancestry/assignment checks, not style resolution.
-      if (this._blockHandleAnchor && this.blockHandleAnchorHidden(this._blockHandleAnchor, false)) this.hideBlockHandle()
+      if (anchor && (this.blockHandleAnchorHidden(anchor, false) || trackHover && view.nodeDOM(this.handleRange.from) !== anchor)) this.hideBlockHandle()
     },
-    positionBlockHandle(range) {
+    positionBlockHandle(range, preserveHideTimer = false) {
       if (!range) return
       const dom = this.editor.view.nodeDOM(range.from)
       if (!(dom instanceof Element)) return
       if (this.blockHandleAnchorHidden(dom)) { this.hideBlockHandle(); return }
-      const columnInsertOnly = !!dom.closest('[data-type="column"] ~ [data-type="column"]')
-      if (columnInsertOnly) {
+      if (!this._mobileEditorMedia?.matches && dom.closest('[data-type="column"] ~ [data-type="column"]')) {
         const node = nodeAtSafe(this.editor.state.doc, range.from)
-        if (node?.type.name !== 'paragraph' || node.content.size
-          || !dom.parentElement?.classList.contains('lark-doc-column-content')) {
+        if (node?.type.name !== 'paragraph' || node.content.size || !dom.parentElement?.classList.contains('lark-doc-column-content')) {
           this.hideBlockHandle()
           return
         }
       }
       this._blockHandleAnchor = dom
       if (this.blockMenuOpen && this.handleRange && (this.handleRange.from !== range.from || this.handleRange.to !== range.to)) this.closeBlockMenu()
-      clearTimeout(this.handleHideTimer)
-      this.clearBlockMenuCloseTimer()
+      if (!preserveHideTimer) {
+        clearTimeout(this.handleHideTimer)
+        this.handleHideTimer = null
+      }
       const doc = this.editor.state.doc, table = this.tableRangeFor(range)
       let cell = table && range.from !== table.from ? range : null
       if (table && !cell) {
@@ -185,12 +183,10 @@ export default {
       if (!previous || Object.keys(previous).length !== Object.keys(range).length
         || Object.keys(range).some(key => previous[key] !== range[key])) this.handleRange = range
       if (this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen) this.setHandleHighlight(true)
-      const position = this.blockHandleGeometry(range, columnInsertOnly)
+      const position = this.blockHandleGeometry(range)
       if (!position) return
-      if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left
-        || this.blockHandlePosition?.columnLine !== position.columnLine
-        || this.blockHandlePosition?.columnInsert !== position.columnInsert
-        || this.blockHandlePosition?.columnInsertOnly !== position.columnInsertOnly) this.blockHandlePosition = position
+      if (this.blockHandlePosition?.top !== position.top || this.blockHandlePosition?.left !== position.left || this.blockHandlePosition?.columnInsertOnly !== position.columnInsertOnly
+        || this.blockHandlePosition?.columnInsert !== position.columnInsert) this.blockHandlePosition = position
       else this.refreshBlockHandle()
     },
     tableRangeFor(range) {
@@ -210,65 +206,53 @@ export default {
       this.openBlockMenu(event)
       return true
     },
-    blockHandleGeometry(range, columnInsertOnly = false) {
+    blockHandleGeometry(range) {
       const dom = this.editor.view.nodeDOM(range.from), paper = this.$refs.root?.querySelector('.lark-doc-paper')
       if (!(dom instanceof Element) || !paper || this.blockHandleAnchorHidden(dom)) return null
-      const node = nodeAtSafe(this.editor.state.doc, range.from)
-      const isTable = node?.type.name === 'table'
+      const target = nodeAtSafe(this.editor.state.doc, range.from)
+      const isTable = target?.type.name === 'table'
+      const mobile = window.innerWidth <= 760
+      const columnLine = !mobile && target?.type.name === 'paragraph' && !target.content.size
+        && dom.parentElement?.classList.contains('lark-doc-column-content')
       const tableAnchor = isTable && (dom.matches('table') ? dom : dom.querySelector('table'))
-      const columnLine = dom.parentElement?.classList.contains('lark-doc-column-content')
       const shell = columnLine ? null : this.blockShellElement(dom)
-      const anchor = tableAnchor || shell || dom
+      const anchor = columnLine ? dom : tableAnchor || shell || dom.closest?.('[data-type="callout"]') || dom
       const domRect = anchor.getBoundingClientRect(), paperRect = paper.getBoundingClientRect()
-      // 当前按钮可能是整表或空栏的紧凑句柄，换目标时按目标尺寸定位。
       const handle = this.$refs.root?.querySelector(isTable
         ? '.lark-doc-block-handle-main[data-block-scope="table"]'
-        : '.lark-doc-block-handle:not(.has-column-insert) > .lark-doc-block-handle-main:not([data-block-scope="table"])')
+        : mobile ? '.lark-doc-block-handle-main:not([data-block-scope="table"]), .lark-doc-empty-block-insert' : '.lark-doc-block-handle-main:not([data-block-scope="table"])')
       const handleRect = handle?.getBoundingClientRect()
-      const handleWidth = handleRect?.width || (isTable ? 40 : 42), handleHeight = handleRect?.height || (isTable ? 24 : 26)
+      const handleWidth = handleRect?.width || (mobile ? 20 : isTable ? 40 : 42), handleHeight = handleRect?.height || (mobile ? 28 : isTable ? 24 : 26)
       const position = (top, left) => ({
         top: Math.max(0, Math.round((top - paperRect.top - (paper.clientTop || 0)) * 2) / 2),
-        left: Math.round(left - paperRect.left - (paper.clientLeft || 0)),
+        left: mobile ? Math.max(4, Math.round(left - paperRect.left - (paper.clientLeft || 0))) : Math.round(left - paperRect.left - (paper.clientLeft || 0)),
       })
-      if (columnLine && node?.type.name === 'paragraph') {
-        const edge = dom.parentElement.parentElement.getBoundingClientRect().left
-        const { width, height, handleWidth: compactWidth, gap } = COLUMN_INSERT
-        const columnInsert = !node.content.size
-        const line = columnInsert ? domRect : this.firstLineInkBounds(dom) || this.firstTextLineBounds(dom) || domRect
-        const rowWidth = columnInsert ? width + (columnInsertOnly ? 0 : compactWidth + gap) : handleWidth
-        const rowHeight = columnInsert ? height : handleHeight
-        return {
-          ...position((line.top + line.bottom - rowHeight) / 2, edge - rowWidth - gap),
-          columnLine: true,
-          columnInsert,
-          columnInsertOnly,
-        }
+      if (columnLine) {
+        const column = dom.parentElement.parentElement
+        const columnInsertOnly = !!column.previousElementSibling
+        const left = column.getBoundingClientRect().left - 32 - (columnInsertOnly ? 0 : 28)
+        return { ...position((domRect.top + domRect.bottom - 26) / 2, left), columnLine, columnInsert: true, columnInsertOnly }
       }
       if (isTable) return position(domRect.top - handleHeight - 4, domRect.left - handleWidth - 4)
       const cell = dom.closest('td,th'), cellRect = cell?.getBoundingClientRect()
       const tableRect = cell?.closest('table')?.getBoundingClientRect()
-      // 句柄留在整表外，避免后列句柄遮挡前一格的点击和跨格拖选。
       const cellLeft = tableRect ? tableRect.left - handleWidth - (Math.abs(cellRect.left - tableRect.left) < 2 ? 20 : 8) : null
       if (anchor.matches('figure[data-type="image"]')) {
         const frame = (anchor.querySelector('.lark-doc-image-frame') || anchor).getBoundingClientRect()
         return position(frame.top, cellLeft ?? domRect.left - handleWidth - 12)
-      }
-      // 文件 / 视频块：句柄与块顶齐平、贴块左 6px（b10-03 实测 handle 634..676 / 块 682）。
-      if (anchor.matches('figure[data-type="file"]')) {
-        const frame = (anchor.querySelector('.lark-doc-file-preview') || anchor).getBoundingClientRect()
-        return position(frame.top, cellLeft ?? domRect.left - handleWidth - 6)
+
       }
       const foldToggle = anchor.querySelector('.lark-doc-heading-fold-toggle')
       const foldRect = foldToggle?.getBoundingClientRect()
       const isCodeBlock = anchor.matches('.lark-doc-code, [data-type="codeBlock"]')
       const textBounds = isCodeBlock || shell ? this.outerBlockBounds(anchor) : this.highlightStartBounds(anchor)
-      // taskItem 的 label 有屏幕阅读器文本，其 Range 仍有墨迹坐标；只测正文内容。
       const firstLineAnchor = isCodeBlock ? anchor.querySelector('.lark-doc-code-toolbar') || anchor
         : anchor.matches('li') ? anchor.querySelector(':scope > div, :scope > p') || anchor : anchor
       const firstLineBounds = this.firstLineInkBounds(firstLineAnchor) || this.firstTextLineBounds(firstLineAnchor) || textBounds
       const left = cellLeft !== null ? cellLeft
         : foldRect ? foldRect.left - handleWidth - 10
-          : (textBounds?.left ?? domRect.left) - handleWidth - 12
+          : anchor.matches?.('[data-type="callout"]') ? domRect.left - handleWidth - 12
+            : (textBounds?.left ?? domRect.left) - handleWidth - 12
       const line = foldRect || firstLineBounds || domRect
       return position((line.top + line.bottom - handleHeight) / 2, left)
     },
@@ -304,13 +288,11 @@ export default {
       const direct = nodeAtSafe(doc, range.from)
       if (!direct || direct.type.name !== 'paragraph' || range.parentDepth <= 0) return direct
       const parent = doc.resolve(range.from).node(range.parentDepth)
-      if (parent.type.name === 'column' && range.container == null) return direct
+      if (parent.type.name === 'column' && !direct.content.size) return direct
       return ['callout', 'details', 'columns', 'column'].includes(parent.type.name) ? parent : direct
     },
     handleHighlightRange() {
       if (!this.editor || !this.handleRange) return null
-      // 任何块只要下面挂了缩进子块，高亮就覆盖整棵子树（飞书的遮罩就是一个矩形，
-      // 段落 + 缩进的代码块也算一个整体）。无子块时退回单块范围。
       const section = resolveHeadingHighlightSection(this.editor.state.doc, this.handleRange.from)
       if (section?.hasContent) return { from: section.from, to: section.to, section: true }
       return { from: this.handleRange.from, to: this.handleRange.to }
@@ -335,8 +317,6 @@ export default {
         textNode = walker.nextNode()
       }
       if (!rects.length) {
-        // 空段落没有文本 rect：给出至少一行高的可点击区域，
-        // 宽度只到光标处（不铺满整行，需求 13.4.3.1）。
         const fallbackRect = element.getBoundingClientRect()
         return { left: fallbackRect.left, top: fallbackRect.top, right: fallbackRect.left + Math.min(fallbackRect.width || 0, 24), bottom: fallbackRect.bottom }
       }
@@ -428,7 +408,8 @@ export default {
       const bounds = this.textContentBounds(element)
       if (!bounds || !(element instanceof Element)) return bounds
       const result = { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom }
-      // 列表编号/项目符号是首个可见内容的一部分，不能把高亮或句柄放到 marker 之后。
+      const firstChildRect = element.firstElementChild?.getBoundingClientRect?.()
+      if (firstChildRect?.width > 0 && firstChildRect.left < result.left) result.left = firstChildRect.left
       if (element.matches('ol, ul, li, [data-type="taskList"], [data-type="taskItem"]')) {
         result.left = Math.min(result.left, element.getBoundingClientRect().left)
       }
@@ -436,7 +417,6 @@ export default {
     },
     outerBlockBounds(element) {
       if (!(element instanceof Element)) return element?.getBoundingClientRect?.() || null
-      // 表格的 nodeDOM 是 .tableWrapper，实际外框取内部 table。
       const frame = element.matches('.tableWrapper')
         ? element.querySelector('table') || element
         : element.matches('.lark-doc-code, [data-type="codeBlock"]')
@@ -447,15 +427,12 @@ export default {
     },
     blockShellElement(element) {
       if (!(element instanceof Element)) return null
-      const shell = element.closest('.lark-doc-code, [data-type="codeBlock"], blockquote, [data-type="callout"], [data-type="columns"], [data-type="column"], table, figure[data-type="image"], figure[data-type="file"], hr')
+      const shell = element.closest('.lark-doc-code, [data-type="codeBlock"], blockquote, [data-type="callout"], [data-type="columns"], [data-type="column"], table, figure[data-type="image"], hr')
       const cell = element.closest('td,th')
       return cell && shell && !cell.contains(shell) ? null : shell
     },
     handleHighlightBounds(element) {
       if (!(element instanceof Element)) return element?.getBoundingClientRect?.() || null
-      // 容器/原子对象按完整外框高亮；文本块同样按**整块盒子**高亮。
-      // 飞书的悬停遮罩就是一个块矩形（.hovered-mask，整列宽、整块高），
-      // 不按字形收窄、也不给每行单独画一条。
       if (element.matches(FRAME_BLOCK_SELECTOR)) return this.outerBlockBounds(element)
       const rect = element.getBoundingClientRect()
       return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
@@ -475,7 +452,8 @@ export default {
      * （表现为高亮闪一下回到整行宽度）。overlay 由组件自己持有，不参与 PM 的 DOM 复用。
      */
     syncHandleHighlightBackdrop() {
-      const root = this.editor?.view?.dom
+      if (!this.editor || this.editor.isDestroyed || this._isBeingDestroyed || this._isDestroyed) return
+      const root = this.editor.view.dom
       if (!root) return
       const overlayHost = root.parentElement || root
       this._handleHighlightOverlay?.remove()
@@ -488,8 +466,6 @@ export default {
       const rects = []
       const sectionNodes = hoveredNodes.filter((node) => node.classList.contains('lark-doc-heading-section-hovered'))
       if (sectionNodes.length) {
-        // 章节：整段合成一个矩形（飞书行为）。逐块画会在块间距里露出白缝，
-        // 看起来像「隔行没有分开高亮」。横向铺到内容列右边界。
         const boundsList = sectionNodes.map((node) => this.handleHighlightBounds(node)).filter(Boolean)
         if (!boundsList.length) return
         const left = Math.min(...boundsList.map((bounds) => bounds.left))
@@ -502,7 +478,6 @@ export default {
         const bounds = this.handleHighlightBounds(node)
         if (!bounds) return
         const left = bounds.left
-        // 分割线等极扁的对象给一个可点击高度的热区。
         let { top, bottom } = bounds
         if (bottom - top < 16) {
           const middle = (top + bottom) / 2
@@ -539,67 +514,102 @@ export default {
       if (!this.editor || this.editor.isDestroyed || !this.editor.commands?.setLarkDocHandleHover) return
       const next = active ? this.handleHighlightRange() : null
       const current = this.editor.storage.larkDoc?.handleHover
-      if (current?.from === next?.from && current?.to === next?.to && current?.section === next?.section) return
+      if (current?.from === next?.from && current?.to === next?.to && (current?.section === true) === (next?.section === true)) return
       this.editor.commands.setLarkDocHandleHover(next)
       this.$nextTick(() => this.syncHandleHighlightBackdrop())
     },
     refreshHandleHighlight() {
       this.setHandleHighlight(this.handleHovering || this.handlePressed || this.dragging || this.blockMenuOpen)
     },
-    scheduleHandleHide() {
-      this.cancelBlockHandleMove()
+    onCommentActionEnter() {
+      clearTimeout(this._taskLeaveTimer)
       clearTimeout(this.handleHideTimer)
+      this.handleHideTimer = null
+      this.commentActionHovering = true
+    },
+    onCommentActionLeave() {
+      this.commentActionHovering = false
+      if (!this.commentActionFocused) this.scheduleHandleHide()
+    },
+    onCommentActionFocus() {
+      clearTimeout(this.handleHideTimer)
+      this.handleHideTimer = null
+      this.commentActionFocused = true
+    },
+    onCommentActionBlur() {
+      this.commentActionFocused = false
+      if (!this.commentActionHovering) this.scheduleHandleHide()
+    },
+    scheduleHandleHide() {
+      if (!this.handleRange || this.handleHideTimer) return
       this.handleHideTimer = setTimeout(() => {
-        if (this.dragging || this.handlePressed || this.handleHovering || this.blockMenuOpen || this.blockTypeMenuOpen) return
+        this.handleHideTimer = null
+        if (this.handleHovering || this.commentActionHovering || this.commentActionFocused || this.dragging || this.handlePressed || this.blockMenuOpen || this.blockTypeMenuOpen) return
         this.clearHandleHighlight()
         this.handleRange = null
       }, 220)
     },
-    cancelBlockHandleMove() {
-      if (this._blockHandleMoveFrame != null) cancelAnimationFrame(this._blockHandleMoveFrame)
-      this._blockHandleMoveFrame = null
-      this._blockHandlePointer = null
+    onEditorPointerDown(event) {
+      const editor = this.editor
+      if (event.pointerType !== 'touch' || event.isPrimary === false || event.button !== 0 || event.defaultPrevented
+        || !editor || editor.isDestroyed || this._isBeingDestroyed || this._isDestroyed || this.nativeScopeValid === false
+        || !this.writable() || !this.featureEnabled('blockHandle') || this.dragging || this.handlePressed || this.columnResize || this._tableReorder) return
+      const dom = editor.view.dom, target = event.target
+      if (!dom.isConnected || !this.$refs.root?.contains(dom) || !dom.contains(target) || target?.closest?.('.ProseMirror') !== dom
+        || target.closest('button,input,select,textarea,a,[role="button"],[contenteditable="false"],.column-resize-handle')) return
+      const pos = editor.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+      if (Number.isInteger(pos)) this.positionBlockHandle(this.rangeAt(pos))
     },
-    queueBlockHandleMove(event, gutter = false) {
-      this._blockHandlePointer = { target: event.target, left: event.clientX, top: event.clientY, gutter }
-      if (this._blockHandleMoveFrame != null) return
-      this._blockHandleMoveFrame = requestAnimationFrame(() => {
-        this._blockHandleMoveFrame = null
-        const pointer = this._blockHandlePointer
-        this._blockHandlePointer = null
-        if (this.dragging || this.handlePressed || this.columnResize || this.editor?.isDestroyed) return
-        this.updateBlockHandlePointer(pointer)
-      })
-    },
-    updateBlockHandlePointer(pointer) {
-      const view = this.editor?.view
-      if (!view || !pointer) return
-      const { target, top, gutter } = pointer
-      let left = pointer.left
-      if (gutter) {
-        if (this.handleHovering) return
-        // The paper padding owns pointer events just outside ProseMirror.
-        // Look up the row at the left edge without extending to the whole page.
-        const bounds = view.dom.getBoundingClientRect()
-        if (top < bounds.top || top >= bounds.bottom || left < bounds.left - BLOCK_HANDLE_GUTTER || left >= bounds.left) return
-        left = bounds.left + 1
-      } else if (!view.dom.contains(target)) return
-      const line = target?.closest?.('.lark-doc-column-content > *')
-      const textLine = line?.matches('p, h1, h2, h3, h4, h5, h6, [data-type="heading"]') && view.dom.contains(line)
-      const pos = textLine ? view.posAtDOM(line, 0) : view.posAtCoords({ left, top })?.pos
-      if (!Number.isInteger(pos)) { this.scheduleHandleHide(); return }
-      const range = this.rangeAt(pos)
-      // Leaving for the same row's gutter should let the menu-close timer run.
-      if (gutter && this.blockMenuOpen && range?.from === this.handleRange?.from && range?.to === this.handleRange?.to) return
-      this.positionBlockHandle(range)
-    },
-    onEditorPointerMove(event) {
-      if (event.buttons || this.dragging || this.handlePressed || this.columnResize) {
-        this.cancelBlockHandleMove()
-        return
+    onEditorPointerMove(event, scheduled = false) {
+      if (event.buttons || this.dragging || this.handlePressed || this.columnResize) return
+      if (this.blockMenuOpen && this.isFeishuParagraphMenu?.()) return
+      if (!scheduled) {
+        this.updateTableBoundaryHover(event)
+        if (!this._dismissedBubbleSelection && !event.target?.closest?.('figure, .lark-doc-column-content > *')) {
+          this.queueBlockHandleMove(event)
+          return
+        }
+        this.cancelBlockHandleMove?.()
       }
-      this.updateTableBoundaryHover(event)
-      this.queueBlockHandleMove(event)
+      const { view } = this.editor
+      const desktop = view.dom?.ownerDocument?.defaultView?.innerWidth > 760
+      if (desktop && event.target === view.dom) { this.scheduleHandleHide(); return }
+      const columnLine = desktop && event.target?.closest?.('.lark-doc-column-content > p')
+      const media = desktop && this.$refs?.root?.dataset?.themePreset === 'feishu'
+        && event.target?.closest?.('figure[data-type="image"],figure[data-type="file"]')
+      const block = media || columnLine
+      const pos = block && view.dom.contains(block)
+        ? view.posAtDOM(block, 0)
+        : view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+      clearTimeout(this._taskLeaveTimer)
+      this._pointerOutsideTask = false
+      if (desktop && this.$refs?.root?.dataset?.themePreset === 'feishu') {
+        const task = event.target?.closest?.('ul[data-type="taskList"] li')
+        if (task) {
+          const line = task.querySelector(':scope > div > p, :scope > p')
+          const bounds = line && this.firstLineInkBounds(line)
+          if (bounds && event.clientX > bounds.right) {
+            if (this._blockHandleChrome?.taskAction && this._blockHandleAnchor?.closest('li') === task) {
+              this._taskLeaveTimer = setTimeout(() => {
+                if (this.commentActionHovering || this.commentActionFocused || !this._blockHandleUi) return
+                this._pointerOutsideTask = true
+                this.refreshBlockHandle()
+              }, 220)
+            } else this._pointerOutsideTask = true
+          }
+        }
+      }
+      const dismissed = this._dismissedBubbleSelection
+      if (dismissed && event.pointerType === 'mouse') {
+        const hovered = block ? view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos : pos
+        if (hovered >= dismissed.from && hovered <= dismissed.to) {
+          this._dismissedBubbleSelection = null
+          this.scheduleSelectionLayout()
+        }
+      }
+      const range = Number.isInteger(pos) && this.rangeAt(pos)
+      if (range) this.positionBlockHandle(range)
+      else this.scheduleHandleHide()
     },
     onPaperPointerMove(event) {
       if (event.target?.closest?.('.ProseMirror, .lark-doc-table-boundary-tools')) return
@@ -607,12 +617,13 @@ export default {
       if (event.target === this.$refs.paper && !event.buttons) this.queueBlockHandleMove(event, true)
       else this.cancelBlockHandleMove()
     },
-    onHandlePointerUp() { this.handlePressed = false; this.refreshHandleHighlight() },
-    // P0-03：句柄按下/拖拽结束的模板级赋值收敛为方法——子组件模板经 ed. 调用，避免 vue/no-mutating-props。
+    onHandlePointerUp() {
+      if (!this.handlePressed) return
+      this.handlePressed = false
+      this.refreshHandleHighlight()
+    },
     pressHandle() { this.handlePressed = true },
     endBlockDrag() { this.handlePressed = false; this.dragging = null; this.dropPosition = null; this.refreshHandleHighlight() },
-    // Callout handles sit outside the NodeView, but pointer positions resolve
-    // into its contentDOM paragraph; dragging must preserve the outer module.
     blockDragRange(range) {
       if (!range || !this.editor) return range
       const doc = this.editor.state.doc
@@ -632,7 +643,7 @@ export default {
       const range = this.blockDragRange(this.headingActionRange(selected) || selected)
       if (!range) return
       this.dragging = { ...range, doc: this.editor.state.doc }
-      this.refreshHandleHighlight()
+      this.closeBlockMenu()
       if (event.dataTransfer) {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('application/x-lark-doc-block', 'move')
@@ -645,14 +656,13 @@ export default {
       const rawTarget = Number.isInteger(pos) ? this.rangeAt(pos) : null
       const targetRange = this.blockDragRange(rawTarget)
       const sameRange = targetRange && this.dragging.from === targetRange.from && this.dragging.to === targetRange.to
-      if (!targetRange || sameRange) {
+      const dom = targetRange && !sameRange ? this.editor.view.nodeDOM(targetRange.from) : null
+      const paper = this.$refs.root.querySelector('.lark-doc-paper')
+      if (!(dom instanceof Element) || !paper) {
         this.dropPosition = null
         this.dropLineTop = 0
         return
       }
-      const dom = this.editor.view.nodeDOM(targetRange.from)
-      const paper = this.$refs.root.querySelector('.lark-doc-paper')
-      if (!(dom instanceof Element) || !paper) return
       const rect = dom.getBoundingClientRect()
       const before = event.clientY < rect.top + rect.height / 2
       this.dropPosition = before ? targetRange.from : targetRange.to
@@ -664,6 +674,7 @@ export default {
       if (!this.dragging) return
       if (!this.featureEnabled('blockDrag') || !this.writable() || this.dragging.doc !== this.editor.state.doc) { this.endBlockDrag(); return }
       event.preventDefault()
+      const editor = this.editor
       const source = this.dragging
       this.dragging = null
       this.handlePressed = false
@@ -671,8 +682,9 @@ export default {
       const pos = this.dropPosition
       this.dropPosition = null
       if (!Number.isInteger(pos)) return
-      this.editor.view.dispatch(closeHistory(this.editor.state.tr))
-      if (!moveBlockRange(this.editor, source.from, source.to, pos)) this.error = moveDepthAllowed(this.editor, source.from, source.to, pos) ? '当前区块不能移动到这里' : '容器嵌套最多 5 层，不能移动到这里'
+      if (moveBlockRange(editor, source.from, source.to, pos)) {
+        if (this.editor === editor && !editor.isDestroyed && editor.view.dom.isConnected) editor.view.focus()
+      } else this.error = moveDepthAllowed(editor, source.from, source.to, pos) ? '当前区块不能移动到这里' : '容器嵌套最多 5 层，不能移动到这里'
     },
   },
 }

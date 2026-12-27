@@ -18,8 +18,9 @@ import { createDocumentSession } from './session/DocumentSession'
 import { migrateRecordContent } from './core/migrations'
 import { createThemeController } from './theme'
 import { assertCollabRuntime } from './core/collabRuntime'
+import { resolvePersistenceTarget } from './providers/persistence'
 
-const EVENT_NAMES = Object.freeze(['ready', 'update', 'change', 'save', 'title-change', 'error', 'destroy', 'import-report', 'themeChange'])
+const EVENT_NAMES = Object.freeze(['ready', 'update', 'change', 'save', 'title-change', 'cover-change', 'error', 'destroy', 'import-report', 'themeChange'])
 
 const DEFAULTS = Object.freeze({
   title: '',
@@ -31,16 +32,8 @@ const DEFAULTS = Object.freeze({
   contentTheme: 'auto',
   // 'local' 才读写 localStorage（键 lark-doc:theme / lark-doc:content-theme）。
   themeStorage: 'none',
-  /**
-   * 本地草稿落点：
-   * - 'local'（默认）读写浏览器存储（IndexedDB → localStorage → 内存 三级降级），
-   *   配合 `config.autosave` 就是「开箱即有的自动保存」；
-   * - 'none' 完全不落盘，正文只由宿主自己保存。它是**总闸**：
-   *   即使宿主同时传了 `features.persistence: true`，也不会重新打开内置浏览器草稿。
-   * 需要后端/自管存储的宿主通常传 `persistence` 适配器并保持 'none'；
-   * 这时没有浏览器草稿，落点由宿主掌控，持久化仍按适配器工作。
-   */
-  storage: 'local',
+  // 浏览器草稿须显式选择 local，宿主持久化由 Provider 单独启用。
+  storage: 'none',
   autofocus: false,
   // 'auto' 按指纹识别 Vditor getHTML() 产物；'vditor' 强制归一化；'html' 跳过归一化。
   contentFormat: 'auto',
@@ -68,12 +61,13 @@ function resolveElement(element) {
  * - 文档信封 DocumentRecord（含 documentId/schemaVersion/content）
  */
 function normalizeDocumentInput(input) {
-  if (input == null || input === '') return { title: null, content: null }
+  if (input == null) return { title: null, content: null }
   if (typeof input === 'string') return { title: null, content: input }
   if (typeof input !== 'object') return { title: null, content: null }
   if (input.content && typeof input.content === 'object' && (input.schemaVersion || input.documentId)) {
     // 版本化信封：老版本正文（v1 扁平）先迁移到当前版本再进编辑器（P1-04）。
-    return { title: input.title == null ? null : String(input.title), content: migrateRecordContent(input.content, input.schemaVersion) }
+    return { title: input.title == null ? null : String(input.title), content: migrateRecordContent(input.content, input.schemaVersion),
+      documentId: input.documentId, revisionId: input.revisionId }
   }
   if (input.type === 'doc') return { title: null, content: input }
   return { title: input.title == null ? null : String(input.title), content: null }
@@ -98,11 +92,14 @@ export class LarkDoc {
     this._hostSkin = source.hostSkin && typeof source.hostSkin === 'object' ? source.hostSkin : null
 
     const documentInput = normalizeDocumentInput(source.content)
+    this._ownsSession = false
+    const documentId = source.documentId ?? documentInput.documentId
+    this._session = this._resolveSession({ ...source, documentId })
+    this._storageTarget = { storage: this.options.storage, persistence: this._resolvePersistence(source), session: this._session,
+      collab: source.collab, mode: source.mode }
+    this._storageTarget.requireProvider = resolvePersistenceTarget(this._storageTarget).kind === 'provider'
     this.config = this._buildConfig(source)
     this.networkPolicy = createNetworkPolicy(this.config.network)
-    this._ownsSession = false
-    this._session = this._resolveSession(source)
-    this._storageTarget = { persistence: this._resolvePersistence(source), session: this._session }
 
     this._renderer = createRenderer({
       renderer: source.renderer,
@@ -112,17 +109,29 @@ export class LarkDoc {
       element: this.element,
       props: {
         config: this.config,
+        cover: source.cover,
+        independentTitle: typeof source.onTitleCommit === 'function',
         initialTitle: documentInput.title != null ? documentInput.title : String(this.options.title || ''),
         initialContent: documentInput.content,
+        initialContentProvided: Object.prototype.hasOwnProperty.call(source, 'content') &&
+          (!source._preserveRuntimeState || source._preserveRuntimeState.content === true || source._preserveRuntimeState.declaredContent === true),
+        baselineRevision: documentInput.revisionId ?? null,
         _preserveRuntimeState: source._preserveRuntimeState,
         contentFormat: this.options.contentFormat,
         readonly: Boolean(source.readonly),
+        shareLink: typeof source.shareLink === 'string' ? source.shareLink : '',
         persistence: this._storageTarget.persistence,
+        storage: this.options.storage,
+        storageNamespace: source.storageNamespace,
+        tenantId: source.tenantId,
+        user: source.user,
+        mode: source.mode,
+        requireProvider: this._storageTarget.requireProvider,
         saveHtml: this.options.saveHtml === true,
         uploader: source.uploader,
         uploadImage: source.uploadImage,
         collab: source.collab,
-        documentId: source.documentId,
+        documentId: documentId == null ? undefined : String(documentId),
         uploadFile: this._resolveFileUploader(source),
         resolveFileUrl: this._resolveFileUrlResolver(source),
         mentionSource: source.mentionSource || null,
@@ -157,6 +166,10 @@ export class LarkDoc {
           }
         },
         change: (payload) => this._emit('change', payload),
+        'cover-change': (cover) => this._emit('cover-change', cover),
+        'title-commit': title => {
+          if (this.options.onTitleCommit) this._safeCall(this.options.onTitleCommit, title)
+        },
         'import-report': (report) => {
           this.lastImportReport = report
           this._emit('import-report', report)
@@ -199,21 +212,8 @@ export class LarkDoc {
       this.unknownToolbarKeys = resolved.unknown
     }
 
-    // 持久化总闸：只有显式 `storage: 'none'` 才整套下线（不读草稿、不显示保存状态）。
-    // `autosave.enabled: false` 只关「自动」这一层，手动保存 / save() 仍然可用，
-    // 所以不能在这里落 features —— 否则关自动保存会把保存按钮一起关掉。
-    //
-    // `storage: 'none'` 必须**覆盖**宿主显式传的 `features.persistence: true`：
-    // 宿主声明「正文自己保存」时，若还残留内置浏览器草稿，WorkspaceController.onReady()
-    // 会异步 load() 上一次的草稿并 setContent() 覆盖本次传入的正文，表现为
-    // 第二次进入 / 刷新后仍是旧内容（图表跟着显示旧图）。
-    // 唯一例外是宿主注入了自管持久化适配器：此时没有浏览器草稿，落点由宿主掌控，
-    // 按 DEFAULTS.storage 的约定保持开启，宿主仍可用 features.persistence:false 主动关掉。
-    if (this.options.storage === 'none') {
-      raw.features = { ...(raw.features || {}) }
-      if (!this._hasHostPersistence(source)) raw.features.persistence = false
-      else if (raw.features.persistence === undefined) raw.features.persistence = true
-    }
+    this._persistenceFeature = raw.features?.persistence !== false
+    raw.features = { ...raw.features, persistence: this._persistenceFeature && resolvePersistenceTarget(this._storageTarget).kind !== 'none' }
     if (source.ai && source.ai.enabled === false) raw.features = { ...(raw.features || {}), ai: false }
 
     if (this.options.placeholder) raw.text = { ...(raw.text || {}), placeholder: this.options.placeholder }
@@ -224,21 +224,6 @@ export class LarkDoc {
   _resolvePersistence(source) {
     if (source.persistence && typeof source.persistence === 'object') return source.persistence
     return null
-  }
-
-  /**
-   * 宿主是否自带持久化落点（后端 / 自管存储）。
-   * 三种入口：`persistence` 选项、`providers.persistence`、以及宿主传入的 session
-   * 里已注册的 persistence Provider。这里只读不创建，避免为了判断而提前建会话。
-   */
-  _hasHostPersistence(source) {
-    if (source.persistence && typeof source.persistence === 'object') return true
-    if (source.providers && source.providers.persistence) return true
-    const session = source.session
-    if (session && typeof session.getProvider === 'function') {
-      try { return Boolean(session.getProvider('persistence')) } catch (error) { return false }
-    }
-    return false
   }
 
   /**
@@ -254,6 +239,7 @@ export class LarkDoc {
     if (!hasProviders) return null
     this._ownsSession = true
     return createDocumentSession({
+      tenantId: source.tenantId,
       documentId: source.documentId == null ? null : String(source.documentId),
       user: source.user || null,
       mode: source.mode || (source.collaboration ? 'collaborative' : 'local'),
@@ -264,11 +250,10 @@ export class LarkDoc {
         comments: source.comments,
       },
       capabilities: source.capabilities,
-      // 版本历史入口下线期间（`features.versionHistory` 缺省 false）也不要后台攒快照：
-      // 面板打不开，写进 provider 的只有没人会看的数据。宿主显式传 autoSnapshot 时以其为准。
-      autoSnapshot: source.autoSnapshot != null
-        ? source.autoSnapshot
-        : this.config.features.versionHistory === true,
+      // 自动历史版本默认开。宿主可传 `autoVersion: false` 关掉（只读预览、批量导入脚本），
+      // 关掉只停自动那一层，显式 `session.createVersion()` 照旧可用。
+      autoVersion: source.autoVersion,
+      autoSnapshot: source.autoSnapshot,
     })
   }
 
@@ -321,6 +306,7 @@ export class LarkDoc {
       onEmbedTitle: fn('onEmbedTitle'),
       onEmbedSave: fn('onEmbedSave'),
       onEmbedCardAction: fn('onEmbedCardAction'),
+      onDocumentAction: fn('onDocumentAction'),
       // `providers` 是 providerId 白名单数组，null = 全认（`core/embed/card.js`）。
       embedProviders: Array.isArray(source.embedProviders) ? source.embedProviders.slice() : null,
       onBookmarkOpen: fn('onBookmarkOpen'),
@@ -339,11 +325,13 @@ export class LarkDoc {
     if (!this._themeController) {
       this._themeController = createThemeController({
         theme: this.options.theme,
+        themePreset: this.options.themePreset,
         contentTheme: this.options.contentTheme,
         hostSkin: this._hostSkin,
         themeStorage: this.options.themeStorage,
         getRoot: () => (this._renderer && this._handle ? this._renderer.getRoot(this._handle) : null),
         onChange: (state) => {
+          Object.assign(this.options, { theme: state.theme, contentTheme: state.contentTheme, themePreset: state.preset })
           if (this._themeEventsReady && !this._destroyed) this._emit('themeChange', state)
         },
       })
@@ -377,6 +365,7 @@ export class LarkDoc {
     })
     if (name === 'update' && this.options.onUpdate) this._safeCall(this.options.onUpdate, payload)
     if (name === 'change' && this.options.onChange) this._safeCall(this.options.onChange, payload)
+    if (name === 'cover-change' && this.options.onCoverChange) this._safeCall(this.options.onCoverChange, payload)
     if (name === 'import-report' && this.options.onImportReport) this._safeCall(this.options.onImportReport, payload)
     if (name === 'ready' && this.options.onReady) this._safeCall(this.options.onReady, payload)
     if (name === 'error' && this.options.onError) this._safeCall(this.options.onError, payload)
@@ -479,10 +468,12 @@ export class LarkDoc {
     const workspace = this.getWorkspace()
     if (!workspace) return false
     const normalized = normalizeDocumentInput(content)
-    if (normalized.title != null) workspace.setTitle(normalized.title)
     if (normalized.content == null) return false
     const format = options.format || this.options.contentFormat || 'auto'
-    return workspace.setContent(normalized.content, { format: format === 'wangeditor' ? 'auto' : format })
+    const result = workspace.setContent(normalized.content, { format: format === 'wangeditor' ? 'auto' : format,
+      baselineRevision: normalized.revisionId ?? null })
+    if (normalized.title != null) workspace.setTitle(normalized.title)
+    return result
   }
 
   /** 分页校验并分段提交；完成前不发布部分正文，失败保留原正文。 */
@@ -493,7 +484,8 @@ export class LarkDoc {
     const normalized = normalizeDocumentInput(content)
     if (normalized.content == null) return false
     const format = options.format || this.options.contentFormat || 'auto'
-    const result = await workspace.setContentAsync(normalized.content, { ...options, format: format === 'wangeditor' ? 'auto' : format })
+    const result = await workspace.setContentAsync(normalized.content, { ...options, format: format === 'wangeditor' ? 'auto' : format,
+      baselineRevision: normalized.revisionId ?? null })
     if (normalized.title != null) workspace.setTitle(normalized.title)
     return result
   }
@@ -539,13 +531,18 @@ export class LarkDoc {
       const config = props.config || {}
       const replacesFeatures = Object.prototype.hasOwnProperty.call(config, 'features')
       let storageTarget = this._storageTarget
-      for (const key of ['session', 'persistence']) {
+      for (const key of ['session', 'persistence', 'storage', 'collab', 'mode']) {
         if (Object.prototype.hasOwnProperty.call(props, key)) storageTarget = { ...storageTarget, [key]: props[key] }
       }
-      // The active session or adapter is the only host destination after construction.
-      if (this.options.storage === 'none' && (replacesFeatures || storageTarget !== this._storageTarget) && !this._hasHostPersistence(storageTarget)) {
+      if (replacesFeatures && typeof config.features?.persistence === 'boolean') this._persistenceFeature = config.features.persistence
+      if (replacesFeatures || storageTarget !== this._storageTarget) {
+        const target = resolvePersistenceTarget(storageTarget)
+        if (target.kind === 'provider' && !storageTarget.requireProvider) {
+          storageTarget = { ...storageTarget, requireProvider: true }
+          props = { ...props, requireProvider: true }
+        }
         const features = replacesFeatures ? config.features : this.getConfig()?.features
-        props = { ...props, config: { ...config, features: { ...features, persistence: false } } }
+        props = { ...props, config: { ...config, features: { ...features, persistence: this._persistenceFeature && target.kind !== 'none' } } }
       }
       this._renderer.update(this._handle, props)
       this._storageTarget = storageTarget
@@ -608,6 +605,10 @@ export class LarkDoc {
     const workspace = this.getWorkspace()
     return workspace ? workspace.save() : Promise.resolve(null)
   }
+
+  readLocalDraft(options) { return this.getWorkspace()?.readLocalDraft?.(options) ?? Promise.resolve(null) }
+
+  restoreLocalDraft(options) { return this.getWorkspace()?.restoreLocalDraft?.(options) ?? Promise.resolve(false) }
 
   /**
    * 运行时调整自动保存，不重建实例：

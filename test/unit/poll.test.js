@@ -13,7 +13,7 @@
  * 三态断言统一用 `pollStatus()` 的口径（**已投优先于已截止**），时间一律注入 `now`，
  * 不依赖真实时钟 —— 否则跨午夜跑会随机红。
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import {
@@ -136,6 +136,14 @@ function mountPoll(attrs = {}, options = {}) {
   if (!nodeView || !nodeView.dom) throw new Error('poll 块没有挂上 NodeView')
   return { editor, view: editor.view, nodeView, dom: nodeView.dom }
 }
+
+beforeAll(async () => {
+  const { dom } = mountPoll()
+  try {
+    await vi.dynamicImportSettled()
+    expect(dom.getAttribute('data-poll-view')).toBe('editor')
+  } finally { mounted.pop().cleanup() }
+})
 
 function freshEditor(content) {
   const editor = new Editor({ extensions: createLarkDocExtensions({}), content })

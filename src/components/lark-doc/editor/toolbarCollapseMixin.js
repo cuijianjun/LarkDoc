@@ -13,8 +13,12 @@ import { diagramTypes } from './constants'
 import { placeMenu } from '../../../ui/menuLayout'
 import { isCommandEnabled } from '../larkDocConfig'
 
-/** 收纳优先序：靠前的组先收进「更多」（核心的文本格式/历史最后收）。 */
-const TOOLBAR_COLLAPSE_ORDER = ['toolsEnd', 'insert', 'blockStyle', 'textStyle', 'marks', 'headings', 'history']
+/**
+ * 收纳优先序：靠前的组先收进「更多」（核心的文本格式/历史最后收）。
+ * `insert`（插入 / 表格 / 图表 / AI）是飞书工具栏里必须常驻平铺的一组，
+ * 只在宽度连文本格式都放不下时才收，所以排在最后。
+ */
+const TOOLBAR_COLLAPSE_ORDER = ['toolsEnd', 'textStyle', 'blockStyle', 'marks', 'headings', 'history', 'insert']
 
 export default {
   data() {
@@ -81,21 +85,20 @@ export default {
       if (this.toolbarEnabled('insert') && isCommandEnabled(this.larkDocConfig, 'diagram', 'diagram')) {
         diagramTypes.forEach((type) => insertItems.push({ label: `图表 · ${type.label}`, disabled: ro, run: () => this.insertDiagramType(type.id) }))
       }
-      if (this.toolbarEnabled('ai')) insertItems.push({ label: 'AI 助手', disabled: ro, run: () => this.$emit('ai-request', 'rewrite') })
+      if (this.toolbarEnabled('ai')) insertItems.push({ label: 'AI 助手', disabled: ro, run: () => this.openDesktopToolbarAI() })
       if (insertItems.length) sections.push({ id: 'insert', title: '插入', items: insertItems })
       const toolItems = []
-      if (this.toolbarEnabled('search')) toolItems.push({ label: '查找', icon: 'search', run: () => { this.toggleSearchOpen(); this.$nextTick(() => this.focusSearchPanel()) } })
-      if (this.toolbarEnabled('outline')) toolItems.push({ label: '目录', icon: 'outline', checked: this.outlineOpen, run: () => this.toggleOutlineOpen() })
+      if (!this.compactHeader && this.toolbarEnabled('search')) toolItems.push({ label: '查找', icon: 'search', run: () => { this.toggleSearchOpen(); this.$nextTick(() => this.focusSearchPanel()) } })
+      if (!this.compactHeader && this.outlineAvailable && this.toolbarEnabled('outline')) toolItems.push({ label: '目录', icon: 'outline', checked: this.outlineOpen, run: () => this.toggleOutlineOpen() })
       if (this.toolbarEnabled('viewModes')) {
-        this.widthModeOptions.forEach((option) => toolItems.push({ label: option.label, radio: true, checked: this.widthMode === option.value, run: () => this.setWidthMode(option.value) }))
+        if (!this.compactHeader) this.widthModeOptions.forEach((option) => toolItems.push({ label: option.label, radio: true, checked: this.widthMode === option.value, run: () => this.setWidthMode(option.value) }))
         // `modes.allow` 摘掉 read 后这条没有意义（`setMode('read')` 会被拦），跟着隐藏。
-        if (this.modesConfig.allow.indexOf('read') >= 0) toolItems.push({ label: this.reading ? '退出阅读' : '阅读模式', icon: 'reading', run: () => this.toggleReading() })
-        toolItems.push(
-          { label: this.fullscreen ? '退出全屏' : '全屏', icon: 'fullscreen', run: () => this.toggleFullscreen() },
-          { label: this.slides ? '退出演示' : '演示模式', icon: 'slides', run: () => this.toggleSlides() },
-        )
+        if (!this.compactHeader && this.modesConfig.allow.indexOf('read') >= 0) toolItems.push({ label: this.reading ? '退出阅读' : '阅读模式', icon: 'reading', run: () => this.toggleReading() })
+        if (!this.compactHeader) toolItems.push({ label: this.fullscreen ? '退出全屏' : '全屏', icon: 'fullscreen', run: () => this.toggleFullscreen() })
+        if (!this.compactHeader) toolItems.push({ label: this.slides ? '退出演示' : '演示模式', icon: 'slides', run: () => this.toggleSlides() })
       }
-      if (this.toolbarEnabled('shortcuts')) toolItems.push({ label: '快捷键帮助', icon: 'help-keyboard', run: () => this.toggleHelpOpen() })
+      if (!this.compactHeader && this.toolbarEnabled('shortcuts')) toolItems.push({ label: '快捷键帮助', icon: 'help-keyboard', run: () => this.toggleHelpOpen() })
+      if (!this.larkDocConfig.layout.headerVisible) toolItems.push({ label: '文档操作…', run: (event) => this.openHeaderMenuFrom(event) })
       if (toolItems.length) sections.push({ id: 'toolsEnd', title: '视图与工具', items: toolItems })
       return sections
     },
@@ -104,37 +107,81 @@ export default {
       return this.toolbarSections.filter((section) => this.collapsedGroups.includes(section.id))
     },
   },
+  watch: {
+    'larkDocConfig.layout.toolbarVisible'() {
+      this.$nextTick(() => this.bindToolbarObserver())
+    },
+  },
   mounted() {
-    // 阶段 5 批次 2 起工具栏 DOM 由 `toolbarUiMixin.mountToolbarBar()` 在**组件自身的**
-    // `mounted` 里创建，而 mixin 的 `mounted` 早于它 —— 这里直接查节点一定是 null。
-    // 所以推一帧：那时工具栏已在 DOM 里（`mountToolbarBar` 也会再调一次本方法，幂等）。
-    this.$nextTick(() => { this.attachToolbarResizeObserver(); this.evaluateToolbarFit() })
+    // 原生工具栏在 mountToolbarBar 中创建，下一轮绑定才能取得真实节点。
+    this.$nextTick(() => this.bindToolbarObserver())
   },
   beforeDestroy() {
+    this._toolbarDisposed = true
+    this._toolbarFitEpoch = (this._toolbarFitEpoch || 0) + 1
+    this._fitPending = false
     if (this._toolbarRO) { this._toolbarRO.disconnect(); this._toolbarRO = null }
-    if (this._fitRaf) cancelAnimationFrame(this._fitRaf)
+    if (this._fitRaf) { cancelAnimationFrame(this._fitRaf); this._fitRaf = null }
     this.teardownMoreMenu()
   },
   methods: {
+    openDesktopToolbarAI() {
+      if (this.larkDocConfig.layout.aiToolbarOpensChat) {
+        const request = this.editor?.state.selection.empty === false ? { action: 'chat' } : 'chat'
+        this.$emit('ai-request', request, 'desktop-toolbar')
+      }
+      else this.$emit('ai-request', 'rewrite')
+    },
+    bindToolbarObserver() {
+      // disconnect/cancelRAF 无法取消已经停在 nextTick 的布局任务。
+      this._toolbarFitEpoch = (this._toolbarFitEpoch || 0) + 1
+      this._fitPending = false
+      if (this._toolbarRO) { this._toolbarRO.disconnect(); this._toolbarRO = null }
+      if (this._fitRaf) { cancelAnimationFrame(this._fitRaf); this._fitRaf = null }
+      if (this._toolbarDisposed || this._isBeingDestroyed || this._isDestroyed) return
+      const bar = this._mobileEditorMedia?.matches || this.larkDocConfig?.layout?.toolbarVisible === false
+        ? null : this.$refs.root?.querySelector('.lark-doc-toolbar')
+      if (!bar) {
+        this.closeMoreMenu()
+        this.collapsedGroups = []
+        return
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        this._toolbarRO = new ResizeObserver(() => this.scheduleToolbarFit())
+        this._toolbarRO.observe(bar)
+      }
+      this.evaluateToolbarFit()
+    },
     isGroupCollapsed(id) { return this.collapsedGroups.includes(id) },
     /** 给工具栏节点挂 ResizeObserver（幂等：已挂过就直接返回）。 */
     attachToolbarResizeObserver() {
       if (this._toolbarRO) return
-      const bar = this.$refs.root && this.$refs.root.querySelector('.lark-doc-toolbar')
+      const bar = this.larkDocConfig?.layout?.toolbarVisible === false ? null : this.$refs.root && this.$refs.root.querySelector('.lark-doc-toolbar')
       if (!bar || typeof ResizeObserver === 'undefined') return
       this._toolbarRO = new ResizeObserver(() => this.scheduleToolbarFit())
       this._toolbarRO.observe(bar)
     },
     scheduleToolbarFit() {
+      if (this._toolbarDisposed || this._isBeingDestroyed || this._isDestroyed) return
       if (this._fitRaf) cancelAnimationFrame(this._fitRaf)
-      this._fitRaf = requestAnimationFrame(() => { this._fitRaf = null; this.evaluateToolbarFit() })
+      const epoch = this._toolbarFitEpoch
+      this._fitRaf = requestAnimationFrame(() => {
+        this._fitRaf = null
+        if (epoch === this._toolbarFitEpoch) this.evaluateToolbarFit()
+      })
     },
     async evaluateToolbarFit() {
+      if (this._toolbarDisposed || this._isBeingDestroyed || this._isDestroyed) return
       if (this._fitRunning) { this._fitPending = true; return }
       this._fitRunning = true
+      const epoch = this._toolbarFitEpoch
       try {
-        const bar = this.$refs.root && this.$refs.root.querySelector('.lark-doc-toolbar')
-        if (!bar) return
+        const root = this.$refs.root
+        const bar = root && root.querySelector('.lark-doc-toolbar')
+        if (!bar || this._mobileEditorMedia?.matches || this.larkDocConfig?.layout?.toolbarVisible === false) return
+        const current = () => !this._toolbarDisposed && !this._isBeingDestroyed && !this._isDestroyed
+          && this.larkDocConfig?.layout?.toolbarVisible !== false && epoch === this._toolbarFitEpoch && this.$refs.root === root
+          && root.querySelector('.lark-doc-toolbar') === bar
         const overflow = () => bar.scrollWidth > bar.clientWidth + 1
         const hasFullscreenFiles = this.fullscreen && this._hasFileActions
         const order = hasFullscreenFiles ? ['fileActions', ...TOOLBAR_COLLAPSE_ORDER] : TOOLBAR_COLLAPSE_ORDER
@@ -149,35 +196,35 @@ export default {
           if (!next) break
           this.collapsedGroups.push(next)
           await this.$nextTick()
+          if (!current()) return
         }
         // 展开：有余量时逆序还原一组试探，放不下即放回并停止。
         guard = 0
         while (this.collapsedGroups.length && !overflow() && guard++ < 12) {
           const last = this.collapsedGroups.pop()
           await this.$nextTick()
+          if (!current()) return
           if (overflow()) { this.collapsedGroups.push(last); await this.$nextTick(); break }
         }
-        this.positionMoreMenu()
+        if (!this.collapsedGroups.length && !this._moreHeaderActionsVisible) this.closeMoreMenu()
       } finally {
         this._fitRunning = false
         if (this._fitPending) { this._fitPending = false; this.evaluateToolbarFit() }
       }
     },
     toggleMoreMenu() {
-      if (this.moreMenuOpen) { this.closeMoreMenu(); return }
-      this.moreMenuOpen = true
-      this.$nextTick(() => this.positionMoreMenu())
-      document.addEventListener('pointerdown', this.onMoreMenuOutside, true)
-      document.addEventListener('keydown', this.onMoreMenuKeydown, true)
+      this.moreMenuOpen = !this.moreMenuOpen
+      if (this.moreMenuOpen) {
+        this.$nextTick(() => this.positionMoreMenu())
+        document.addEventListener('pointerdown', this.onMoreMenuOutside, true)
+        document.addEventListener('keydown', this.onMoreMenuKeydown, true)
+      } else this.teardownMoreMenu()
     },
     openMoreMenuOnHover() {
       this.cancelPopupHoverClose('more')
       if (!this.moreMenuOpen) { this._moreHoverOpened = true; this.toggleMoreMenu() }
     },
-    scheduleMoreMenuClose(event) {
-      if (this.isInsideMoreMenu(event?.relatedTarget)) return
-      this.schedulePopupHoverClose(() => this.closeMoreMenu(), 'more')
-    },
+    scheduleMoreMenuClose() { this.schedulePopupHoverClose(() => { this._moreHoverOpened = false; this.closeMoreMenu() }, 'more') },
     // hover 已打开时点击不关闭（飞书行为：hover 弹窗靠移开鼠标关闭）。
     toggleMoreMenuGuarded() { if (this._moreHoverOpened && this.moreMenuOpen) return; this.toggleMoreMenu() },
     positionMoreMenu() {
@@ -186,32 +233,35 @@ export default {
       if (!trigger) return
       const menu = this.$refs.root.querySelector('.lark-doc-more-menu')
       if (!menu) return
-      this.moreMenuStyle = placeMenu(menu, trigger, 8, { align: 'end' })
+      menu.style.width = '200px'
+      this.moreMenuStyle = { ...placeMenu(menu, trigger, 8, { align: 'end' }), width: '200px' }
     },
     closeMoreMenu() {
       if (!this.moreMenuOpen) return
       this.moreMenuOpen = false
       this.moreMenuStyle = {}
-      this._moreHoverOpened = false
-      this.cancelPopupHoverClose('more')
       this.teardownMoreMenu()
     },
     teardownMoreMenu() {
+      this._moreHoverOpened = false
+      if (this._popupHoverClose?.owner === 'more') this.cancelPopupHoverClose('more')
       document.removeEventListener('pointerdown', this.onMoreMenuOutside, true)
       document.removeEventListener('keydown', this.onMoreMenuKeydown, true)
     },
-    isInsideMoreMenu(target) {
-      if (!target?.nodeType || !this.$refs.root?.contains(target)) return false
-      return !!(target.closest?.('.lark-doc-more-menu, button[aria-label="更多"]')
-        || target.closest?.('.lark-doc-select-menu')?._larkDocSelectOwner?.closest('.lark-doc-more-menu'))
-    },
     onMoreMenuOutside(event) {
-      if (!this.isInsideMoreMenu(event.target)) this.closeMoreMenu()
+      const root = this.$refs.root
+      if (root && root.contains(event.target)) {
+        // 点击弹层内部或「更多」触发按钮本身不关闭（触发按钮的 click 负责切换）。
+        if (event.target.closest?.('.lark-doc-more-menu') ||
+          event.target.closest?.('.lark-doc-select-menu')?._larkDocSelectOwner?.closest('.lark-doc-more-menu')) return
+        if (event.target.closest?.('button[aria-label="更多"]')) return
+      }
+      this.closeMoreMenu()
     },
     onMoreMenuKeydown(event) {
-      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      if (event.key !== 'Escape') return
       const root = this.$refs.root
-      const returnFocus = this.isInsideMoreMenu(document.activeElement)
+      const returnFocus = root?.querySelector('.lark-doc-more-menu')?.contains(document.activeElement)
       event.stopPropagation()
       this.closeMoreMenu()
       if (returnFocus) root.querySelector('button[aria-label="更多"]')?.focus()

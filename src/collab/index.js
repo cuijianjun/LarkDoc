@@ -13,22 +13,28 @@
  * 只接受一个「这笔事务是不是远端来的」谓词（§5.7.2-1 的 blockId 冲突就靠它）。
  */
 import * as Y from 'yjs'
-import { Collaboration, isChangeOrigin } from '@tiptap/extension-collaboration'
+import { Doc } from 'yjs'
+import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
 import { HocuspocusProvider } from '@hocuspocus/provider'
+import { absolutePositionToRelativePosition, relativePositionToAbsolutePosition, yCursorPlugin, ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap'
 import { COLLAB_PROTOCOL_VERSION, COLLAB_CONTENT_FIELD } from './protocol'
 import { markCollabRuntime } from '../core/collabRuntime'
 
 export { COLLAB_PROTOCOL_VERSION, COLLAB_CONTENT_FIELD, Y as Yjs }
+export { yDocToProsemirrorJSON } from '@tiptap/y-tiptap'
 /**
  * 运行策略一并导出（B22 UI 状态 / B23 离线快照 / B24 capability 交集 / 首次播种 / 协议校验）。
  * 宿主从这里拿到的是纯函数与纯状态机：不 import yjs、不碰 DOM、不建连接。
  */
 export * from './policies'
 /**
- * 评论锚点：编解码器 + 接进 `core/comments` 的那个 codec（P6b 才真正用上）。
+ * 评论锚点：低层 Yjs 位置编解码留在主入口（P6a 已发），
+ * 两个「接进 `core/comments`」的 codec 走按需子入口 `lark-doc/collab/anchors`
+ * —— 它们只有接了评论面板的宿主才用得上，不该压在主入口的初始图里。
  */
-export * from './anchors'
+export { createCommentAnchors } from './anchors'
+export * from './durable-bridge'
 
 /**
  * 这笔事务是不是「远端来的」。
@@ -36,8 +42,35 @@ export * from './anchors'
  * y-prosemirror 的远端更新会带 `y-sync` 插件 meta，官方给了 `isChangeOrigin` 判定。
  * core 侧只认这个谓词，不 import 任何协同包 —— 不装协同的宿主也跑同一套 core。
  */
-export function isRemoteTransaction(transaction) {
-  return isChangeOrigin(transaction)
+export { isChangeOrigin as isRemoteTransaction } from '@tiptap/extension-collaboration'
+
+const undoSelectionKey = Symbol('clipped table selection')
+
+function runCollaborationHistory(command, props, undo) {
+  if (!props.dispatch) return command(props)
+  const { undoManager } = yUndoPluginKey.getState(props.state)
+  let bookmark
+  const readBookmark = ({ stackItem }) => { bookmark = stackItem.meta.get(undoSelectionKey) }
+  undoManager.on('stack-item-popped', readBookmark)
+  let result
+  try { result = command(props) } finally { undoManager.off('stack-item-popped', readBookmark) }
+  if (!bookmark) return result
+  const destination = undo ? undoManager.redoStack : undoManager.undoStack
+  const last = destination[destination.length - 1]
+  if (last) last.meta.set(undoSelectionKey, bookmark)
+  if (!undo) return result
+
+  // 协同命令返回时，恢复后的 Y 文档已投影到编辑器。
+  const { view } = props.editor
+  const { doc, tr } = view.state
+  const { type, doc: ydoc, binding } = ySyncPluginKey.getState(view.state)
+  const anchor = relativePositionToAbsolutePosition(ydoc, type, bookmark.anchor, binding.mapping)
+  const head = relativePositionToAbsolutePosition(ydoc, type, bookmark.head, binding.mapping)
+  if ([anchor, head].every(pos => Number.isInteger(pos) && pos >= 0 && pos <= doc.content.size)) {
+    const selection = bookmark.resolve(doc, anchor, head)
+    if (selection) view.dispatch(tr.setSelection(selection).setMeta('addToHistory', false))
+  }
+  return result
 }
 
 /**
@@ -48,14 +81,129 @@ export function isRemoteTransaction(transaction) {
  *   只给 ydoc = 纯同步、不画别人的光标（导出、服务端渲染、只读镜像）。
  * @returns {Array} Tiptap 扩展数组，交给 `createLarkDocExtensions({ collab })`
  */
+const LarkDocCollaboration = Collaboration.extend({
+  addCommands() {
+    const commands = this.parent()
+    return {
+      ...commands,
+      undo: () => props => runCollaborationHistory(commands.undo(), props, true),
+      redo: () => props => runCollaborationHistory(commands.redo(), props, false),
+    }
+  },
+
+  addProseMirrorPlugins() {
+    const { editor, options: { durable } } = this
+    if (durable) {
+      durable.editor = editor
+      editor.on('destroy', () => { if (durable.editor === editor) delete durable.editor })
+    }
+    return this.parent().map((plugin) => {
+      if (plugin.key === ySyncPluginKey.key) {
+        const createView = plugin.spec.view
+        plugin.spec.view = view => {
+          const lifecycle = createView(view)
+          const update = lifecycle.update
+          lifecycle.update = (editorView, previousState) => {
+            const { state } = editorView
+            const { binding, positionMigration } = ySyncPluginKey.getState(state)
+            // 同一状态的视图刷新无需再次写入已应用的位置迁移，否则会产生新的协同提交。
+            if (state === previousState && positionMigration && positionMigration.doc === binding.syncedDoc) return
+            update(editorView, previousState)
+          }
+          return lifecycle
+        }
+        if (durable) {
+          plugin.props.handleScrollToSelection = view => {
+            const sync = ySyncPluginKey.getState(view.state)
+            return Boolean(sync && sync.isChangeOrigin === true && !sync.isUndoRedoOperation)
+          }
+        }
+        return plugin
+      }
+      if (!plugin.key.startsWith('y-undo$')) return plugin
+      const { init, apply } = plugin.spec.state
+      plugin.spec.state.apply = (tr, value, oldState, state) => {
+        const next = apply(tr, value, oldState, state)
+        if (tr.getMeta('appendedTransaction')) return next
+        next.clippedTableBookmark = null
+        const sync = tr.getMeta(ySyncPluginKey)
+        if (!tr.docChanged || (sync && sync.isChangeOrigin) || tr.getMeta('addToHistory') === false) return next
+        const selection = oldState.selection
+        const bookmark = selection.getCollaborationUndoBookmark && selection.getCollaborationUndoBookmark()
+        if (!bookmark) return next
+        // 跨合并格的选区有自己的撤销边界，不能并入前后的普通输入。
+        value.undoManager.stopCapturing()
+        const { type, binding } = ySyncPluginKey.getState(oldState)
+        next.clippedTableBookmark = {
+          resolve: bookmark.resolve,
+          anchor: absolutePositionToRelativePosition(bookmark.anchor, type, binding.mapping),
+          head: absolutePositionToRelativePosition(bookmark.head, type, binding.mapping),
+        }
+        return next
+      }
+      plugin.spec.state.init = (config, state) => {
+        const value = init(config, state)
+        const manager = value.undoManager
+        manager.captureTimeout = 800
+        // PM 输入仍由官方 ySyncPluginKey 跟踪；宿主显式本地 Y 事务另用 local。
+        // 不替换默认 trackedOrigins/deleteFilter，避免破坏远端隔离和容器保护。
+        manager.trackedOrigins.add('local')
+        manager.on('stack-item-added', ({ origin, stackItem }) => {
+          if (origin === ySyncPluginKey) {
+            const bookmark = plugin.getState(editor.view.state).clippedTableBookmark
+            if (bookmark) {
+              stackItem.meta.set(undoSelectionKey, bookmark)
+              manager.stopCapturing()
+            }
+          }
+          for (const stack of [manager.undoStack, manager.redoStack]) {
+            if (stack.length > 100) stack.splice(0, stack.length - 100)
+          }
+        })
+        return value
+      }
+      return plugin
+    })
+  },
+})
+
+const DesktopCollaborationCaret = CollaborationCaret.extend({
+  addProseMirrorPlugins() {
+    const [identity] = this.parent(), { provider, render, selectionRender } = this.options
+    const { awareness, configuration: { durable } } = provider
+    const caret = yCursorPlugin(awareness, {
+      cursorBuilder: render,
+      selectionBuilder: (user, client) => ({ ...selectionRender(user), 'data-collaboration-peer': String(client) }),
+    })
+    const decorations = caret.props.decorations
+    caret.props.decorations = state => {
+      const base = decorations(state)
+      return (durable.projectCarets && durable.projectCarets(base, state, this.editor, awareness)) || base
+    }
+    return [identity, caret]
+  },
+})
+
 export function createCollabExtensions(options = {}) {
   const { ydoc, provider, user } = options
-  if (!(ydoc instanceof Y.Doc)) {
+  if (!(ydoc instanceof Doc)) {
     throw new TypeError('createCollabExtensions 需要同模块格式、同一运行时的真实 Y.Doc；可使用 lark-doc/collab 导出的 Yjs.Doc')
   }
-  const extensions = [Collaboration.configure({ document: ydoc, field: COLLAB_CONTENT_FIELD })]
+  const durable = provider && provider.configuration && provider.configuration.durable
+  const extensions = [LarkDocCollaboration.configure({ document: ydoc, field: COLLAB_CONTENT_FIELD, durable })]
   if (provider && provider.awareness && user && user.name) {
-    extensions.push(CollaborationCaret.configure({ provider, user }))
+    const cursorClass = value => `lark-doc-peer-color-${Number.isInteger(value.colorIndex) ? value.colorIndex : 0}`
+    const render = value => {
+      const cursor = document.createElement('span'), label = document.createElement('span')
+      cursor.className = `collaboration-carets__caret ${cursorClass(value)}`
+      cursor.setAttribute('data-principal-id', value.id || value.name)
+      label.className = 'collaboration-carets__label'; label.textContent = value.name
+      cursor.appendChild(label); return cursor
+    }
+    const localUser = durable ? { ...user, colorIndex: [...(user.id || user.name)].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 3 } : user
+    extensions.push((durable ? DesktopCollaborationCaret : CollaborationCaret).configure({ provider, user: localUser, ...(durable ? {
+      render, selectionRender: value => ({ class: `collaboration-carets__selection ${cursorClass(value)}` }),
+    } : {}) }))
   }
   return markCollabRuntime(extensions)
 }
@@ -86,7 +234,7 @@ export function createHocuspocusBridge(options = {}) {
     throw new TypeError('协同Provider不兼容：需要Hocuspocus 4.x的attach/detach API；请按collab安装契约提供依赖')
   }
 
-  const ydoc = new Y.Doc({ gc: false })
+  const ydoc = new Doc({ gc: false })
   const provider = new HocuspocusProvider({
     url,
     name: String(documentId),

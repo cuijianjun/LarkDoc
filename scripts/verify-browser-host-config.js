@@ -53,7 +53,7 @@ async function main() {
     check('运行时关闭目录/插入功能会立即移除入口和目录侧栏', !disabled.outline && !disabled.outlineAside && !disabled.insert, disabled)
     check('热更新功能保持宿主原有的持久化配置', disabled.config.persistence === initial.config.persistence)
 
-    await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { outline: true, insert: true } } }))
+    await page.evaluate(() => window.__larkDoc.patchProps({ config: { features: { outline: true, insert: true, shortcutHelp: true } } }))
     await waitRender()
     const restored = await page.evaluate(() => ({
       outline: !!document.querySelector('.lark-doc-toolbar button[aria-label="目录"]'),
@@ -74,9 +74,12 @@ async function main() {
         .filter(button => !button.disabled)
         .map(button => button.getAttribute('aria-label') || button.textContent.trim()),
     }))
-    const readonlyViewers = ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式']
-    if (!readonly.headerVisible) readonlyViewers.push('更多')
-    check('只读切换立即锁正文并保留查看类入口', readonly.api && readonly.editable === 'false' && readonly.writeDisabled >= 1 && JSON.stringify(readonly.enabled) === JSON.stringify(readonlyViewers), readonly)
+    const readonlyViewers = ['查找', '目录', '页面宽度', '阅读模式', '全屏', '演示模式', '快捷键帮助']
+    const documentMore = page.locator('.lark-doc-more-btn[aria-label="更多"]')
+    check('只读切换立即锁正文并保留查看类入口',
+      readonly.api && readonly.editable === 'false' && readonly.writeDisabled >= 1 &&
+      JSON.stringify(readonly.enabled) === JSON.stringify(readonlyViewers) &&
+      readonly.headerVisible && await documentMore.isVisible() && await documentMore.isEnabled(), readonly)
 
     await page.evaluate(() => window.__larkDoc.setReadonly(false))
     await waitRender()
@@ -129,7 +132,7 @@ async function main() {
       element.id = 'browser-storage-probe'
       document.body.appendChild(element)
       window.__mountStorageProbe = content => new Facade({
-        element, documentId: 'browser-storage-probe', storage: 'local', themeStorage: 'local',
+        element, documentId: 'browser-storage-probe', storage: 'local', storageNamespace: 'host-config-verification', themeStorage: 'local',
         theme: 'light', config: { autosave: { enabled: false } },
         ...(content ? { content } : {}),
       })
@@ -142,7 +145,7 @@ async function main() {
     await page.keyboard.press('End')
     await page.keyboard.insertText('持久化')
     await storageProbe.getByRole('button', { name: '保存', exact: true }).click()
-    await storageProbe.locator('.lark-doc-save-status').filter({ hasText: '已保存到' }).waitFor()
+    await storageProbe.locator('.lark-doc-save-status').filter({ hasText: /已存本地|已保存到/ }).waitFor()
     await page.evaluate(() => {
       window.__storageProbe.setTheme('dark', 'dark')
       window.__storageProbe.destroy()

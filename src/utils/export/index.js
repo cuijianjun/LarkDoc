@@ -1,9 +1,10 @@
+/* global globalThis */
 /**
  * 导出统一出口（P6b-04 导出线）。
  *
  * 规格出处：requirements/04 §4.6.7②——Word / PDF / Markdown 三档共用一个弹窗壳，点「导出」
- * 后的派发收在这里。editor/exportMixin.js 只认识这个文件里的三个函数，不直接碰
- * markdown.js / docx.js / pdf.js —— 换格式实现时不用改 UI 层。
+ * 后的导出入口收在这里。editor/exportMixin.js 在 Markdown/Word 派发时动态加载本文件，
+ * 文件名与 PDF 则走轻量模块，避免同步打印路径把其它格式拖回首屏。
  *
  * 四条负结论（别实现）：
  *   1. **不把下载逻辑写进各格式模块**：markdown.js 只产字符串、docx.js 只产 Blob、
@@ -14,31 +15,93 @@
  *   3. **不做静默兜底**：图片取不到字节就是取不到，`collectImages` 跳过该图并在返回值里
  *      列出失败清单，由上层决定要不要提示 —— 不伪造占位图，那会让用户以为图还在。
  *   4. **不做格式嗅探**：导出哪种格式由调用方显式指定，不根据标题后缀或内容猜。
- *   5. **评论必须来自真实读取结果**：`withComments` 要求显式传入评论数组；缺失时拒绝导出。
- *      Word 使用原生批注与引用区，PDF 在打印期间临时追加可读评论。
+ *   5. 正文及评论必须有实际评论数据；附录与原生 Word 评论均来自同一只读投影。
  */
-import { serializeMarkdown, normalizeExportDocument } from './markdown.js'
-import { printDocument } from './pdf.js'
-import { downloadBlob, downloadText } from '../importExport.js'
+import { serializeMarkdown } from './markdown.js'
+import { withExtension } from './fileName.js'
+// 落盘从 utils/download.js 取，**不走** utils/importExport.js：
+// 那条静态边会把 turndown + marked（两个 Markdown 引擎，合计 140 KiB raw）拖进编辑器首屏，
+// 而导出 Markdown 只需要「把字符串写成文件」。importExport.js 现在只剩 `await import()`
+// 一条入口，老老实实待在 import-export 按需区块里。
+import { downloadBlob, downloadText } from '../download.js'
 import { loadFeature } from '../../core/features/registry'
-import { flattenHeadingContainers, safeUrl } from '../../core/documentOperations'
-import { normalizeThread } from '../../core/comments/thread'
+import { safeUrl, flattenHeadingContainers } from '../../core/documentOperations'
 import { createNetworkPolicy } from '../../core/policy/network'
 import { cropImageBlob, normalizeImageCrop } from '../../core/media/image-crop'
-import { withExtension } from './fileName.js'
+
 export { safeFileName, withExtension } from './fileName.js'
+export { exportPdf } from './pdf.js'
+
+/** Plain, immutable export projection; never include deleted replies or executable URLs. */
+export function normalizeExportComments(threads) {
+  const author = value => ({ id: typeof value?.id === 'string' ? value.id : '', name: typeof value?.name === 'string' ? value.name : '' })
+  return (Array.isArray(threads) ? threads : []).filter(thread => thread && !thread.tombstone && !thread.deleted).map(thread => ({
+    author: author(thread.author), quote: typeof thread.quote === 'string' ? thread.quote : '', resolved: thread.resolved === true,
+    replies: (Array.isArray(thread.replies) ? thread.replies : []).filter(reply => reply && !reply.tombstone && !reply.deleted).map(reply => ({
+      author: author(reply.author), content: typeof reply.content === 'string' ? reply.content : '',
+      createdAt: Number.isFinite(reply.createdAt) && reply.createdAt > 0 ? reply.createdAt : 0,
+      attachments: (Array.isArray(reply.attachments) ? reply.attachments : []).filter(item => safeUrl(item?.url, true)).map(item => ({ name: typeof item.name === 'string' ? item.name : '', url: item.url })),
+    })),
+  }))
+}
+
+function withCommentAppendix(doc, comments) {
+  if (!comments?.length) return doc
+  const paragraph = text => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })
+  const content = [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '评论' }] }]
+  normalizeExportComments(comments).forEach((thread, index) => {
+    content.push(paragraph(`${index + 1}. ${thread.author.name || thread.author.id || '作者未提供'}（${thread.resolved ? '已解决' : '未解决'}）`))
+    if (thread.quote) content.push({ type: 'blockquote', content: [paragraph(thread.quote)] })
+    thread.replies.forEach(reply => {
+      content.push(paragraph(`${reply.author.name || reply.author.id || '作者未提供'}：${reply.content}`))
+      reply.attachments.forEach(item => content.push(paragraph(`附件：${item.name || '图片'} ${/^data:/i.test(item.url) ? '[内嵌图片]' : item.url}`)))
+    })
+  })
+  return { type: 'doc', content: [...doc.content, ...content] }
+}
+
+async function prepareWordCrops(doc, images, failed, assertCurrent) {
+  const prepared = { ...images }
+  let sequence = 0
+  async function visit(node) {
+    if (node?.type === 'image' && Array.isArray(node.attrs?.crop)) {
+      const { src, width, height } = node.attrs
+      const crop = normalizeImageCrop(node.attrs.crop)
+      assertCurrent()
+      if (crop && Object.prototype.hasOwnProperty.call(prepared, src) && prepared[src]) {
+        try {
+          const blob = await cropImageBlob(new Blob([prepared[src]]), crop)
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          assertCurrent()
+          let croppedSrc
+          do { croppedSrc = `lark-doc-export-crop:${++sequence}` } while (Object.prototype.hasOwnProperty.call(prepared, croppedSrc))
+          prepared[croppedSrc] = bytes
+          node.attrs = { ...node.attrs, src: croppedSrc, crop: null, naturalWidth: null, naturalHeight: null,
+            width: (Number(width) || 320) * (crop[2] - crop[0]),
+            height: Number(height) > 0 ? Number(height) * (crop[3] - crop[1]) : null }
+          return
+        } catch (_) { assertCurrent() }
+      }
+      // The untouched crop stays a visible placeholder in the builder when cropping fails.
+      if (typeof src === 'string' && src && !failed.includes(src)) failed.push(src)
+    }
+    if (Array.isArray(node?.content)) for (const child of node.content) await visit(child)
+  }
+  await visit(doc)
+  return prepared
+}
 
 /** doc → 块数组：兼容 doc JSON、doc 节点实例与裸数组三种输入。 */
 function nodesOf(doc) {
-  if (Array.isArray(doc)) return doc
+  if (Array.isArray(doc)) return flattenHeadingContainers({ type: 'doc', content: doc }).content
   if (!doc || typeof doc !== 'object') return []
-  if (Array.isArray(doc.content)) return doc.content
+  if (Array.isArray(doc.content)) return flattenHeadingContainers(doc).content
   // Fragment 里真正的数组还要再下一层。
   if (doc.content && Array.isArray(doc.content.content)) return doc.content.content
   return []
 }
 
-/** Markdown「仅文本」档要丢掉的节点类型（附件类在 markdown.js 的 BLOCK_SKIP 里已经不落盘）。 */
+/** Markdown「仅文本」档不读取图片及附件。 */
 const TEXT_ONLY_DROP_TYPES = Object.freeze(['image', 'fileBlock'])
 
 /**
@@ -81,36 +144,29 @@ function collectImageSources(nodes, found) {
  * 把图片 src → 字节。
  *
  * 只处理 `http(s)` 与 data URI 之外的常规地址；`data:` 开头的图片不抓取（它本身就是
- * 内联字节，直接解码交给构建器，不产生请求）。失败逐个跳过 —— 见负结论 3，不做占位兜底。
+ * 内联字节，fetch 一把既慢又没收益）。失败逐个跳过 —— 见负结论 3，不做占位兜底。
  *
  * @returns {Promise<{ images: object, failed: string[] }>}
  */
 export async function collectImages(doc, options = {}) {
-  // Match the builder's flat JSON input, including public heading.children and PM nodes.
-  const source = typeof doc?.toJSON === 'function' ? doc.toJSON() : doc
-  const flat = flattenHeadingContainers({
-    type: 'doc',
-    content: nodesOf(source).map(node => typeof node?.toJSON === 'function' ? node.toJSON() : node),
-  })
-  const sources = collectImageSources(nodesOf(flat), [])
+  const sources = collectImageSources(nodesOf(doc), [])
   const images = {}
   const failed = []
-  const network = createNetworkPolicy(options.network)
   for (let i = 0; i < sources.length; i += 1) {
     const src = sources[i]
-    if (typeof options.shouldDownload === 'function' && options.shouldDownload() !== true) throw new Error('导出条件已改变，请重新导出')
     if (/^data:/i.test(src)) {
       try {
-        if (!safeUrl(src, true)) throw new Error('无效内联图片')
-        const base64 = src.slice(src.indexOf(',') + 1)
-        if (base64.length % 4 === 1 || (base64.includes('=') && base64.length % 4 !== 0)) throw new Error('无效图片编码')
-        images[src] = typeof atob === 'function'
-          ? Uint8Array.from(atob(base64), character => character.charCodeAt(0))
-          : new Uint8Array(Buffer.from(base64, 'base64'))
+        const match = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,([A-Za-z0-9+/]*={0,2})$/i.exec(src)
+        const value = match?.[1]
+        if (!value || value.length % 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error('invalid image data')
+        if (typeof atob === 'function') images[src] = Uint8Array.from(atob(value), char => char.charCodeAt(0))
+        else if (globalThis.Buffer) images[src] = Uint8Array.from(globalThis.Buffer.from(value, 'base64'))
+        else throw new Error('image data decoder unavailable')
       } catch (_) { failed.push(src) }
       continue
     }
-    if (src.includes('\\') || !safeUrl(src, true) || !network.allows(src)) { failed.push(src); continue }
+    if (typeof fetch !== 'function') { failed.push(src); continue }
+    if (src.includes('\\') || !safeUrl(src, true) || !createNetworkPolicy(options.network).allows(src) || (options.isCurrent && !options.isCurrent())) { failed.push(src); continue }
     try {
       const response = await fetch(src, { credentials: 'same-origin', redirect: 'error' })
       if (!response.ok) {
@@ -126,62 +182,44 @@ export async function collectImages(doc, options = {}) {
   return { images, failed }
 }
 
-/** A missing comments payload must never masquerade as an export containing comments. */
-export function normalizeExportComments(comments) {
-  if (!Array.isArray(comments)) throw new Error('未读取到评论，无法导出正文及评论')
-  return comments.map(normalizeThread).filter(Boolean).map(thread => ({ ...thread,
-    createdAt: Number.isFinite(new Date(thread.createdAt).getTime()) ? thread.createdAt : 0,
-    replies: thread.replies.map(reply => ({ ...reply, createdAt: Number.isFinite(new Date(reply.createdAt).getTime()) ? reply.createdAt : 0 })),
-  }))
-}
-
-async function prepareImageCrops(doc, images, failed) {
-  const prepared = { ...images }
-  let sequence = 0
-  async function visit(node) {
-    if (node.type === 'image') {
-      const crop = normalizeImageCrop(node.attrs?.crop), src = node.attrs?.src
-      if (!crop) return
-      if (!prepared[src]) { if (src && !failed.includes(src)) failed.push(src); return }
-      try {
-        const blob = await cropImageBlob(new Blob([prepared[src]]), crop)
-        const croppedSrc = `lark-doc-export-crop:${++sequence}`
-        prepared[croppedSrc] = new Uint8Array(await blob.arrayBuffer())
-        node.attrs = { ...node.attrs, src: croppedSrc, crop: null, naturalWidth: null, naturalHeight: null,
-          width: (Number(node.attrs.width) || 320) * (crop[2] - crop[0]),
-          height: Number(node.attrs.height) > 0 ? Number(node.attrs.height) * (crop[3] - crop[1]) : null }
-      } catch (_) {
-        if (!failed.includes(src)) failed.push(src)
-        // Retain the failure, but give the builder no route to the original hidden pixels.
-        node.attrs = { ...node.attrs, src: '' }
-      }
-    }
-    for (const child of node.content || []) await visit(child)
-  }
-  await visit(doc)
-  return prepared
-}
-
 /**
  * 导出 Markdown。
  *
  * @param {object|Array} doc 文档内容
  * @param {object} [options]
  * @param {string} [options.fileName] 不含扩展名的文件名
- * @param {string} [options.scope] 内容范围：`textOnly` = 仅文本（丢图片；附件类在
- *        markdown.js 的 BLOCK_SKIP 里本来就不落盘），其它值 = 所有内容
- * @returns {{ fileName: string, markdown: string, scope: string }}
+ * @param {string} [options.scope] `textOnly` 导出文本，`all` 把正文和媒体打成 ZIP。
+ * @returns {{ fileName: string, markdown: string, scope: string }|Promise} 打包或按需加载时返回 Promise
  */
 export function exportMarkdown(doc, options) {
   const settings = options || {}
   const scope = typeof settings.scope === 'string' ? settings.scope : ''
-  const input = typeof doc?.toJSON === 'function' ? doc.toJSON() : doc
-  const flat = flattenHeadingContainers({ type: 'doc', content: nodesOf(input).map(node => typeof node?.toJSON === 'function' ? node.toJSON() : node) })
-  const source = scope === 'textOnly' ? stripNodeTypes(flat.content, TEXT_ONLY_DROP_TYPES) : flat
-  const markdown = serializeMarkdown(source)
+  if (scope === 'all') {
+    return loadFeature('office.markdownZip', () => import('./markdown-zip.js'))
+      .then(({ buildMarkdownZip }) => buildMarkdownZip({ type: 'doc', content: nodesOf(doc) }, settings, serializeMarkdown))
+      .then(async result => {
+        if (typeof settings.authorizeDownload === 'function') await settings.authorizeDownload()
+        settings.signal?.throwIfAborted()
+        if (settings.shouldDownload && !settings.shouldDownload()) return null
+        downloadBlob(result.blob, result.fileName)
+        return result
+      })
+  }
+  const source = scope === 'textOnly' ? stripNodeTypes(nodesOf(doc), TEXT_ONLY_DROP_TYPES) : doc
+  const result = serializeMarkdown(source)
   const fileName = withExtension(settings.fileName, 'md')
-  downloadText(markdown, fileName, 'text/markdown;charset=utf-8')
-  return { fileName, markdown, scope }
+  const finish = markdown => {
+    if (typeof settings.shouldDownload === 'function' && !settings.shouldDownload()) return null
+    downloadText(markdown, fileName, 'text/markdown;charset=utf-8')
+    return { fileName, markdown, scope }
+  }
+  if (typeof settings.authorizeDownload === 'function') {
+    return Promise.resolve(result).then(async markdown => {
+      await settings.authorizeDownload()
+      return finish(markdown)
+    })
+  }
+  return result && typeof result.then === 'function' ? result.then(finish) : finish(result)
 }
 
 /**
@@ -195,28 +233,34 @@ export function exportMarkdown(doc, options) {
  * @param {string} [options.fileName] 不含扩展名的文件名
  * @param {string} [options.title] 写入 docx 文档属性的标题
  * @param {object} [options.images] src → 字节；不传时自动 `collectImages`
- * @param {string} [options.scope] contentOnly 或 withComments；后者必须提供 comments 数组
- * @param {Function} [options.shouldDownload] 打包后同步复查；必须返回 true 才允许下载
- * @returns {Promise<{ fileName: string, blob: Blob, failedImages: string[], scope: string }>}
+ * @param {string} [options.scope] 内容范围；withComments 必须传实际 comments 并构建附录/原生评论。
+ * @param {Function} [options.isCurrent] Optional final UI-context guard before download.
+ * @returns {Promise<{ fileName: string, blob: Blob, failedImages: string[], scope: string, warnings: string[] }>}
  */
 export async function exportDocx(doc, options) {
   const settings = options || {}
   const scope = typeof settings.scope === 'string' ? settings.scope : ''
+  if (scope === 'withComments' && !Array.isArray(settings.comments)) throw new Error('未提供实际评论，无法导出正文及评论')
+  const current = () => (typeof settings.isCurrent !== 'function' || !!settings.isCurrent())
+    && (typeof settings.shouldDownload !== 'function' || !!settings.shouldDownload())
+  const assertCurrent = () => {
+    if (!current()) throw new Error('导出条件已改变，已取消下载')
+  }
+  assertCurrent()
   const fileName = withExtension(settings.fileName, 'docx')
-  const comments = scope === 'withComments' ? normalizeExportComments(settings.comments) : []
-  // Work on a JSON snapshot so cropping and semantic fallbacks never change the editor.
-  const source = normalizeExportDocument(doc, { format: 'word' })
+  const input = typeof doc?.toJSON === 'function' ? doc.toJSON() : doc
+  const blocks = Array.isArray(input) ? input.map(node => typeof node?.toJSON === 'function' ? node.toJSON() : node) : input
+  const source = { type: 'doc', content: nodesOf(blocks) }
   let images = settings.images
   let failedImages = []
   if (!images) {
-    const collected = await collectImages(source, settings)
+    const collected = await collectImages(source, { network: settings.network, isCurrent: current })
     images = collected.images
     failedImages = collected.failed
   }
-  images = await prepareImageCrops(source, images, failedImages)
+  assertCurrent()
+  images = await prepareWordCrops(source, images, failedImages, assertCurrent)
   const report = {}
-  const { prepareWordDiagrams } = await import(/* webpackChunkName: "office-visuals" */ './docx-visuals.js')
-  images = await prepareWordDiagrams(source, images, settings, report)
   // webpackChunkName 必须是 **"office"**：`utils/importExport.js` 里那条 `await import('docx')`
   // 已经占了这个名字，Rollup 的 office feature target 也按这个名字把 docx 收成一个
   // 按需区块。这里不标（或标别的名字）webpack 会另开一个自动命名的 async chunk 装 docx，
@@ -227,31 +271,14 @@ export async function exportDocx(doc, options) {
   // 宿主加载 lark-doc/features/office.js（自带 buildDocx）后恢复 rich Word 导出。
   const { buildDocx } = await loadFeature('office.buildDocx', () =>
     import(/* webpackChunkName: "office" */ './docx.js'))
-  const blob = await buildDocx(source, { images, title: settings.title || settings.fileName, comments, report })
-  if (typeof settings.shouldDownload === 'function' && settings.shouldDownload() !== true) {
-    throw new Error('导出已取消：文档、权限或导出条件已改变，请重新导出')
-  }
-  downloadBlob(blob, fileName)
-  const warnings = [report.mathFallbacks ? `${report.mathFallbacks} 个公式以源码保留` : '', report.chartFallbacks ? `${report.chartFallbacks} 个图表以源码保留` : ''].filter(Boolean)
-  return { fileName, blob, failedImages, scope, warnings }
-}
-
-/**
- * 导出 PDF（浏览器打印）。
- *
- * 文件名不在这里处理：打印出的 PDF 由用户在系统打印框里命名。
- *
- * @param {HTMLElement} [rootEl]
- * @param {object} [options]
- * @param {string} [options.title] 临时页眉标题
- * @param {string} [options.scope] contentOnly 或 withComments；后者必须提供 comments 数组
- * @param {Function} [options.onPrinted]
- * @returns {{ ok: boolean, reason?: string, cleanup?: Function, scope: string }}
- */
-export function exportPdf(rootEl, options) {
-  const settings = options || {}
-  const scope = typeof settings.scope === 'string' ? settings.scope : ''
+  assertCurrent()
   const comments = scope === 'withComments' ? normalizeExportComments(settings.comments) : []
-  const result = printDocument(rootEl, { title: settings.title, onPrinted: settings.onPrinted, comments, shouldPrint: settings.shouldPrint })
-  return { ...result, scope }
+  const blob = await buildDocx(withCommentAppendix(source, comments), { images, title: settings.title || settings.fileName, comments, report, shouldDownload: current })
+  if (typeof settings.authorizeDownload === 'function') await settings.authorizeDownload()
+  assertCurrent()
+  downloadBlob(blob, fileName)
+  const warnings = []
+  if (report.mathFallbacks) warnings.push(`${report.mathFallbacks} 个公式以源码保留`)
+  if (report.chartFallbacks) warnings.push(`${report.chartFallbacks} 个图表以源码保留`)
+  return { fileName, blob, failedImages, scope, warnings }
 }

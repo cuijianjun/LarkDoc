@@ -207,7 +207,7 @@ for (const { path: file } of packed.files) {
   const output = fs.readFileSync(path.join(stage, file))
   if (source.equals(output)) continue
   const change = rewrites.get(file)
-  if (!/^dist\/lark-doc(?:(?:-[^/]+)?\.common|-collab\.esm)\.js$/.test(file) ||
+  if (!/^dist\/lark-doc(?:(?:-[^/]+)?\.common|-collab(?:-anchors)?\.esm)\.js$/.test(file) ||
       change?.originalSHA256 !== digest(source, 'sha256') || change.sha256 !== digest(output, 'sha256')) throw Error('SDK payload changed during packaging: ' + file)
 }
 checkSource()

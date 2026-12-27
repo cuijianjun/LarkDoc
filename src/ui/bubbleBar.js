@@ -1,17 +1,13 @@
+import { replaceChildren } from '../utils/replaceChildren'
 /**
  * 划词浮动工具条 —— 原生 DOM 版（阶段 5 批次 1 的落地件）。
  *
- * 与已删除的 `editor/BubbleBar.vue` 是同一份界面的两套渲染。这里逐段复刻它的
- * DOM、类名、属性与事件顺序，因为下面这些都被断言锁住了
- * （`scripts/verify-browser-bubble.js`，44 条）：
+ * 原生 DOM 版选区浮层。桌面项顺序和飞书页面的实际工具栏一致：
  *
- *   AI | divider | 标题级别(+下拉) | 缩进对齐(+下拉) | divider |
- *   加粗 删除线 斜体 下划线 行内代码 高亮 取色caret | divider | 复制
+ *   飞书桌面将代码和分享收进更多，给高亮、分栏和缩进留位。默认档维持原顺序。
  *
  * 三条必须守住的规矩：
- * 1. **结构即契约**。`bubbleSegments()` 直接读 `.lark-doc-bubble` 的 `children`，
- *    条件段（AI / 标题 / 高亮）在关闭特性时必须**真的不在 DOM 里**（等价 `v-if`），
- *    不能只 `hidden` 或 `display:none` —— 否则段序断言会多出几项。
+ * 1. **能力驱动**。按钮只在其功能已接入时呈现；搜索和翻译还会按当前权限/服务置灰。
  * 2. **一次建好，之后只改属性**。菜单开合只做 insert/remove，不重建节点：
  *    重建会丢焦点、让 160ms 悬停延时链断开、并让 caret 的 `flex: 0 0 12px` 抖动。
  * 3. **同步定位**。原生 DOM 插进去就能量，`placeMenu()` 立刻拿到真实宽高，
@@ -21,16 +17,14 @@
  * 算好（当前块的对齐/缩进/标题级别、各项 disabled 与 tooltip）。
  */
 
-import { iconNode, setIcon } from './icon'
+import { iconNode } from './icon'
 import { createHeadingMenu } from './headingMenu'
-import { placeMenu } from './menuLayout'
+import { editorCommentRailEdge, MENU_MARGIN, placeMenu } from './menuLayout'
+import { configSignature } from './bubbleConfig'
 import { bindHoverTips } from './hoverTips'
 
 /** 对齐四项的顺序（与飞书一致：左 → 居中 → 右 → 两端）。 */
 const ALIGN_ORDER = ['left', 'center', 'right', 'justify']
-
-/** 「正文」缺省文案：与旧模板 `{{ ed.bubbleHeadingValue() }}` 的输出一致。 */
-const HEADING_FALLBACK = '正文'
 
 /** `bubbleSafeTop()` 没给值时退回视口边距（与该方法的缺省返回一致）。 */
 const DEFAULT_SAFE_TOP = 8
@@ -43,36 +37,43 @@ const DEFAULT_SAFE_TOP = 8
  */
 export function createBubbleBar(host, options = {}) {
   const { handlers = {} } = options
-  const call = (name, ...args) => { const fn = handlers[name]; if (fn) fn(...args) }
+  let destroyed = false, mobileMore = false, moreOpen = false, activeConfig = options.config || {}
+  const call = (name, ...args) => {
+    if (destroyed || (name.startsWith('on') && !el.isConnected)) return
+    const fn = handlers[name]; if (fn) return fn(...args)
+  }
   const safeTop = () => {
     const value = call('safeTop')
     return typeof value === 'number' && isFinite(value) ? value : DEFAULT_SAFE_TOP
   }
+  const commentRailEdge = () => activeConfig.mobile ? undefined : editorCommentRailEdge(host.closest('.lark-doc'))
+  const placeBubbleMenu = (menu, trigger) => placeMenu(menu, trigger, safeTop(), { rightBoundary: commentRailEdge() })
 
   // ——————————————————— 根节点 ———————————————————
   const el = document.createElement('div')
   el.className = 'lark-doc-bubble'
+  const count = document.createElement('span')
+  count.className = 'lark-doc-bubble-count'
   el.setAttribute('role', 'toolbar')
   el.setAttribute('aria-label', '划词工具栏')
   // 等价旧模板根节点的 `@mousedown.prevent`：点气泡条（含内边距）不许把选区点塌。
   el.addEventListener('mousedown', (event) => event.preventDefault())
+  el.addEventListener('pointerdown', event => {
+    if (activeConfig.mobile && event.pointerType === 'touch' && event.target.closest('button')) event.preventDefault()
+  })
 
   // ——————————————————— ① AI ———————————————————
   const aiButton = document.createElement('button')
   aiButton.type = 'button'
   aiButton.className = 'lark-doc-bubble-ai'
-  aiButton.setAttribute('aria-label', '问问AI')
-  aiButton.appendChild(iconNode('block-quote', 16))
+  aiButton.setAttribute('aria-label', '问问豆包')
+  const doubaoIcon = iconNode('selection-ask-doubao', 18, 'lark-doc-bubble-doubao-icon')
+  doubaoIcon.style.setProperty('--text-title', 'currentColor')
+  aiButton.appendChild(doubaoIcon)
   const aiLabel = document.createElement('span')
-  aiLabel.textContent = '问问AI'
+  aiLabel.textContent = '问问豆包'
   aiButton.appendChild(aiLabel)
   aiButton.addEventListener('click', () => call('onAi'))
-
-  const translateButton = document.createElement('button')
-  translateButton.type = 'button'
-  translateButton.setAttribute('aria-label', '翻译选中文字')
-  translateButton.appendChild(iconNode('translate', 16))
-  translateButton.addEventListener('click', () => call('onTranslate'))
 
   const aiDivider = createDivider()
 
@@ -84,7 +85,7 @@ export function createBubbleBar(host, options = {}) {
   const headingTrigger = document.createElement('button')
   headingTrigger.type = 'button'
   headingTrigger.className = 'lark-doc-bubble-heading-trigger'
-  headingTrigger.setAttribute('aria-label', '标题级别')
+  headingTrigger.setAttribute('aria-label', '文本样式')
   headingTrigger.setAttribute('aria-haspopup', 'menu')
   headingTrigger.setAttribute('aria-expanded', 'false')
   // 飞书口径：悬停 / 聚焦 / 点击三个入口都展开，无需二次点击。
@@ -92,17 +93,19 @@ export function createBubbleBar(host, options = {}) {
   headingTrigger.addEventListener('focus', () => call('onHeadingOpen'))
   headingTrigger.addEventListener('click', (event) => { event.preventDefault(); call('onHeadingOpen') })
 
-  const headingValue = document.createElement('span')
-  headingValue.setAttribute('aria-hidden', 'true')
-  headingValue.textContent = HEADING_FALLBACK
-  headingTrigger.appendChild(headingValue)
+  const headingIcon = iconNode('selection-text', 18)
+  const headingLabel = document.createElement('span')
+  headingTrigger.appendChild(headingIcon)
   headingTrigger.appendChild(iconNode('chevronDown', 12, 'lark-doc-bubble-caret lark-doc-caret'))
   headingWrap.appendChild(headingTrigger)
 
   // 与顶部工具栏**共用同一份菜单实现**（`createHeadingMenu`），观感不会再分叉。
   const headingMenu = createHeadingMenu({
     ariaLabel: '划词标题级别',
-    onChoose: (level) => call('onHeadingChoose', level),
+    onChoose: level => call('onHeadingChoose', level),
+    canChoose: level => call('canChooseHeading', level),
+    onStyle: id => call('onStyle', id),
+    onResize: () => placeBubbleMenu(headingMenu.el, headingTrigger),
     onKeepOpen: () => call('onCancelHoverClose'),
     onScheduleClose: () => call('onHeadingLeave'),
   })
@@ -122,8 +125,7 @@ export function createBubbleBar(host, options = {}) {
   alignTrigger.addEventListener('focus', () => call('onAlignOpen'))
   alignTrigger.addEventListener('click', (event) => { event.preventDefault(); call('onAlignOpen') })
 
-  // 图标随当前块的 textAlign 变（原地换 innerHTML，不重建节点）。
-  const alignIcon = iconNode('align-left', 16)
+  const alignIcon = iconNode('selection-align', 18)
   alignTrigger.appendChild(alignIcon)
   alignTrigger.appendChild(iconNode('chevronDown', 12, 'lark-doc-bubble-caret lark-doc-caret'))
   alignWrap.appendChild(alignTrigger)
@@ -199,35 +201,206 @@ export function createBubbleBar(host, options = {}) {
   let markSignature = ''
   let markRows = []
 
-  // ——————————————————— ⑤ 取色 ———————————————————
+  // ——————————————————— ⑤ 颜色 ———————————————————
   const paletteButton = document.createElement('button')
   paletteButton.type = 'button'
   paletteButton.className = 'lark-doc-bubble-caret-button lark-doc-color'
-  paletteButton.setAttribute('aria-label', '选择高亮颜色')
+  paletteButton.setAttribute('aria-label', '选择文字颜色')
   paletteButton.setAttribute('aria-haspopup', 'menu')
   paletteButton.setAttribute('aria-expanded', 'false')
   const colorLetter = document.createElement('span')
   colorLetter.className = 'lark-doc-color-letter'
-  colorLetter.appendChild(iconNode('text-color', 18, 'lark-doc-color-icon'))
+  colorLetter.appendChild(iconNode('selection-font-color', 18, 'lark-doc-color-icon'))
   paletteButton.appendChild(colorLetter)
   paletteButton.appendChild(iconNode('chevronDown', 12, 'lark-doc-caret lark-doc-color-arrow'))
-  paletteButton.addEventListener('mouseenter', (event) => call('onPaletteEnter', event))
-  paletteButton.addEventListener('mouseleave', () => call('onPaletteLeave'))
-  paletteButton.addEventListener('click', (event) => { event.preventDefault(); call('onPalette', event) })
+  const overPaletteArrow = (event) => paletteButton.getBoundingClientRect().right - event.clientX <= 20
+  let paletteArrowHovered = false
+  function hoverPalette(event) {
+    const overArrow = overPaletteArrow(event)
+    if (paletteArrowHovered === overArrow) return
+    paletteArrowHovered = overArrow
+    if (overArrow) call('onPaletteEnter', event)
+    else call('onPaletteLeave')
+  }
+  paletteButton.addEventListener('mouseenter', hoverPalette)
+  paletteButton.addEventListener('mousemove', hoverPalette)
+  paletteButton.addEventListener('mouseleave', () => { paletteArrowHovered = false; call('onPaletteLeave') })
+  paletteButton.addEventListener('click', (event) => {
+    event.preventDefault()
+    if (event.detail === 0 || overPaletteArrow(event) || !call('onApplyBackground')) call('onPalette', event)
+  })
+
+  const highlight = document.createElement('button')
+  highlight.type = 'button'
+  highlight.setAttribute('aria-label', '高亮')
+  highlight.appendChild(iconNode('mark-highlight', 18))
+  highlight.addEventListener('click', () => call('onToggleMark', 'highlight'))
+  const indent = document.createElement('button')
+  indent.type = 'button'
+  indent.setAttribute('aria-label', '增加缩进')
+  indent.appendChild(iconNode('indent-inc', 18))
+  indent.addEventListener('click', () => call('onIndent'))
 
   const tailDivider = createDivider()
+  const headingDivider = createDivider()
 
-  // ——————————————————— ⑥ 复制 ———————————————————
-  const copyButton = document.createElement('button')
-  copyButton.type = 'button'
-  copyButton.setAttribute('aria-label', '复制选中文字')
-  copyButton.addEventListener('click', () => call('onCopy'))
-  copyButton.appendChild(iconNode('copy', 16))
+  // ——————————————————— ⑥ 选区操作 ———————————————————
+  const linkButton = document.createElement('button')
+  linkButton.type = 'button'
+  linkButton.setAttribute('aria-label', '插入链接')
+  linkButton.addEventListener('click', () => call('onLink'))
+  linkButton.appendChild(iconNode('selection-link', 18))
+  const moreTrigger = document.createElement('button')
+  moreTrigger.type = 'button'
+  moreTrigger.className = 'lark-doc-bubble-more-trigger'
+  moreTrigger.setAttribute('aria-label', '更多')
+  moreTrigger.setAttribute('aria-haspopup', 'menu')
+  moreTrigger.setAttribute('aria-expanded', 'false')
+  moreTrigger.appendChild(iconNode('selection-more', 18))
+  const columnsTrigger = document.createElement('button')
+  columnsTrigger.type = 'button'
+  columnsTrigger.setAttribute('aria-label', '分栏')
+  columnsTrigger.setAttribute('aria-haspopup', 'menu')
+  columnsTrigger.setAttribute('aria-expanded', 'false')
+  columnsTrigger.appendChild(iconNode('insert-columns', 18))
+  let popupTrigger = moreTrigger
+  for (const trigger of [moreTrigger, columnsTrigger]) {
+    trigger.addEventListener('click', event => {
+      if (moreOpen && trigger === popupTrigger) closeMoreMenu()
+      else openMoreMenu(trigger, trigger === columnsTrigger && event.detail === 0)
+    })
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' && !moreOpen) { event.preventDefault(); openMoreMenu(trigger, true) }
+    })
+  }
+  const moreMenu = document.createElement('div')
+  moreMenu.className = 'lark-doc-bubble-more-menu'
+  moreMenu.setAttribute('role', 'menu')
+  moreMenu.setAttribute('aria-label', '选区更多操作')
+  moreMenu.addEventListener('mousedown', (event) => event.preventDefault())
+  let moreCurrent
+  const moreItems = [
+    { label: '复制块链接', icon: 'selection-link', capability: 'canCopyAnchor', reason: '请选择可复制的单个块', handler: 'onCopyAnchor', feishu: true },
+    { label: '翻译', icon: 'menu-translate', capability: 'canTranslate', reason: '当前未启用翻译服务', handler: 'onTranslate' },
+    { label: '飞书内搜索', icon: 'search', capability: 'canWorkspaceSearch', reason: '当前文档库搜索不可用', handler: 'onWorkspaceSearch' },
+    { label: '行内代码', icon: 'selection-code', capability: 'canCode', handler: 'onInlineCode', optional: true },
+    { label: '分享选中文字', icon: 'selection-share', capability: 'canShare', handler: 'onShare', optional: true },
+  ].map((item) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.setAttribute('role', 'menuitem')
+    button.addEventListener('mousedown', (event) => event.preventDefault())
+    button.addEventListener('click', () => {
+      if (button.disabled || !button.isConnected) return
+      const current = !moreCurrent || moreCurrent()
+      closeMoreMenu()
+      if (current) call(item.handler, moreTrigger)
+    })
+    button.appendChild(iconNode(item.icon, 16))
+    const label = document.createElement('span')
+    label.textContent = item.label
+    button.appendChild(label)
+    return { ...item, button }
+  })
+  const shareButton = document.createElement('button')
+  shareButton.type = 'button'
+  shareButton.setAttribute('aria-label', '分享选中文字')
+  shareButton.addEventListener('click', () => call('onShare'))
+  shareButton.appendChild(iconNode('selection-share', 18))
   const commentButton = document.createElement('button')
   commentButton.type = 'button'
   commentButton.setAttribute('aria-label', '添加评论')
-  commentButton.appendChild(iconNode('mode-comment', 16))
+  commentButton.appendChild(iconNode('selection-comment', 18))
   commentButton.addEventListener('click', () => call('onComment'))
+
+  function updateMoreItems(config = {}) {
+    moreItems.forEach((item) => {
+      const enabled = config[item.capability] === true
+      item.button.disabled = !enabled
+      item.button.title = enabled ? item.label : item.reason
+      item.button.setAttribute('aria-disabled', String(!enabled))
+    })
+  }
+
+  function onMoreOutsidePointer(event) {
+    const target = event.composedPath?.()[0] || event.target
+    if (!moreOpen || moreMenu.contains(target) || popupTrigger.contains(target)) return
+    closeMoreMenu()
+  }
+
+  function onMoreViewportChange() {
+    if (moreOpen) placeBubbleMenu(moreMenu, popupTrigger)
+  }
+
+  function onMoreKeydown(event) {
+    if (!moreOpen || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMoreMenu(true)
+      return
+    }
+    const enabledItems = [...moreMenu.querySelectorAll('button:not(:disabled)')]
+    if (!enabledItems.length) return
+    const current = enabledItems.indexOf(el.ownerDocument.activeElement)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? enabledItems.length - 1
+        : (current + (event.key === 'ArrowDown' ? 1 : -1) + enabledItems.length) % enabledItems.length
+      enabledItems[next].focus()
+    } else if (event.key === 'Tab') {
+      closeMoreMenu()
+    }
+  }
+
+  function openMoreMenu(trigger, focusFirst) {
+    if (destroyed || !trigger.isConnected) return
+    closeMoreMenu()
+    popupTrigger = trigger
+    const columns = trigger === columnsTrigger
+    moreMenu.setAttribute('aria-label', columns ? '选择栏数' : '选区更多操作')
+    if (columns) {
+      const choose = call('onColumns')
+      replaceChildren(moreMenu, ...activeConfig.columns.map(count => {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.setAttribute('role', 'menuitem')
+        button.textContent = count + '栏'
+        button.addEventListener('click', () => {
+          if (!button.isConnected) return
+          closeMoreMenu()
+          choose?.(count)
+        })
+        return button
+      }))
+    } else {
+      moreCurrent = activeConfig.feishu && call('onMoreGuard')
+      const items = moreItems.filter(item => item.optional ? activeConfig.feishu && activeConfig[item.capability] : !item.feishu || activeConfig.feishu)
+      replaceChildren(moreMenu, ...items.map(item => item.button))
+    }
+    moreOpen = true
+    trigger.setAttribute('aria-expanded', 'true')
+    el.appendChild(moreMenu)
+    placeBubbleMenu(moreMenu, trigger)
+    el.ownerDocument.addEventListener('pointerdown', onMoreOutsidePointer, true)
+    el.ownerDocument.addEventListener('keydown', onMoreKeydown, true)
+    el.ownerDocument.addEventListener('scroll', onMoreViewportChange, true)
+    el.ownerDocument.defaultView?.addEventListener('resize', onMoreViewportChange)
+    if (focusFirst) moreMenu.querySelector('button:not(:disabled)')?.focus({ preventScroll: true })
+  }
+
+  function closeMoreMenu(restoreFocus = false) {
+    if (!moreOpen && !moreMenu.parentNode) return
+    moreOpen = false
+    moreCurrent = null
+    popupTrigger.setAttribute('aria-expanded', 'false')
+    el.ownerDocument.removeEventListener('pointerdown', onMoreOutsidePointer, true)
+    el.ownerDocument.removeEventListener('keydown', onMoreKeydown, true)
+    el.ownerDocument.removeEventListener('scroll', onMoreViewportChange, true)
+    el.ownerDocument.defaultView?.removeEventListener('resize', onMoreViewportChange)
+    moreMenu.remove()
+    if (restoreFocus && popupTrigger.isConnected) popupTrigger.focus({ preventScroll: true })
+  }
 
   function createDivider() {
     const span = document.createElement('span')
@@ -238,40 +411,117 @@ export function createBubbleBar(host, options = {}) {
 
   /**
    * 按特性快照拼装整条气泡条。
-   * 只在创建时与**签名变化时**调用。
+   * 只在创建时与**签名变化时**调用：拼出来的 `children` 就是断言里那 14 项。
    */
   function build(config) {
-    const { ai, translation, blockStyle, marks = [], highlightAllowed } = config || {}
+    const { ai, blockStyle, marks = [], highlightAllowed } = config || {}
+    activeConfig = config || {}
+    paletteArrowHovered = false
+    closeMoreMenu()
     el.textContent = ''
+    el.classList.toggle('is-mobile-selection', !!config?.mobile)
+    el.classList.toggle('is-readonly-comment-selection', !config?.mobile && config?.readonly === true && config?.canComment === true)
+    if (config?.mobile) { buildMobile(config); return }
+    if (config?.readonly) {
+      markRows = []
+      if (config.canComment) {
+        commentButton.disabled = false
+        commentButton.title = '添加评论'
+        commentButton.setAttribute('aria-disabled', 'false')
+        el.appendChild(commentButton)
+      }
+      return
+    }
+    if (config?.columnOnly) {
+      markRows = []
+      if (blockStyle) el.appendChild(headingWrap)
+      return
+    }
     if (ai) {
       el.appendChild(aiButton)
-      if (translation !== false) el.appendChild(translateButton)
       el.appendChild(aiDivider)
     }
-    if (blockStyle) el.appendChild(headingWrap)
-    el.appendChild(alignWrap)
-    el.appendChild(midDivider)
+    if (blockStyle) {
+      el.appendChild(headingWrap)
+      el.appendChild(headingDivider)
+    }
+    const justify = alignRows.find(row => row.id === 'justify').button
+    if (config?.feishu) justify.remove()
+    else if (!justify.parentNode) alignMenu.insertBefore(justify, separator)
+    if (!config?.feishu || blockStyle) {
+      el.appendChild(alignWrap)
+      el.appendChild(midDivider)
+    }
 
-    markRows = marks.map((item) => {
+    const directMarks = config?.feishu ? marks.filter(item => item.id !== 'code') : marks
+    markRows = directMarks.map((item) => {
       const button = document.createElement('button')
       button.type = 'button'
       button.setAttribute('aria-label', item.label)
       button.setAttribute('aria-pressed', 'false')
       button.addEventListener('click', () => call('onToggleMark', item.id))
-      button.appendChild(iconNode(item.icon, 16))
+      const icon = {
+        bold: 'selection-bold', strike: 'selection-strike', italic: 'selection-italic',
+        underline: 'selection-underline', code: 'selection-code',
+      }[item.id] || item.icon
+      button.appendChild(iconNode(icon, 18))
+      if (item.id === 'code' && config.canLink) el.appendChild(linkButton)
       el.appendChild(button)
       return { id: item.id, button }
     })
+    if (config.canLink && !directMarks.some((item) => item.id === 'code')) el.appendChild(linkButton)
 
-    if (highlightAllowed) el.appendChild(paletteButton)
+    if (highlightAllowed) {
+      if (config.feishu) el.appendChild(highlight)
+      el.appendChild(paletteButton)
+    }
+    if (config?.columns?.length) el.appendChild(columnsTrigger)
+    if (config?.feishu && blockStyle) el.appendChild(indent)
     el.appendChild(tailDivider)
-    el.appendChild(copyButton)
-    if (config.comment) el.appendChild(commentButton)
+    el.appendChild(moreTrigger)
+    if (!config.feishu && config.canShare) el.appendChild(shareButton)
+    if (config.comment) {
+      commentButton.disabled = config.canComment !== true
+      commentButton.title = commentButton.disabled ? '当前没有添加评论的权限' : '添加评论'
+      commentButton.setAttribute('aria-disabled', String(commentButton.disabled))
+      el.appendChild(commentButton)
+    }
+    for (const button of el.querySelectorAll(':scope > button')) button.toggleAttribute('data-tooltip-none', !!config?.feishu)
+    if (config?.feishu) commentButton.removeAttribute('title')
+    updateMoreItems(config)
   }
 
-  const configSignature = (config) => {
-    const { ai, translation, blockStyle, marks = [], highlightAllowed } = config || {}
-    return `${ai ? 1 : 0}|${translation !== false ? 1 : 0}|${blockStyle ? 1 : 0}|${highlightAllowed ? 1 : 0}|${config?.comment ? 1 : 0}|${marks.map((item) => item.id).join(',')}`
+  function mobileButton(label, aria, handler, allowed = true, reason = '') {
+    const button = document.createElement('button')
+    button.type = 'button'; button.textContent = label; button.setAttribute('aria-label', aria)
+    button.disabled = !allowed; button.title = reason || aria
+    button.addEventListener('click', () => {
+      if (destroyed || button.disabled || !button.isConnected || !el.contains(button)) return
+      if (typeof handler === 'function') handler()
+      else call(handler)
+    })
+    el.appendChild(button)
+    return button
+  }
+
+  function buildMobile(config) {
+    markRows = []
+    if (mobileMore) {
+      mobileButton('飞书内搜索', '飞书内搜索', null, false, '未配置应用内搜索服务')
+      mobileButton('网页搜索', '网页搜索', null, false, '未配置网页搜索服务')
+      mobileButton('复制选区链接', '复制选区链接', null, false, '当前文档未提供选区链接服务')
+      mobileButton('全选', '全选正文', 'onSelectAll')
+      mobileButton('‹', '返回选区操作', () => { mobileMore = false; build(activeConfig) })
+      return
+    }
+    if (config.readonly && config.ai) mobileButton('问问豆包', '问问豆包', 'onAi', config.canAi === true,
+      config.aiUnavailableReason || '当前文档未配置只读问答服务')
+    if (!config.readonly) mobileButton('剪切', '剪切选中文字', 'onCut', config.canCopy !== false)
+    mobileButton('复制', '复制选中文字', 'onCopy', config.canCopy !== false)
+    mobileButton('评论', '添加评论', 'onComment', config.canComment === true)
+    mobileButton('分享', '分享选中文字', 'onShare', config.canShare === true)
+    mobileButton('翻译', '翻译选中文字', 'onTranslate', config.canCopy !== false && config.canTranslate !== false)
+    mobileButton('⋮', '更多选区操作', () => { mobileMore = true; build(activeConfig) })
   }
 
   // ——————————————————— 菜单开合 ———————————————————
@@ -279,14 +529,14 @@ export function createBubbleBar(host, options = {}) {
   let alignOpen = false
 
   /** 无条件对账（不靠布尔短路）：`build()` 清过 children，重建后必须能重新挂回来。 */
-  function reconcileHeading(open, level) {
+  function reconcileHeading(open, level, styles) {
     headingOpen = !!open
     if (headingOpen) {
       if (headingMenu.el.parentNode !== headingWrap) headingWrap.appendChild(headingMenu.el)
-      headingMenu.update(level)
-      placeMenu(headingMenu.el, headingTrigger, safeTop())
+      headingMenu.update(level, styles)
+      placeBubbleMenu(headingMenu.el, headingTrigger)
     } else if (headingMenu.el.parentNode) {
-      headingMenu.el.parentNode.removeChild(headingMenu.el)
+      headingMenu.destroy()
     }
   }
 
@@ -294,7 +544,7 @@ export function createBubbleBar(host, options = {}) {
     alignOpen = !!open
     if (alignOpen) {
       if (alignMenu.parentNode !== alignWrap) alignWrap.appendChild(alignMenu)
-      placeMenu(alignMenu, alignTrigger, safeTop())
+      placeBubbleMenu(alignMenu, alignTrigger)
     } else if (alignMenu.parentNode) {
       alignMenu.parentNode.removeChild(alignMenu)
     }
@@ -318,22 +568,47 @@ export function createBubbleBar(host, options = {}) {
    * @param {boolean} state.canDecrease
    * @param {string} state.decreaseTooltip
    * @param {Array<{id:string,active:boolean}>} state.marks
+   * @param {boolean} state.highlightActive
    */
+  let focusedColumn
+  function markColumn(column, line) {
+    if (focusedColumn && (focusedColumn !== column || !line)) {
+      focusedColumn.removeAttribute('data-column-focus')
+      focusedColumn.style.removeProperty('--column-focus-top')
+      focusedColumn.style.removeProperty('--column-focus-height')
+    }
+    focusedColumn = column && line ? column : null
+    if (!focusedColumn) return
+    column.dataset.columnFocus = 'empty'
+    column.style.setProperty('--column-focus-top', line.offsetTop + 'px')
+    column.style.setProperty('--column-focus-height', line.offsetHeight + 'px')
+  }
+
   function update(state) {
-    const headingText = state.headingValue || HEADING_FALLBACK
-    if (headingValue.textContent !== headingText) headingValue.textContent = headingText
+    if (destroyed) return
+    markColumn(activeConfig.columnOnly && !activeConfig.readonly ? state.column : null, state.emptyLine)
+    if (!activeConfig.mobile && state.selectionCount > 0) {
+      count.textContent = `${state.selectionCount}字`
+      if (!count.parentNode) el.appendChild(count)
+    } else count.remove()
     if (!el.parentNode) host.appendChild(el)
-    const { width, height } = el.getBoundingClientRect()
     const win = el.ownerDocument.defaultView
     const viewportWidth = el.ownerDocument.documentElement.clientWidth || win.innerWidth
-    const rightLimit = viewportWidth - width - 8
-    const bottomLimit = Math.max(8, win.innerHeight - height - 8)
+    const railEdge = commentRailEdge()
+    const rightEdge = Math.min(viewportWidth, railEdge ?? viewportWidth)
+    el.style.maxWidth = railEdge == null ? '' : `${Math.max(0, rightEdge - 2 * MENU_MARGIN)}px`
+    const { width, height } = el.getBoundingClientRect()
+    const rightLimit = rightEdge - width - MENU_MARGIN
+    const badgeHeight = count.parentNode ? 18 : 0
+    const accessory = activeConfig.mobile && host.closest('.lark-doc')?.querySelector('.lark-doc-toolbar.is-mobile-accessory')
+    const bottom = accessory ? Math.min(win.innerHeight, accessory.getBoundingClientRect().top || win.innerHeight) : win.innerHeight
+    const bottomLimit = Math.max(8, bottom - height - badgeHeight - 8)
     const topLimit = Math.min(safeTop(), bottomLimit)
     const above = state.above - height - 8
     const top = Number.isFinite(above) && Number.isFinite(state.below)
       ? (above >= topLimit ? above : state.below + 8)
       : state.top
-    el.style.left = `${Math.max(8, Math.min(state.left, rightLimit))}px`
+    el.style.left = `${Math.max(MENU_MARGIN, Math.min(state.left, rightLimit))}px`
     el.style.top = `${Math.max(topLimit, Math.min(top, bottomLimit))}px`
     paletteButton.setAttribute('aria-expanded', String(!!state.paletteOpen))
     if (state.textStyle) {
@@ -341,12 +616,22 @@ export function createBubbleBar(host, options = {}) {
       colorLetter.style.background = `linear-gradient(transparent 52%, ${state.textStyle.backgroundColor} 52%)`
     }
 
+    highlight.hidden = !!state.empty
+    highlight.style.display = state.empty ? 'none' : ''
+    highlight.disabled = !!state.empty
+    highlight.setAttribute('aria-pressed', String(!!state.highlightActive))
+    indent.disabled = !state.canIncrease
+
     // ② 标题级别
+    const showLevel = activeConfig.feishu && !state.empty && state.headingLevel
+    headingLabel.textContent = showLevel ? 'H' + state.headingLevel : ''
+    const label = showLevel ? headingLabel : headingIcon
+    if (headingTrigger.firstChild !== label) headingTrigger.firstChild.replaceWith(label)
     headingTrigger.setAttribute('aria-expanded', state.headingOpen ? 'true' : 'false')
-    if (headingWrap.parentNode) reconcileHeading(state.headingOpen, state.headingLevel)
+    if (activeConfig.mobile) { reconcileHeading(false, null); reconcileAlign(false); return }
+    if (headingWrap.parentNode) reconcileHeading(state.headingOpen, state.headingLevel, state.styles)
 
     // ③ 缩进和对齐
-    setIcon(alignIcon, `align-${state.alignValue || 'left'}`)
     alignTrigger.setAttribute('aria-expanded', state.alignOpen ? 'true' : 'false')
     const items = state.alignItems || []
     alignRows.forEach((row, index) => {
@@ -372,6 +657,9 @@ export function createBubbleBar(host, options = {}) {
       const item = markStates.find((entry) => entry.id === row.id)
       row.button.setAttribute('aria-pressed', item && item.active ? 'true' : 'false')
     })
+
+    // ⑤ 文字颜色
+    paletteButton.setAttribute('aria-pressed', state.highlightActive ? 'true' : 'false')
   }
 
   function applyIndentRow(row, disabled, tooltip) {
@@ -383,7 +671,10 @@ export function createBubbleBar(host, options = {}) {
 
   /** 便宜的隐藏路径：不在文档里就等于 `v-if=false`（断言靠「查不到节点」判显隐）。 */
   function hide() {
-    tips.hide()
+    markColumn(null)
+    paletteArrowHovered = false
+    closeMoreMenu()
+    if (mobileMore) { mobileMore = false; build(activeConfig) }
     reconcileHeading(false, null)
     reconcileAlign(false)
     if (el.parentNode) el.parentNode.removeChild(el)
@@ -394,7 +685,7 @@ export function createBubbleBar(host, options = {}) {
   /**
    * 图标提示。绑在 `el` 上而不是逐个按钮上：`build()` 会清空 children 重建，
    * `update()` 又按签名重建行内格式按钮，委托一次就不用管重建。
-   * 纯图标（行内格式 / 复制 / 评论）出提示；带中文名的「问问AI」、
+   * 纯图标（行内格式 / 高亮 / 复制 / 评论）出提示；带中文名的「问问AI」、
    * 带 caret 的标题级别与取色、带 `aria-haspopup` 的缩进对齐，按判据自动不出。
    */
   const tips = bindHoverTips(el)
@@ -405,16 +696,23 @@ export function createBubbleBar(host, options = {}) {
     hide,
     /** @returns {boolean} 是否真的重建了（调用方据此决定要不要重排菜单） */
     setConfig(config) {
+      if (destroyed) return false
+      activeConfig = config || {}
       const signature = configSignature(config)
       if (signature === markSignature) return false
       markSignature = signature
+      mobileMore = false
       build(config)
       return true
     },
     /** 供 `LarkDocEditor.onDocumentScroll` 的滚动重排复用。 */
-    positionAlignMenu() { if (alignOpen) placeMenu(alignMenu, alignTrigger, safeTop()) },
-    positionHeadingMenu() { if (headingOpen) placeMenu(headingMenu.el, headingTrigger, safeTop()) },
+    positionAlignMenu() { if (alignOpen) placeBubbleMenu(alignMenu, alignTrigger) },
+    positionHeadingMenu() { if (headingOpen) placeBubbleMenu(headingMenu.el, headingTrigger) },
+    positionMoreMenu() { if (moreOpen) placeBubbleMenu(moreMenu, popupTrigger) },
     destroy() {
+      destroyed = true
+      markColumn(null)
+      closeMoreMenu()
       reconcileHeading(false, null)
       reconcileAlign(false)
       tips.destroy()

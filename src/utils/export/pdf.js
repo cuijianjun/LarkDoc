@@ -28,6 +28,7 @@ export const PRINT_CLASS = Object.freeze({
   root: 'lark-doc-print-root',
   /** body 上的全局打印态。 */
   body: 'lark-doc-printing',
+  ancestor: 'lark-doc-print-ancestor',
   /** 不在打印内容链上的节点（侧边栏、工具栏等）。 */
   hidden: 'lark-doc-print-hidden',
   /** 正文到 body 之间的布局容器，打印时解除定高和裁切。 */
@@ -48,23 +49,24 @@ function resolveRoot(rootEl) {
   return document.querySelector(`.${PRINT_CLASS.root}`) || document.querySelector('.lark-doc-editor')
 }
 
-/** 宿主导航、其他编辑器可能位于任意一层，只保留当前正文所在的分支。 */
-function markOutsideNodes(root) {
+/** Host controls can be siblings at any level between the editor and body. */
+function markPrintBranch(root) {
+  const hidden = [], ancestors = []
   const body = root.ownerDocument.body
-  const hidden = [], path = []
-  for (let node = root; node !== body; node = node.parentElement) {
-    const parent = node.parentElement
-    if (parent !== body && !parent.classList.contains(PRINT_CLASS.path)) {
-      parent.classList.add(PRINT_CLASS.path)
-      path.push(parent)
+  if (!body?.contains(root)) return { hidden, ancestors }
+  for (let branch = root; branch !== body; branch = branch.parentElement) {
+    const parent = branch.parentElement
+    if (!parent.classList.contains(PRINT_CLASS.ancestor)) {
+      parent.classList.add(PRINT_CLASS.ancestor)
+      ancestors.push(parent)
     }
     for (const sibling of parent.children) {
-      if (sibling === node || sibling.classList.contains(PRINT_CLASS.hidden)) continue
+      if (sibling === branch || sibling.classList.contains(PRINT_CLASS.hidden)) continue
       sibling.classList.add(PRINT_CLASS.hidden)
       hidden.push(sibling)
     }
   }
-  return { hidden, path }
+  return { hidden, ancestors }
 }
 
 /**
@@ -153,7 +155,7 @@ export function printDocument(rootEl, opts) {
   if (typeof options.shouldPrint === 'function' && options.shouldPrint() !== true) return { ok: false, reason: '导出条件已改变，请重新导出' }
 
   const appendix = commentsAppendix(root, options.comments)
-  const { hidden, path } = markOutsideNodes(root)
+  const { hidden, ancestors } = markPrintBranch(root)
   const breaks = markBreakPoints(root)
   const hasBody = typeof document !== 'undefined' && Boolean(document.body)
   root.classList.add(PRINT_CLASS.root)
@@ -175,7 +177,7 @@ export function printDocument(rootEl, opts) {
     appendix?.remove()
     if (hasBody) document.body.classList.remove(PRINT_CLASS.body)
     removeClasses(hidden, PRINT_CLASS.hidden)
-    removeClasses(path, PRINT_CLASS.path)
+    removeClasses(ancestors, PRINT_CLASS.ancestor)
     removeClasses(breaks.keepInside, PRINT_CLASS.avoidBreak)
     removeClasses(breaks.keepNext, PRINT_CLASS.keepWithNext)
     if (options.title && hasBody) document.title = previousTitle
@@ -187,4 +189,21 @@ export function printDocument(rootEl, opts) {
   timer = setTimeout(cleanup, PRINT_CLEANUP_FALLBACK_MS)
   try { window.print() } catch (error) { cleanup(); return { ok: false, reason: error.message || '打印失败' } }
   return { ok: true, cleanup }
+}
+
+/**
+ * 导出 PDF（浏览器打印）。从统一出口移到这里，让同步打印路径不依赖其它格式。
+ *
+ * @param {HTMLElement} [rootEl]
+ * @param {object} [options]
+ * @param {string} [options.title] 临时页眉标题
+ * @param {string} [options.scope] 内容范围：只记录，不影响打印
+ * @param {Function} [options.onPrinted]
+ * @returns {{ ok: boolean, reason?: string, cleanup?: Function, scope: string }}
+ */
+export function exportPdf(rootEl, options) {
+  const settings = options || {}
+  const scope = typeof settings.scope === 'string' ? settings.scope : ''
+  const result = printDocument(rootEl, { title: settings.title, onPrinted: settings.onPrinted, comments: settings.comments, shouldPrint: settings.shouldPrint })
+  return { ...result, scope }
 }

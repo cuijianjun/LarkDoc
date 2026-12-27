@@ -59,7 +59,7 @@
   --ld-bg-active: rgba(207, 207, 207, 0.12);       /* B */
   --ld-bg-accent: rgba(31, 214, 165, 0.14);        /* C：品牌浅底 */
   --ld-bg-accent-active: rgba(31, 214, 165, 0.20); /* C */
-  --ld-bg-selected: rgba(51, 112, 235, 0.26);      /* A：11 §4.6 深色选区蓝 */
+  --ld-bg-selected: var(--ld-bg-accent);      /* A：11 §4.6 深色选区蓝 */
   --ld-bg-soft: rgba(207, 207, 207, 0.04);         /* B */
 
   /* ---- L2 边框（B：三级中性描边） ---- */
@@ -71,20 +71,19 @@
   --ld-text-outline: #A6A6A6;                      /* B */
   --ld-text-outline-heading: #F0F0F0;              /* B */
   --ld-text-outline-icon: #A6A6A6;                 /* B */
-  --ld-text-outline-active: #4C88FF;               /* A */
-  --ld-bg-outline-hover: rgba(76, 136, 255, 0.18); /* C */
+  --ld-text-outline-active: var(--ld-text-accent);               /* A */
+  --ld-bg-outline-hover: var(--ld-bg-accent); /* C */
   --ld-border-paper: #434343;                      /* B：弱线档 */
   --ld-shadow-paper: 0 8px 36px rgba(0, 0, 0, 0.28); /* E：11 §4.3 深色阴影变深加大 */
 
   /* ---- 品牌 / 功能（C：品牌提亮；语义色照 11 §4.4 不变） ---- */
   --ld-brand-chrome: #1FD6A5;             /* C：H164 S75% L48%，原 #00b887 */
   --ld-brand-content: #4C88FF;            /* A：正文品牌色提亮档 */
-  --ld-brand-subtle: rgba(76, 136, 255, 0.26);     /* A：选区蓝档 */
+  --ld-brand-subtle: var(--ld-bg-accent);     /* A：选区蓝档 */
   --ld-bg-brand-hover: #45E0B6;           /* C */
-  --ld-accent-control: #4C88FF;           /* A */
-  --ld-focus-ring: rgba(76, 136, 255, 0.40);       /* C */
-  --ld-focus-ring-picker: #4C88FF;                 /* A */
-  --ld-focus-ring-brand: rgba(31, 214, 165, 0.30); /* 品牌色焦点环（同 --ld-brand-chrome 派生） */
+  --ld-accent-control: var(--ld-brand-chrome);           /* A */
+  --ld-focus-ring: var(--ld-brand-chrome);       /* C */
+  --ld-focus-ring-picker: var(--ld-brand-chrome);                 /* A */
   /* --ld-danger / --ld-warning 不覆盖：11 §4.4 实测 R600/G600 深色不变 */
   --ld-text-error: #E26A64;               /* C：#D83931 +25% 白（深底需够对比） */
   --ld-stroke-swatch-clear: #E26A64;      /* C：同 error */
@@ -92,7 +91,7 @@
   /* ---- 浮层 UI（B5 收编组） ---- */
   --ld-text-menu: #F0F0F0;                /* B */
   --ld-text-menu-icon: #A6A6A6;           /* B */
-  --ld-text-menu-active: #4C88FF;         /* A */
+  --ld-text-menu-active: var(--ld-text-accent);         /* A */
   --ld-text-bubble: #F0F0F0;              /* B */
   --ld-text-handle: #A6A6A6;              /* B */
   --ld-text-handle-icon: #A6A6A6;         /* B */
@@ -102,7 +101,7 @@
   --ld-text-badge: #1FD6A5;               /* C */
   --ld-bg-tooltip: #434343;               /* B：深底浮层在深色档上浮一档 */
   --ld-bg-handle-hover: rgba(207, 207, 207, 0.08); /* B */
-  --ld-bg-menu-item-active: rgba(76, 136, 255, 0.20); /* C */
+  --ld-bg-menu-item-active: var(--ld-bg-accent); /* C */
   --ld-bg-toast: #FFF8EB;                 /* D：toast 琥珀族无实测，保留浅色 */
   --ld-text-toast: #89541A;               /* D */
   --ld-border-toast: #EDCF9F;             /* D */
@@ -114,23 +113,32 @@
   --ld-border-handle-hover: #757575;      /* B */
   --ld-border-bubble-divider: #434343;    /* B */
   --ld-border-help: #757575;              /* B */
+  --ld-border-menu-divider: #434343;      /* B：同 bubble-divider */
+  /* 页宽设置浮层的线形预览卡（浅档有 §4.2.1 实测值，深档无实测 → 按「深档中性阶梯
+     + 主色」派生）：未选的线取 B 档 #757575，选中的线/预览底直接用主题强调色，
+     这样飞书轨（#4C88FF）与默认绿轨（#1FD6A5）各自自动跟随，不必分两套。 */
+  --ld-width-card-border-active: rgba(255, 255, 255, 0.24);
+  --ld-width-card-line: #757575;
+  --ld-width-card-line-active: var(--ld-text-accent);
+  --ld-width-card-icon-bg: rgba(207, 207, 207, 0.08);
+  --ld-width-card-icon-bg-active: var(--ld-bg-accent);
   --ld-border-swatch: #5F5F5F;            /* B */
   --ld-border-swatch-palette: #5F5F5F;    /* B */
   --ld-border-color-grid: rgba(207, 207, 207, 0.12); /* B */
   --ld-border-columns-picker: #434343;    /* B */
   --ld-border-grid-table: #434343;        /* B */
-  --ld-border-grid-table-active: #1FD6A5; /* 品牌绿（与 --ld-brand-chrome 同值） */
+  --ld-border-grid-table-active: var(--ld-brand-chrome); /* A */
   --ld-stroke-swatch-empty: #757575;      /* B */
   --ld-bg-switch-off: #5F5F5F;            /* B */
   --ld-bg-switch-thumb: #F0F0F0;          /* B */
   --ld-bg-grid-table: rgba(207, 207, 207, 0.08);       /* B */
-  --ld-bg-grid-table-active: rgba(31, 214, 165, 0.24); /* 品牌绿浅底（对齐默认档 ~20% 浓度） */
+  --ld-bg-grid-table-active: var(--ld-bg-accent-active);                  /* A */
   --ld-bg-grid-submenu: #292929;                       /* A：浮起表面 */
   --ld-bg-columns-preview: rgba(207, 207, 207, 0.08);  /* B */
-  --ld-bg-columns-picker: rgba(76, 136, 255, 0.45);    /* C */
-  --ld-bg-columns-cell: rgba(76, 136, 255, 0.30);      /* C */
-  --ld-bg-columns-cell-active: rgba(76, 136, 255, 0.40); /* C */
-  --ld-bg-columns-cell-preview: #4C88FF;               /* A */
+  --ld-bg-columns-picker: var(--ld-bg-accent-active);    /* C */
+  --ld-bg-columns-cell: var(--ld-bg-accent);      /* C */
+  --ld-bg-columns-cell-active: var(--ld-bg-accent-active); /* C */
+  --ld-bg-columns-cell-preview: var(--ld-bg-accent-active);               /* A */
 
   /* ---- 分类图标（命令菜单类型标识，浮层属 chrome 轨） ----
      7 个类型色实测对比度（#292929 底）：green 5.8 / orange 5.6 / teal 5.9 /
@@ -178,7 +186,11 @@
   --ld-fr-text: #F0F0F0;              /* A：Tab 未激活 / 次要按钮文字 */
   --ld-fr-text-muted: #A6A6A6;        /* A：关闭图标 / 命中计数器 */
   --ld-fr-text-disabled: #5F5F5F;     /* A：禁用态文字（≠ --ld-text-disabled 的 #757575） */
-  --ld-fr-primary-bg: #3370EB;        /* A：主按钮填充 */
+  /* A：主按钮填充。深档实测 #3370EB —— 比「文字/描边品牌蓝」#4C88FF 暗一档，是真飞书里的两个值，
+     不要写成 var(--ld-brand-content)。浅档取 var(--ld-brand-content) 的 #1456F0。 */
+  --ld-fr-primary-bg: #3370EB;
+  /* 主按钮禁用档的深档值与浅档一起写在 deferred-ui.css（选择器仍是本档的
+     .lark-doc[data-theme="dark"]，特异性不变），免得为查换面板多占首屏样式预算。 */
 }
 
 /* ------------------------------------------------------------------
@@ -219,8 +231,8 @@
   --ld-border-details: #5F5F5F;                /* B */
   --ld-text-summary: #F0F0F0;                  /* B */
   --ld-text-fold-toggle: #A6A6A6;              /* B */
-  --ld-bg-fold-toggle-hover: rgba(76, 136, 255, 0.20); /* C */
-  --ld-text-fold-toggle-hover: #4C88FF;        /* A */
+  --ld-bg-fold-toggle-hover: var(--ld-bg-accent); /* C */
+  --ld-text-fold-toggle-hover: var(--ld-text-accent);        /* A */
 
   /* 未知块占位卡（P1-03，11 §4.8 内容块色层）：icon 深色未实测，复用副文 #A6A6A6 */
   --ld-unknown-card-bg: #292929;               /* A：04 §8.3 深色 bg */
@@ -246,7 +258,9 @@
      代码块是「常暗对象」：语法配色按 M6（06 §6.5.2 实测 token 色两档不变）不动，
      这里只把「与外部世界接触」的 chrome（卡底 / 描边 / 头部条）换成深色中性档 ——
      卡底去绿转中性，免得深灰文档里冒出一坨墨绿。 */
-  --ld-code-bg: #292929;                       /* 与 master 一致：代码卡使用浮起层中性底 */
+  /* ★ 块色层必须比页面底**亮**一档（11 §4.8 结论②）：纸张已是 #17181A，
+     代码块取 #292929（同 callout / 图表块），此前 #17181A 与纸同色、块边界消失。 */
+  --ld-code-bg: #292929;                       /* A：11 §4.8 代码块卡片比正文纸张亮一档 */
   --ld-code-border: #5F5F5F;                   /* A：11 §4.3 content 描边档 */
   --ld-code-toolbar-bg: rgba(207, 207, 207, 0.08); /* B */
   --ld-code-toolbar-text: #F0F0F0;             /* A */
@@ -266,10 +280,10 @@
   --ld-diagram-cluster: rgba(207, 207, 207, 0.04); /* B：subgraph 底 */
   --ld-diagram-note: rgba(207, 207, 207, 0.12);    /* B：备注块底 */
 
-  /* ---- 图表卡片外壳（T3-02）：与图形画布同底，不复用代码卡或纸张底色 ---- */
-  --ld-diagram-card-bg: var(--ld-diagram-bg);
-  --ld-diagram-preview-bg: var(--ld-diagram-bg);
-  --ld-diagram-source-bg: var(--ld-diagram-bg);
+  /* ---- 图表卡片外壳（T3-02）：跟着正文纸张走 ---- */
+  --ld-diagram-card-bg: var(--ld-bg-content);      /* 转发：图表卡片跟随正文纸张 */
+  --ld-diagram-preview-bg: var(--ld-bg-content);
+  --ld-diagram-source-bg: var(--ld-bg-content);
   --ld-diagram-border: #5F5F5F;                    /* A */
   --ld-diagram-preview-border: var(--ld-divider);  /* 转发 */
   --ld-diagram-toolbar-bg: rgba(207, 207, 207, 0.08); /* B */
@@ -283,7 +297,7 @@
   --ld-border-notice: #5F5F5F;                   /* B */
   --ld-bg-notice: rgba(207, 207, 207, 0.06);     /* B */
   --ld-text-notice: #F0F0F0;                     /* B */
-  --ld-bg-hover-segment: rgba(76, 136, 255, 0.18); /* C */
+  --ld-bg-hover-segment: var(--ld-bg-accent); /* C */
   --ld-bg-ai-context: #292929;                   /* A：浮起表面 */
   --ld-bg-ai-review: #292929;                    /* A */
   --ld-bg-ai-proposal: rgba(76, 136, 255, 0.18); /* C */

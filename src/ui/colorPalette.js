@@ -1,3 +1,4 @@
+import { replaceChildren } from '../utils/replaceChildren'
 /**
  * 颜色面板 —— `editor/ColorPalette.vue` 的原生等价物（阶段 5 批次 5G）。
  *
@@ -25,6 +26,8 @@
  * 打开态下的 `is-active` 变化只改 class，不动节点。
  */
 import { applyStyle, mountNode, setAttr, syncChildren } from './dom'
+import { iconNode } from './icon'
+import { editorChromeSafeTop, editorCommentRailEdge, placeMenu } from './menuLayout'
 
 /** 统一取 handler：缺项静默（与 `panels.js` / `stage.js` / `helpFab.js` 同口径）。 */
 function handlerCaller(handlers) {
@@ -61,6 +64,9 @@ export function createColorPalette({ host, handlers } = {}) {
   const state = {
     open: false,
     isText: false,
+    mobile: false,
+    compactSelection: false,
+    selectionAnchor: null,
     title: '颜色',
     style: null,
     letters: [],
@@ -84,10 +90,15 @@ export function createColorPalette({ host, handlers } = {}) {
 
   // —— 文字色态的「背景颜色」节（两行格子直接挂在这一节下，与 SFC 的 v-for 一致）——
   const backgroundSection = document.createElement('div')
-  backgroundSection.className = 'lark-doc-color-palette-text-section'
+  backgroundSection.className = 'lark-doc-color-palette-text-section lark-doc-color-background'
   const backgroundTitle = document.createElement('small')
   backgroundTitle.textContent = '背景颜色'
   backgroundSection.appendChild(backgroundTitle)
+  const extraColors = document.createElement('details')
+  const extraLabel = document.createElement('summary')
+  extraLabel.textContent = '更多颜色'
+  extraColors.appendChild(extraLabel)
+  extraColors.addEventListener('toggle', () => { if (state.open) render() })
 
   // —— 高亮块态的标题与「推荐」节 ——
   const titleNode = document.createElement('strong')
@@ -121,8 +132,15 @@ export function createColorPalette({ host, handlers } = {}) {
   el.setAttribute('role', 'menu')
   // ④ `@mousedown.prevent` —— 按下不抢焦点，选区才不会在点色块前丢掉
   el.addEventListener('mousedown', (event) => event.preventDefault())
-  el.addEventListener('mouseenter', () => call('onEnter'))
-  el.addEventListener('mouseleave', () => call('onLeave'))
+  el.addEventListener('mouseenter', () => { if (!state.mobile) call('onEnter') })
+  el.addEventListener('mouseleave', () => { if (!state.mobile) call('onLeave') })
+  const mobileHeader = document.createElement('div')
+  mobileHeader.className = 'lark-doc-color-sheet-head'
+  const back = document.createElement('button')
+  back.type = 'button'; back.textContent = '‹'; back.setAttribute('aria-label', '返回文字格式')
+  back.addEventListener('click', () => { if (state.open && state.mobile) call('onBack') })
+  const mobileTitle = document.createElement('strong'); mobileTitle.textContent = '颜色和高亮'
+  mobileHeader.append(back, mobileTitle)
 
   // —— 各区块的结构指纹：变了才重建 ——
   let lettersSig = ''
@@ -135,23 +153,28 @@ export function createColorPalette({ host, handlers } = {}) {
   let optionNodes = []
 
   function buildLetters() {
-    const next = signatureOfColors(state.letters)
+    const next = `${!!state.compactSelection}:${signatureOfColors(state.letters)}`
     if (next === lettersSig) return
     lettersSig = next
     letterNodes = state.letters.map((color) => {
       const button = makeSwatch({ ariaLabel: `字体颜色 ${color.label}` })
-      button.textContent = 'A'
-      button.addEventListener('click', () => call('onApply', color.value, 'textColor'))
+      if (state.compactSelection) {
+        const glyph = iconNode('selection-color-swatch', 22)
+        glyph.setAttribute('aria-hidden', 'true')
+        button.appendChild(glyph)
+      } else button.textContent = 'A'
+      button.addEventListener('click', () => call('onApply', color.clear ? '' : color.value, 'textColor'))
       return button
     })
     syncChildren(lettersWrap, letterNodes.map((node) => ({ node, on: true })))
   }
 
   function buildRows() {
-    const next = signatureOfRows(state.rows)
+    const compact = state.compactSelection && !state.mobile
+    const next = `${compact}:${signatureOfRows(state.rows)}`
     if (next === rowsSig) return
     rowsSig = next
-    gridNodes = state.rows.map((row) => {
+    const buildGrid = (row) => {
       const grid = document.createElement('div')
       grid.className = 'lark-doc-color-grid'
       const cells = row.map((color) => {
@@ -162,8 +185,18 @@ export function createColorPalette({ host, handlers } = {}) {
       grid.__ldCells = cells
       syncChildren(grid, cells.map((cell) => ({ node: cell.node, on: true })))
       return grid
-    })
-    syncChildren(backgroundSection, [{ node: backgroundTitle, on: true }, ...gridNodes.map((node) => ({ node, on: true }))])
+    }
+    gridNodes = state.rows.map(row => buildGrid(compact ? row.slice(0, 8) : row))
+    const additional = compact ? state.rows.flatMap(row => row.slice(8)) : []
+    syncChildren(backgroundSection, [
+      { node: backgroundTitle, on: true }, ...gridNodes.map(node => ({ node, on: true })),
+      { node: extraColors, on: additional.length > 0 },
+    ])
+    if (additional.length) {
+      const extraGrid = buildGrid(additional)
+      replaceChildren(extraColors, extraLabel, extraGrid)
+      gridNodes.push(extraGrid)
+    }
   }
 
   function buildOptions() {
@@ -198,6 +231,8 @@ export function createColorPalette({ host, handlers } = {}) {
   function paint() {
     // ⑤ 根：class / aria-label / 定位
     setClass(el, 'lark-doc-color-palette-text', state.isText)
+    setClass(el, 'is-compact-selection', state.compactSelection && !state.mobile)
+    setClass(el, 'is-mobile-sheet', state.mobile && state.isText)
     setAttr(el, 'aria-label', `${state.title}面板`)
     applyStyle(el, state.style)
 
@@ -206,7 +241,8 @@ export function createColorPalette({ host, handlers } = {}) {
         const color = state.letters[index]
         if (!color) return
         node.style.color = color.value
-        setClass(node, 'is-active', !!state.activeText && String(state.activeText).toLowerCase() === String(color.value).toLowerCase())
+        const active = state.activeText || (state.mobile || state.compactSelection ? state.letters[0]?.value : '')
+        setClass(node, 'is-active', !!active && String(active).toLowerCase() === String(color.value).toLowerCase())
       })
       // 背景格子：`is-transparent`（value 为空 = 默认/清除格）+ `is-active`。
       // 默认格「选中」的判据是 `!activeTextBackground` —— 没背景时默认格就是当前项。
@@ -238,9 +274,10 @@ export function createColorPalette({ host, handlers } = {}) {
 
     // 子树顺序：两态各一套（`v-if` / `v-else` 的两支）。
     // `最近`节只在有内容时才进 DOM —— 两个分支的 `v-if` 都挂在「最近列表非空」上。
-    const hasRecent = (state.isText ? state.recentText : state.recent).length > 0
+    const hasRecent = !(state.mobile && state.isText) && (state.isText ? state.recentText : state.recent).length > 0
     const children = state.isText
       ? [
+        { node: mobileHeader, on: state.mobile },
         { node: lettersSection, on: true },
         { node: backgroundSection, on: true },
         { node: recentSection, on: hasRecent },
@@ -258,6 +295,7 @@ export function createColorPalette({ host, handlers } = {}) {
   function render() {
     // ① `v-if`：关掉时整棵真出 DOM（不是 `display:none`）
     if (!state.open) {
+      extraColors.open = false
       mountNode(host, el, false)
       return
     }
@@ -268,6 +306,14 @@ export function createColorPalette({ host, handlers } = {}) {
     paint()
     // 宿主目前是色板独占的，但共用宿主是阶段 5 的高频事故点 —— 一律走 `mountNode`
     mountNode(host, el, true)
+    if (state.selectionAnchor?.isConnected && !state.mobile) {
+      const root = host.closest('.lark-doc')
+      const placement = placeMenu(el, state.selectionAnchor, editorChromeSafeTop(root), {
+        rightBoundary: editorCommentRailEdge(root),
+        belowGap: state.compactSelection ? 12 : undefined,
+      })
+      applyStyle(el, { ...state.style, ...placement, boxSizing: 'border-box', overflowY: 'auto' })
+    }
   }
 
   render()
@@ -282,6 +328,7 @@ export function createColorPalette({ host, handlers } = {}) {
       render()
     },
     destroy() {
+      state.open = false
       if (el.parentNode) el.parentNode.removeChild(el)
     },
   }

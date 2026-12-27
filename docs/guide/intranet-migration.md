@@ -126,7 +126,7 @@ sudo nginx -t
 
 交付验收应分别核对 npm 空缓存、pnpm 空 store 的禁网安装和实际构建。Linux/macOS 验证不能作为 Windows Git Bash 已实机运行的证明，具体范围以随包 README 为准。
 
-当前离线包和公开版均不提供 `lark-doc/collab` 子入口。见[会话与权限](/guide/collaboration)。
+合并后的源码构建包含 `lark-doc/collab` 子入口。旧版离线包请先核对导出表。见[会话与权限](/guide/collaboration)。
 
 ## 历史安装耗时参考
 

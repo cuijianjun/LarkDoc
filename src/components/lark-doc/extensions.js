@@ -10,14 +10,14 @@
  * 插件优先级，schema 快照（test/fixtures/schema-v1.json）必须逐字节相同。
  */
 import StarterKit from '@tiptap/starter-kit'
-import { CharacterCount } from '@tiptap/extensions'
+import { CharacterCount, UndoRedo } from '@tiptap/extensions'
 import FileHandler from '@tiptap/extension-file-handler'
 import { Details, DetailsSummary, DetailsContent } from '@tiptap/extension-details'
 import Highlight from '@tiptap/extension-highlight'
 import Placeholder from '@tiptap/extension-placeholder'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
-import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
+import { TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import TextAlign from '@tiptap/extension-text-align'
@@ -26,16 +26,39 @@ import Typography from '@tiptap/extension-typography'
 import { safeUrl } from '../../core/documentOperations'
 import { createNetworkPolicy } from '../../core/policy/network'
 import { assertCollabRuntime } from '../../core/collabRuntime'
+import { closeEditorHistory } from '../../core/editorHistory'
 import { createUnfurlProvider, withUnfurlGate } from '../../core/embed/unfurl'
 import { wrapContainerAllowed } from '../../core/blocks/container-depth'
-import { imageUrlPasteExtension } from '../../core/blocks/image-paste'
 import { imageUploadTasksExtension } from '../../core/media/image-upload-tasks'
 import { IMAGE_MIME_ALLOWLIST } from '../../core/media/image-insert'
 import { createImageUploadPlaceholder } from '../../ui/imageUploadPlaceholder'
 import { isCommandEnabled } from './larkDocConfig'
+import { imageUrlPasteExtension } from '../../core/blocks/image-paste'
+import { blockClipboardExtension } from '../../core/blocks/block-clipboard'
+import { LarkDocExternalDelete } from '../../core/blocks/external-delete'
+import {
+  LarkDocHeading, LarkDocOrderedList, LarkDocTable, Callout, Columns, Column, Formatting,
+  LarkDocBlockId, LarkDocListItemNumber, LarkDocEmoji, LarkDocMention, LarkDocReminder, LarkDocBlockquote,
+  LarkDocRevision, LarkDocRevisionBoundary, LarkDocRevisionTracker, LarkDocRevisionHighlight, LarkDocComment, UnknownBlock, codeExtension, imageExtension, mathExtension, documentExtension,
+  FileBlock, WebEmbed, CardEmbed, Bookmark, LinkEmbed, CalendarEvent, Isv, Sheet, Poll, Bitable, ExternalBlock,
+  Agenda, AgendaItem, AgendaTitle, AgendaContent,
+} from '../../registry/blocks'
 
-// The vendor plugin consumes a file paste/drop before calling its callbacks.
-// Gate those handlers too, so hot configuration changes preserve ordinary paste.
+const LarkDocTaskItem = TaskItem.extend({
+  addNodeView() {
+    const createNodeView = this.parent()
+    return props => {
+      const nodeView = createNodeView(props)
+      const checkbox = nodeView.dom.querySelector('input[type="checkbox"]')
+      const closeHistory = () => { if (props.editor.isEditable) closeEditorHistory(props.editor) }
+      // Keep native pointer and keyboard toggles as separate undo steps.
+      checkbox.addEventListener('change', closeHistory, true)
+      checkbox.addEventListener('change', closeHistory)
+      return nodeView
+    }
+  },
+})
+
 const RuntimeFileHandler = FileHandler.extend({
   addStorage() { return { dropPoint: null } },
   addProseMirrorPlugins() {
@@ -53,46 +76,47 @@ const RuntimeFileHandler = FileHandler.extend({
     })
   },
 })
-import {
-  LarkDocHeading, LarkDocOrderedList, Callout, Columns, Column, Formatting,
-  LarkDocBlockId, LarkDocListItemNumber, LarkDocEmoji, LarkDocMention, LarkDocReminder, LarkDocBlockquote,
-  LarkDocRevision, LarkDocRevisionBoundary, LarkDocRevisionTracker, LarkDocRevisionHighlight, LarkDocComment, UnknownBlock, codeExtension, imageExtension, mathExtension, documentExtension,
-  FileBlock, LinkEmbed, WebEmbed, CardEmbed, Bookmark, CalendarEvent, Isv, Sheet, Poll, Bitable,
-  Agenda, AgendaItem, AgendaTitle, AgendaContent,
-} from '../../registry/blocks'
+
+// prosemirror-history 的 depth 是软上限（额外容忍 20 组）。V1 要严格 100 组，
+// 包装原 state.apply，保留原历史映射/选择书签，不另建历史栈；升级依赖时由真实事务测试守住。
+const LarkDocUndoRedo = UndoRedo.extend({
+  addProseMirrorPlugins() {
+    return this.parent().map((plugin) => {
+      const apply = plugin.spec.state.apply
+      plugin.spec.state.apply = (tr, value, oldState, newState) => {
+        const next = apply(tr, value, oldState, newState)
+        const overflow = next.done.eventCount - 100
+        if (overflow <= 0) return next
+        let remaining = overflow
+        let cut = 0
+        next.done.items.forEach((item, index) => {
+          if (item.selection && remaining-- === 0) {
+            cut = index
+            return false
+          }
+          return undefined
+        })
+        const done = Object.assign(Object.create(Object.getPrototypeOf(next.done)), next.done, {
+          items: next.done.items.slice(cut), eventCount: 100,
+        })
+        return Object.assign(Object.create(Object.getPrototypeOf(next)), next, { done })
+      }
+      return plugin
+    })
+  },
+})
+const LarkDocStarterKit = StarterKit.extend({
+  addExtensions() {
+    return this.parent().map(extension => extension.name === 'undoRedo'
+      ? LarkDocUndoRedo.configure(this.options.undoRedo) : extension)
+  },
+})
 
 const LarkDocCharacterCount = CharacterCount.extend({
   addProseMirrorPlugins() {
     // 官方 filter 持有本次 options；只更新该 limit，保留插件、光标与正文历史。
     this.storage.setLimit = (limit) => { this.options.limit = limit > 0 ? limit : 0 }
     return this.parent()
-  },
-})
-
-// Keep the upstream insertTable API intact for integrations. Product insertion
-// uses the source document's 2×3, 100px defaults in the same history transaction.
-const LarkDocTable = Table.extend({
-  addCommands() {
-    const parentCommands = this.parent?.() ?? {}
-    return {
-      ...parentCommands,
-      insertLarkDocTable: ({ rows = 2, cols = 3 } = {}) => props => {
-        const inserted = parentCommands.insertTable({ rows, cols, withHeaderRow: false })(props)
-        if (!inserted || !props.dispatch) return inserted
-        const { tr } = props
-        const $from = tr.selection.$from
-        for (let depth = $from.depth; depth > 0; depth -= 1) {
-          if ($from.node(depth).type.name !== 'table') continue
-          const start = $from.start(depth)
-          $from.node(depth).descendants((node, pos) => {
-            if (node.type.name !== 'tableCell') return
-            tr.setNodeMarkup(start + pos, undefined, { ...node.attrs, colwidth: [100] })
-          })
-          break
-        }
-        return true
-      },
-    }
   },
 })
 
@@ -141,23 +165,17 @@ export function createLarkDocExtensions(options = {}) {
     // blockquote 换成自有 LarkDocBlockquote（P1-01：quote_container 兼容读取），
     // schema 规格与 StarterKit 内置版逐字节一致（content: 'block+' 容器），
     // 仅追加 parseHTML 规则；位置紧随 StarterKit，命令与 inputRule 原样继承。
-    StarterKit.configure({ undoRedo: !collab, trailingNode: { notAfter: ['documentSegment'] }, heading: false, codeBlock: false, orderedList: false, blockquote: false, link: { openOnClick: false, autolink: true, isAllowedUri: (url) => safeUrl(url), HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' } } }),
+    LarkDocStarterKit.configure({ undoRedo: collab ? false : { depth: 100, newGroupDelay: 800 }, trailingNode: { notAfter: ['documentSegment'] }, heading: false, codeBlock: false, orderedList: false, blockquote: false, link: { openOnClick: false, autolink: true, isAllowedUri: (url) => safeUrl(url), HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' } } }),
+
     // 协同扩展紧跟 StarterKit：`Collaboration` 要接管 doc 的 transaction 过滤，
     // 排在业务块之前才能先看到远端 update。空数组时展开为「没有变化」。
     ...collabExtensions,
     LarkDocBlockquote,
-    LarkDocHeading, LarkDocOrderedList, codeExtension(options.config), imageExtension(options.resolveImageFile, options.getImageOptions, gated ? network.allows : null),
+    LarkDocHeading, LarkDocOrderedList, codeExtension(options.config, options.canCopy), imageExtension(options.resolveImageFile, options.getImageOptions, gated ? network.allows : null),
     // P2-04：文件 / 视频块紧跟在图片之后——两者是同层原子块，schema 顺序沿用
     // 「图片 → 文件」的落位直觉；关掉 features.files 只藏入口，节点仍在 schema 里，
     // 历史 JSON 照样解析（P0-04 约定）。
-    FileBlock.configure({ resolveFileUrl: options.resolveFileUrl || null }),
-    LinkEmbed.configure({
-      canEmbed: options.canEmbed || (gated ? (src) => network.allows(src) : null),
-      sandbox: options.embedSandbox || null,
-      allow: options.embedAllow || null,
-      unfurl: gatedUnfurl,
-      canLoadMedia: gated ? (src) => network.allows(src) : null,
-    }),
+    FileBlock.configure({ resolveFileUrl: options.resolveFileUrl || null, allowFileAction: options.allowFileAction || null, getVideoActions: options.getVideoActions, captureFileOwner: options.captureFileOwner || null }),
     // P3-01：内嵌网页紧跟文件块——同为「外部内容占位」的同层原子块。
     // `canEmbed` 是出网策略闸门（P3-06 接线）：offline / allowlist 下返回 false 的
     // src 连 iframe 都不造（`STATUS.BLOCKED`），有 poster 就只显示快照图。
@@ -184,9 +202,16 @@ export function createLarkDocExtensions(options = {}) {
     // **不阻塞任何能力**；`onOpen` 交出「点了去哪」的决定权，不传就自己 `window.open`。
     // P3-06：抓取同样过出网闸门 —— 被拦的地址不进宿主函数（offline 下零外部请求）。
     Bookmark.configure({
-      canLoadMedia: gated ? (src) => network.allows(src) : null,
       unfurl: gatedUnfurl,
+      canLoadMedia: gated ? (src) => network.allows(src) : null,
       onOpen: options.onBookmarkOpen || null,
+    }),
+    LinkEmbed.configure({
+      canEmbed: options.canEmbed || (gated ? (src) => network.allows(src) : null),
+      canLoadMedia: gated ? (src) => network.allows(src) : null,
+      sandbox: options.embedSandbox || null,
+      allow: options.embedAllow || null,
+      unfurl: gatedUnfurl,
     }),
     // P4-02b：日程卡片紧跟网页卡片 —— 同为「引用外部对象」的同层原子块（一块只存
     // `eventId` + 允许过期的快照）。`onJoin` 是「加入日程」按钮的通道：不传就是个
@@ -197,11 +222,11 @@ export function createLarkDocExtensions(options = {}) {
       refetch: options.calendarEventRefetch || null,
       getRuntimeOptions: options.getCalendarEventOptions || null,
     }),
-    Agenda.configure({ isEnabled: options.isAgendaEnabled || (() => isCommandEnabled(options.config, 'agenda', 'insert')) }), AgendaItem, AgendaTitle, AgendaContent,
     // P4-04：文档小组件紧跟日程卡片 —— 同为「外部对象引用」的同层原子块，区别在它一个
     // 节点背两种形态（目录导航 / 按钮，`kind` 分叉）。两个回调都是**宿主能力通道**：
     // `onIsvButtonAction` 管「创建副本 / 关注文档更新」（core 不认文档系统，不自己发明）；
     // `onIsvCatalogJump` 管目录项跳转（不传就自己 scrollIntoView，④-5 实测行为）。
+    Agenda.configure({ isEnabled: options.isAgendaEnabled || (() => isCommandEnabled(options.config, 'agenda', 'insert')) }), AgendaItem, AgendaTitle, AgendaContent,
     Isv.configure({
       onButtonAction: options.onIsvButtonAction || null,
       onCatalogJump: options.onIsvCatalogJump || null,
@@ -233,7 +258,7 @@ export function createLarkDocExtensions(options = {}) {
     }),
     LarkDocDetails.configure({ persist: true }), DetailsSummary, DetailsContent,
     Callout.configure({ onEmojiClick: options.onCalloutEmoji }), Columns.configure({ isEnabled: options.isColumnsEnabled || (() => enabled('columns')) }), Column, Formatting, LarkDocBlockId, LarkDocListItemNumber, Highlight.configure({ multicolor: true }),
-    TaskList, TaskItem.configure({ nested: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }),
+    TaskList, LarkDocTaskItem.configure({ nested: true }), TextAlign.configure({ types: ['paragraph', 'heading'] }),
     // P4-02a：日期提醒紧跟提及之后 —— 同为「行内小物件」，但它是 **mark**（挂在文本上，
     // 文案即 chip 文字），不是 atom。位置放这里只为可读性：mark 注册在 schema.marks 里，
     // 顺序只影响 fixture 字节，不影响行为。
@@ -246,9 +271,18 @@ export function createLarkDocExtensions(options = {}) {
     // `threadId`，不落位置 —— 位置是块内相对偏移，由 `core/comments/anchor.js` 管。
     // 注册进 schema 才有 `setComment` 命令，正文高亮与面板连线才成立。
     LarkDocRevision, LarkDocRevisionBoundary, LarkDocComment, UnknownBlock,
+    // 17 §17.5 的 tier C / P3 批次（11 块族 / 22 个官方 type）紧跟未知块 —— 同为
+    // 「认不出或接不上的外部内容」的降级形态：unknownBlock = 认不出，
+    // externalBlock = 认得出但没接服务。目录与能力判定在 core/embed/external-block.js，
+    // 载入降级映射在 core/documentOperations.js，这里只管注册进 schema。
+    ExternalBlock,
+    // 17 §17.5：删除 externalBlock 的键位收口到 `BlockModuleAPI.remove`（优先级 1001，
+    // 抢在 baseKeymap 的 deleteSelection / joinBackward 之前）。它不产生节点、不改 schema，
+    // 只加一组键盘处理，所以放在 schema 相关的节点之后不影响快照。
+    LarkDocExternalDelete,
     // 修订的运行时：`tracker` 只在宿主把 storage.active 打开（suggest 模式）后拦截键入 /
     // 退格并补 mark，其余模式零行为；`highlight` 只画激活态那一条的底色。
-    LarkDocRevisionTracker, LarkDocRevisionHighlight,
+    LarkDocRevisionTracker.configure({ isRemoteTransaction: collab && collab.isRemoteTransaction }), LarkDocRevisionHighlight,
     LarkDocCharacterCount.configure({ limit: options.maxLength > 0 ? options.maxLength : 0, autoTrim: false, textCounter: (text) => Array.from(text).length }),
     imageUploadTasksExtension(createImageUploadPlaceholder),
     RuntimeFileHandler.configure({
@@ -258,10 +292,12 @@ export function createLarkDocExtensions(options = {}) {
       onDrop: (editor, files, pos) => { if (imagesEnabled() && editor.isEditable && options.onImageFiles) options.onImageFiles(files, pos, 'drop', editor.storage?.fileHandler?.dropPoint) },
     }),
     // P2-03：没有文件、只有一个图片地址的粘贴走这里（见 core/blocks/image-paste.js）。
+    blockClipboardExtension({ canCopy: options.canCopy, onError: options.onError, filterDocument: network.applyDocument }),
     imageUrlPasteExtension({ enabled: imagesEnabled, onImageFiles: options.onImageFiles }),
     mathExtension('inlineMath', options.onError, options.getMathOptions || (() => ({ enabled: enabled('math') }))), mathExtension('blockMath', options.onError, options.getMathOptions || (() => ({ enabled: enabled('math') }))),
-    LarkDocTable.configure({ resizable: true, cellMinWidth: 50 }), TableRow, TableCell, TableHeader,
-    Placeholder.configure({ placeholder: (options.config && options.config.text && options.config.text.placeholder) || '输入正文，或输入 / 插入内容' }), documentExtension({ ...options, isRemoteTransaction: collab && collab.isRemoteTransaction }, network),
+    LarkDocTable.configure({ resizable: true, cellMinWidth: 50, canInsert: () => enabled('tables') }), TableRow, TableCell, TableHeader,
+    Placeholder.configure({ placeholder: (options.config && options.config.text && options.config.text.placeholder) || '输入正文，或输入 / 插入内容' }),
+    documentExtension({ ...options, isRemoteTransaction: collab && collab.isRemoteTransaction }, network),
   ]
 }
 

@@ -17,13 +17,13 @@
  *
  * 与 SFC 的一处**刻意不同**：`header-actions` 是 Vue 插槽，原生层无法承接，
  * 所以调用方把一个 Vue 持有的宿主节点（`actionsHost`）传进来，本模块负责把它
- * 搬进 `.lark-doc-more-menu`；关菜单后由调用方挪回隐藏停泊位。
+ * 搬进 `.lark-doc-header-menu`；关菜单后由调用方挪回隐藏停泊位。
  * 这只是节点搬运，插槽内容始终由 Vue 渲染与更新。
  */
 
 import { iconNode } from './icon'
 import { createLazyView } from './lazy'
-import { createHeadingMenu } from './headingMenu'
+import { createHeadingMenu, HEADING_MENU_OPTIONS } from './headingMenu'
 import { createSelect } from './select'
 import { applyStyle, setAttr, setVisible, syncChildren } from './dom'
 
@@ -60,13 +60,116 @@ const MARK_ICONS = {
 export function createToolbar(options = {}) {
   const handlers = options.handlers || {}
   const actionsHost = options.actionsHost || null
-  const fileActions = options.fileActions
   const actionsPark = options.actionsPark
   let alignNames = options.alignNames || {}
 
   const call = (name, ...args) => {
     const fn = handlers[name]
     return typeof fn === 'function' ? fn(...args) : undefined
+  }
+
+  let mobileState = {}, mobilePanel = '', mobileUi
+  const mobileMarks = new Map()
+  const mobileHeadingOptions = state => Array.isArray(state.heading?.options) ? state.heading.options : HEADING_MENU_OPTIONS
+  const mobileAllowed = () => mobileState.mobileAccessory && !mobileState.readonly
+  function mobileButton(spec) {
+    const action = spec.onClick
+    return makeButton({ iconSize: 24, ...spec, preventDefault: true, onClick: event => {
+      if (mobileAllowed() && (!spec.enabled || spec.enabled(mobileState))) action?.(event)
+    } })
+  }
+  function renderMobile(next) {
+    if (!mobileUi) {
+      const bar = document.createElement('div')
+      bar.className = 'lark-doc-mobile-edit-bar'
+      const panel = document.createElement('div')
+      panel.className = 'lark-doc-mobile-format-panel'
+      panel.setAttribute('role', 'toolbar')
+      const toggle = id => { mobilePanel = mobilePanel === id ? '' : id; update(mobileState) }
+      const ai = mobileButton({ enabled: s => s.features?.ai === true, label: 'AI 改写', icon: 'sparkle', text: 'AI 改写', onClick: () => call('emitAiRequest', 'rewrite') })
+      const plus = mobileButton({ enabled: s => s.features?.insert !== false, label: '插入内容', icon: 'mobile-insert', onClick: event => { mobilePanel = ''; call('openCommandMenu', 'plus', event) } })
+      const headings = mobileButton({ enabled: s => s.groups?.headings !== false || s.groups?.blockStyle !== false, label: '段落类型', text: 'T', onClick: () => toggle('headings') })
+      const marks = mobileButton({ enabled: s => s.groups?.marks !== false || s.groups?.textStyle !== false, label: '行内格式', text: 'Aa', onClick: () => toggle('marks') })
+      const paragraph = mobileButton({ enabled: s => s.groups?.blockStyle !== false, label: '段落格式', icon: 'align-left', onClick: () => toggle('paragraph') })
+      const keyboard = mobileButton({ label: '收起键盘', icon: 'keyboard-hide', onClick: () => { mobilePanel = ''; call('hideMobileKeyboard') } })
+      const headingRows = HEADING_MENU_OPTIONS.map(option => ({ ...option, button: mobileButton({
+        enabled: s => s.groups?.headings !== false && mobileHeadingOptions(s).some(item => item?.level === option.level && !item.disabled),
+        label: option.label, text: option.glyph, onClick: () => call('setHeading', option.level),
+      }) }))
+      const lists = [['任务列表', 'block-task', 'toggleTaskList'], ['有序列表', 'block-ordered', 'toggleOrderedList'], ['无序列表', 'block-bullet', 'toggleBulletList']].map(([label, icon, command]) => mobileButton({ enabled: s => s.groups?.blockStyle !== false, label, icon, onClick: () => call('run', command) }))
+      const blocks = [['codeBlock', 'codeBlocks', '代码块', 'block-code', 'toggleCodeBlock'], ['blockquote', 'blockquote', '引用', 'block-quote', 'toggleBlockquote']].map(([id, feature, label, icon, command]) => ({
+        id, feature, button: mobileButton({ enabled: s => s.groups?.blockStyle !== false && s.features?.[feature] !== false, label, icon, onClick: () => call('run', command) }),
+      }))
+      const color = mobileButton({ enabled: s => s.groups?.textStyle !== false, label: '文字颜色', text: 'A', onClick: event => call('toggleColorPalette', 'textColor', event) })
+      color.appendChild(iconNode('chevronDown', 12, 'lark-doc-caret'))
+      const decrease = mobileButton({ enabled: s => s.groups?.blockStyle !== false && s.indent?.level > 0, label: '减少缩进', icon: 'indent-dec', onClick: () => call('changeIndent', -1) })
+      const increase = mobileButton({ enabled: s => s.groups?.blockStyle !== false && s.indent?.canIncrease, label: '增加缩进', icon: 'indent-inc', onClick: () => call('changeIndent', 1) })
+      const align = ALIGN_ORDER.map(value => mobileButton({ enabled: s => s.groups?.blockStyle !== false, label: `${alignNames[value] || value}对齐`, icon: `align-${value}`, onClick: () => call('setAlign', value) }))
+      mobileUi = { bar, panel, ai, plus, headings, marks, paragraph, keyboard, headingRows, lists, blocks, color, decrease, increase, align }
+    }
+    const m = mobileUi, disabled = !!next.readonly, groups = next.groups || {}, features = next.features || {}
+    if (disabled) mobilePanel = ''
+    el.setAttribute('aria-label', '手机正文编辑')
+    for (const [key, value] of Object.entries(next.mobileStyle || {})) el.style.setProperty(`--ld-mobile-${key}`, `${value}px`)
+    syncChildren(m.bar, [
+      { node: m.ai, on: features.ai === true }, { node: m.plus, on: features.insert !== false },
+      { node: m.headings, on: groups.headings !== false || groups.blockStyle !== false }, { node: m.marks, on: groups.marks !== false || groups.textStyle !== false },
+      { node: m.paragraph, on: groups.blockStyle !== false }, { node: m.keyboard, on: true },
+    ])
+    ;[m.ai, m.plus, m.headings, m.marks, m.paragraph, m.keyboard].forEach(button => { button.disabled = disabled })
+    ;['headings', 'marks', 'paragraph'].forEach(id => setAttr(m[id], 'aria-expanded', String(mobilePanel === id)))
+    const nodes = []
+    if (mobilePanel === 'headings') {
+      const extendedHeadings = [], levels = new Set()
+      if (groups.headings !== false) mobileHeadingOptions(next).forEach(option => {
+        const row = m.headingRows.find(item => item.level === option?.level)
+        if (!row || levels.has(row.level)) return
+        levels.add(row.level)
+        const button = row.button, glyph = typeof option.glyph === 'string' ? option.glyph : row.glyph
+        button.disabled = disabled || !!option.disabled
+        setAttr(button, 'aria-label', option.label || row.label); setAttr(button, 'title', option.label || row.label)
+        if (button.textContent !== glyph) button.textContent = glyph
+        setAttr(button, 'aria-pressed', String((next.heading?.level ?? null) === row.level))
+        // Higher levels remain supported; only T/H1–H3 were observed in the native first segment.
+        ;(!Array.isArray(next.heading?.options) && row.level > 3 ? extendedHeadings : nodes).push(button)
+      })
+      if (groups.blockStyle !== false) m.lists.forEach((button, index) => {
+        button.disabled = disabled
+        setAttr(button, 'aria-pressed', String(!!next.active?.[['taskList', 'orderedList', 'bulletList'][index]]))
+        nodes.push(button)
+      })
+      if (groups.blockStyle !== false) m.blocks.forEach(({ id, feature, button }) => {
+        if (features[feature] === false) return
+        button.disabled = disabled
+        setAttr(button, 'aria-pressed', String(!!next.active?.[id]))
+        nodes.push(button)
+      })
+      nodes.push(...extendedHeadings)
+    } else if (mobilePanel === 'marks') {
+      const extended = []
+      if (groups.marks !== false) (next.marks || []).forEach(item => {
+        if (!mobileMarks.has(item.id)) mobileMarks.set(item.id, mobileButton({ enabled: s => s.groups?.marks !== false && (s.marks || []).some(mark => mark.id === item.id), cls: `lark-doc-mark-${item.id}`, label: item.label, text: item.glyph, onClick: () => call('toggleMark', item.id) }))
+        const button = mobileMarks.get(item.id)
+        button.disabled = disabled
+        setAttr(button, 'aria-pressed', String(!!next.active?.[item.id]))
+        ;(['bold', 'italic', 'underline', 'strike', 'code'].includes(item.id) ? nodes : extended).push(button)
+      })
+      if (groups.textStyle !== false) { m.color.disabled = disabled; setAttr(m.color, 'aria-expanded', String(next.colorOpenFor === 'textColor')); nodes.push(m.color) }
+      nodes.push(...extended)
+    } else if (mobilePanel === 'paragraph' && groups.blockStyle !== false) {
+      m.decrease.disabled = disabled || !(next.indent?.level > 0)
+      m.increase.disabled = disabled || !next.indent?.canIncrease
+      nodes.push(m.decrease, m.increase)
+      m.align.forEach((button, index) => {
+        button.disabled = disabled
+        setAttr(button, 'aria-pressed', String((next.activeAlign || 'left') === ALIGN_ORDER[index]))
+        nodes.push(button)
+      })
+    }
+    m.panel.dataset.panel = mobilePanel
+    m.panel.setAttribute('aria-label', mobilePanel === 'headings' ? '段落类型' : mobilePanel === 'marks' ? '行内格式' : '段落格式')
+    syncChildren(m.panel, nodes.map(node => ({ node, on: true })))
+    syncChildren(el, [{ node: m.panel, on: nodes.length > 0 }, { node: m.bar, on: true }])
   }
 
   // ————————————————— 基础工厂 —————————————————
@@ -255,7 +358,7 @@ export function createToolbar(options = {}) {
   insertButton.setAttribute('aria-haspopup', 'menu')
   const tableButton = makeButton({ label: '插入表格', icon: 'table', preventDefault: true, onClick: () => call('onTableToolbarClick'), onMouseEnter: () => call('openTablePickerOnHover'), onMouseLeave: () => call('scheduleTablePickerClose') })
   tableButton.appendChild(iconNode('chevronDown', 12, 'lark-doc-caret'))
-  tableButton.setAttribute('aria-haspopup', 'menu')
+  tableButton.setAttribute('aria-haspopup', 'dialog')
   // 与「图表」同一口径：真下拉不叠原生 tips。`update()` 每帧都会重刷这条按钮的
   // `aria-label`（表内切成「表格工具」），若同时写 `title`，`tooltipTarget` 首次
   // 摘掉后会被重刷回来，悬停一秒又冒一个原生提示，和展开的面板打架。
@@ -263,7 +366,7 @@ export function createToolbar(options = {}) {
   const diagramButton = makeButton({ label: '图表', title: '插入图表', icon: 'chart', text: '图表', onClick: () => call('toggleDiagramMenu'), onMouseEnter: () => call('openDiagramMenuOnHover'), onMouseLeave: () => call('scheduleDiagramMenuClose') })
   diagramButton.appendChild(iconNode('chevronDown', 12, 'lark-doc-caret'))
   diagramButton.setAttribute('aria-haspopup', 'menu')
-  const aiButton = makeButton({ label: 'AI 助手', icon: 'sparkle', text: 'AI', popup: 'dialog', onClick: () => call('emitAiRequest', 'rewrite') })
+  const aiButton = makeButton({ label: 'AI 助手', icon: 'sparkle', text: 'AI', popup: 'dialog', onClick: () => call('emitAiRequest', 'rewrite', true) })
 
   const diagramMenuHost = document.createElement('span')
   diagramMenuHost.style.display = 'contents'
@@ -290,6 +393,9 @@ export function createToolbar(options = {}) {
   const fullscreenButton = makeButton({ label: '全屏', icon: 'fullscreen', onClick: () => call('toggleFullscreen') })
   const slidesButton = makeButton({ label: '演示模式', icon: 'slides', onClick: () => call('toggleSlides') })
   const shortcutsButton = makeButton({ label: '快捷键帮助', icon: 'help-keyboard', popup: 'dialog', iconSize: 18, onClick: () => call('toggleHelpOpen') })
+  // 图标键是 icons.js 里的 `more`（三点横排，飞书「⋯」）；写成 `more-horizontal` 会
+  // 拿不到 SVG，只留一个空 span，按钮宽度归零、点不到。
+  const docOpsButton = makeButton({ label: '文档操作', icon: 'more', iconSize: 18, onClick: () => call('toggleHeaderMenu') })
 
   toolsEndInner.appendChild(searchButton)
   toolsEndInner.appendChild(outlineButton)
@@ -298,6 +404,13 @@ export function createToolbar(options = {}) {
   toolsEndInner.appendChild(fullscreenButton)
   toolsEndInner.appendChild(slidesButton)
   toolsEndInner.appendChild(shortcutsButton)
+  toolsEndInner.appendChild(docOpsButton)
+
+  const headerMenu = document.createElement('div')
+  headerMenu.className = 'lark-doc-dropdown lark-doc-header-menu'
+  headerMenu.setAttribute('role', 'menu')
+  headerMenu.setAttribute('aria-label', '文档操作')
+  let headerMenuWasOpen = false
 
   const moreButton = document.createElement('button')
   moreButton.type = 'button'
@@ -315,7 +428,8 @@ export function createToolbar(options = {}) {
   moreMenu.setAttribute('role', 'menu')
   moreMenu.setAttribute('aria-label', '更多工具')
   moreMenu.addEventListener('mouseenter', () => call('cancelPopupHoverClose', 'more'))
-  moreMenu.addEventListener('mouseleave', event => call('scheduleMoreMenuClose', event))
+  moreMenu.addEventListener('mouseleave', () => call('scheduleMoreMenuClose'))
+
   const moreSections = document.createElement('div')
   moreSections.className = 'lark-doc-more-sections'
   moreMenu.appendChild(moreSections)
@@ -381,6 +495,10 @@ export function createToolbar(options = {}) {
    */
   function update(state) {
     const next = state || {}
+    mobileState = next
+    el.classList.toggle('is-mobile-accessory', !!next.mobileAccessory)
+    el.classList.toggle('is-keyboard-raised', !!next.mobileAccessory && next.mobileStyle?.bottom > 0)
+    if (!next.mobileAccessory) { mobilePanel = ''; el.setAttribute('aria-label', '文档工具栏') }
     const enabled = next.groups || {}
     const disabled = !!next.readonly
     const collapsed = next.collapsed || []
@@ -399,7 +517,7 @@ export function createToolbar(options = {}) {
       setAttr(button, 'title', label)
     })
 
-    syncChildren(el, GROUPS.map((group) => ({
+    if (!next.mobileAccessory) syncChildren(el, GROUPS.map((group) => ({
       node: groupEls[group.id],
       on: !group.gated || enabled[group.id] !== false,
     })))
@@ -478,26 +596,28 @@ export function createToolbar(options = {}) {
     ])
     const tableLabel = active.table ? '表格工具' : '插入表格'
     setAttr(tableButton, 'aria-label', tableLabel)
+    setAttr(tableButton, 'title', null)
+    setAttr(tableButton, 'aria-expanded', next.table?.open ? 'true' : 'false')
     insertButton.disabled = disabled
     tableButton.disabled = disabled
     diagramButton.disabled = disabled
     aiButton.disabled = disabled
     setAttr(diagramButton, 'aria-expanded', next.diagram && next.diagram.open ? 'true' : 'false')
-    setAttr(tableButton, 'aria-expanded', next.table && next.table.open ? 'true' : 'false')
     diagramMenu.update(next.diagram || { open: false })
 
     // ⑦ 收尾
     setVisible(toolsEndInner, !collapsed.includes('toolsEnd'))
     syncChildren(toolsEndInner, [
-      { node: searchButton, on: features.search !== false },
-      { node: outlineButton, on: features.outline !== false },
-      { node: widthSelect.el, on: features.viewModes !== false },
+      { node: searchButton, on: !next.compactHeader && features.search !== false },
+      { node: outlineButton, on: !next.compactHeader && features.outline !== false },
+      { node: widthSelect.el, on: !next.compactHeader && features.viewModes !== false },
       // 「阅读模式」还要 `modes.allow` 含 read —— 配置摘掉这一项后按钮点了也不会切。
       { node: readingButton, on: features.viewModes !== false && features.read !== false },
-      { node: fullscreenButton, on: features.viewModes !== false },
-      { node: slidesButton, on: features.viewModes !== false },
-      { node: shortcutsButton, on: features.shortcuts !== false },
+      { node: fullscreenButton, on: features.viewModes !== false && !next.compactHeader },
+      { node: slidesButton, on: !next.compactHeader && features.viewModes !== false },
+      { node: shortcutsButton, on: !next.compactHeader && features.shortcuts !== false },
       // `v-if="!headerVisible && $slots['header-actions']"` —— 有没有插槽由调用方算好传进来
+      { node: docOpsButton, on: features.docOps === true },
     ])
 
     setAttr(outlineButton, 'aria-expanded', view.outlineOpen ? 'true' : 'false')
@@ -518,10 +638,21 @@ export function createToolbar(options = {}) {
     setAttr(slidesButton, 'title', slidesLabel)
     setAttr(slidesButton, 'aria-pressed', view.slides ? 'true' : 'false')
 
+    // 「文档操作」弹层：只读态下它仍要能开（保存/导出/快照都在里面）
+    const headerState = next.headerMenu || {}
+    if (headerMenuWasOpen && !headerState.open) headerMenu.dispatchEvent(new el.ownerDocument.defaultView.Event('close'))
+    headerMenuWasOpen = !!headerState.open
+    setAttr(docOpsButton, 'aria-expanded', headerState.open ? 'true' : 'false')
+    if (headerState.open) applyStyle(headerMenu, headerState.style)
+    // 承接插槽：宿主节点由调用方持有，这里只保证它在菜单里（`appendChild` 就是搬运）
+    if (headerState.open && actionsHost && actionsHost.parentNode !== headerMenu) headerMenu.appendChild(actionsHost)
+
+    // 「更多」：只有真的收纳过某些组才出现，否则连节点都不要留
     const more = next.more || {}
+    const { fileActions } = next
     el.classList.toggle('has-open-dropdown', !!(more.open || next.heading?.open || next.diagram?.open || next.table?.open))
     setAttr(moreButton, 'aria-expanded', more.open ? 'true' : 'false')
-    if (moreMenu.isConnected && !more.open) moreMenu.dispatchEvent(new Event('close'))
+    if (moreMenu.isConnected && !more.open) moreMenu.dispatchEvent(new el.ownerDocument.defaultView.Event('close'))
     const filesTarget = next.filesInline ? groupEls.toolsEnd : more.files ? (more.open ? moreMenu : actionsPark) : null
     let focusedFileAction
     if (fileActions && filesTarget && fileActions.el.parentNode !== filesTarget) {
@@ -546,10 +677,13 @@ export function createToolbar(options = {}) {
     syncChildren(groupEls.toolsEnd, [
       { node: toolsEndInner, on: true },
       { node: fileActions?.el, on: !!next.filesInline },
+      { node: headerMenu, on: !!headerState.open },
       { node: moreButton, on: !!more.visible },
       { node: moreMenu, on: !!more.open },
     ])
     if (focusedFileAction) (filesTarget === actionsPark ? moreButton : focusedFileAction).focus({ preventScroll: true })
+    setVisible(groupEls.toolsEnd, toolsEndInner.childElementCount > 0 || !!next.filesInline || !!more.visible || !!headerState.open)
+    if (next.mobileAccessory) renderMobile(next)
     syncTooltip()
   }
 
@@ -557,27 +691,11 @@ export function createToolbar(options = {}) {
   const tooltip = createLazyView(() => import('./tooltip'), 'createTooltipLayer', { host: el })
   let tooltipAnchor = null
   const syncTooltip = () => tooltip.update({ open: !!tooltipAnchor, anchor: tooltipAnchor })
-  /**
-   * 「带下拉箭头的真下拉」判据 —— 只看结构，不看文案。
-   *
-   * caret 统一是 `chevronDown` 12px，类名分两族：`lark-doc-caret`（makeButton 的
-   * `spec.caret`、正文块、颜色、插入表格、图表、更多）与 `lark-doc-select-caret`
-   * （createSelect 的触发器），所以按 `[class*="caret"]` 一次覆盖。
-   *
-   * 这里刻意**不把** `aria-haspopup` / `aria-expanded` 当判据：
-   *   - 「插入」弹的是命令菜单但按钮上没有箭头 → 用户要求给 tips；
-   *   - 「目录」「文档操作」只是折叠面板的 `aria-expanded`，也不是下拉；
-   *   - 表格 / 图表 / 正文 / 颜色是真下拉，靠 caret 这条已经拦住；
-   *   - `aria-haspopup="dialog"` 的查找 / AI / 快捷键是纯图标，弹窗里没有替代文案，必须给 tips。
-   * 曾经还有一条「`textContent` 含中文就跳过」，它把「插入」「图表」这类有中文标签的
-   * 普通按钮一并排除了 —— 而前面已经把 `title` 摘走，结果是既没自绘 tips 也没原生提示。
-   */
-  const hasPopupCaret = node => !!node.querySelector('[class*="caret"]')
   const tooltipTarget = event => {
     const node = event.target.closest?.('button, [role=combobox], input[type=color]')
     if (!node || !el.contains(node)) return null
     if (node.title) { node.dataset.tooltipTitle = node.title; node.removeAttribute('title') }
-    if (node.getAttribute('role') === 'combobox' || hasPopupCaret(node) || node.closest('[role="menu"]')) return null
+    if (node.matches('[role="combobox"]') || node.querySelector('[class*="caret"]') || node.closest('[role="menu"]')) return null
     return node
   }
   const enterTip = event => { const node = tooltipTarget(event); if (!node || !node.contains(event.relatedTarget)) { tooltipAnchor = node; syncTooltip() } }
@@ -594,14 +712,14 @@ export function createToolbar(options = {}) {
     el,
     update,
     destroy() {
-      moreMenu.dispatchEvent(new Event('close'))
+      headerMenu.dispatchEvent(new el.ownerDocument.defaultView.Event('close'))
       tooltipEvents.forEach(([name, handler]) => el.removeEventListener(name, handler))
       tooltipWindow.removeEventListener('scroll', hideTip, true)
       tooltipWindow.removeEventListener('resize', hideTip)
       el.ownerDocument.removeEventListener('keydown', hideTip, true)
       tooltipAnchor = null; tooltip.destroy(); diagramMenu.destroy()
       // 插槽宿主是 Vue 的资产：交还调用方，不能跟着工具栏一起被丢掉
-      if (actionsHost?.parentNode === moreMenu) moreMenu.removeChild(actionsHost)
+      if (actionsHost && actionsHost.parentNode === headerMenu) headerMenu.removeChild(actionsHost)
       if (el.parentNode) el.parentNode.removeChild(el)
     },
   }

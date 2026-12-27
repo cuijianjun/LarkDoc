@@ -140,3 +140,31 @@ export function mountNode(host, node, on) {
   }
   if (host && node.parentNode !== host) host.appendChild(node)
 }
+
+export function verticalScrollRoot(content) {
+  const doc = content.ownerDocument, win = doc.defaultView
+  for (let node = content.parentElement; node && node !== doc.body; node = node.parentElement) {
+    if (/(auto|scroll)/.test(win.getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight) return node
+  }
+  return doc.scrollingElement || doc.documentElement
+}
+
+const scrollLocks = new WeakMap()
+/** Overlapping native layers release only their own scroll lock. */
+export function lockPageScroll(node) {
+  let lock = scrollLocks.get(node)
+  if (!lock) {
+    lock = { count: 0, overflow: node.style.overflow }
+    scrollLocks.set(node, lock)
+    node.style.overflow = 'hidden'
+  }
+  lock.count++
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (--lock.count) return
+    if (node.style.overflow === 'hidden') node.style.overflow = lock.overflow
+    scrollLocks.delete(node)
+  }
+}

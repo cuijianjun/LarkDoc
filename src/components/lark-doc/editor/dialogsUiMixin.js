@@ -21,29 +21,51 @@
  *    `.lark-doc .lark-doc-dialog*` 后代选择器，多一层空 div 不丢样式。
  */
 import { createLazyView } from '../../../ui/lazy'
-import { appPreviewOf } from '../../../core/embed/app-preview'
 
 export default {
   watch: {
     /**
-     * 表格选择器先复位并隐藏挂载，量到位置后由视图显示并聚焦首格。
+     * 表格选择器：复位 → 渲染 → 聚焦首格。
+     *
+     * 复位必须在渲染前（否则会先画出上一次的 5×3），聚焦必须在渲染后（节点不在文档里
+     * `focus()` 静默失败，稳态就卡在 3×3）。原 watch 里 `$nextTick` 的那一拍在这里
+     * 由「原生渲染是同步的」替代。
      */
     tablePicker(value) {
       if (value) this.tablePickerHover = { rows: 3, cols: 3 }
       this.refreshDialogs()
-      if (value) this.positionTablePicker()
+      if (!value) return
+      this.positionTablePicker()
+      if (!this._tablePickerHoverOpened) this._dialogsUi?.table.focusTableGrid()
     },
     tablePickerHover: { deep: true, handler() { this.refreshDialogs() } },
-    // 落点是 span 第二步：`positionTablePicker()` 量完写进这里，再推一次让面板拿到 inline style。
     tablePickerStyle: { deep: true, handler() { this.refreshDialogs() } },
     // 链接：插入 / 编辑两形态差两段（v-if），两个按钮的 disabled 也得跟着算。
-    linkDialog(value) { this.refreshDialogs(); if (value) this._dialogsUi?.link.focusFirstField() },
+    linkDialog(value) {
+      if (!value) this._linkBlockInsert = null
+      this.refreshDialogs()
+      if (value) this._dialogsUi?.link.focusFirstField()
+    },
     linkDialogAnchor: { deep: true, handler() { this.refreshDialogs() } },
+    linkEditing() { this.refreshDialogs() },
+    linkOnlyAddress() { this.refreshDialogs() },
     linkInsertMode() { this.refreshDialogs() },
     linkValue() { this.refreshDialogs() },
     linkText() { this.refreshDialogs() },
-    // 快捷键抽屉：静态内容，只开关 + 关闭即聚焦关闭钮（`Esc` 之后焦点不丢）。
-    helpOpen(value) { this.refreshDialogs(); if (value) this._dialogsUi?.help.focusClose() },
+    // 关闭后仅在焦点还在抽屉里时回正文，避免覆盖随后打开的顶栏浮层的焦点。
+    helpOpen(value) {
+      const panel = this._dialogsUi?.help.el
+      const root = this.$refs.root
+      const active = root?.getRootNode().activeElement || root?.ownerDocument.activeElement
+      if (!value && this.compactHeader && panel?.contains(active)) this.focus()
+      this.refreshDialogs()
+      if (value) this._dialogsUi?.help.focusClose(this.compactHeader ? active : undefined)
+    },
+    compactHeader(value) {
+      if (!this.helpOpen) return
+      this.refreshDialogs()
+      if (!value) this._dialogsUi?.help.focusClose()
+    },
     // 内嵌浮层：标题/placeholder 由菜单项现查，拒绝态只改「确认」按钮底色。
     embedDialog(value) { this.refreshDialogs(); if (value) this._dialogsUi?.embed.focusInput() },
     embedValue() { this.refreshDialogs() },
@@ -51,20 +73,6 @@ export default {
     embedDialogPos: { deep: true, handler() { this.refreshDialogs() } },
   },
   methods: {
-    /** 挂载四个原生弹层（由主组件 `mounted` 调用，不依赖编辑器实例）。 */
-    mountDialogs() {
-      if (this._dialogsUi) return
-      const host = this.$refs.dialogHost
-      if (!host) return
-      const handlers = this.dialogsHandlers()
-      this._dialogsUi = {
-        table: createLazyView(() => import('../../../ui/dialogs'), 'createTablePickerDialog', { host, handlers: handlers.table }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' }, onReady: () => this.positionTablePicker() }),
-        link: createLazyView(() => import('../../../ui/dialogs'), 'createLinkDialog', { host, handlers: handlers.link }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
-        help: createLazyView(() => import('../../../ui/dialogs'), 'createHelpDrawer', { host, handlers: handlers.help }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
-        embed: createLazyView(() => import('../../../ui/dialogs'), 'createEmbedDialog', { host, handlers: handlers.embed }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
-      }
-      this.refreshDialogs()
-    },
     openInlineEmojiDialog() {
       const editor = this.editor, host = this.$refs.dialogHost
       if (!editor || !host || !this.writable() || !this.featureEnabled('emoji')) return
@@ -96,10 +104,29 @@ export default {
         this.closeInlineEmojiDialog()
       })
     },
+
     closeInlineEmojiDialog() {
       const dialog = this._inlineEmojiDialog
       this._inlineEmojiDialog = null
       dialog?.destroy?.()
+    },
+
+    /** 挂载四个原生弹层（由主组件 `mounted` 调用，不依赖编辑器实例）。 */
+    mountDialogs() {
+      if (this._dialogsUi) return
+      const host = this.$refs.dialogHost
+      if (!host) return
+      const handlers = this.dialogsHandlers()
+      const positionTable = () => this.positionTablePicker()
+      this._dialogsUi = {
+        table: createLazyView(() => import('../../../ui/dialogs'), 'createTablePickerDialog',
+          { host, handlers: handlers.table, onReady: positionTable },
+          { onReady: positionTable, onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
+        link: createLazyView(() => import('../../../ui/dialogs'), 'createLinkDialog', { host, handlers: handlers.link }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
+        help: createLazyView(() => import('../../../ui/dialogs'), 'createHelpDrawer', { host, getHeader: () => this._topBarUi?.el, handlers: handlers.help }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
+        embed: createLazyView(() => import('../../../ui/dialogs'), 'createEmbedDialog', { host, handlers: handlers.embed }, { onError: () => { this.error = '界面暂时无法打开，请关闭后重试' } }),
+      }
+      this.refreshDialogs()
     },
     destroyDialogs() {
       this.closeInlineEmojiDialog()
@@ -115,27 +142,29 @@ export default {
      * 关闭一律走 `closeOverlay()` —— 与 SFC 的 `@click.self="ed.closeOverlay"` /
      * `@click="ed.closeOverlay"` 同一个入口（`closeOverlay` 的单行互斥链自己会算
      * 「这次该收哪一层」）。唯一例外是内嵌浮层：它刻意不在那条链里，
-     * 关自己只认 `closeEmbedDialog()`。
+     * 关自己只认 `closeEmbedDialog()`。紧凑顶栏的快捷键抽屉可以与其他浮层共存，单独关闭。
      */
     dialogsHandlers() {
       return {
         table: {
           onPreview: (rows, cols) => this.previewTableSize(rows, cols),
           onInsert: (rows, cols) => this.insertTable(rows, cols),
+          onClose: restoreFocus => this.closeTablePicker({ restoreFocus }),
           onHoverIn: () => this.cancelPopupHoverClose('tablePicker'),
           onHoverOut: () => this.scheduleTablePickerClose(),
-          onClose: () => this.closeOverlay(),
         },
         link: {
           onTextInput: (value) => this.setLinkText(value),
           onValueInput: (value) => this.setLinkValue(value),
           onApply: () => this.applyLink(),
+          onRemove: () => this.removeLink(),
           onClose: () => { this.linkDialog = false; this.editor.view.focus() },
         },
-        help: { onClose: () => this.closeOverlay() },
+        help: { onClose: () => { if (this.compactHeader) this.helpOpen = false; else this.closeOverlay() } },
         embed: {
           onInput: (value) => this.setEmbedValue(value),
           onApply: () => this.applyEmbedDialog(),
+          onHelp: (viewer) => this.openEmbedHelp(viewer),
           onClose: () => this.closeEmbedDialog(),
         },
       }
@@ -150,17 +179,20 @@ export default {
           insertMode: !!this.linkInsertMode,
           value: this.linkValue,
           text: this.linkText,
-          selection: this.savedSelection,
+          editText: !!this.linkEditing,
+          onlyAddress: this.linkOnlyAddress && !this.linkEditing,
           anchor: this.linkDialogAnchor,
+          // `:disabled="ed.linkInsertMode || !ed.isActive('link')"` 的那一半：
+          // 弹窗打开期间编辑器的选区是冻结的，算一次就够，不必挂进热路径。
+          linkActive: this.isActive('link') || !!this.linkEditing,
         },
-        help: { open: !!this.helpOpen },
+        help: { open: !!this.helpOpen, docked: !!this.compactHeader },
         embed: {
           open: !!this.embedDialog,
           title: this.embedDialogTitle,
           placeholder: this.embedDialogPlaceholder,
           value: this.embedValue,
           rejected: !!this.embedDialogRejected,
-          application: !!appPreviewOf(this.embedDialog),
           position: this.embedDialogPos,
         },
       }

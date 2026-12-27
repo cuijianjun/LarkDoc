@@ -19,136 +19,24 @@ import { INDENT_STEP_PX, clampBlockIndent } from '../documentOperations'
 import { isDiagramLanguage, renderDiagram } from '../diagram'
 import { restoreFlattenedDiagramSource } from '../diagram-sources'
 import { readContentTheme, subscribeContentTheme } from '../themeSignal'
-import { loadFeature } from '../features/registry'
-import { CODE_BLOCK_LANGUAGES, normalizeCodeLanguage } from './code-languages'
+import { lockPageScroll } from '../../ui/dom'
+import { el, codeIcon, markUi, UI_ATTR } from './codeBlockDom'
+import { ensureLanguage, escapeHTML, hasLanguage, renderHighlighted } from './codeHighlight'
+import { CODE_BLOCK_LANGUAGES, codeBlockLanguageOptions, filterCodeBlockLanguages, normalizeCodeLanguage } from './code-languages'
 
-export { CODE_BLOCK_LANGUAGES, codeBlockLanguageOptions, filterCodeBlockLanguages, normalizeCodeLanguage } from './code-languages'
+export { CODE_BLOCK_LANGUAGES, codeBlockLanguageOptions, filterCodeBlockLanguages, normalizeCodeLanguage }
 
-/** 标记「属于 NodeView 自己的交互元素」：事件停在这里，不进 ProseMirror。 */
-const UI_ATTR = 'data-lark-doc-code-ui'
 /** 图表渲染防抖：源码连打时只渲染最后一帧。 */
 const DIAGRAM_DEBOUNCE = 300
 
-/* ---------- highlight.js 懒加载：代码块不在首屏，语法包不进主包 ---------- */
-/* 阶段 4：接入特性注册表 —— 宿主加载 lark-doc/features/highlight.js（注册好
-   全部语言的 hljs 实例）时优先用注册实例；否则走内置通道（core + javascript，
-   其余语言再按需补）。 */
-let hljs = null
-let highlighterPromise
-function loadHighlighter() {
-  if (!highlighterPromise) {
-    highlighterPromise = loadFeature('highlight', () =>
-      Promise.all([
-        import(/* webpackChunkName: "highlight" */ 'highlight.js/lib/core.js'),
-        import(/* webpackChunkName: "highlight" */ 'highlight.js/lib/languages/javascript.js'),
-      ]).then(([coreModule, javascriptModule]) => {
-        const core = coreModule.default || coreModule
-        core.registerLanguage('javascript', javascriptModule.default || javascriptModule)
-        return core
-      }),
-    ).then((highlighter) => {
-      hljs = highlighter
-      return highlighter
-    }).catch(() => {
-      // 分块没取到（离线包漏拷 chunk、CDN 404）时**不要把失败结果缓存一辈子**：
-      // 下次渲染重新试一次，宿主补上文件后无需刷新页面就能恢复高亮。
-      highlighterPromise = null
-      return null
-    })
-  }
-  return highlighterPromise
-}
-
-const languagePromises = Object.create(null)
-function ensureLanguage(name) {
-  const language = normalizeCodeLanguage(name)
-  if (hljs && hljs.getLanguage(language)) return Promise.resolve(true)
-  if (!CODE_BLOCK_LANGUAGES.some(item => normalizeCodeLanguage(item.value) === language)) return Promise.resolve(false)
-  if (!languagePromises[language]) {
-    languagePromises[language] = loadHighlighter().then((highlighter) => {
-      if (!highlighter) return false
-      if (highlighter.getLanguage(language)) return true
-      return import('./code-language-loaders').then(({ languageLoaders }) => {
-        if (!languageLoaders[language]) return false
-        return languageLoaders[language]().then((module) => {
-          highlighter.registerLanguage(language, module.default || module)
-          return true
-        })
-      })
-    }).catch(() => false).then((loaded) => {
-      // 失败只降级本次渲染；下次正文更新仍可加载同一语言。
-      if (!loaded) delete languagePromises[language]
-      return loaded
-    })
-  }
-  return languagePromises[language]
-}
-
-function escapeHTML(value) {
-  return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
-// hljs 10.7.3 把 const / var / function / let / return 全标成 .hljs-keyword，
-// 纯 CSS 无法区分。这里给飞书视觉口径里颜色不同的三个关键字补细分 class，
-// 只在 keyword 的 span 内改写，不动其它 token、不动源码文本。
-const KEYWORD_CLASS = [
-  ['const', 'hljs-kw-const'],
-  ['var', 'hljs-kw-var'],
-  ['function', 'hljs-kw-function'],
-]
-function subdivideKeywords(html) {
-  return html.replace(/<span class="hljs-keyword">([a-zA-Z]+)<\/span>/g, (match, word) => {
-    const hit = KEYWORD_CLASS.find(([name]) => name === word)
-    return hit ? `<span class="hljs-keyword ${hit[1]}">${word}</span>` : match
-  })
-}
-
-function renderHighlighted(text, language, syntaxHighlight = true) {
-  const normalized = normalizeCodeLanguage(language)
-  if (!syntaxHighlight || normalized === 'plaintext' || !hljs || !hljs.getLanguage(normalized)) return escapeHTML(text)
-  return subdivideKeywords(hljs.highlight(text, { language: normalized, ignoreIllegals: true }).value)
-}
-
-
-function el(tag, className, attrs = {}) {
-  const element = document.createElement(tag)
-  if (className) element.className = className
-  Object.keys(attrs).forEach((key) => element.setAttribute(key, attrs[key]))
-  return element
-}
-
-function markUi(element) {
-  element.setAttribute(UI_ATTR, '')
-  return element
-}
-
-const CODE_ICONS = {
-  caret: [14, 'M7 9.204l4.744-4.744a.292.292 0 01.412 0l.413.413a.292.292 0 010 .412l-5.156 5.156a.583.583 0 01-.825 0L1.432 5.285a.292.292 0 010-.412l.412-.413a.292.292 0 01.413 0L7 9.204z'],
-  wrap: [22, 'M4.583 4.95c0-.202.165-.367.367-.367h.642c.202 0 .367.165.367.367v12.1a.367.367 0 01-.367.367H4.95a.367.367 0 01-.367-.367V4.95zM16.409 4.583a.367.367 0 00-.367.367v12.1c0 .203.164.367.366.367h.642a.367.367 0 00.367-.367V4.95a.367.367 0 00-.367-.367h-.642zM7.61 11.516c.902 0 1.856-.001 3.197-.007v1.444c0 .427.492.667.829.405l2.775-2.159a.513.513 0 000-.81l-2.775-2.16a.513.513 0 00-.829.406v1.497H7.61a.412.412 0 00-.412.412v.56c0 .227.184.412.412.412z'],
-  copy: [22, 'M6.188 8.25v8.25h6.875V8.25H6.186zm8.25-.688v9.702c0 .337-.288.611-.642.611H5.454c-.354 0-.641-.274-.641-.611V7.486c0-.337.287-.611.641-.611h8.296c.38 0 .688.308.688.688zm2.548-3.236a.685.685 0 01.201.487v8.593c0 .19-.153.344-.343.344h-.688a.344.344 0 01-.343-.344V5.5H9.28a.344.344 0 01-.344-.344V4.47c0-.19.154-.344.344-.344H16.5c.19 0 .362.077.486.201z'],
-  fold: [12, 'M1.5 3.5h9L6 8.5z'],
-}
-
-function codeIcon(name) {
-  const [size, data] = CODE_ICONS[name]
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`)
-  svg.setAttribute('width', String(size))
-  svg.setAttribute('height', String(size))
-  svg.setAttribute('aria-hidden', 'true')
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  path.setAttribute('d', data)
-  path.setAttribute('fill', 'currentColor')
-  svg.appendChild(path)
-  return svg
-}
-
-export function createCodeBlockNodeView(props) {
+export function createCodeBlockNodeView(props, shell) {
   const { editor, node, view, getPos, extension } = props
   const options = (extension && extension.options) || {}
   let currentNode = node
   let editable = Boolean(editor && !editor.isDestroyed && editor.isEditable)
   let captionEditable = editable && !editor.storage?.larkDocRevisionTracker?.active
   let destroyed = false
+  let message = ''
   let highlightedCode = ''
   let diagramState = 'idle' // idle | loading | ok | error
   let diagramSvg = ''
@@ -163,15 +51,25 @@ export function createCodeBlockNodeView(props) {
   // 渲染用的正文轨主题：mermaid 的 SVG 是固化色，换档必须重渲染（12 T3-01）。
   let contentTheme = readContentTheme()
   // 图表块（mermaid）直接渲染预览，与 Vditor 行为一致；「编辑源码」可切回编辑。
-  let previewShown = isDiagramLanguage(currentNode.attrs.language) && options.diagram !== false
+  const activeSource = shell && view.hasFocus() && shell.contentDOM.contains(shell.dom.ownerDocument.getSelection()?.anchorNode)
+  let previewShown = !activeSource && isDiagramLanguage(currentNode.attrs.language) && options.diagram !== false
   let toolbarMode = null // 'diagram' | 'code' —— 只有形态变了才重建工具条
   let previewMounted = false
   let collapsed = false
   let lineFrame = null
+  let languageMenuOpen = false
+  let moreMenuOpen = false
+  let popupDocument = null
+  let releaseLanguageScroll = null
+  let languageEscapeTarget = null
+  let languageActive = 0
+  let messageTimer = null
 
   /* ---------- DOM 骨架 ---------- */
-  const dom = el('div', 'lark-doc-code')
+  const dom = shell ? shell.dom : el('div', 'lark-doc-code')
   const ownerWindow = dom.ownerDocument.defaultView
+  const phoneMedia = ownerWindow.matchMedia?.('(max-width: 760px) and (pointer: coarse)')
+  const isPhone = () => Boolean(phoneMedia?.matches && ownerWindow.innerWidth <= 760)
   const requestFrame = ownerWindow.requestAnimationFrame
     ? callback => ownerWindow.requestAnimationFrame(callback)
     : callback => ownerWindow.setTimeout(callback, 16)
@@ -200,21 +98,39 @@ export function createCodeBlockNodeView(props) {
   wrapButton.appendChild(wrapLabel)
   const toggleButton = el('button', null, { type: 'button' })
   const copyButton = el('button', 'lark-doc-code-copy', { type: 'button' })
+  const moreButton = el('button', 'lark-doc-code-more', { type: 'button', 'aria-label': '代码块更多', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })
+  moreButton.textContent = '···'
+  const moreMenu = markUi(el('div', 'lark-doc-code-more-menu', { role: 'menu', 'aria-label': '代码块操作' }))
   const statusNode = el('span', 'lark-doc-code-copy-toast', { role: 'status', 'aria-live': 'polite' })
+  const languageMenu = markUi(el('div', 'lark-doc-code-language-menu', { role: 'listbox', 'aria-label': '代码语言' }))
+  const languageHeader = el('header', 'lark-doc-code-language-header')
+  languageHeader.hidden = true
+  const languageClose = el('button', null, { type: 'button', 'aria-label': '关闭代码语言' })
+  languageClose.textContent = '×'
+  const languageTitle = el('h2')
+  languageTitle.textContent = '切换代码语言'
+  languageHeader.append(languageClose, languageTitle, el('span'))
+  const languageSearch = el('input', 'lark-doc-code-language-search', { type: 'text', placeholder: '搜索', 'aria-label': '搜索代码语言' })
+  const languageSearchRow = el('div', 'lark-doc-code-language-search-row')
+  languageSearchRow.append(codeIcon('search'), languageSearch)
+  const languageList = el('div', 'lark-doc-code-language-list')
+  languageMenu.appendChild(languageHeader)
+  languageMenu.appendChild(languageSearchRow)
+  languageMenu.appendChild(languageList)
 
-
-  const body = el('div', 'lark-doc-code-body')
+  const body = shell ? shell.body : el('div', 'lark-doc-code-body')
   // 高亮层只接收 highlight.js 已转义的输出；正文始终由 Tiptap 的 contentDOM 管理。
   const highlightPre = el('pre', 'lark-doc-code-highlight', { 'aria-hidden': 'true', contenteditable: 'false' })
   const highlightCode = el('code')
   highlightPre.appendChild(highlightCode)
-  const contentDOM = el('pre', 'lark-doc-code-input', { spellcheck: 'false' })
+  const contentDOM = shell ? shell.contentDOM : el('pre', 'lark-doc-code-input', { spellcheck: 'false' })
   const lineNumbers = markUi(el('div', 'lark-doc-code-line-numbers', { 'aria-hidden': 'true', contenteditable: 'false' }))
-  body.appendChild(lineNumbers)
-  body.appendChild(highlightPre)
-  body.appendChild(contentDOM)
-  dom.appendChild(toolbar)
-  dom.appendChild(body)
+  body.prepend(lineNumbers, highlightPre)
+  dom.prepend(toolbar)
+  if (!shell) {
+    body.appendChild(contentDOM)
+    dom.appendChild(body)
+  }
 
   const preview = el('div', 'lark-doc-diagram', { contenteditable: 'false' })
 
@@ -232,6 +148,7 @@ export function createCodeBlockNodeView(props) {
 
   /* ---------- 工具条 ---------- */
   function buildToolbar() {
+    closeMoreMenu()
     toolbar.textContent = ''
     if (toolbarMode === 'diagram') {
       closeLanguageMenu()
@@ -241,7 +158,7 @@ export function createCodeBlockNodeView(props) {
     } else {
       toolbar.appendChild(foldWrapper)
       toolbar.appendChild(caption)
-      replaceChildren(actions, languageButton, wrapButton, copyButton)
+      replaceChildren(actions, ...(isPhone() ? [languageButton, moreButton] : [languageButton, wrapButton, copyButton]))
       toolbar.appendChild(actions)
       replaceChildren(copyButton, codeIcon('copy'), document.createTextNode('复制'))
     }
@@ -249,36 +166,192 @@ export function createCodeBlockNodeView(props) {
     toolbar.appendChild(statusNode)
   }
 
-  let languageUi = null, languageLoading = null, languageRequest = 0, languageCleanup = null
-  function closeLanguageMenu(focus = false) {
-    languageRequest += 1
-    languageCleanup?.(); languageCleanup = null
-    languageUi?.close(focus)
-  }
-  async function openLanguageMenu() {
-    if (!editable) return
-    if (languageLoading) { closeLanguageMenu(); return }
-    if (!languageUi) {
-      const request = ++languageRequest, openingDoc = editor.state?.doc
-      const current = () => !destroyed && editable && request === languageRequest && editor.state?.doc === openingDoc
-      const cancel = event => {
-        if (event.type === 'keydown' && (event.key !== 'Escape' || event.isComposing || event.keyCode === 229)) return
-        if (!languageButton.contains(event.target)) closeLanguageMenu()
-      }
-      const doc = dom.ownerDocument
-      doc.addEventListener('pointerdown', cancel, true)
-      doc.addEventListener('keydown', cancel, true)
-      const cleanup = () => { doc.removeEventListener('pointerdown', cancel, true); doc.removeEventListener('keydown', cancel, true) }
-      languageCleanup = cleanup
-      try {
-        languageLoading = import('./code-language-menu')
-        const { createCodeLanguageMenu } = await languageLoading
-        if (!current()) return
-        languageUi = createCodeLanguageMenu({ dom, languageButton, currentLanguageChoice, setLanguage, canEdit: () => !destroyed && editable, focus: () => editor.view?.focus() })
-      } catch (_) { if (current()) { statusNode.textContent = '语言菜单加载失败，请重试' } return }
-      finally { languageLoading = null; cleanup(); if (languageCleanup === cleanup) languageCleanup = null }
+  function positionLanguageMenu() {
+    if (!languageMenuOpen) return
+    const win = dom.ownerDocument.defaultView
+    if (isPhone()) {
+      const viewport = win.visualViewport
+      const height = Math.max(0, Math.min(win.innerHeight, viewport?.height || win.innerHeight))
+      languageMenu.style.left = `${viewport?.offsetLeft || 0}px`
+      languageMenu.style.top = `${viewport?.offsetTop || 0}px`
+      languageMenu.style.width = `${Math.min(win.innerWidth, viewport?.width || win.innerWidth)}px`
+      languageMenu.style.height = `${height}px`
+      languageMenu.style.maxHeight = `${height}px`
+      languageList.style.maxHeight = ''
+      return
     }
-    languageUi.toggle()
+    languageMenu.style.width = ''
+    languageMenu.style.height = ''
+    const rect = languageButton.getBoundingClientRect()
+    const below = win.innerHeight - rect.bottom - 12
+    const above = rect.top - 12
+    const down = below >= Math.min(300, above)
+    const height = Math.max(100, Math.min(720, down ? below : above))
+    languageMenu.style.maxHeight = `${height}px`
+    languageList.style.maxHeight = `${height - 58}px`
+    languageMenu.style.left = `${Math.max(8, Math.min(rect.left, win.innerWidth - 227))}px`
+    languageMenu.style.top = `${down ? rect.bottom + 4 : Math.max(8, rect.top - languageMenu.getBoundingClientRect().height - 4)}px`
+  }
+
+  function closeLanguageMenu(focus = false) {
+    const wasOpen = languageMenuOpen
+    languageMenuOpen = false
+    if (!moreMenuOpen) popupDocument = null
+    languageButton.setAttribute('aria-expanded', 'false')
+    languageMenu.remove()
+    const doc = dom.ownerDocument
+    doc.removeEventListener('pointerdown', outsideLanguageMenu, true)
+    languageEscapeTarget?.removeEventListener('keydown', onLanguageMenuKeydown, true)
+    languageEscapeTarget = null
+    doc.defaultView.removeEventListener('resize', positionLanguageMenu)
+    doc.defaultView.removeEventListener('scroll', positionLanguageMenu, true)
+    doc.defaultView.visualViewport?.removeEventListener('resize', positionLanguageMenu)
+    doc.defaultView.visualViewport?.removeEventListener('scroll', positionLanguageMenu)
+    releaseLanguageScroll?.()
+    releaseLanguageScroll = null
+    if (focus && wasOpen) focusAfterLanguageMenu()
+  }
+
+  function focusAfterLanguageMenu() {
+    if (destroyed || !editable || editor?.isDestroyed) return
+    if (isPhone()) languageButton.focus({ preventScroll: true })
+    else editor.view?.focus()
+  }
+
+  function popupIsCurrent() {
+    return !destroyed && !editor?.isDestroyed && popupDocument === editor?.state?.doc
+  }
+
+  function positionMoreMenu() {
+    if (!moreMenuOpen) return
+    const rect = moreButton.getBoundingClientRect()
+    const height = moreMenu.getBoundingClientRect().height
+    moreMenu.style.left = `${Math.max(8, Math.min(rect.right - 180, ownerWindow.innerWidth - 188))}px`
+    moreMenu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, ownerWindow.innerHeight - height - 8))}px`
+  }
+
+  function outsideMoreMenu(event) {
+    if (!moreMenu.contains(event.target) && !moreButton.contains(event.target)) closeMoreMenu()
+  }
+
+  function onMoreMenuKeydown(event) {
+    if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); closeMoreMenu(true)
+    }
+  }
+
+  function closeMoreMenu(focus = false) {
+    const wasOpen = moreMenuOpen
+    moreMenuOpen = false
+    if (!languageMenuOpen) popupDocument = null
+    moreButton.setAttribute('aria-expanded', 'false')
+    moreMenu.remove()
+    const doc = dom.ownerDocument
+    doc.removeEventListener('pointerdown', outsideMoreMenu, true)
+    doc.removeEventListener('keydown', onMoreMenuKeydown)
+    ownerWindow.removeEventListener('resize', positionMoreMenu)
+    ownerWindow.removeEventListener('scroll', positionMoreMenu, true)
+    if (focus && wasOpen && !destroyed && !editor?.isDestroyed) moreButton.focus({ preventScroll: true })
+  }
+
+  function openMoreMenu() {
+    if (destroyed || editor?.isDestroyed || !isPhone()) return
+    if (moreMenuOpen) { closeMoreMenu(); return }
+    closeLanguageMenu()
+    moreMenuOpen = true
+    popupDocument = editor?.state?.doc
+    replaceChildren(moreMenu, ...(editable ? [wrapButton, copyButton] : [copyButton]))
+    ;(dom.closest('.lark-doc') || dom.ownerDocument.body).appendChild(moreMenu)
+    moreButton.setAttribute('aria-expanded', 'true')
+    positionMoreMenu()
+    const doc = dom.ownerDocument
+    doc.addEventListener('pointerdown', outsideMoreMenu, true)
+    doc.addEventListener('keydown', onMoreMenuKeydown)
+    ownerWindow.addEventListener('resize', positionMoreMenu)
+    ownerWindow.addEventListener('scroll', positionMoreMenu, true)
+  }
+
+  function renderLanguageChoices() {
+    const choices = filterCodeBlockLanguages(languageSearch.value)
+    languageList.textContent = ''
+    if (!choices.length) {
+      const empty = el('div', 'lark-doc-code-language-empty', { 'aria-disabled': 'true' })
+      empty.textContent = '无匹配结果'
+      languageList.appendChild(empty)
+    }
+    choices.forEach((choice, index) => {
+      const selected = choice.value === currentLanguageChoice().value
+      const item = el('button', 'lark-doc-code-language-option', { type: 'button', role: 'option', 'aria-selected': String(selected) })
+      item.classList.toggle('is-highlight', index === languageActive)
+      item.appendChild(document.createTextNode(choice.label))
+      if (selected) item.appendChild(codeIcon('check'))
+      item.addEventListener('mousedown', event => event.preventDefault())
+      item.addEventListener('mouseenter', () => {
+        languageActive = index
+        Array.from(languageList.children).forEach((node, position) => node.classList.toggle('is-highlight', position === index))
+      })
+      item.addEventListener('click', () => {
+        if (!languageMenuOpen || !item.isConnected || !languageMenu.contains(item) || !popupIsCurrent()) return
+        if (setLanguage(choice.value)) {
+          closeLanguageMenu()
+          focusAfterLanguageMenu()
+        }
+      })
+      languageList.appendChild(item)
+    })
+    positionLanguageMenu()
+  }
+
+  function outsideLanguageMenu(event) {
+    if (!languageMenu.contains(event.target) && !languageButton.contains(event.target)) closeLanguageMenu()
+  }
+
+  function onLanguageMenuKeydown(event) {
+    if (event.key === 'Escape') { if (event.isComposing || event.keyCode === 229) return; event.preventDefault(); event.stopPropagation(); closeLanguageMenu(true) }
+    else if (isPhone() && event.key === 'Tab') {
+      const controls = [languageClose, languageSearch, ...languageList.querySelectorAll('button')]
+      const active = dom.ownerDocument.activeElement
+      if (event.shiftKey && active === controls[0]) { event.preventDefault(); controls.at(-1)?.focus() }
+      else if (!event.shiftKey && active === controls.at(-1)) { event.preventDefault(); controls[0].focus() }
+    }
+  }
+
+  function openLanguageMenu() {
+    if (destroyed || !editable || editor?.isDestroyed) return
+    if (languageMenuOpen) { closeLanguageMenu(); return }
+    closeMoreMenu()
+    languageMenuOpen = true
+    popupDocument = editor?.state?.doc
+    const phone = isPhone()
+    languageHeader.hidden = !phone
+    languageMenu.classList.toggle('is-phone-sheet', phone)
+    languageMenu.setAttribute('role', phone ? 'dialog' : 'listbox')
+    languageMenu.setAttribute('aria-label', phone ? '切换代码语言' : '代码语言')
+    if (phone) languageMenu.setAttribute('aria-modal', 'true')
+    else languageMenu.removeAttribute('aria-modal')
+    if (phone) languageList.setAttribute('role', 'listbox')
+    else languageList.removeAttribute('role')
+    languageSearch.value = ''
+    languageActive = CODE_BLOCK_LANGUAGES.indexOf(currentLanguageChoice())
+    ;(dom.closest('.lark-doc') || dom.ownerDocument.body).appendChild(languageMenu)
+    languageButton.setAttribute('aria-expanded', 'true')
+    if (phone) {
+      const releases = [lockPageScroll(dom.ownerDocument.body)]
+      const main = dom.closest('.lark-doc-main')
+      if (main) releases.push(lockPageScroll(main))
+      releaseLanguageScroll = () => releases.forEach(release => release())
+    }
+    renderLanguageChoices()
+    languageList.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
+    languageSearch.focus()
+    const doc = dom.ownerDocument
+    doc.addEventListener('pointerdown', outsideLanguageMenu, true)
+    languageEscapeTarget = dom.closest('.lark-doc') || doc
+    languageEscapeTarget.addEventListener('keydown', onLanguageMenuKeydown, true)
+    doc.defaultView.addEventListener('resize', positionLanguageMenu)
+    doc.defaultView.addEventListener('scroll', positionLanguageMenu, true)
+    doc.defaultView.visualViewport?.addEventListener('resize', positionLanguageMenu)
+    doc.defaultView.visualViewport?.addEventListener('scroll', positionLanguageMenu)
   }
 
   function syncLineNumbers() {
@@ -349,7 +422,7 @@ export function createCodeBlockNodeView(props) {
   /* ---------- 全量同步：把内部状态一次性刷到 DOM ---------- */
   function syncDom() {
     const diagram = isDiagram()
-    dom.classList.add('lark-doc-code')
+    dom.classList.remove('is-loading-controls')
     dom.classList.toggle('lark-doc-code-diagram', diagram)
     dom.classList.toggle('is-wrapped', currentNode.attrs.wrap === true)
     dom.classList.toggle('is-collapsed', collapsed && !diagram)
@@ -369,7 +442,7 @@ export function createCodeBlockNodeView(props) {
       dom.style.marginLeft = ''
     }
 
-    const nextMode = diagram ? 'diagram' : 'code'
+    const nextMode = diagram ? 'diagram' : (isPhone() ? 'code-phone' : 'code')
     if (nextMode !== toolbarMode) { toolbarMode = nextMode; buildToolbar() }
     if (diagram) {
       toggleButton.textContent = showPreview() ? '编辑源码' : '预览图表'
@@ -387,10 +460,14 @@ export function createCodeBlockNodeView(props) {
       foldButton.setAttribute('aria-label', collapsed ? '展开代码块' : '折叠代码块')
       foldButton.setAttribute('aria-expanded', String(!collapsed))
       copyButton.setAttribute('aria-label', '复制代码')
-      languageUi?.refresh()
+      if (languageMenuOpen) renderLanguageChoices()
       if (!editable) closeLanguageMenu()
     }
-
+    statusNode.textContent = ''
+    if (message) {
+      if (message === '复制成功') statusNode.appendChild(codeIcon('check'))
+      statusNode.appendChild(document.createTextNode(message))
+    }
 
     highlightCode.innerHTML = highlightedCode || renderHighlighted(
       currentNode.textContent || '', currentNode.attrs.language, syntaxHighlight()
@@ -409,7 +486,7 @@ export function createCodeBlockNodeView(props) {
     // 连 highlight 分块都不会被请求。
     const language = normalizeCodeLanguage(currentNode.attrs.language)
     if (!syntaxHighlight()) { highlightedCode = escapeHTML(text); return }
-    if (language !== 'plaintext' && !(hljs && hljs.getLanguage(language))) {
+    if (language !== 'plaintext' && !(hasLanguage(language))) {
       highlightedCode = escapeHTML(text)
       ensureLanguage(language).then((loaded) => {
         if (!loaded || destroyed) return
@@ -477,6 +554,7 @@ export function createCodeBlockNodeView(props) {
     renderDiagram(source, {
       scriptUrl: options.diagramScriptUrl || undefined,
       theme: contentTheme,
+      root: view?.dom || undefined,
     }).then((svg) => {
       if (version !== diagramVersion || destroyed) return
       diagramSvg = svg
@@ -506,7 +584,7 @@ export function createCodeBlockNodeView(props) {
 
   /* ---------- 写入文档（NodeView 没有 updateAttributes，自行 setNodeMarkup） ---------- */
   function updateAttributes(patch) {
-    if (!editor || editor.isDestroyed || !editor.isEditable || !view) return false
+    if (destroyed || !editor || editor.isDestroyed || !editor.isEditable || !view) return false
     let pos
     try {
       pos = typeof getPos === 'function' ? getPos() : (getPos && typeof getPos.pos === 'number' ? getPos.pos : null)
@@ -521,10 +599,11 @@ export function createCodeBlockNodeView(props) {
   /* ---------- 交互 ---------- */
   function setLanguage(language) {
     if (!editable) return false
-    if (!CODE_BLOCK_LANGUAGES.some(item => item.value === language)) return false
+    const allowed = codeBlockLanguageOptions(diagramEnabled())
+    if (!allowed.some((item) => item.value === language)) return false
     if (!updateAttributes({ language })) return false
     if (editor.storage?.codeBlock) editor.storage.codeBlock.lastLanguage = language
-    replaceChildren(statusNode)
+    message = ''
     // 切成图表语言立即给预览；切走则丢弃渲染结果。
     if (isDiagramLanguage(language)) { previewShown = true; renderDiagramNow() }
     else { diagramState = 'idle'; diagramSvg = ''; diagramError = '' }
@@ -561,15 +640,33 @@ export function createCodeBlockNodeView(props) {
     }
     syncDom()
   }
-  let clipboardUi = null
-  async function copyCode() {
+  function copyCode() {
+    if (destroyed || editor?.isDestroyed || options.canCopy?.() === false) return Promise.resolve()
     const text = currentNode.textContent
-    try {
-      const { createCodeClipboard } = await import('./code-language-menu')
+    const fallback = () => {
+      if (options.canCopy?.() === false) throw new Error('当前无权复制代码')
+      const input = document.createElement('textarea')
+      const previous = document.activeElement
+      input.value = text
+      input.style.position = 'fixed'
+      input.style.opacity = '0'
+      document.body.appendChild(input)
+      input.select()
+      try { if (!document.execCommand('copy')) throw new Error('复制失败') }
+      finally { input.remove(); if (previous && previous.focus) previous.focus() }
+    }
+    const done = navigator.clipboard && navigator.clipboard.writeText
+      ? navigator.clipboard.writeText(text)
+      : Promise.resolve().then(fallback)
+    const showMessage = text => {
       if (destroyed) return
-      if (!clipboardUi) clipboardUi = createCodeClipboard({ document: dom.ownerDocument, statusNode })
-      return clipboardUi.copy(text)
-    } catch (_) { if (!destroyed) { statusNode.textContent = '复制功能加载失败，请重试' } }
+      message = text
+      if (messageTimer) clearTimeout(messageTimer)
+      messageTimer = setTimeout(() => { messageTimer = null; message = ''; syncDom() }, 3000)
+      syncDom()
+    }
+    return done.then(() => showMessage('复制成功'))
+      .catch(() => showMessage('无法访问剪贴板，请选择代码后手动复制'))
   }
 
   caption.addEventListener('input', () => {
@@ -580,9 +677,8 @@ export function createCodeBlockNodeView(props) {
   caption.addEventListener('blur', () => { caption.value = currentNode.attrs.caption || '' })
   caption.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === 'Escape') {
-      event.stopPropagation()
-      if (event.isComposing || event.keyCode === 229) return
       event.preventDefault()
+      event.stopPropagation()
       caption.blur()
       editor.commands?.focus()
     }
@@ -590,6 +686,8 @@ export function createCodeBlockNodeView(props) {
   wrapButton.addEventListener('mousedown', event => event.preventDefault())
   wrapButton.addEventListener('click', () => {
     if (!editable) return
+    if (isPhone() && (!moreMenuOpen || !wrapButton.isConnected || !popupIsCurrent())) return
+    closeMoreMenu()
     const wrap = !currentNode.attrs.wrap
     if (updateAttributes({ wrap }) && editor.storage?.codeBlock) editor.storage.codeBlock.lastWrap = wrap
   })
@@ -597,15 +695,39 @@ export function createCodeBlockNodeView(props) {
   foldButton.addEventListener('click', () => { collapsed = !collapsed; syncDom() })
   languageButton.addEventListener('mousedown', event => event.preventDefault())
   languageButton.addEventListener('click', openLanguageMenu)
+  moreButton.addEventListener('mousedown', event => event.preventDefault())
+  moreButton.addEventListener('click', openMoreMenu)
+  languageClose.addEventListener('click', () => closeLanguageMenu(true))
+  languageSearch.addEventListener('input', () => { languageActive = 0; renderLanguageChoices() })
+  languageSearch.addEventListener('keydown', event => {
+    const items = Array.from(languageList.querySelectorAll('[role="option"]'))
+    if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.key === 'Enter') { items[languageActive]?.click(); return }
+    if (!items.length) return
+    languageActive = (languageActive + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    items.forEach((item, index) => item.classList.toggle('is-highlight', index === languageActive))
+    items[languageActive].scrollIntoView?.({ block: 'nearest' })
+  })
   toggleButton.addEventListener('click', togglePreview)
-  copyButton.addEventListener('click', () => copyCode())
+  copyButton.addEventListener('click', () => {
+    if (isPhone() && !isDiagram() && (!moreMenuOpen || !copyButton.isConnected || !popupIsCurrent())) return
+    closeMoreMenu()
+    copyCode()
+  })
   body.addEventListener('scroll', () => { lineNumbers.style.transform = `translateX(${body.scrollLeft}px)` })
 
   /* ---------- 生命周期 ---------- */
   function syncEditable() {
+    if ((languageMenuOpen || moreMenuOpen) && !popupIsCurrent()) {
+      closeLanguageMenu()
+      closeMoreMenu()
+    }
     const next = Boolean(editor && !editor.isDestroyed && editor.isEditable)
     const nextCaption = next && !editor.storage?.larkDocRevisionTracker?.active
     if (next === editable && nextCaption === captionEditable) return
+    closeMoreMenu()
     editable = next
     captionEditable = nextCaption
     // 进入只读态时若无预览则渲染一份；回到编辑态保留用户当前的切换选择。
@@ -616,6 +738,12 @@ export function createCodeBlockNodeView(props) {
     }
     syncDom()
   }
+  function onPhoneMediaChange() {
+    closeLanguageMenu()
+    closeMoreMenu()
+    syncDom()
+  }
+  phoneMedia?.addEventListener?.('change', onPhoneMediaChange)
   if (editor && typeof editor.on === 'function') {
     editor.on('update', syncEditable)
     editor.on('transaction', syncEditable)
@@ -658,9 +786,10 @@ export function createCodeBlockNodeView(props) {
     },
     destroy() {
       destroyed = true
-      clipboardUi?.destroy()
+      if (messageTimer) { clearTimeout(messageTimer); messageTimer = null }
       closeLanguageMenu()
-      languageUi?.destroy()
+      closeMoreMenu()
+      phoneMedia?.removeEventListener?.('change', onPhoneMediaChange)
       lineObserver?.disconnect()
       if (lineFrame != null) { cancelFrame(lineFrame); lineFrame = null }
       cancelDiagramRender()
@@ -678,7 +807,7 @@ export function createCodeBlockNodeView(props) {
     /** 联调/测试通道：内部状态快照。 */
     getState() {
       return {
-        editable, message: statusNode.textContent, diagramState, diagramError, contentTheme, previewShown,
+        editable, message, diagramState, diagramError, contentTheme, previewShown,
         isDiagram: isDiagram(), showPreview: showPreview(), indent: blockIndent(),
       }
     },

@@ -76,6 +76,7 @@ export async function prepareWordDiagrams(source, images, settings, report) {
     for (let index = 0; index < parent.content.length; index += 1) {
       assertCurrent(settings)
       const node = parent.content[index]
+      if (!node || typeof node !== 'object') continue
       if (node.type === 'codeBlock' && String(node.attrs?.language || '').toLowerCase() === 'mermaid') {
         const code = (node.content || []).map(child => child.text || '').join('')
         try {

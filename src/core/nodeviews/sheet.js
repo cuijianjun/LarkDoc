@@ -20,10 +20,12 @@
  * @typedef {{ cell: string, head: string, grid: string, text: string, headText: string, fontSize?: number }} SheetPalette
  */
 
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import {
   SHEET_SCROLLBAR, SHEET_VIEWPORT, clampOffsetX, maxOffset, paintSheet, readSheet, scrollThumb,
 } from '../blocks/sheet-render'
+import { syncAsyncBlockDomState } from '../blocks/shared'
 
 /**
  * token 名表：`paintSheet` 的 `palette` 键 → CSS 自定义属性。
@@ -68,7 +70,7 @@ function createElement(tag, className) {
   return element
 }
 
-export function createSheetNodeView(props) {
+export function createSheetNodeView(props, target) {
   const { node, extension, getPos } = props
   const options = (extension && extension.options) || {}
 
@@ -95,7 +97,7 @@ export function createSheetNodeView(props) {
   const currentSheet = () => readSheet((currentNode.attrs || {}).sheet)
   const blockId = () => (currentNode.attrs || {}).blockId || null
 
-  const dom = renderElement() || createElement('div', 'lark-doc-sheet')
+  const dom = attachAtomDom(target, renderElement() || createElement('div', 'lark-doc-sheet'))
 
   /* ---------- canvas ---------- */
 
@@ -153,6 +155,7 @@ export function createSheetNodeView(props) {
   }
 
   function paint() {
+    syncAsyncBlockDomState(dom, (currentNode.attrs || {}).asyncState)
     const sheet = currentSheet()
     if (context) {
       if (!sheet) {

@@ -9,6 +9,14 @@ export const marks = [
   { id: 'code', label: '行内代码', glyph: '</>' }, { id: 'subscript', label: '下标', glyph: 'X₂' },
   { id: 'superscript', label: '上标', glyph: 'X²' }, { id: 'highlight', label: '高亮', glyph: '▣' },
 ]
+export const TOPBAR_MORE_WIDTH_TIP = '为当前窗口选择合适页宽'
+export const TOPBAR_MORE_CAPABILITY = Object.freeze({
+  'download-as': 'canExport',
+  'view-versions': 'canRestoreVersion',
+  'doc-permission': 'canManagePermission',
+  duplicate: 'canCopy',
+  template: 'canCopy',
+})
 export const tableActions = [
   { id: 'addRowBefore', label: '上方加行' }, { id: 'addRowAfter', label: '下方加行' }, { id: 'deleteRow', label: '删行' },
   { id: 'addColumnBefore', label: '左侧加列' }, { id: 'addColumnAfter', label: '右侧加列' }, { id: 'deleteColumn', label: '删列' },

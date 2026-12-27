@@ -19,6 +19,7 @@
  * 删除不走这里：飞书里六种键盘路径全废且会误伤相邻文字，删块统一走块菜单
  * `deleteBlock(id)`（02 §26 ⑥）。
  */
+import { attachAtomDom } from './lazy-atom'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { readCalendarEvent } from '../embed/calendar-event'
 
@@ -37,7 +38,7 @@ function clearChildren(element) {
   while (element.firstChild) element.removeChild(element.firstChild)
 }
 
-export function createCalendarEventNodeView(props) {
+export function createCalendarEventNodeView(props, target) {
   const { node, extension } = props
   const options = (extension && extension.options) || {}
 
@@ -97,7 +98,7 @@ export function createCalendarEventNodeView(props) {
       : null
   }
 
-  const dom = renderElement() || document.createElement('div')
+  const dom = attachAtomDom(target, renderElement() || document.createElement('div'))
   if (dom && typeof dom.addEventListener === 'function') dom.addEventListener('click', onClick)
 
   return {

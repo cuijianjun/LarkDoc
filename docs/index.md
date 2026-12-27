@@ -1,9 +1,13 @@
 # LarkDoc 开发文档
 
-从左侧选择功能，在同一页试用编辑器、复制 Vue 3 代码和查参数。功能页演示直接使用本次构建的 LarkDoc 0.14.15。
+从左侧选择功能，在同一页试用编辑器、复制 Vue 3 代码和查参数。本站演示使用 master 构建。源码包版本为 0.14.15，Git 标签 1.0.0 保留合并前版本。
 
-## 本版接入要点
+## 编辑器与业务接入
 
+[本地开发与验证](/guide/development) · [构建产物](/guide/build-artifacts) · [协同与权限](/guide/collaboration) · [大文档](/guide/large-documents)
+
+- [实例与事件](/guide/instance)说明挂载、读写和销毁。保存正文请使用 JSON，标题、评论、版本与附件分别管理。
+- 隐藏顶栏后，文档操作默认收进“更多”。配置 `layout.documentActions: 'separate'` 可以单独显示入口。
 - [配置导入导出](/blocks/import-export#demo)可分别限制格式并指定顺序。选择「打印 / PDF」只输出当前正文，包括折叠内容。
 - [精简工具栏](/guide/configuration)可把模板、导入、导出收进「更多」。窄屏下这三个入口集中在「文档操作」分组。
 - [Windows 离线安装](/guide/intranet-migration)提供 Vue 2 和 Vue 3 两种启动方式。

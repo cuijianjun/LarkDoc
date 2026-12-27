@@ -1,17 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DIAGRAM_SOURCES } from '../../src/core/diagram-sources'
-import { Editor } from '@tiptap/core'
+import { Editor, getTextBetween, getTextSerializersFromSchema } from '@tiptap/core'
 import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
-import { collectOutline, computeHeadingNumbers, aggregateHeadingContainers, restoreUnknownBlocks, moveBlockRange } from '../../src/core/documentOperations'
+import { collectOutline, aggregateHeadingContainers, restoreUnknownBlocks, createBlockId, collectFoldRanges, computeHeadingNumbers, computeOrderedListNumbers, computeBulletItems, findTextMatches, moveBlockRange } from '../../src/core/documentOperations'
 import { createDocumentSnapshotReader, createDocumentStatsReader, documentSnapshotWorkerSource } from '../../src/editor/documentSnapshot'
 import { runInNewContext } from 'node:vm'
 import { createSegmentedDocumentModel, createSegmentedDocumentReader, createLargeDocumentViewportController, createLargeDocumentProjection, createLogicalScrollCoordinates, segmentedDocumentWorkerSource } from '../../src/editor/segmentedDocumentModel'
 import { createEditorController } from '../../src/editor/EditorController'
 import { LarkDoc } from '../../src/LarkDoc'
-import { EditorState } from '@tiptap/pm/state'
+import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { PAGED_IMPORT_META } from '../../src/core/transactionMetadata'
 import { DEFER_BLOCK_ID_META } from '../../src/core/blocks/block-fixes'
+import { DOMSerializer, Fragment, NodeRange, Slice } from '@tiptap/pm/model'
+import { Decoration } from '@tiptap/pm/view'
+import { joinBackward, joinForward } from '@tiptap/pm/commands'
+import { isTextOnlyChange } from '../../src/core/derive/index'
+import { preparePagedDocumentView, scrollDocumentSelection } from '../../src/editor/pagedDocumentView'
+import { createPagedDocumentViewRuntime } from '../../src/editor/pagedDocumentViewRuntime'
+import * as pagedDocumentSource from '../../src/editor/pagedDocumentSource'
 
 const editors = []
 describe('logical scroll coordinates', () => {
@@ -55,7 +62,110 @@ function makeEditor(content = '<p></p>', options = {}) {
   editors.push(editor)
   return editor
 }
+function stubRangeLayout() {
+  const createRange = document.createRange.bind(document)
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+    getClientRects: () => [],
+    getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }),
+  }))
+}
 afterEach(() => { editors.splice(0).forEach(editor => editor.destroy()); vi.restoreAllMocks() })
+
+describe('paged view synchronous source contract', () => {
+  it('installs one synchronous view per editor using its original schema and serializers', () => {
+    const editor = makeEditor('<p data-block-id="paged_source_sync">source body</p>')
+    const before = editor.state.doc, serialize = vi.spyOn(DOMSerializer, 'fromSchema')
+    const view = preparePagedDocumentView(editor)
+    expect(view).not.toBeInstanceOf(Promise)
+    expect(preparePagedDocumentView(editor)).toBe(view)
+    expect(editor.storage.larkDoc.pagedView).toBe(view)
+    expect(editor.state.doc).toBe(before)
+    expect(editor.getJSON()).toEqual(before.toJSON())
+    expect(editor.getHTML()).toContain('source body')
+    expect(serialize).toHaveBeenCalledWith(editor.schema)
+    expect(scrollDocumentSelection).toHaveLength(1)
+  })
+
+  it('retains undo and restores the editor methods, commands and listeners on destruction', () => {
+    const editor = makeEditor('<p data-block-id="paged_source_lifecycle">before</p>')
+    const before = editor.state.doc, originals = { getJSON: editor.getJSON, getHTML: editor.getHTML, getText: editor.getText }
+    const schema = editor.schema, commands = editor.commandManager.rawCommands, command = commands.toggleBulletList
+    const add = vi.spyOn(window, 'addEventListener'), remove = vi.spyOn(window, 'removeEventListener')
+    const view = preparePagedDocumentView(editor)
+    const listeners = add.mock.calls.filter(([name]) => ['scroll', 'resize', 'beforeprint', 'afterprint'].includes(name))
+    const installed = add.mock.calls.length
+    expect(preparePagedDocumentView(editor)).toBe(view)
+    expect(add).toHaveBeenCalledTimes(installed)
+    editor.commands.insertContent('changed ')
+    expect(editor.state.doc.eq(before)).toBe(false)
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.state.doc.eq(before)).toBe(true)
+    editor.destroy()
+    for (const [name, listener] of listeners) expect(remove.mock.calls.some(call => call[0] === name && call[1] === listener)).toBe(true)
+    expect(schema.cached.segmentSiblings).toBeUndefined()
+    expect(commands.toggleBulletList).toBe(command)
+    for (const [name, method] of Object.entries(originals)) expect(editor[name]).toBe(method)
+    expect(() => view.destroy()).not.toThrow()
+  })
+
+  it('uses injected original schema helpers while keeping two editors and their lifecycles separate', () => {
+    const fromSchema = vi.fn(schema => DOMSerializer.fromSchema(schema))
+    const api = createPagedDocumentViewRuntime({ Fragment, DOMSerializer: { fromSchema }, NodeRange, Slice,
+      EditorState, Selection, TextSelection, Decoration, joinBackward, joinForward, getTextBetween, getTextSerializersFromSchema,
+      createBlockId, collectFoldRanges, computeHeadingNumbers, computeOrderedListNumbers, computeBulletItems, findTextMatches,
+      isTextOnlyChange, PAGED_IMPORT_META, createLogicalScrollCoordinates })
+    const first = makeEditor('<p data-block-id="paged_first_owner">first owner</p>')
+    const second = makeEditor('<p data-block-id="paged_second_owner">second owner</p>')
+    const before = second.getJSON(), firstView = api.preparePagedDocumentView(first), secondView = api.preparePagedDocumentView(second)
+    expect(firstView).not.toBe(secondView)
+    expect(firstView).not.toBeInstanceOf(Promise)
+    expect(preparePagedDocumentView(first)).toBe(firstView)
+    expect(api.preparePagedDocumentView(second)).toBe(secondView)
+    expect(first.getHTML()).toContain('first owner')
+    expect(second.getHTML()).toContain('second owner')
+    expect(fromSchema).toHaveBeenCalledWith(first.schema)
+    expect(fromSchema).toHaveBeenCalledWith(second.schema)
+    firstView.destroy()
+    expect(first.schema.cached.segmentSiblings).toBeUndefined()
+    expect(second.schema.cached.segmentSiblings).toBeTypeOf('function')
+    expect(second.getJSON()).toEqual(before)
+    expect(second.getHTML()).toContain('second owner')
+  })
+})
+
+describe('paged import synchronous source contract', () => {
+  it('preserves the five public module functions and their argument arity', () => {
+    expect(Object.fromEntries(Object.entries(pagedDocumentSource).map(([name, method]) => [name, method.length]))).toEqual({
+      yieldDocumentTask: 0, createPagedDocumentSource: 1, startPagedImport: 4, importPagedContent: 3, importWorkspaceFile: 3,
+    })
+  })
+
+  it('returns the scheduler Promise unchanged and shares frame throttling across module calls', async () => {
+    let now = 0
+    const promise = Promise.resolve('scheduled'), scheduler = Object.getOwnPropertyDescriptor(window, 'scheduler')
+    const yieldTask = vi.fn(() => promise)
+    Object.defineProperty(window, 'scheduler', { configurable: true, value: { yield: yieldTask } })
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    vi.spyOn(window.performance, 'now').mockImplementation(() => now)
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { queueMicrotask(() => callback(now)); return 1 })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    try {
+      expect(pagedDocumentSource.yieldDocumentTask()).toBe(promise)
+      now = 16
+      await pagedDocumentSource.yieldDocumentTask()
+      expect(frame).toHaveBeenCalledOnce()
+      now = 17
+      const again = await import('../../src/editor/pagedDocumentSource')
+      expect(again.yieldDocumentTask).toBe(pagedDocumentSource.yieldDocumentTask)
+      expect(again.yieldDocumentTask()).toBe(promise)
+      expect(frame).toHaveBeenCalledOnce()
+      expect(yieldTask).toHaveBeenCalledTimes(2)
+    } finally {
+      if (scheduler) Object.defineProperty(window, 'scheduler', scheduler)
+      else delete window.scheduler
+    }
+  })
+})
 
 describe('paged imports with real extensions', () => {
   it.each(['remote', 'appended-remote'])('远端完成标记不授信未知块ID：%s', mode => {
@@ -481,14 +591,10 @@ describe('large document snapshots preserve the public codecs', () => {
       host.selectionBatcher().dispose()
       editor.commands.setContent(`<p>${'x'.repeat(500001)}</p>`)
       await vi.dynamicImportSettled()
-      // 等待正文派生刷新结束，避免把其落地后的句柄定位误算成滚动重测。
-      await vi.waitFor(() => expect(host.outlinePending).toBe(false))
-      await vi.advanceTimersByTimeAsync(20)
+      await vi.advanceTimersByTimeAsync(50)
       host.scheduleActiveHeading = vi.fn()
-      host.handleRange = { from: 0, to: editor.state.doc.firstChild.nodeSize }
-      await vi.dynamicImportSettled()
-      await vi.advanceTimersByTimeAsync(20)
       const position = vi.spyOn(host, 'positionBlockHandle').mockImplementation(() => {})
+      host.handleRange = { from: 0, to: editor.state.doc.firstChild.nodeSize }
       host.onDocumentScroll(new Event('scroll'))
       await vi.advanceTimersByTimeAsync(20)
       expect(position).not.toHaveBeenCalled()
@@ -756,6 +862,13 @@ describe('large document snapshots preserve the public codecs', () => {
     expect(await reader.read(editor.state.doc, () => false)).toBeNull()
   })
 
+  it('omits empty headings in both foreground and background outlines without changing body numbering', async () => {
+    const editor = makeEditor('<h1 data-numbering="true">&nbsp;</h1><h1 data-numbering="true">章节</h1>')
+    const outline = collectOutline(editor.state.doc)
+    expect(outline.map(item => item.text)).toEqual(['2. 章节'])
+    expect((await createDocumentStatsReader().read(editor.state.doc)).outline).toEqual(outline)
+  })
+
   it('keeps outline labels aligned with body numbering across cached edits, restart and levels', async () => {
     const editor = makeEditor('<h1 data-numbering="true">你好</h1><h2 data-numbering="true"><strong>子标题😀</strong></h2><blockquote><h1 data-numbering="true">容器标题</h1></blockquote><h1 data-numbering="true" data-numbering-start="7">我也好</h1><h1>3. 原文编号</h1><h1 data-numbering="true">她也好</h1>')
     const reader = createDocumentStatsReader()
@@ -921,6 +1034,86 @@ describe('large document snapshots preserve the public codecs', () => {
     host.remove()
   })
 
+  it('uses the segment lifecycle in the production renderer and clears it after document replacement', async () => {
+    stubRangeLayout()
+    const element = document.createElement('div'); document.body.append(element)
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p>段落</p>'.repeat(130) })
+    try {
+      const editor = doc.getEditor(), root = editor.view.dom
+      await vi.waitFor(() => expect(root.getAttribute('data-ld-segment-count')).toBe('2'))
+      const before = doc.getJSON()
+      editor.commands.setTextSelection(2)
+      expect(doc.getJSON()).toEqual(before)
+      doc.setContent('<p>新文档</p>')
+      await vi.waitFor(() => expect(root.hasAttribute('data-ld-segment-count')).toBe(false))
+      expect(doc.getText()).toBe('新文档')
+    } finally { doc.destroy(); element.remove() }
+  })
+
+  it('publishes large changes through cooperative snapshots and drops superseded or destroyed results', async () => {
+    stubRangeLayout()
+    const element = document.createElement('div'); document.body.append(element)
+    const changes = vi.fn()
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p>正文</p>'.repeat(130), onChange: changes })
+    const waiting = []
+    const read = vi.spyOn(doc._handle.editorController, 'getSnapshotAsync').mockImplementation(({ signal }) => new Promise(resolve => waiting.push({ signal, resolve })))
+    try {
+      doc.insertText('甲')
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1))
+      doc.insertText('乙')
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+      expect(waiting[0].signal.aborted).toBe(true)
+      waiting[0].resolve({ html: '<p>旧</p>', json: { type: 'doc', content: [] }, text: '旧' })
+      const current = { html: doc.getHTML(), json: doc.getJSON(), text: doc.getText() }
+      waiting[1].resolve(current)
+      await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(1))
+      expect(changes.mock.calls[0][0]).toEqual(current)
+      doc.insertText('丙')
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
+      doc.destroy()
+      expect(waiting[2].signal.aborted).toBe(true)
+      waiting[2].resolve(current)
+      await Promise.resolve()
+      expect(changes).toHaveBeenCalledTimes(1)
+    } finally { doc.destroy(); element.remove() }
+  })
+
+  it('keeps zero-debounce large-document change callbacks synchronous', () => {
+    stubRangeLayout()
+    const element = document.createElement('div'); document.body.append(element)
+    const changes = vi.fn()
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p>正文</p>'.repeat(130), config: { performance: { changeDebounce: 0 } }, onChange: changes })
+    try {
+      const read = vi.spyOn(doc._handle.editorController, 'getSnapshotAsync')
+      doc.getEditor().commands.insertContent('新')
+      expect(changes).toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+      expect(changes.mock.calls.at(-1)[0].json).toEqual(doc.getJSON())
+    } finally { doc.destroy(); element.remove() }
+  })
+
+  it('reuses unchanged blocks across production change publication on a 2000-block fixture', async () => {
+    stubRangeLayout()
+    const element = document.createElement('div'); document.body.append(element)
+    const events = [], started = performance.now()
+    const doc = new LarkDoc({ element, storage: 'none', content: '<p>性能样本正文</p>'.repeat(2000), onChange: value => events.push(value) })
+    const mountMs = performance.now() - started
+    try {
+      const editor = doc.getEditor(), unchanged = editor.state.doc.lastChild
+      const serialize = vi.spyOn(unchanged, 'toJSON')
+      const input = performance.now()
+      editor.commands.insertContent('甲')
+      const dispatchMs = performance.now() - input
+      await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: 10000 })
+      editor.commands.insertContent('乙')
+      await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 10000 })
+      expect(serialize).toHaveBeenCalledTimes(1)
+      expect(events[1].json.content).toHaveLength(2000)
+      expect(events[1].text).toBe(editor.getText())
+      console.info('large-document-current-path', JSON.stringify({ environment: 'jsdom-no-layout', blocks: 2000, mountMs, dispatchMs, twoPublicationsMs: performance.now() - input, unchangedBlockSerializations: serialize.mock.calls.length }))
+    } finally { doc.destroy(); element.remove() }
+  }, 20000)
+
   it('activates only the viewport segments and can reveal a far selection without removing DOM nodes', () => {
     const html = Array.from({ length: 20 }, (_, index) => `<p>${index} 段内容</p>`).join('')
     const editor = makeEditor(html)
@@ -963,7 +1156,7 @@ describe('large document snapshots preserve the public codecs', () => {
       doc.setReadonly(true)
       await new Promise(resolve => setTimeout(resolve, 30))
       expect(container.hasAttribute('contenteditable')).toBe(false)
-      expect(mutations).toHaveLength(0)
+      expect(mutations.map(record => record.attributeName)).toEqual([])
       expect(doc.getEditor().isEditable).toBe(false)
     } finally { observer.disconnect(); doc.destroy(); element.remove() }
   })

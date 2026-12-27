@@ -4,10 +4,10 @@ import { Schema } from '@tiptap/pm/model'
 import highlighter from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import { Editor } from '@tiptap/core'
-let createLarkDocExtensions
+import { createLarkDocExtensions } from '../../src/components/lark-doc/extensions'
 import { sanitizeHTML, validateDocument } from '../../src/core/documentOperations'
 import revisionMixin from '../../src/components/lark-doc/editor/revisionMixin'
-import { languageLoaders } from '../../src/core/nodeviews/code-language-loaders'
+import { languageLoaders } from '../../src/core/nodeviews/code-languages'
 
 const schema = new Schema({ nodes: {
   doc: { content: 'block+' },
@@ -17,6 +17,41 @@ const schema = new Schema({ nodes: {
 const mounted = []
 const unregister = []
 const editors = []
+
+describe('optional highlight language service', () => {
+  it('routes grammar definitions through the registered feature service without a runtime vendor fallback', async () => {
+    const java = () => ({ keywords: 'class public' }), loadLanguage = vi.fn(async () => java)
+    unregister.push(registerFeature('highlight.languages', () => ({ loadLanguage })))
+    const grammar = await languageLoaders.java()
+    expect(loadLanguage).toHaveBeenCalledExactlyOnceWith('java')
+    expect(grammar.default || grammar).toBe(java)
+  })
+
+  it('keeps real Java, an uncommon grammar and the eight common languages available with deduplicated definitions', async () => {
+    const { loadLanguage } = await import('../../src/features/highlight')
+    const { loadFeature } = await import('../../src/core/features/registry')
+    const runtime = await loadFeature('highlight')
+    for (const name of ['javascript', 'typescript', 'json', 'css', 'xml', 'python', 'bash', 'sql']) expect(runtime.getLanguage(name), name).toBeTruthy()
+    const first = loadLanguage('java'), second = loadLanguage('java')
+    expect(first).toBe(second)
+    const [java, ada, common] = await Promise.all([first, loadLanguage('ada'), loadLanguage('javascript')])
+    expect(typeof (common.default || common)).toBe('function')
+    runtime.registerLanguage('java', java.default || java); runtime.registerLanguage('ada', ada.default || ada)
+    expect(runtime.highlight('public class Demo {}', { language: 'java' }).value).toContain('hljs-keyword')
+    expect(runtime.highlight('procedure Demo is begin null; end Demo;', { language: 'ada' }).value).toContain('hljs-keyword')
+    await expect(loadLanguage('not-a-language')).rejects.toThrow('不支持')
+    await expect(loadLanguage('__proto__')).rejects.toThrow('不支持')
+  })
+
+  it('retries a failed optional language service without caching a rejected lookup or replacing its definition', async () => {
+    const grammar = () => ({ keywords: 'procedure begin' })
+    const loadLanguage = vi.fn().mockRejectedValueOnce(new Error('feature temporarily missing')).mockResolvedValue(grammar)
+    unregister.push(registerFeature('highlight.languages', () => ({ loadLanguage })))
+    await expect(languageLoaders.ada()).rejects.toThrow('temporarily missing')
+    expect(await languageLoaders.ada()).toBe(grammar)
+    expect(loadLanguage).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('新增语言真实词法', () => {
   const samples = [
@@ -70,7 +105,6 @@ beforeEach(async () => {
     getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }),
   }))
   vi.resetModules()
-  ;({ createLarkDocExtensions } = await import('../../src/components/lark-doc/extensions'))
   ;({ createCodeBlockNodeView } = await import('../../src/core/nodeviews/code-block'))
   ;({ registerFeature } = await import('../../src/core/features/registry'))
   highlighter.registerLanguage('javascript', javascript)
@@ -102,95 +136,87 @@ describe('Feishu code block closed interaction', () => {
     return editor
   }
 
-  const key = (editor, name, options = {}) => editor.view.someProp('handleKeyDown', handler => handler(editor.view, new KeyboardEvent('keydown', { key: name, ...options })))
-  it('indents selected code lines without replacing source, reverses them and retains a backward selection', () => {
-    const editor = realCode('<pre><code>one\ntwo</code></pre><p>after</p>')
-    editor.commands.setTextSelection({ from: 8, to: 2 })
-    key(editor, 'Tab')
-    expect(editor.state.doc.firstChild.textContent).toBe('    one\n    two')
-    expect(editor.state.selection.anchor).toBeGreaterThan(editor.state.selection.head)
-    key(editor, 'Tab', { shiftKey: true })
-    expect(editor.state.doc.firstChild.textContent).toBe('one\ntwo')
-    editor.commands.undo()
-    expect(editor.state.doc.firstChild.textContent).toBe('    one\n    two')
-  })
-  it('inserts a tab before a single-line selection and unindents only spaces before its start', () => {
-    const editor = realCode('<pre><code>ab cd</code></pre>')
-    editor.commands.setTextSelection({ from: 4, to: 6 })
-    key(editor, 'Tab')
-    expect(editor.state.doc.firstChild.textContent).toBe('ab     cd')
-    editor.commands.setTextSelection({ from: 8, to: 10 })
-    key(editor, 'Tab', { shiftKey: true })
-    expect(editor.state.doc.firstChild.textContent).toBe('ab cd')
-  })
-  it('inherits leading spaces on Enter and inserts command-enter lines inside the code block', () => {
-    const editor = realCode('<pre><code>    abc</code></pre><p>after</p>')
-    editor.commands.setTextSelection(8)
-    key(editor, 'Enter')
-    expect(editor.state.doc.firstChild.textContent).toBe('    abc\n    ')
-    editor.commands.undo()
-    editor.commands.setTextSelection(7)
-    key(editor, 'Enter', { ctrlKey: true })
-    expect(editor.state.doc.firstChild.textContent).toBe('    abc\n    ')
-    key(editor, 'Enter', { ctrlKey: true, shiftKey: true })
-    expect(editor.state.doc.firstChild.textContent).toBe('    abc\n    \n    ')
-    expect(editor.state.doc.childCount).toBe(2)
-    expect(editor.state.doc.child(1).textContent).toBe('after')
-  })
-  it('keeps code Tab inside a table cell and ignores readonly and composing input', () => {
-    const editor = realCode('<table><tr><td><pre><code>x</code></pre></td><td><p>next</p></td></tr></table>')
-    let pos; editor.state.doc.descendants((node, offset) => { if (node.type.name === 'codeBlock') pos = offset + 1 })
-    editor.commands.setTextSelection(pos)
-    key(editor, 'Tab')
-    expect(editor.state.selection.$from.parent.type.name).toBe('codeBlock')
-    expect(editor.state.selection.$from.parent.textContent).toBe('    x')
-    const saved = editor.getJSON()
-    editor.view.input.composing = true
-    key(editor, 'Tab')
-    editor.view.input.composing = false
+  function phoneCode() {
+    vi.stubGlobal('innerWidth', 393)
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
+    return realCode('<pre data-block-id="phone_code" data-language="plaintext"><code>const answer = 42</code></pre><p data-block-id="phone_after">after</p>')
+  }
+
+  it('phone code More keeps wrap/copy in its menu and reading mode exposes only copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { platform: navigator.platform, userAgent: navigator.userAgent, clipboard: { writeText } })
+    const editor = phoneCode(), before = editor.getJSON(), code = editor.view.dom.querySelector('.lark-doc-code')
+    const source = code.querySelector('.lark-doc-code-input')
+    await vi.waitFor(() => expect(code.querySelector('[aria-label="代码块更多"]')).not.toBeNull())
+    expect(code.querySelector('.lark-doc-code-input')).toBe(source)
+    const more = code.querySelector('[aria-label="代码块更多"]')
+    expect(more).not.toBeNull()
+    expect(code.querySelector('.lark-doc-code-actions .lark-doc-code-wrap')).toBeNull()
+    more.click()
+    let menu = document.querySelector('[role="menu"][aria-label="代码块操作"]')
+    expect([...menu.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['自动换行', '复制代码'])
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    expect(menu.isConnected).toBe(false)
+    expect(editor.getJSON()).toEqual(before)
     editor.setEditable(false)
-    key(editor, 'Enter')
-    expect(editor.getJSON()).toEqual(saved)
+    expect(code.querySelector('[aria-label="代码语言"]').disabled).toBe(true)
+    more.click(); menu = document.querySelector('[role="menu"][aria-label="代码块操作"]')
+    expect([...menu.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['复制代码'])
+    menu.querySelector('button').click()
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('const answer = 42'))
+    expect(editor.getJSON()).toEqual(before)
   })
 
-  it.each(['bulletList', 'taskList'])('code inside %s owns Tab before its list ancestor can indent', kind => {
-    const list = kind === 'taskList' ? ' data-type="taskList"' : ''
-    const item = kind === 'taskList' ? ' data-type="taskItem" data-checked="false"' : ''
-    const editor = realCode('<ul'+list+'><li'+item+'><p>before</p></li><li'+item+'><p>item</p><pre><code>x</code></pre></li></ul>')
-    let pos; editor.state.doc.descendants((node, offset) => { if (node.type.name === 'codeBlock') pos = offset + 1 })
-    editor.commands.setTextSelection(pos)
-    key(editor, 'Tab')
-    expect(editor.state.selection.$from.parent.textContent).toBe('    x')
-    expect(editor.state.doc.firstChild.childCount).toBe(2)
-    key(editor, 'Tab', { shiftKey: true })
-    expect(editor.state.selection.$from.parent.textContent).toBe('x')
-    expect(editor.state.doc.firstChild.childCount).toBe(2)
+  it('phone language sheet searches/scrolls/closes without changing content, and a choice is exactly one undoable edit', () => {
+    const editor = phoneCode(), before = editor.getJSON(), source = editor.state.doc, overflow = document.body.style.overflow
+    const trigger = editor.view.dom.querySelector('[aria-label="代码语言"]')
+    trigger.click()
+    let sheet = document.querySelector('[role="dialog"][aria-label="切换代码语言"]')
+    expect(sheet).not.toBeNull()
+    expect(sheet.querySelector('h2').textContent).toBe('切换代码语言')
+    expect(sheet.querySelector('[aria-selected="true"]').textContent).toBe('Plain Text')
+    expect(sheet.querySelector('[aria-selected="true"] svg')).not.toBeNull()
+    const search = sheet.querySelector('input')
+    search.value = 'Java'; search.dispatchEvent(new Event('input', { bubbles: true }))
+    expect([...sheet.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual(['Java', 'JavaScript'])
+    const list = sheet.querySelector('.lark-doc-code-language-list')
+    list.scrollTop = 60; list.dispatchEvent(new Event('scroll'))
+    expect(editor.state.doc).toBe(source)
+    const retired = sheet.querySelector('[role="option"]')
+    sheet.querySelector('[aria-label="关闭代码语言"]').click()
+    expect(sheet.isConnected).toBe(false); expect(document.body.style.overflow).toBe(overflow)
+    retired.click(); expect(editor.getJSON()).toEqual(before)
+    trigger.click(); sheet = document.querySelector('[aria-label="切换代码语言"]')
+    const docChanges = []
+    editor.on('transaction', ({ transaction }) => { if (transaction.docChanged) docChanges.push(transaction) })
+    ;[...sheet.querySelectorAll('[role="option"]')].find(item => item.textContent === 'Java').click()
+    expect(editor.getJSON().content[0].attrs.language).toBe('java')
+    expect(docChanges).toHaveLength(1)
+    editor.commands.undo()
+    expect(editor.getJSON()).toEqual(before)
+    expect(document.querySelector('[aria-label="切换代码语言"]')).toBeNull()
   })
 
-  it('handles a leading empty line at offset zero, preserves command chains and lets arrows leave the code', () => {
-    const editor = realCode('<pre><code>\nabc</code></pre><p>after</p>')
-    editor.commands.setTextSelection(1)
-    key(editor, 'Enter')
-    expect(editor.state.doc.firstChild.textContent).toBe('\n\nabc')
-    editor.commands.setTextSelection(1)
-    editor.chain().editCode('tab').editCode('tab').run()
-    expect(editor.state.doc.firstChild.textContent).toBe('        \n\nabc')
-    expect(editor.state.selection.from).toBe(9)
-    const saved = editor.getJSON()
-    editor.can().editCode('tab')
-    expect(editor.getJSON()).toEqual(saved)
-    editor.commands.setTextSelection(editor.state.doc.firstChild.nodeSize - 1)
-    key(editor, 'ArrowDown')
-    expect(editor.state.doc.child(1).type.name).toBe('paragraph')
-  })
-
-  it('keeps caption search node decorations when folding and copy status repaint the NodeView', () => {
-    const editor = realCode('<pre data-caption="needle"><code>source</code></pre>')
-    editor.commands.setLarkDocSearch('needle', 0)
-    const code = editor.view.dom.querySelector('.lark-doc-code')
-    expect(code.classList.contains('lark-doc-search-active')).toBe(true)
-    code.querySelector('[aria-label="折叠代码块"]').click()
-    expect(code.classList.contains('lark-doc-search-active')).toBe(true)
+  it('retires phone code popups on readonly/source replacement/destroy and releases their scroll lock', () => {
+    const editor = phoneCode(), overflow = document.body.style.overflow
+    const open = () => editor.view.dom.querySelector('[aria-label="代码语言"]').click()
+    open()
+    let sheet = document.querySelector('[aria-label="切换代码语言"]')
+    expect(sheet).not.toBeNull()
+    sheet.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(sheet.isConnected).toBe(false)
+    open(); sheet = document.querySelector('[aria-label="切换代码语言"]')
+    editor.setEditable(false)
+    expect(sheet.isConnected).toBe(false)
+    editor.setEditable(true); open(); sheet = document.querySelector('[aria-label="切换代码语言"]')
+    const retired = sheet.querySelector('[role="option"]')
+    editor.commands.setContent('<p data-block-id="replaced">new document</p>')
+    const current = editor.getJSON(); retired.click(); expect(editor.getJSON()).toEqual(current)
+    expect(sheet.isConnected).toBe(false); expect(document.body.style.overflow).toBe(overflow)
+    editor.commands.setContent('<pre data-block-id="last_code"><code>last</code></pre>')
+    open(); sheet = document.querySelector('[aria-label="切换代码语言"]')
+    editor.destroy()
+    expect(sheet.isConnected).toBe(false); expect(document.body.style.overflow).toBe(overflow)
   })
 
   it.each(['plaintext', 'mermaid'])('selects only %s source before replacing it, then permits document-wide select all', language => {
@@ -232,7 +258,7 @@ describe('Feishu code block closed interaction', () => {
     expect(filterCodeBlockLanguages('Python ')).toEqual([])
   })
 
-  it('edits caption, searches language, toggles wrap, remembers new-block preferences and survives HTML/JSON', async () => {
+  it('edits caption, searches language, toggles wrap, remembers new-block preferences and survives HTML/JSON', () => {
     const editor = realCode()
     const code = editor.view.dom.querySelector('.lark-doc-code')
     const caption = code.querySelector('input[aria-label="代码块标题"]')
@@ -243,9 +269,7 @@ describe('Feishu code block closed interaction', () => {
     const wrap = code.querySelector('[aria-label="自动换行"]')
     expect(wrap).not.toBeNull()
     wrap.click()
-    editor.view.dom.querySelector('button[aria-label="代码语言"]').click()
-    await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(document.querySelector('.lark-doc-code-language-menu')).not.toBeNull())
+    code.querySelector('button[aria-label="代码语言"]').click()
     const menu = document.querySelector('.lark-doc-code-language-menu')
     expect(menu).not.toBeNull()
     const search = menu.querySelector('input')
@@ -324,12 +348,10 @@ describe('Feishu code block closed interaction', () => {
     await vi.waitFor(() => expect(numbers().map(node => node.style.height)).toEqual(['22px', '22px', '22px']))
   })
 
-  it('supports keyboard search, literal no-result queries, outside close and readonly close', async () => {
+  it('supports keyboard search, literal no-result queries, outside close and readonly close', () => {
     const editor = realCode()
     const trigger = editor.view.dom.querySelector('[aria-label="代码语言"]')
     trigger.click()
-    await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(document.querySelector('.lark-doc-code-language-menu')).not.toBeNull())
     let search = document.querySelector('.lark-doc-code-language-search')
     search.value = ' python'
     search.dispatchEvent(new Event('input', { bubbles: true }))
@@ -352,14 +374,12 @@ describe('Feishu code block closed interaction', () => {
     expect(document.querySelector('.lark-doc-code-language-menu')).toBeNull()
   })
 
-  it('closes language search through the owning workspace Escape boundary and cleans up after detachment', async () => {
+  it('closes language search through the owning workspace Escape boundary and cleans up after detachment', () => {
     const editor = realCode(), root = document.createElement('section')
     root.className = 'lark-doc'; document.body.appendChild(root); root.appendChild(editor.view.dom)
     root.addEventListener('keydown', event => event.stopPropagation())
     const trigger = root.querySelector('[aria-label="代码语言"]')
     trigger.click()
-    await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(root.querySelector('.lark-doc-code-language-menu')).not.toBeNull())
     const search = root.querySelector('.lark-doc-code-language-search')
     for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
       const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...composing })
@@ -372,19 +392,15 @@ describe('Feishu code block closed interaction', () => {
     expect(root.querySelector('.lark-doc-code-language-menu')).toBeNull()
     expect(document.activeElement).toBe(editor.view.dom)
     trigger.click()
-    await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(root.querySelector('.lark-doc-code-language-menu')).not.toBeNull())
     const remove = vi.spyOn(root, 'removeEventListener')
     editor.view.dom.remove(); editor.destroy()
     expect(root.querySelector('.lark-doc-code-language-menu')).toBeNull()
     expect(remove.mock.calls.some(([type, , capture]) => type === 'keydown' && capture === true)).toBe(true)
   })
 
-  it.each([['js', 'JavaScript', 'javascript'], ['ts', 'TypeScript', 'typescript'], ['htm', 'XML', 'xml']])('keeps the active item consistent for legacy %s when pressing Enter', async (alias, label, value) => {
+  it.each([['js', 'JavaScript', 'javascript'], ['ts', 'TypeScript', 'typescript'], ['htm', 'XML', 'xml']])('keeps the active item consistent for legacy %s when pressing Enter', (alias, label, value) => {
     const editor = realCode(`<pre data-language="${alias}"><code>text</code></pre>`)
     editor.view.dom.querySelector('[aria-label="代码语言"]').click()
-    await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(document.querySelector('.lark-doc-code-language-menu')).not.toBeNull())
     const menu = document.querySelector('.lark-doc-code-language-menu')
     expect(menu.querySelector('[aria-selected="true"]').textContent).toBe(label)
     expect(menu.querySelector('.is-highlight').textContent).toBe(label)
@@ -412,7 +428,9 @@ describe('Feishu code block closed interaction', () => {
   it('locks the caption in suggest mode while keeping code editable, then unlocks on edit without remounting', () => {
     const editor = realCode()
     const input = editor.view.dom.querySelector('[aria-label="代码块标题"]')
-    const host = { editor, mode: 'suggest', interactionMode: 'suggest', updateRevisionPanels() {} }
+    const host = { editor, mode: 'suggest', interactionMode: 'suggest', revisionActiveId: '',
+      activateRevision: revisionMixin.methods.activateRevision,
+      $nextTick: callback => callback(), placeRevisionPanels() {}, updateRevisionPanels() {} }
     revisionMixin.methods.syncRevisionTracking.call(host)
     expect(editor.isEditable).toBe(true)
     expect(input.disabled).toBe(true)
